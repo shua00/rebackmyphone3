@@ -358,3 +358,14 @@
 - 新增 `LanP2pProtocolDatagramLimitTest`：有效超限与无效协议类型两项测试。
 - 当前仅为候选代码；测试未运行、CI 未运行、APK/设备未验证；生产运行时代码未改。
 - 后续仍需完成与真实路由规则一致的只读路由快照、预编码目标过滤和 ACK 等待集合校准。状态：`ZL-05B_IN_PROGRESS`。
+
+
+## 25. ZL-05B-2：固定目标路由资格解析抽取
+
+候选分支 `test/zl04-target-admission-20261223` HEAD `b4c8693b670550f1d9741f5746975a8b64f6ebc2`：
+- 将原 `transmitLocalUdpMessageInternal()` 内联路由资格解析抽取为 `resolveLanChatTargetRoutes()`。
+- 返回 `LanChatTargetRouteSnapshot`，对端点/绑定/verified-route 集合做防修改包装。
+- 原样保留 live RouteBinding 选择和 `isCurrentBinding()`；缓存 SQLite endpoint 仍严格要求单 unicast listener、当前 Lease/socket/generation、路径一致、持久化验证路由新鲜及同子网策略。
+- 真实发送边界的 RouteBinding/Lease/generation 最终校验不变。
+- 限制：快照调用点仍晚于预编码；本批不代表昂贵构建已按路由过滤，不代表 ACK 集合已调整。底层现有测试覆盖选择器/缓存策略/注册表生命周期，但无新服务级集成测试。未运行测试/CI/设备验证。
+- 状态：`ZL-05B-2_ROUTE_RESOLUTION_EXTRACTED / NOT_YET_PREBUILD_ADMISSION`。
