@@ -135,3 +135,12 @@ ZL-03 源码审计和测试方案已冻结，正式记录见 `docs/repair-review
 ## §8 ZL-03 A–D 集成候选阶段（2026-12-23）
 
 A–D 独立批次完成后，已从当前生产HEAD建立集成候选 `integration/zl03-a-d-20261223`；CI #4299 8/8 success。下一阶段为候选评审与Stage-0/真机证据补齐，不得把集成CI成功等同于现场性能验收或自动合并生产。详见 `docs/repair-reviews/ZL-03_A-D_INTEGRATION_ACCEPTANCE_20261223.md`。
+
+
+## §9 ZL-04/ZL-05 B1–B3 候选批次进度（2026-12-23）
+
+- B1 per-target Outbox deadline / single timer：候选 CI #4308 8/8；详见 B1 实施报告。
+- B2 ACK grace route-refresh 判定统一：候选 CI #4317 8/8；route candidate 与 build admission / UDP attempt / durable ACK 分离。
+- B3 fragment payload cache / protocol preflight：候选 CI #4338 8/8；同一长消息的 UTF-8/SHA/Base64 fragments 跨目标和 ACK windows 复用；目标认证报文独立；缓存有界、惰性过期、无后台 worker。
+- 当前承载分支仍为 test/zl04-target-admission-20261223，B3 final e02b90751a1e1c5ae9196bbed38303411ae51c51。B1–B3 均候选-only，未创建 PR/合并/部署/安装。
+- 下一批建议 B4 mixed-target / Path-A→Path-B 生产入口集成回归；完成完整 CI 后再评估组合候选。#4029 最终 ACK/Outbox terminal state、设备 E4/E5 仍未闭环。
