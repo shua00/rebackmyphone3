@@ -61,3 +61,14 @@ Android NetworkCallback、Service lifecycle、listener/socket generation、lease
 ### 9.4 关闭原则
 
 资源优化不得以放宽认证/授权、取消最终门禁、削弱ACK/持久化、延迟必要恢复、降低必要诊断或删除日志来换取表面性能。只有功能正确性、无效工作抑制、资源有界、恢复及时性和可靠性不变量均有证据时，相关审计项才可关闭。
+
+
+### 9.5 必检：空闲阻塞监听与多 Service 端到端状态闭环（2026-12-23起强制）
+
+1. **空闲等待必须事件驱动：** 对长期 UDP/TCP Listener，检查 `SO_TIMEOUT`、周期 `sleep`、定时回查和无数据包唤醒。若没有明确协议/平台理由，空闲接收应阻塞等待 I/O，而不是固定间隔唤醒。禁止把“没有网络扫描”误判为“零空闲唤醒”。
+2. **关闭必须是唤醒机制：** 证明 Lease/Owner 先撤销、socket 随后关闭、阻塞 receive 能退出、worker finally 释放资源；主动退役不进入失败退避，意外 socket 关闭仍触发有界恢复。必须检查 Path Generation 变更、Listener restart、Service destroy 三类路径。
+3. **动态断言：** 至少验证 idle socket timeout 为 0 或等价阻塞语义；无输入时 worker 保持阻塞而非轮询；关闭后旧 worker 在有界时间退出；replacement socket/worker/Lease 正确发布；旧 generation/Lease 不能继续接收或发送。仅从源码看到 close() 不足以关闭动态行为项。
+4. **双 Service 状态闭环：** 至少两个独立 Service 实例、独立身份、独立 durable stores；双向真实 UDP 消息和 ACK；接收端 Inbox commit 必须先于 ACK；发送端 Outbox 只能在 authenticated ACK 被正确绑定到 message/peer/endpoint/socket/listener generation/lease 后变为 delivered。
+5. **边界必须逐项标注：** 区分独立对象、独立线程、独立 socket、独立 Service、独立进程、独立设备和真实物理网络。单 Service + fake peer、单 JVM + test packet seam、两个 Service 但共享数据库，均不得标注为双设备 E2E。若一个方向由生产 Listener 接收、另一个方向由测试 ingress seam 接收，必须明确说明。
+6. **资源与恢复不可互换：** 不能通过延迟必要恢复、忽略 socket close、放宽认证/Lease 门禁或把 ACK 当作发送成功来降低唤醒。CPU、能耗没有实测时，只能报告阻塞/调用次数/墙钟等已测指标，不得推断电量收益。
+
