@@ -280,6 +280,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
         DatagramSocket peerSocket = new DatagramSocket(
                 new InetSocketAddress(findSiteLocalAddress(), 8887));
         peerSocket.setSoTimeout(2500);
+        primarySocket.setSoTimeout(2500);
         try {
             String primaryFingerprint = (String) getField(service, "rescueSocketPathFingerprint");
             LanChatPathRegistry registry = (LanChatPathRegistry) getField(service, "lanChatPathRegistry");
@@ -395,6 +396,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
         final Inet4Address localAddress = findSiteLocalAddress();
         DatagramSocket peerSocket = new DatagramSocket(new InetSocketAddress(localAddress, 8887));
         peerSocket.setSoTimeout(500);
+        primarySocket.setSoTimeout(2500);
         try {
             ((RedirectingDatagramSocket) fallbackSocket).redirectTo(localAddress, peerSocket.getLocalPort());
             String primaryFingerprint = (String) getField(service, "rescueSocketPathFingerprint");
