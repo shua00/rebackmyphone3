@@ -2216,3 +2216,17 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - B3.1-A 已完成；B3.1-B 才接入初始单播、wildcard 首窗广播和 ACK continuation。Path A→B / final ACK / Outbox terminal 属 B3.1-C。#4029 与 E4/E5 仍 pending。
 
 状态：`B3_1_A_BUILDER_IMPLEMENTED / CI_4343_8_OF_8 / CANDIDATE_ONLY / NOT_SERVICE_INTEGRATED`。
+
+
+## 3.99 ZL-04 B3.1-B Service Fragment Window 接入完成（2026-12-23）
+
+- 专项报告：`docs/repair-reviews/ZL04_B3_1_B_SERVICE_WINDOW_INTEGRATION_20261223.md`。
+- 复用候选 `test/zl04-target-admission-20261223`；B3.1-A 基线 `576f84e6d75ae3e5319f2c081e41e6cbe22ee27c`；最终候选 / CI tested SHA `a3eaf687fe320969a0d95cdeb0203fb876f97acf`。
+- B3.1-B 改动 4 files，+197/-139：builder +8/-4，TrackingService +123/-123，Java tests +19，Python contracts +47/-12。10 个顺序提交，非 10 个独立功能批次。
+- Service 已接入 fixed-target unicast、wildcard broadcast first window、ACK continuation；fallback payload 类型改为不可变 Window 并复用已编码窗口。构建最多 8 片 / completion probe 1 片；durable bitmap 是全消息计数依据。窗口构建和 fragment progress load 在 FIFO lock / markAttempt 前；原 RouteBinding / Lease / generation / dispatch gate 保留。
+- 修正 partial ACK 边界：firstMissing 可位于 8 片窗口内部，windowStart 向下对齐；已 ACK 项不创建 JSON/HMAC。新增第 9 个 builder 单测覆盖 index 0–2 ACK、3–7 missing。
+- Run #4353 / 51332574683 对精确最终 SHA 8/8 success；Python 618 tests / 1 skipped；Android testDebugUnitTest、assembleDebug、slim assembleRelease success。Artifact 17663335149 / 850,204 bytes，仅生成未安装。
+- #4346–#4351 迁移期 Python source-contract 失败均保留记录；#4352 Python success 但 Android build 因 path filter skip；#4353 才是完整验收。
+- 本批仍为候选分支；无 PR/merge/install/deploy。Path A→B fault-injection、mixed-target E2E、final chat.ack / Outbox terminal E2E、E4/E5 未完成；#4029 未关闭。
+
+状态：`B3_1_B_SERVICE_INTEGRATED / CI_4353_8_OF_8 / CANDIDATE_ONLY / NOT_MERGED / E4_E5_PENDING`。
