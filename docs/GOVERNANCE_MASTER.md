@@ -1723,3 +1723,15 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 当前生产调用链锚点：`sendLocalUdpMessage()`→`transmitLocalUdpMessage()`（TrackingService.java，生产Blob b344abf59ad1f6529a3a9cb7ab04fe23dc4a1a03）→读取固定目标及聚合预算→构建preparedPeerPackets/preparedPeerFragmentPackets（约行7009–7181）→`transmitLocalUdpMessageInternal()`（约行7437起）→路由绑定和最终markAttempt/dispatch。Outbox重试复用同一发送入口。首轮应聚焦构建前逐目标准入与可观测构建计数，不改最终dispatch门禁。
 - 范围边界：本轮只完成复核并建立候选分支；生产分支只回写治理文档。没有修改任何runtime/tests/workflow、没有合并PR、构建/安装APK、部署或真机测试；未运行CI。系统安全服务耗电告警因果仍为UNVERIFIED。
 - 下一步唯一主任务：在`test/zl04-target-admission-20261223`上实施首轮逐目标准入修复及最小测试；先验证资格判定所需的目标预算、重试到期和当前Route/Endpoint状态能否在一致快照中取得，避免把“有Peer对象”误判为“当前可发送”。
+
+### 3.69 ZL-05A目标重试快照与准入策略基础（2026-12-23）
+
+- 候选分支：`test/zl04-target-admission-20261223`；基线`6d48010604b84ab0e2e235f703e82c1efdaed69c`；本批候选HEAD `e010408bc593648c1540f58d123cb456a955cd1e`。
+- ZL-05A已在候选中补齐目标重试快照：`LanChatStore.Target`新增`lastAttemptEndpoint`与`lastAttemptAtMs`；`loadTargets()`从现有SQLite列`last_attempt_endpoint`/`last_attempt_at`读取。数据库schema本身已有这些列，无schema版本变更。
+- `LanChatRetryPolicy.isTargetBuildEligible()`新增为只读、advisory策略：排除ACK目标、达到每目标预算上限的目标、无候选endpoint的目标；首次尝试或endpoint变化可立即准入；同endpoint重试按现有`retryDelayAfterAttemptMs()`判断是否到期。最终事务性`markAttempt()`仍是权威门禁，不能由该方法替代。
+- 新增`LanChatRetryPolicyTest`覆盖ACK/预算/空endpoint/同endpoint未到期与到期/endpoint变化；`LanChatStorePersistenceTest`覆盖重试endpoint和时间戳进入目标快照。
+- **重要边界：** 以上只完成元数据暴露和纯策略基础，尚未接入`TrackingService.transmitLocalUdpMessage()`预构建循环，故当前候选运行行为尚未减少任何实际packet/fragment build。统一RouteBinding与单监听器缓存回退的只读路由快照、构建循环接入及短/长消息混合目标构建计数仍待ZL-05B。
+- 候选相对基线目前4 commits、4个文件变更；无PR、未合并。没有修改生产runtime/tests/workflow；生产分支本批仅回写Markdown。
+- CI证据：候选分支当前Actions runs查询为0。现有Build APK workflow的push分支过滤不包含该候选分支；workflow_dispatch尚未执行。因此新增测试**未运行**，不能标记通过。当前环境也未能clone仓库执行本地Gradle测试。
+- 状态：ZL-05A_CODE_ADDED / NOT_INTEGRATED / TESTS_NOT_RUN / CI_NOT_RUN / DEVICE_NOT_VERIFIED。ZL-05总修复仍未完成；不生成/安装APK、不部署、不做设备验证。
+- 下一步：ZL-05B抽取与复用当前真实RouteBinding/单监听器缓存回退选择，取得一致的目标发送资格快照，再只为准入目标构建；同时处理ACK观察集合与实际已构建目标集合的一致性，保留发现/challenge行为、最终门禁及Path A→Path B真实失败链。
