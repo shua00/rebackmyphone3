@@ -7119,6 +7119,8 @@ public class TrackingService extends Service implements LocationListener {
                         if (candidateEndpoint == null || candidateEndpoint.getAddress() == null) continue;
                         String candidateEndpointKey = candidateEndpoint.getAddress().getHostAddress()
                                 + ":" + candidateEndpoint.getPort();
+                        // TS 2026-12-23: admission is per target; an unreachable peer must not trigger
+                        // repeated packet/HMAC/fragment construction for the whole recipient set.
                         if (!LanChatRetryPolicy.isTargetBuildEligible(target.status, target.attemptCount,
                                 target.lastAttemptEndpoint, target.lastAttemptAtMs,
                                 candidateEndpointKey, buildAdmissionNow)) continue;
