@@ -2023,3 +2023,18 @@ ZL-05B-12 已按修复验收标准完成正式评价，评价卡见 `docs/repair
 - 代码成本为生产 +18/-14 行、测试 +498 行；未新增生产线程、定时器、轮询、扫描、依赖、协议或数据库字段。CPU/调度/能耗未测。
 
 阶段状态：代码与 CI 通过；跨进程/现场证据不足。候选未合并、APK 未安装。本次仅文档更新，不代表新的运行时代码 CI。
+
+
+## 3.85 ZL-03 资源准入与消息构建成本审计冻结（2026-12-23）
+
+正式记录：`docs/repair-reviews/ZL-03_RESOURCE_ADMISSION_AUDIT_20261223.md`。
+
+生产权威分支本次审计基线为 `feature/lan-p2p-v2-only` HEAD `bf6181227002d7939b2ec3bc038a0cec92a5489c`。确认生产源码仍有入队前完整分片构建、未 ACK 目标先预构建再做路由/预算门禁、ACK-window continuation 完整重建，以及 FileLogger 每条记录独立文件写入/目录扫描；消息级 Outbox wake 仍可能被一个无路由目标拉动。现场 12/21 日志显示 43,997 次分片构建，其中 43,970 次为 target-prebuild；该数据证明重复工作，不是 CPU/电量测量。
+
+既有候选 `test/zl04-target-admission-20261223` 有低成本 validator 和逐目标准入原型，候选 CI #4228 通过；但候选与当前生产分支 merge-base `6d480106...`，ahead 96 / behind 114，且 helper 测试未证明真实 TrackingService 混合目标路径的构建/HMAC次数、Outbox 唤醒和实际 UDP。因此只作为参考，不视为生产修复验收，不直接合并。
+
+冻结实施顺序：A 低成本入队校验+逐目标准入；B 逐目标 Outbox 调度；C ACK-window 重复构建/安全缓存；D FileLogger 独立 I/O。每批独立验证。Batch A 不引入缓存、不修改 FileLogger、不改变协议/schema、不降低/删除日志。测试必须覆盖旧实现红灯、新实现绿灯、短/长混合目标、无资格目标零构建、ACK/Path/Lease 竞态、恢复事件和 Path A→B 真实 UDP；最终发送事务门禁不得削弱。
+
+资源指标先用确定性操作计数；CPU/墙钟/能耗分开。没有设备/系统统计证据时均标记 NOT_MEASURED；系统安全服务耗电告警与本应用的因果关系仍 UNVERIFIED。
+
+本批仅只读审计和文档更新；生产 runtime/tests/workflow/schema/build 未改，无新 CI、无 APK/设备动作。状态：`ZL-03_SOURCE_AUDIT_COMPLETE / TEST_PLAN_FROZEN / PRODUCTION_FIX_PENDING`。
