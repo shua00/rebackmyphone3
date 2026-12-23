@@ -193,3 +193,22 @@ B1 已完成 per-target Outbox deadline、single generation timer、per-peer 60s
 Run #4308 首次 Android build 有一次双 Service UDP receive timeout；重跑失败 build job 后同一 SHA 成功。此间歇性现象作为后续 CI 观察项，不将首次失败从证据记录中删除。
 
 本次没有生产 runtime 变化、APK 安装或设备验收。下一项为 B2 ACK route-refresh 语义；B2 完成前不进入 B3。
+
+
+## §10 B2 ACK grace route-refresh 增量（2026-12-23）
+
+| 项目 | 最新值 |
+|---|---|
+| 分支 | `test/zl04-target-admission-20261223` |
+| B2 起点 | `402375538350ebd643d01e9cee5b1c829a902f3c` |
+| 最新 HEAD | `db111737b6f1aa24dac2eb1502bea6c2aa33bfb3` |
+| compare | ahead 9 / behind 0 |
+| changed files | 5，+116/-21 |
+| CI | Run #4317 / `51312704341`，8/8 jobs success |
+| PR | 本批未创建 PR；未合并 |
+
+B2 已把 ACK grace route refresh 拆为独立策略：route candidate 存在但 build admission 为0（retry backoff）不触发 discovery；没有 route candidate 或发生真实 UDP attempt 后缺 ACK 时允许受限 refresh；all-ACK 不刷新，空目标仍由 discovery-window 管理。完整报告：`docs/repair-reviews/ZL04_B2_ACK_GRACE_ROUTE_REFRESH_20261223.md`。
+
+Run #4312 首轮旧契约 3 failures / 2 errors，修正后 Run #4317 精确最终 SHA 8/8 success。Run #4312 Android build 曾被连续 push 的路径检测漏过，Run #4317 已完整执行 Android unit/debug/release build。Artifact `17654032176`，843,181 bytes，SHA256 `417173e0a0a8958940f2e9c56d06434b7b24c513dbc066f7b3bff1494ab4047a`，未安装。
+
+没有生产 runtime 变化、PR、APK 安装或设备验收。#4029 最终 ACK/Outbox 终态未闭环。B1 UDP receive timeout 继续登记为间歇性 CI 观察项。下一批 B3。
