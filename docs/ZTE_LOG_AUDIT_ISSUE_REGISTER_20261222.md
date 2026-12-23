@@ -369,3 +369,13 @@ Run `51227833459`（#4191）终态 success，8/8 jobs 成功；Python 616 tests 
 
 验证边界：本批覆盖真实 TrackingService failure handler/helper 和 Path B 实际 UDP；主路径真实 send failure 通过生产发送边界注入，异常后显式调用生产 handler，并非从 `transmitLocalUdpMessage()` 全链路启动。完整消息生命周期与 ZTE/Note8/Redmi 4X 混合网络实机验证仍待完成。无生产合并、无 APK 安装。
 状态：`ZL-05B-6_SERVICE_PATH_A_TO_B_UDP_VERIFIED / CI_GREEN / DEVICE_VALIDATION_PENDING`。
+
+
+## 20. ZL-05B-7：真实发送入口触发 Path A 故障并自动回退 Path B
+
+候选分支 `test/zl04-target-admission-20261223` 最终 HEAD `0d309b4ad1a3f8d9605e8097336f4c9c5d0a5312`。测试通过服务自有 `LanChatStore` 先持久化固定收件人 Outbox 记录，不手动预记 `markAttempt()`；再调用 TrackingService 双参数 `sendLocalUdpMessage(message,messageId)`，进入真实 `transmitLocalUdpMessage()` 发送链。Path A socket 保持 bound/open 且 Lease/Generation/Owner 有效，仅真实 UDP `send()` 操作抛出 SocketException。测试没有直接调用 dispatcher、`handleLanChatPrimaryDispatchFailure()` 或 fallback helper；生产发送异常 catch 自动进入 failure handler 和 `tryLanChatFallbackDispatch()`。Path B 通过当前 RouteBinding/Lease/Owner 门禁并实际发送 UDP，receiver 收到带 message_id 的 `chat.message`。断言 attemptCount=2、lastAttemptEndpoint=`192.168.51.12:8887`、Path A 仍 bound/open、Path B lease current、发送后仍未 ACK。
+
+Run `51230977364`（#4195）终态 success，8/8 jobs 全部成功。Python 616 tests / 1 skipped；Windows socket binding 14 / 1 skipped；双平台 three-node simulator 各 57 tests；双平台 Rescue2 model 各 15 tests；Android unit tests、Debug APK、slim Release APK 均成功。Artifact ID `17619329245`，834,008 bytes，ZIP SHA-256 `63177c778b6ad0218e5a8a337b707312464a3796ff5bfac6b55111d83b0002ca`。
+
+证据边界：覆盖持久化 Outbox 记录后的双参数服务发送 overload，不包含单参数 UI 入口的异步持久化/ID 生成，也不包含 authenticated ACK 返回或设备网络测试。两次中间 build 失败为 Android SDK Network 构造器可见性问题，最终 Robolectric 反射夹具修复已由 Run #4195 验证。生产 runtime 未改、未合并、APK 未安装。
+状态：`ZL-05B-7_SEND_ENTRY_AUTOMATIC_PATH_FALLBACK_VERIFIED / CI_GREEN / DEVICE_AND_ACK_VALIDATION_PENDING`。
