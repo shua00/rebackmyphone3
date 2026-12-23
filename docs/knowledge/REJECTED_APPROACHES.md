@@ -47,3 +47,12 @@
 - **证据：** Batch C候选HEAD 115451c1ca5c79b323ce59121bd9ffd14a7ee434；真实builder/HMAC decode集成测试；CI #4288。
 - **限制：** 当前没有跨项目独立验证；不声称实测CPU/能耗收益。
 - **关联：** FP-DF-004、DR-DF-006、TP-DF-006。
+
+## RA-DF-005 — 每条日志单独flush/清理，或用无限队列掩盖写入积压
+
+- **状态：** REJECTED（资源成本与无界内存风险已由源码审计确认）。
+- **拒绝做法：** 每条log都打开/刷新/关闭文件并扫描archive目录；或仅把逐条任务放进无界executor队列，不限制积压内存。
+- **原因：** 高频事件数量直接放大文件I/O与目录扫描；无界队列在写入速度低于生产速度时可能无限占用内存。
+- **替代：** 单writer FIFO批次、one-shot coalescing、有界条目/估算内存、低频retention cleanup、显式overflow marker；调用线程不执行UTF-8编码/文件I/O。
+- **代价：** 100ms缓冲和过载时丢弃部分文件队列记录必须明确披露；Logcat和memory snapshot仍即时记录。不可声称零丢失。
+- **证据：** Batch D candidate HEAD `c477710066ebee0a1128aaa7da1f2c34254f349b`；CI #4294；验收卡。
