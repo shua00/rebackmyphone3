@@ -16,3 +16,18 @@
 - **限制：** E2 证明本测试组件生命周期中的阻塞与 socket-close 唤醒；不证明 OEM 后台策略、Path-change/Service-destroy 的所有现场组合，也不证明零 CPU/零能耗。
 - **关联：** `DESIGN_RULES.md#DR-DF-001`；`TEST_PATTERNS.md#TP-DF-001`；`REJECTED_APPROACHES.md#RA-DF-001`。
 - **复核状态：** Device Finder 内 CONFIRMED；跨项目采用/独立验证尚无证据。
+
+
+## FP-DF-002 — 目标准入前重复构建认证消息包
+
+- **类别/状态：** Failure Pattern / CONFIRMED（Device Finder 生产源码因果链与现场日志相互支持；生产修复尚未验收）
+- **来源项目/模块：** Device Finder；Android LAN P2P / Outbox / TrackingService / FileLogger。
+- **触发条件：** 入队校验调用完整分片包 builder；发送入口对所有未 ACK 目标预构建，再检查可用 Route/Endpoint、ACK、retry cooldown 和发送预算；fragment ACK continuation 每次重新构建完整分片集合。
+- **问题机制：** 将 UTF-8 split、SHA-256、Base64、JSON 和 HMAC 等昂贵工作放在资格判断之前，或在只发送一个 ACK 窗口时重新构建未发送的全部分片。无资格目标仍承担构建成本；短消息也可能走完整分片校验路径。
+- **现场证据：** 12/21 目标长消息 113,186 字符、每次 378 片；当日 43,997 次 FRAGMENT_BUILD_COMPLETED，其中 43,970 次 target-prebuild、27 次 ACK-window continuation；8,741 次入口快照中 99.43% 为 5 个待 ACK 目标仅 1 个有可用端点，另有 50 次五个目标均无端点。143 次 continuation 约对应 54,054 片重建。
+- **源码证据：** 生产基线 feature/lan-p2p-v2-only HEAD bf6181227002d7939b2ec3bc038a0cec92a5489c；TrackingService.java Blob b344abf59ad1f6529a3a9cb7ab04fe23dc4a1a03；LanP2pFragments.java Blob 1efd22269dc3bb019c96a884e528949080e5411b。正式审计：docs/repair-reviews/ZL-03_RESOURCE_ADMISSION_AUDIT_20261223.md。
+- **影响边界：** 构建记录/墙钟耗时证明重复工作，不等于成功 UDP 发送数、CPU 时间或电量；Android 系统安全服务耗电告警因果仍未证实。
+- **适用范围：** 消息序列化、压缩、加密/签名、数据库物化、文件生成等昂贵操作；必须先判断操作对象是否具备真实执行资格。
+- **修复状态：** 生产未修复。候选 test/zl04-target-admission-20261223 有 validator/逐目标准入原型，但与生产分支 diverged 且服务级反例测试不足，不作为已修复证据。
+- **关联：** DESIGN_RULES.md#DR-DF-003；TEST_PATTERNS.md#TP-DF-003；REJECTED_APPROACHES.md#RA-DF-002。
+- **跨项目状态：** 来源项目内 CONFIRMED；GENERALIZED 为候选规则，尚无其他项目采用/独立验证。
