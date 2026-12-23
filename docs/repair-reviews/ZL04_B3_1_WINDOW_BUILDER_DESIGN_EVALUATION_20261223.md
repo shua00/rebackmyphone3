@@ -189,3 +189,14 @@ B3.1 建议拆成三个小批，避免一次改动过大：
 最终候选 SHA `576f84e6d75ae3e5319f2c081e41e6cbe22ee27c`；Run #4343 / 51328019313 8/8 success，Android unit tests / debug / slim release build 均通过。变更 2 文件 +428/-0。两次中间失败（#4341 Java 方法名、#4342 Robolectric runner）已修复并保留在专项报告。
 
 B3.1-A 已完成；B3.1-B Service 接入尚未开始。当前没有生产调用者，不能宣称真实发送链已实现按需构建。详见 `ZL04_B3_1_A_WINDOW_BUILDER_20261223.md`。
+
+
+## 10. B3.1-B Service 接入结果（2026-12-23）
+
+方案 B 已完成 Service 接入：固定目标单播通过持久 ACK bitmap 构建当前窗口；wildcard discovery 首次广播只构建 8 片；fragment ACK continuation 只构建当前 8 片窗口或 all-acked completion probe。窗口构建及 progress bitmap read 在 FIFO lock / `markAttempt()` 之前。fallback 改为接收不可变 Window 并复用 target-specific bytes，dispatch 时按最新 bitmap 跳过已 ACK entries。原 RouteBinding / Listener Lease / generation / final target dispatch gate 保留。
+
+修正了 partial ACK 的对齐边界：firstMissing 位于窗口内部时，windowStart 仍为 floor(firstMissing/8)*8；builder 只为 bitmap=0 的当前窗口条目执行 JSON/HMAC。新增第 9 个单测覆盖 index 0–2 ACK、3–7 missing。
+
+候选 SHA `a3eaf687fe320969a0d95cdeb0203fb876f97acf`；Run #4353 / 51332574683 8/8 success，Python 618 tests / 1 skipped，Android unit tests / debug / slim release build 均通过。4 files +197/-139，Artifact 17663335149 / 850,204 bytes，未安装。
+
+#4346–#4351 迁移期旧 source-contract 断言失败、#4352 Android build path-filter skip 均保留记录；#4353 是最终完整 CI。B3.1-B 完成，但 Path A→B fault-injection E2E、mixed-target outcome、ACK race、final chat.ack / Outbox terminal E2E、E4/E5 仍未完成。下一批 B3.1-C。#4029 不关闭。
