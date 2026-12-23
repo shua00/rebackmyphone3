@@ -7805,6 +7805,7 @@ public class TrackingService extends Service implements LocationListener {
         }
         // TS 2026-12-23: route candidates and build-admitted ACK targets are distinct metrics.
         // The remainder is not called "unreachable": it can include retry-backoff and concurrent ACK changes.
+        // Diagnostic counts never relax the per-target retry, RouteBinding, Lease or final send gates.
         FileLogger.log(this, "CHAT", "⏱️ P2P UDP 开始发送，固定目标 " + totalPeerCount
                 + "，路由候选 " + routeCandidatePeerCount
                 + "，构建准入 " + buildAdmittedPeerCount
