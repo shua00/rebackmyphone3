@@ -2075,4 +2075,4 @@ FileLogger由逐记录提交Executor任务、逐行open/append/flush/close和逐
 
 队列上限2048条/1MiB估算保留内存；过载时显式计数并在后续文件写入中写overflow marker，Logcat和内存快照仍接收每条调用。100ms缓冲意味着进程异常终止时尚未落盘的队列可能丢失；文件写入失败不重试，以免部分append后重试造成重复。
 
-证据：文件系统E2测试覆盖批量单open/单flush/FIFO、异步队列顺序、大小轮转、跨天归档、保留清理节流；完整CI  #4298。没有真机磁盘I/O计数、CPU/电量、队列过载频率或E4/E5。未合并、未安装APK。正式验收见 `docs/repair-reviews/ZL-03_BATCH_D_ACCEPTANCE_REVIEW_20261223.md`。ZL-03转入跨批次集成评审，不因Batch D单独关闭。
+证据：文件系统E2测试覆盖批量单open/单flush/FIFO、异步队列顺序、记录数/估算内存队列上限与overflow marker、archive rename失败保留源文件、大小轮转、跨天归档、保留清理节流；完整CI #4298。没有真机磁盘I/O计数、CPU/电量、队列过载频率或E4/E5。未合并、未安装APK。正式验收见 `docs/repair-reviews/ZL-03_BATCH_D_ACCEPTANCE_REVIEW_20261223.md`。ZL-03转入跨批次集成评审，不因Batch D单独关闭。
