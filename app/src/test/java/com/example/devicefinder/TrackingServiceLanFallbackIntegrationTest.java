@@ -408,9 +408,30 @@ public class TrackingServiceLanFallbackIntegrationTest {
             assertNotNull("the test sender must use the current Path A dispatch context", ingress);
             LanChatPathRegistry registry = (LanChatPathRegistry) getField(service, "lanChatPathRegistry");
             long now = android.os.SystemClock.elapsedRealtime();
-            registry.recordVerifiedPeer(PEER_ID, primaryFingerprint,
-                    new InetSocketAddress(peerSocket.getLocalAddress(), peerSocket.getLocalPort()),
+            InetSocketAddress peerEndpoint = new InetSocketAddress(
+                    peerSocket.getLocalAddress(), peerSocket.getLocalPort());
+            registry.recordVerifiedPeer(PEER_ID, primaryFingerprint, peerEndpoint,
                     now, now + 120000L);
+            LanChatPathRegistry.RouteBinding fallbackBinding = null;
+            for (LanChatPathRegistry.RouteBinding binding :
+                    registry.getFreshPeerRouteBindings(PEER_ID, now)) {
+                if (binding.route != null
+                        && !primaryFingerprint.equals(binding.route.pathFingerprint)) {
+                    fallbackBinding = binding;
+                    break;
+                }
+            }
+            assertNotNull("Path B must retain a second verified route for the same peer", fallbackBinding);
+            String fallbackFingerprint = fallbackBinding.route.pathFingerprint;
+            registry.recordVerifiedPeer(PEER_ID, fallbackFingerprint, peerEndpoint,
+                    now, now + 120000L);
+            LanChatListenerRuntime.Lease fallbackLease = runtime.get(fallbackFingerprint);
+            assertNotNull("Path B must retain its current Listener Lease", fallbackLease);
+            LanChatDispatchContext receiverIngress = LanChatDispatchContext.capture(
+                    runtime, fallbackSocket, fallbackFingerprint, fallbackLease.generation);
+            assertNotNull("the receiver must use the current Path B dispatch context", receiverIngress);
+            fallbackSocket.setSoTimeout(2500);
+            String localDeviceId = (String) invoke(service, "getUniqueDeviceId");
             assertTrue(store.enqueueWithRecipientSnapshot(longMessageId, "desktop-peer", body,
                     System.currentTimeMillis(), Collections.singletonMap(PEER_ID,
                             new InetSocketAddress(InetAddress.getByName("192.168.50.11"), 8887))));
@@ -424,10 +445,10 @@ public class TrackingServiceLanFallbackIntegrationTest {
             for (int index = 0; index < 8; index++) {
                 JSONObject fragment = receivePeerFragment(peerSocket, longMessageId, index);
                 assertEquals(9, fragment.getInt("fragment_count"));
-            }
-            for (int index = 0; index < 8; index++) {
                 sendFragmentAckToService(peerSocket, primarySocket, service, ingress,
                         longMessageId, index);
+                sendReverseFragmentToReceiver(peerSocket, fallbackSocket, service,
+                        receiverIngress, localDeviceId, fragment);
             }
             awaitFragmentBitmap(longMessageId, "111111110");
 
@@ -438,10 +459,28 @@ public class TrackingServiceLanFallbackIntegrationTest {
 
             sendFragmentAckToService(peerSocket, primarySocket, service, ingress,
                     longMessageId, 8);
+            sendReverseFragmentToReceiver(peerSocket, fallbackSocket, service,
+                    receiverIngress, localDeviceId, continuation);
             awaitFragmentBitmap(longMessageId, "111111111");
             JSONObject completionProbe = receivePeerFragment(peerSocket, longMessageId, 8);
             assertEquals("the completion probe must repeat the last fragment",
                     8, completionProbe.getInt("fragment_index"));
+            JSONObject receiverFinalAck = receivePeerFinalAck(peerSocket, longMessageId);
+            assertEquals("the receiver Service must emit final ACK only after Inbox commit",
+                    "stored", receiverFinalAck.getString("status"));
+            String receiverScope = "android:" + localDeviceId;
+            boolean inboxCommitted = false;
+            for (LanChatStore.IncomingMessage incoming : store.loadUndisplayedIncoming(receiverScope, 50)) {
+                if (longMessageId.equals(incoming.messageId) && body.equals(incoming.message)) {
+                    inboxCommitted = true;
+                    break;
+                }
+            }
+            assertTrue("the reverse UDP receive chain must durably commit the reassembled Inbox message",
+                    inboxCommitted);
+            assertTrue("all durable fragments must be released after Inbox commit",
+                    store.loadIncomingFragments(receiverScope, PEER_ID, longMessageId,
+                            android.os.SystemClock.elapsedRealtime()).isEmpty());
 
             JSONObject finalAck = LanP2pProtocol.create(
                     "chat.ack", PEER_ID, "android", "android-main");
@@ -508,6 +547,48 @@ public class TrackingServiceLanFallbackIntegrationTest {
         }
         throw new AssertionError("timed out waiting for peer fragment " + expectedIndex
                 + " message=" + messageId);
+    }
+
+    private static void sendReverseFragmentToReceiver(DatagramSocket peerSocket,
+            DatagramSocket receiverSocket, TrackingService service,
+            LanChatDispatchContext receiverIngress, String localDeviceId,
+            JSONObject outgoingFragment) throws Exception {
+        JSONObject inbound = LanP2pProtocol.create(
+                "chat.fragment", PEER_ID, "android", "android-main");
+        inbound.put("target_peer_id", localDeviceId);
+        inbound.put("message_id", outgoingFragment.getString("message_id"));
+        inbound.put("fragment_index", outgoingFragment.getInt("fragment_index"));
+        inbound.put("fragment_count", outgoingFragment.getInt("fragment_count"));
+        inbound.put("total_bytes", outgoingFragment.getInt("total_bytes"));
+        inbound.put("sha256", outgoingFragment.getString("sha256"));
+        inbound.put("created_at_ms", outgoingFragment.getLong("created_at_ms"));
+        inbound.put("fragment_data", outgoingFragment.getString("fragment_data"));
+        inbound.put("display_name", "remote-peer");
+        byte[] bytes = LanP2pProtocol.encode(inbound, "your_private_secret_key");
+        peerSocket.send(new DatagramPacket(bytes, bytes.length,
+                receiverSocket.getLocalAddress(), receiverSocket.getLocalPort()));
+        DatagramPacket received = new DatagramPacket(new byte[4096], 4096);
+        receiverSocket.receive(received);
+        service.handleSecondaryLanRealtimePacket(receiverSocket, received,
+                android.os.SystemClock.elapsedRealtime(), receiverIngress);
+    }
+
+    private static JSONObject receivePeerFinalAck(DatagramSocket peerSocket,
+            String messageId) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            DatagramPacket packet = new DatagramPacket(new byte[4096], 4096);
+            try {
+                peerSocket.receive(packet);
+            } catch (java.net.SocketTimeoutException timeout) {
+                continue;
+            }
+            JSONObject decoded = LanP2pProtocol.decode(packet.getData(), packet.getOffset(),
+                    packet.getLength(), "your_private_secret_key");
+            if ("chat.ack".equals(decoded.optString("type"))
+                    && messageId.equals(decoded.optString("message_id"))) return decoded;
+        }
+        throw new AssertionError("timed out waiting for receiver final chat.ack message=" + messageId);
     }
 
     private static void sendFragmentAckToService(DatagramSocket peerSocket,
