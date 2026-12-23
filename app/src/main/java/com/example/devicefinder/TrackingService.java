@@ -7100,7 +7100,7 @@ public class TrackingService extends Service implements LocationListener {
                     android.os.SystemClock.elapsedRealtime() - routeAdmissionStartedAt);
             final int routeCandidatePeerCount = candidateRouteSnapshot.dispatchEndpoints.size();
             final java.util.Map<String, byte[]> preparedPeerPackets = new java.util.HashMap<>();
-            final java.util.Map<String, java.util.List<byte[]>> preparedPeerFragmentPackets =
+            final java.util.Map<String, LanChatFragmentWindowBuilder.Window> preparedPeerFragmentPackets =
                     new java.util.HashMap<>();
             // Message-scoped fragment payload is reused across recipients and ACK windows.
             // Only authenticated JSON/HMAC datagrams remain target-specific.
@@ -7113,7 +7113,7 @@ public class TrackingService extends Service implements LocationListener {
             }
             final long packetBuildStartedAt = android.os.SystemClock.elapsedRealtime();
             byte[] preparedBroadcastData;
-            java.util.List<byte[]> preparedBroadcastFragments;
+            LanChatFragmentWindowBuilder.Window preparedBroadcastFragments;
             try {
                 if (pendingSnapshotTargets == 0) {
                     preparedRouteSnapshot = candidateRouteSnapshot;
@@ -7123,10 +7123,10 @@ public class TrackingService extends Service implements LocationListener {
                         preparedBroadcastFragments = null;
                     } catch (LanP2pProtocol.DatagramTooLargeException oversizedSinglePacket) {
                         preparedBroadcastData = null;
-                        preparedBroadcastFragments = buildAuthenticatedLanChatFragmentPackets(
+                        preparedBroadcastFragments = LanChatFragmentWindowBuilder.buildInitialWindow(
                                 senderPeerId, "*", messageId, messageCreatedAtMs,
                                 lanChatFragmentPayloadCache.getOrPrepare(messageId, message,
-                                        android.os.SystemClock.elapsedRealtime()));
+                                        android.os.SystemClock.elapsedRealtime()), RESCUE_SECRET);
                     }
                 } else {
                     preparedBroadcastData = null;
@@ -7164,12 +7164,13 @@ public class TrackingService extends Service implements LocationListener {
                                                             senderPeerId, target.peerId, messageId, message));
                                         } catch (LanP2pProtocol.DatagramTooLargeException oversizedSinglePacket) {
                                             preparedPeerFragmentPackets.put(target.peerId,
-                                                    buildAuthenticatedLanChatFragmentPackets(
+                                                    buildAuthenticatedLanChatFragmentWindow(
                                                             senderPeerId, target.peerId, messageId,
                                                             messageCreatedAtMs,
                                                             lanChatFragmentPayloadCache.getOrPrepare(
                                                                     messageId, message,
-                                                                    android.os.SystemClock.elapsedRealtime())));
+                                                                    android.os.SystemClock.elapsedRealtime()),
+                                                            store));
                                         }
                                     });
                     java.util.Map<String, java.net.InetSocketAddress> buildEligibleEndpoints =
@@ -7565,8 +7566,8 @@ public class TrackingService extends Service implements LocationListener {
             DatagramSocket socket, long socketGeneration,
             final List<LanChatStore.Target> savedTargets, long targetLoadMs,
             final String myId, final java.util.Map<String, byte[]> preparedPeerPackets,
-            final java.util.Map<String, java.util.List<byte[]>> preparedPeerFragmentPackets,
-            final byte[] preparedBroadcastData, final java.util.List<byte[]> preparedBroadcastFragments,
+            final java.util.Map<String, LanChatFragmentWindowBuilder.Window> preparedPeerFragmentPackets,
+            final byte[] preparedBroadcastData, final LanChatFragmentWindowBuilder.Window preparedBroadcastFragments,
             long packetBuildMs,
             final String preparedBroadcastAddress, long preLockBroadcastLookupMs,
             long preLockRouteAdmissionMs, int routeCandidatePeerCount,
@@ -7942,10 +7943,10 @@ public class TrackingService extends Service implements LocationListener {
                                 // Broadcast only the first bounded flight. Authenticated
                                 // fragment ACKs can admit a message-scoped temporary target;
                                 // subsequent windows are selectively unicast to that endpoint.
-                                int firstWindowEnd = Math.min(preparedBroadcastFragments.size(), 8);
-                                for (int i = 0; i < firstWindowEnd; i++) {
+                                for (LanChatFragmentWindowBuilder.EncodedFragment encoded
+                                        : preparedBroadcastFragments.fragments) {
                                     if (!isCurrentLanChatSocket(socket, socketGeneration)) break;
-                                    byte[] fragmentPacket = preparedBroadcastFragments.get(i);
+                                    byte[] fragmentPacket = encoded.copyPacket();
                                     DatagramPacket p = new DatagramPacket(fragmentPacket,
                                             fragmentPacket.length,
                                             java.net.InetAddress.getByName(target), peerPort);
@@ -7979,7 +7980,7 @@ public class TrackingService extends Service implements LocationListener {
                         // Keep the immutable payload references in the catch scope so a failed
                         // primary dispatch can use the exact same message bytes on a verified path.
                         byte[] peerData = preparedPeerPackets.get(peerId);
-                        java.util.List<byte[]> peerFragments = preparedPeerFragmentPackets.get(peerId);
+                        LanChatFragmentWindowBuilder.Window peerFragments = preparedPeerFragmentPackets.get(peerId);
                         try {
                             // Resolve the immutable packet before charging the durable send budget.
                             // A missing prebuilt frame is a local preparation failure, not a UDP attempt.
