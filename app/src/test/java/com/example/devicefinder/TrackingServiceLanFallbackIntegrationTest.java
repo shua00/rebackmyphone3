@@ -780,6 +780,30 @@ public class TrackingServiceLanFallbackIntegrationTest {
         throw new AssertionError("CI runner has no usable site-local IPv4 interface");
     }
 
+    private static Inet4Address alternateAddressInSameSubnet(Inet4Address address,
+            short prefixLength) throws Exception {
+        int prefix = prefixLength & 0xffff;
+        if (prefix < 1 || prefix > 30) {
+            throw new AssertionError("CI LAN prefix must leave usable IPv4 host addresses: " + prefix);
+        }
+        byte[] bytes = address.getAddress();
+        long ip = ((bytes[0] & 0xffL) << 24) | ((bytes[1] & 0xffL) << 16)
+                | ((bytes[2] & 0xffL) << 8) | (bytes[3] & 0xffL);
+        long mask = (0xffffffffL << (32 - prefix)) & 0xffffffffL;
+        long network = ip & mask;
+        long broadcast = network | (~mask & 0xffffffffL);
+        long candidate = network + 1;
+        if (candidate == ip) candidate++;
+        if (candidate >= broadcast) candidate = broadcast - 1;
+        if (candidate == ip || candidate <= network) {
+            throw new AssertionError("cannot choose a distinct Path B host in CI LAN subnet");
+        }
+        byte[] alternate = new byte[] {
+                (byte) (candidate >>> 24), (byte) (candidate >>> 16),
+                (byte) (candidate >>> 8), (byte) candidate };
+        return (Inet4Address) InetAddress.getByAddress(alternate);
+    }
+
     private static String expectedPathBEndpoint() throws Exception {
         return findSiteLocalAddress().getHostAddress() + ":8887";
     }
@@ -842,8 +866,10 @@ public class TrackingServiceLanFallbackIntegrationTest {
                     localAddress, localInterface.getNetworkPrefixLength(), localBroadcast);
             // Use the same physical LAN subnet for the loopback peer emulator while keeping
             // a distinct interface identity so Path A and Path B still have separate leases.
+            Inet4Address pathBLocalAddress = alternateAddressInSameSubnet(
+                    localAddress, localInterface.getNetworkPrefixLength());
             LanNetworkPath pathB = LanNetworkPath.fromAndroidNetwork(networkB, "wlan1",
-                    localAddress, localInterface.getNetworkPrefixLength(), localBroadcast);
+                    pathBLocalAddress, localInterface.getNetworkPrefixLength(), localBroadcast);
             LanTransferPathSet pathSet = LanTransferPathSet.select(
                     Arrays.asList(pathA, pathB), Collections.<LanNetworkPath>emptyList(),
                     Collections.<String>emptySet());
