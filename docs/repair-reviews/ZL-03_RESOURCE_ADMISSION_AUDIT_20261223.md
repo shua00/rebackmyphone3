@@ -208,3 +208,15 @@ CI 首先使用确定性操作计数而非不稳定的墙钟阈值：
 - 生产 runtime 修复、候选重建/移植、PR 合并和设备验证均需按既有授权流程单独执行。
 
 最终状态：`ZL-03_SOURCE_AUDIT_COMPLETE / EXISTING_CANDIDATE_PROTOTYPE_NOT_ACCEPTED / TEST_PLAN_FROZEN / PRODUCTION_FIX_PENDING / CI_NOT_RUN_FOR_THIS_AUDIT / DEVICE_AND_ENERGY_EVIDENCE_PENDING`。
+
+
+## 10. 经验资产回流
+
+本批审计经验已登记为结构化知识资产：
+- FP-DF-002：目标准入前重复构建认证消息包（来源项目内 CONFIRMED；生产修复 pending）。
+- DR-DF-003：昂贵工作必须位于资格准入之后，最终门禁仍不可省略（GENERALIZED 候选）。
+- TP-DF-003：真实服务路径的昂贵工作准入计数与旧实现红灯（PROPOSED，尚未执行）。
+- RA-DF-002：拒绝用完整认证分片包构建器做入队前输入校验。
+- 登记位置：docs/ENGINEERING_ASSET_REGISTRY.md §22；索引分别位于 docs/knowledge/。
+
+没有新增设备/OEM现场兼容条目，也没有其他项目采用或独立验证证据。
