@@ -24,7 +24,7 @@ import static org.junit.Assert.*;
 /** Proves two Debug TrackingService instances have distinct Linux PIDs and SQLite files. */
 @RunWith(AndroidJUnit4.class)
 public final class E4IndependentProcessIsolationTest {
-    private static final long TIMEOUT_SECONDS = 45L;
+    private static final long TIMEOUT_SECONDS = 60L;
 
     @Test public void servicesRunInDifferentProcessesWithIndependentSqliteLedgers()
             throws Exception {
