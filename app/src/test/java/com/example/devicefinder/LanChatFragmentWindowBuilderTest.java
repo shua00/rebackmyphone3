@@ -46,7 +46,7 @@ public class LanChatFragmentWindowBuilderTest {
         return result;
     }
 
-    @Test public void 378FragmentInitialWindowEncodesExactlyEightRealAuthenticatedPackets()
+    @Test public void threeHundredSeventyEightFragmentInitialWindowEncodesExactlyEightRealAuthenticatedPackets()
             throws Exception {
         LanP2pFragments.PreparedMessage prepared = prepare378();
         CountingEncoder encoder = new CountingEncoder();
