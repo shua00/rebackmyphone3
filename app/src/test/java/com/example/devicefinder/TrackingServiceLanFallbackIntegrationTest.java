@@ -210,13 +210,19 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 28, legacyFragmentPackets.get());
 
         java.util.List<String> builds = new java.util.concurrent.CopyOnWriteArrayList<>();
-        LanChatTargetBuildAdmission.setBuildObserverForTests(
-                (peerId, kind) -> builds.add(peerId + ":" + kind));
+        java.util.concurrent.CountDownLatch fragmentBuildStarted = new java.util.concurrent.CountDownLatch(1);
+        LanChatTargetBuildAdmission.setBuildObserverForTests((peerId, kind) -> {
+            builds.add(peerId + ":" + kind);
+            if (PEER_ID.equals(peerId) && "fragment".equals(kind)) fragmentBuildStarted.countDown();
+        });
+        receiver.setSoTimeout(8000);
         try {
             Method send = TrackingService.class.getDeclaredMethod(
                     "sendLocalUdpMessage", String.class, String.class);
             send.setAccessible(true);
             send.invoke(service, body, messageId);
+            assertTrue("long-message target builder must start before waiting for UDP fragments",
+                    fragmentBuildStarted.await(8, java.util.concurrent.TimeUnit.SECONDS));
 
             java.util.Set<Integer> fragmentIndexes = new java.util.HashSet<>();
             for (int i = 0; i < 7; i++) {
