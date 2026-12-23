@@ -214,8 +214,9 @@ public class DiagnosticExecutorTest {
                 public boolean isSupported() { return true; }
                 public Map<String, Long> execute() throws Exception { throw failure; }
             });
+            // Leave scheduling headroom; this test asserts failure classification, not a 1ms timeout race.
             DiagnosticRun run = DiagnosticExecutor.execute(metadata(),
-                    Collections.singletonList(probe), 1, null, null);
+                    Collections.singletonList(probe), 5000, null, null);
             assertEquals(failure instanceof IOException ? "IO_FAILURE" : "SECURITY_REJECTED",
                     run.cases.get(0).failureCode);
         }
