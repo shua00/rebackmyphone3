@@ -10144,17 +10144,15 @@ public class TrackingService extends Service implements LocationListener {
                 while (!serviceDestroyed && !listenerInstance.isStopRequested()
                         && (listenerPathVersion == null
                             || lanPathLifecycle.isCurrent(listenerPathVersion))) {
-                    try {
-                        packet.setLength(buffer.length);
-                        rescueSocket.receive(packet);
-                        // A datagram may complete concurrently with onDestroy closing the
-                        // ingress socket. Do not dispatch work from a packet received after
-                        // teardown has begun; the sender will retry without a false ACK.
-                        if (serviceDestroyed || rescueSocket.isClosed()
-                                || listenerInstance.isStopRequested()
-                                || (listenerPathVersion != null
-                                    && !lanPathLifecycle.isCurrent(listenerPathVersion))) break;
-                    }
+                    packet.setLength(buffer.length);
+                    rescueSocket.receive(packet);
+                    // A datagram may complete concurrently with onDestroy closing the
+                    // ingress socket. Do not dispatch work from a packet received after
+                    // teardown has begun; the sender will retry without a false ACK.
+                    if (serviceDestroyed || rescueSocket.isClosed()
+                            || listenerInstance.isStopRequested()
+                            || (listenerPathVersion != null
+                                && !lanPathLifecycle.isCurrent(listenerPathVersion))) break;
                     if (plannedPrimaryPath != null && !isDatagramFromLanPath(plannedPrimaryPath, packet)) {
                         continue;
                     }
