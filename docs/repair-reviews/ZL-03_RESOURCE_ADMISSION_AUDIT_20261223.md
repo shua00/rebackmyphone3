@@ -248,3 +248,22 @@ Batch B 在隔离候选分支 test/zl03-batch-b-20261223 完成，最终 HEAD ba
 **成本：**相对 Batch A 候选7 files，+292/-48；生产 Java +184/-33，测试 +108/-15。接收测试把 Path A→B loopback 的 socket timeout 从2.5秒放宽到8秒，断言不变，仅消除过短等待窗口导致的 CI 偶发超时。
 
 **证据限制：**当前是 E2 planner/virtual-time policy + source contract + full CI。没有 Android Service 实际 wall-clock timer 的可控调度集成测试，因此不能声称真实运行时60秒 wake次数或扫描行数已经测量。没有 E4/E5、真机、CPU/能耗测量；60秒是策略值，不是实测能耗收益。候选未合并/部署/安装。Batch C ACK-window rebuild/cache 与 Batch D FileLogger I/O 仍待完成。
+
+## 13. Batch C 执行结果：ACK-window target-specific packet reuse
+
+Batch C在隔离候选分支 test/zl03-batch-c-20261223完成，最终HEAD 115451c1ca5c79b323ce59121bd9ffd14a7ee434；基线为Batch B候选 bacdec84dbf61071a044c6dcdbada4ec2dd6d220。
+
+**确认问题：** ACK-window continuation每次收到有效分片ACK后调用完整fragment builder；即使只发送当前8片窗口，也重新对全文split、SHA-256、Base64，并生成所有分片的JSON/HMAC包。此前现场日志单条378片消息记录143次ACK-window continuation完整重建，累计约54,054片构建记录。
+
+**候选实现：**
+1. 新增 LanChatFragmentPacketCache，包装既有authenticated fragment builder；初次按目标构建后保存完整packet set，后续ACK-window continuation通过相同builder入口命中缓存。
+2. Cache identity为 messageId × peerId；命中同时校验senderPeerId、targetPeerId、messageId、body、createdAtMs。target_peer_id参与packet认证，不允许跨peer复用字节。
+3. 仅缓存完整且有效的encoded packet list；每个packet仍在初次构建时执行UDP datagram上限校验。
+4. 内存限制：最多8项、4MiB估算保留量（编码包+body字符+列表引用），30分钟TTL、LRU；无定时器/后台清理线程；只在缓存访问时清理过期项。
+5. Service销毁时清空进程内缓存。进程重启、过期、淘汰或key内容不一致时安全重建；Outbox body/createdAt和durable ACK bitmap保持权威，不增加DB schema。
+
+**验证：**最终CI #4288（Run 51280081514）8/8 jobs success；Python615（1 skipped）、Windows Socket Binding14（1 skipped）、三节点模拟器Win/Ubuntu各57、Rescue2参考模型Win/Ubuntu各15；Android testDebugUnitTest、assembleDebug、assembleRelease -PincludeDiagnostics=false success。Artifact17638734583，842,497 bytes。新增缓存策略5项单测；真实TrackingService packet builder集成测试验证同peer同key返回同一packet list、cache miss次数为1，另一peer独立构建并可通过HMAC decode验证target_peer_id；Python source contract验证ACK continuation仍通过统一builder入口。
+
+**成本：**相对Batch B候选5 files，+292/-4；生产Java+143/-2，测试/契约+149/-2。无DB schema、wire fields、依赖、新线程或timer。
+
+**证据限制：**本批未执行真实ACK ingress→continuation→UDP发送的E3重复ACK流程测试；cache命中测试直接调用真实TrackingService packet builder，源码契约确认continuation使用同一入口。没有E4/E5、真机、CPU/能耗实测。若原日志中的143次continuation全部命中同一cache entry，理论上可避免143次完整重建（约54,054片重新生成）；该值是机制推导，不是本轮测量。缓存TTL/容量/Service重启会触发安全重建。
