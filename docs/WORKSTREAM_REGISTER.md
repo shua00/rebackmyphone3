@@ -884,3 +884,17 @@ ZL-03 A–D 集成只证明该工作线内部组合，不证明与 ZL-04/ZL-05 �
 - 证据边界：Robolectric synthetic paths + real loopback UDP，不是 physical LAN/OEM/device evidence；E4/E5 与 #4029 final ACK/Outbox terminal state 仍 pending。
 - 未建 PR、未合并/cherry-pick、未安装/部署。正式报告：`docs/repair-reviews/ZL04_B4_MIXED_TARGET_PATH_A_TO_B_INTEGRATION_20261223.md`。
 - B1–B4 候选批次自动化工作已完成；WS-ZL-04/ZL-05 不因单批 CI 通过而整体关闭，下一步为 B1–B4 组合差异/原则复核和剩余现场验收边界评估。
+
+
+## 51. ZL-04/ZL-05 B1–B4 累计组合审计（2026-12-23）
+
+- 报告：`docs/repair-reviews/ZL04_B1_B4_COMBINED_AUDIT_20261223.md`。
+- 候选 HEAD `c43d193b634794f2388739be128c7a3ff96a2cec`；相对 B1 baseline `14f3dd92d99b4b6301adcab68182b6971db0b6a9` ahead 40 / behind 0；18 files，+952/-83。
+- B1 scheduler / B2 route refresh / B3 payload preflight-cache / B4 mixed-target Path A→B 的主要门禁未发现已证实的组合语义冲突。
+- **P1 未关闭：** ACK-window continuation 每次仍遍历全部 fragments 重建 target-specific JSON/HMAC packet list，随后才选 8 片发送。B3 仅复用 message-scoped UTF-8/SHA/chunk/Base64，不消除全量 envelope 重建。
+- **P1 未关闭：** Service-level long-message fragment ACK continuation → final chat.ack → Outbox terminal E2E 缺失；B4 mixed-target Service test 是 short message。
+- **P2：** 缺 B1 scheduler/recovery/teardown 的 Service-level controlled integration；SQL 200/201 边界未测（当前 75 rows > 50）。
+- **P3：** Outbox planner 内 `activePeers` 无用集合。
+- Run #4339 / 51317986843 精确 SHA 8/8 success；仅自动化证据，不等同设备验收。
+- 本批只读审计，无代码修改。B5 FileLogger 暂缓；下一批 B3.1 优先比较 packet cache 与按需 window builder，并补 Service-level long-message/final ACK 测试。
+- #4029 final ACK/Outbox terminal、E4/E5 仍 pending；未 PR/merge/cherry-pick/install/deploy。
