@@ -2202,3 +2202,17 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - #4029 final ACK / Outbox terminal、E4/E5 仍 pending；B5 FileLogger 暂缓。
 
 状态：`B3_1_DESIGN_EVALUATED / OPTION_B_RECOMMENDED / OPTION_A_REFERENCE_RETAINED / IMPLEMENTATION_NOT_STARTED`。本评估不构成运行时代码修改授权。
+
+
+## 3.98 ZL-04 B3.1-A 独立 Fragment Window Builder 完成（2026-12-23）
+
+- 报告：`docs/repair-reviews/ZL04_B3_1_A_WINDOW_BUILDER_20261223.md`。
+- 复用候选 `test/zl04-target-admission-20261223`，基线 `c43d193b634794f2388739be128c7a3ff96a2cec`，最终 HEAD `576f84e6d75ae3e5319f2c081e41e6cbe22ee27c`。
+- 新增独立 `LanChatFragmentWindowBuilder` 与 8 个单测：初始最多 8 片、ACK bitmap 跳过已确认分片、窗口推进、all-acked 最后一片 completion probe、peer HMAC isolation、wildcard 首窗、bitmap/窗口边界、MTU 和 defensive-copy。
+- 相对基线 4 commits ahead / 0 behind；2 files，+428/-0（builder +203、tests +225）。
+- 最终 Run #4343 / 51328019313，精确 SHA `576f84e6...`，8/8 jobs success；Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 均成功。Artifact 17660417394 / 849,872 bytes，仅生成未安装。
+- 失败记录：#4341 Java 测试方法标识符非法；#4342 测试未启用 Robolectric，Android Base64 在 JVM 测试环境失败；两者均修正，最终 #4343 完整 CI 成功。#4340 只测 builder 源码，不作为最终验收。
+- 本批仅新增 builder/test，未接入 TrackingService；没有修改发送调度、ACK 持久化、Path fallback、schema、DB 或生产运行时代码。无新分支/PR/merge/install/deploy。
+- B3.1-A 已完成；B3.1-B 才接入初始单播、wildcard 首窗广播和 ACK continuation。Path A→B / final ACK / Outbox terminal 属 B3.1-C。#4029 与 E4/E5 仍 pending。
+
+状态：`B3_1_A_BUILDER_IMPLEMENTED / CI_4343_8_OF_8 / CANDIDATE_ONLY / NOT_SERVICE_INTEGRATED`。
