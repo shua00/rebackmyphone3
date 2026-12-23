@@ -96,3 +96,18 @@
 - **CI：** 候选HEAD `41af6b6f623171ed8ae487c341f566802aff999b`；Run  #4298 / 51289131055，8/8 jobs success；Python613/1 skipped、Windows Socket Binding14/1 skipped、三节点各57、Rescue2各15、Android unit/debug/slim release success。
 - **证据边界：** 当前E2测试覆盖batch open/flush/FIFO、异步队列、size/day rotation、retention cadence；尚无持续过载、真实设备I/O/CPU/energy和E4/E5。
 - **关联：** FP-DF-005、DR-DF-007、RA-DF-005。
+
+
+## TP-DF-008：累计批次与独立批次的文件级集成验证
+
+**适用：** 多个修复批次可能是逐批累积候选，也可能从相近但不同的生产文档基线独立开发。
+
+**做法：**
+1. 分别读取每批最终HEAD及其最终CI run，不以分支名或口头描述推断依赖。
+2. 比较共同merge-base、基线间差异、候选间文件路径重叠。
+3. 选择包含累计代码的主体候选；独立批次只移植其明确范围文件，workflow等共享文件需显式裁决。
+4. 从当前生产HEAD创建集成分支，按文件内容组装，不把多条测试分支历史直接并入。
+5. 在最终集成HEAD上完整运行全部CI；仅单批CI全绿不足以证明跨批次交互。
+6. 将CI结论与设备/能耗/现场证据严格分层。
+
+**本项目证据：** ZL-03 A–D，`integration/zl03-a-d-20261223`，CI #4299 8/8。跨项目状态仍为待独立验证。
