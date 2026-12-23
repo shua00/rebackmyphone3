@@ -848,3 +848,14 @@ ZL-03 A–D 集成只证明该工作线内部组合，不证明与 ZL-04/ZL-05 �
 - 一次 UDP dual-Service test receive timeout 在同一 SHA 重跑 build job 后通过，列为间歇性 CI 观察项。
 - 状态：`B1_IMPLEMENTED / FINAL_CI_GREEN / CANDIDATE_ONLY / NOT_MERGED`；无 PR、无生产同步、无 APK 安装/设备验收。
 - 详见 `docs/repair-reviews/ZL04_B1_OUTBOX_SCHEDULER_IMPLEMENTATION_20261223.md`。下一批 B2。
+
+
+## 48. ZL-04/ZL-05 B2 ACK grace route-refresh（2026-12-23）
+
+- 承载分支：`test/zl04-target-admission-20261223`；B2 起点 `402375538350ebd643d01e9cee5b1c829a902f3c`；最终 HEAD `db111737b6f1aa24dac2eb1502bea6c2aa33bfb3`；ahead 9 / behind 0。
+- 变化：5 files，+116/-21；候选 runtime/test 变化，生产 runtime 未改。
+- Run #4317 / `51312704341`：精确最终 SHA，8/8 jobs success；Python 616/1 skipped；Windows/Ubuntu 模拟器和 Rescue2 参考模型通过；Android unit、Debug、Release build 成功。
+- 决策：route candidate 有但 build admission 为0（backoff）不触发 discovery；无 route candidate、或真实 UDP attempt 后缺 ACK 才触发受限 refresh；durable all-ACK 不刷新；空目标发现仍独立。
+- Run #4312 首轮旧契约 3 failures / 2 errors，均为静态测试旧表达式/日志断言失效；已更新测试。其 Android build 被连续 push 的路径检测漏过；Run #4317 已补做最终 SHA 完整 build。
+- 状态：`B2_IMPLEMENTED / FINAL_CI_GREEN / CANDIDATE_ONLY / NOT_MERGED`；未创建 PR、未生产同步、未安装 APK/设备验收。
+- #4029 最终 ACK/Outbox 终态仍 pending；B1 UDP receive timeout 仍作为 CI 观察项。详见 `docs/repair-reviews/ZL04_B2_ACK_GRACE_ROUTE_REFRESH_20261223.md`。下一批 B3。
