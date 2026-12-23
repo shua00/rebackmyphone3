@@ -12,6 +12,7 @@ import java.util.Map;
 final class LanChatFragmentPayloadCache {
     static final int MAX_ENTRIES = 4;
     static final int MAX_BASE64_CHARS = 768 * 1024;
+    // Short-lived send-path reuse only; expiry is lazy and never wakes an idle service.
     static final long TTL_MS = 2L * 60L * 1000L;
 
     private static final class Entry {
