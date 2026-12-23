@@ -1785,3 +1785,12 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 候选最终提交：`42f225b0d2ab364dd2054bb9edeb8951bb4c4188`。Actions Run `51212108282`：Python 全量测试、Windows socket binding、Windows/Ubuntu three-node simulator、Windows/Ubuntu Rescue2 diagnostic reference model 均已成功。Android build 首次尝试因 Maven Central 对多个依赖返回 HTTP 429 而失败（依赖下载限流，尚未进入源码编译）；已对失败 build job 发起单 job 重跑，当前仍在运行，故 Android 单元测试/Debug/Release 构建和 artifact 尚未有终态证据。此前旧静态断言对变量改名失配，已更新；Run `51211958447` 的验证作业全绿但 Android build 被路径过滤跳过，不能作为构建证据。
 
 本批只调整诊断命名、阶段计时和对应静态测试，不改变目标准入策略、ACK 集合、重试时序或最终发送门禁。Path A→Path B 仍保留真实发送异常后调用 `tryLanChatFallbackDispatch()` 的源码链；本批没有新增服务级混合目标/短长消息构建计数集成测试，真实路径恢复、备用路径实际 UDP 和设备混合网络仍为证据缺口。生产运行时代码未修改、候选未合并、APK 未安装。状态：`ZL-05B-4_DIAGNOSTICS_UPDATED / NON_ANDROID_CI_GREEN / ANDROID_BUILD_RETRY_PENDING / DEVICE_VALIDATION_PENDING`。
+
+
+## 3.76 ZL-05B-4：最终候选 CI 全绿（2026-12-23）
+
+更新 §3.75 的 CI 终态。候选分支 `test/zl04-target-admission-20261223` HEAD `42f225b0d2ab364dd2054bb9edeb8951bb4c4188`。Actions Run `51212108282` 最终 `success`，8/8 jobs 全部成功。Python：613 tests，1 skipped，其余通过；Windows socket binding、Windows/Ubuntu three-node simulator、Windows/Ubuntu Rescue2 diagnostic reference model 全部通过。Android build 重跑后成功：`gradle testDebugUnitTest assembleDebug` 与 `gradle assembleRelease -PincludeDiagnostics=false` 均通过，APK labeling 与 artifact upload 成功。Artifact `app-diagnostic-and-slim-apks`，ID `17612087315`，ZIP 831,532 bytes，SHA-256 `bbdd423ad15ee160b89a76a7d00e809aa9946c902f70a0ceb56c9eccc36b0842`。
+
+首轮 Android build 失败原因为 Maven Central HTTP 429 依赖下载限流；只重跑失败的 build job 后成功，未修改依赖版本、构建配置或产品代码来规避限流。最终 run 覆盖候选 HEAD。无 APK 安装/真实设备验证；无生产运行时代码变更、无合并。服务级混合目标/短长消息构建计数集成测试及 Path A→Path B 实际备用 UDP 测试仍是后续证据缺口。
+
+状态：`ZL-05B-4_DIAGNOSTICS_UPDATED / CI_GREEN / DEVICE_VALIDATION_PENDING`。
