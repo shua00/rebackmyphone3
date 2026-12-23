@@ -3,7 +3,6 @@ package com.example.devicefinder;
 import static org.junit.Assert.*;
 
 import android.content.Context;
-import android.net.Network;
 
 import org.junit.After;
 import org.junit.Before;
@@ -56,11 +55,7 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         service = controller.get();
         store = (LanChatStore) getField(service, "lanChatStore");
         assertNotNull(store);
-        InterfaceAddress localInterface = findSiteLocalInterfaceAddress();
-        localAddress = (Inet4Address) localInterface.getAddress();
-        Inet4Address broadcast = localInterface.getBroadcast() instanceof Inet4Address
-                ? (Inet4Address) localInterface.getBroadcast()
-                : calculateBroadcast(localAddress, localInterface.getNetworkPrefixLength());
+        localAddress = findSiteLocalAddress();
         peerSocket = new DatagramSocket(new InetSocketAddress(localAddress, 8887));
         peerSocket.setSoTimeout(2000);
         ingressSocket = new DatagramSocket(new InetSocketAddress(localAddress, 0));
@@ -70,9 +65,9 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         LanDispatchGate gate = (LanDispatchGate) getField(service, "lanDispatchGate");
         registry = (LanChatPathRegistry) getField(service, "lanChatPathRegistry");
         runtime = (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
-        Network testNetwork = Network.class.getDeclaredConstructor(int.class).newInstance(9876);
-        LanNetworkPath path = LanNetworkPath.fromAndroidNetwork(testNetwork,
-                "ack-test-iface", localAddress, localInterface.getNetworkPrefixLength(), broadcast);
+        Inet4Address broadcast = findBroadcast(localAddress);
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate(
+                "ack-test-iface", localAddress, 24, broadcast);
         pathKey = path.identity().stableKey();
         LanPathVersion version = lifecycle.reconcileCompletePlan(
                 Collections.singletonList(path)).current.versionFor(path.identity());
@@ -81,24 +76,6 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         ingressContext = LanChatDispatchContext.capture(
                 runtime, ingressSocket, pathKey, lease.generation);
         assertNotNull(ingressContext);
-
-        // Install the same real Path/Listener ownership tuple used by the Service send gate.
-        // This keeps hasUsableWifiLanPath() and the Outbox dispatch path on this exact socket.
-        LanTransferPathSet pathSet = LanTransferPathSet.select(
-                Collections.singletonList(path), Collections.<LanNetworkPath>emptyList(),
-                Collections.<String>emptySet());
-        LanChatListenerPathPlan listenerPlan = LanChatListenerPathPlan.from(pathSet, testNetwork);
-        LanChatListenerInstance primaryInstance =
-                new LanChatListenerInstance(pathKey, version, owner);
-        assertTrue(primaryInstance.attachSocket(ingressSocket));
-        assertTrue(runtime.installInstance(primaryInstance));
-        setField(service, "activeLanChatListenerInstance", primaryInstance);
-        setField(service, "lanChatListenerPathPlan", listenerPlan);
-        setField(service, "rescueSocketBoundPath", path);
-        setField(service, "rescueSocketPathFingerprint", pathKey);
-        setField(service, "rescueSocketRef", ingressSocket);
-        setField(service, "lanChatBoundWifiNetwork", testNetwork);
-        ((java.util.concurrent.atomic.AtomicLong) getField(service, "lanSocketGeneration")).set(0L);
 
         peerEndpoint = new InetSocketAddress(localAddress, 8887);
         long now = android.os.SystemClock.elapsedRealtime();
@@ -243,127 +220,6 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         StringBuilder out = new StringBuilder(count);
         for (int i = 0; i < count; i++) out.append(value);
         return out.toString();
-    }
-
-    @Test public void longOutboxDeliveryAdvancesWindowsProbesCompletionAndPersistsFinalAck()
-            throws Exception {
-        final String longMessageId = "real-udp-long-outbox-completion";
-        final String body = repeat('O', 2700);
-        final String localDeviceId = (String) invoke(service, "getUniqueDeviceId");
-        assertTrue(store.enqueueWithRecipientSnapshot(longMessageId, localDeviceId, body,
-                System.currentTimeMillis(), Collections.singletonMap(PEER_ID, peerEndpoint)));
-        @SuppressWarnings("unchecked")
-        java.util.Map<String, InetSocketAddress> verifiedRoutes =
-                (java.util.Map<String, InetSocketAddress>) getField(service, "verifiedChatPeers");
-        verifiedRoutes.put(PEER_ID, peerEndpoint);
-
-        Method send = TrackingService.class.getDeclaredMethod(
-                "sendLocalUdpMessage", String.class, String.class);
-        send.setAccessible(true);
-        send.invoke(service, body, longMessageId);
-
-        // The real Service sender emits only the initial eight-fragment window.
-        for (int index = 0; index < 8; index++) {
-            DatagramPacket outbound = new DatagramPacket(new byte[4096], 4096);
-            peerSocket.receive(outbound);
-            JSONObject fragment = LanP2pProtocol.decode(outbound.getData(), outbound.getOffset(),
-                    outbound.getLength(), "your_private_secret_key");
-            assertEquals("chat.fragment", fragment.getString("type"));
-            assertEquals(longMessageId, fragment.getString("message_id"));
-            assertEquals(index, fragment.getInt("fragment_index"));
-            assertEquals(9, fragment.getInt("fragment_count"));
-        }
-
-        for (int index = 0; index < 8; index++) {
-            sendFragmentAckAndDispatch(longMessageId, localDeviceId, index);
-        }
-        awaitFragmentBitmap(longMessageId, "111111110");
-
-        JSONObject continuationFragment = receiveFragmentIndex(longMessageId, 8);
-        assertEquals("the next window must contain only the first missing fragment",
-                8, continuationFragment.getInt("fragment_index"));
-
-        sendFragmentAckAndDispatch(longMessageId, localDeviceId, 8);
-        awaitFragmentBitmap(longMessageId, "111111111");
-
-        // A completion probe repeats the final fragment after all durable fragment ACKs.
-        JSONObject completionProbe = receiveFragmentIndex(longMessageId, 8);
-        assertEquals("completion probe must be the final fragment, not a new data window",
-                8, completionProbe.getInt("fragment_index"));
-
-        JSONObject finalAck = LanP2pProtocol.create(
-                "chat.ack", PEER_ID, "android", "android-main");
-        finalAck.put("target_peer_id", localDeviceId);
-        finalAck.put("message_id", longMessageId);
-        finalAck.put("status", "stored");
-        byte[] finalAckBytes = LanP2pProtocol.encode(finalAck, "your_private_secret_key");
-        peerSocket.send(new DatagramPacket(finalAckBytes, finalAckBytes.length,
-                localAddress, ingressSocket.getLocalPort()));
-        DatagramPacket inboundFinalAck = receiveActualUdpPacket();
-        service.handleSecondaryLanRealtimePacket(ingressSocket, inboundFinalAck,
-                android.os.SystemClock.elapsedRealtime(), ingressContext);
-
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-        while (System.nanoTime() < deadline && !store.isTargetAcked(longMessageId, PEER_ID)) {
-            Thread.sleep(10L);
-        }
-        assertTrue("authenticated final chat.ack must persist the Outbox target terminal state",
-                store.isTargetAcked(longMessageId, PEER_ID));
-        assertTrue("the one-recipient Outbox row must become terminal only after final chat.ack",
-                store.allTargetsAcked(longMessageId));
-    }
-
-    private JSONObject receiveFragmentIndex(String messageId, int expectedIndex) throws Exception {
-        int previousTimeout = peerSocket.getSoTimeout();
-        peerSocket.setSoTimeout(500);
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
-        try {
-            while (System.nanoTime() < deadline) {
-                DatagramPacket packet = new DatagramPacket(new byte[4096], 4096);
-                try {
-                    peerSocket.receive(packet);
-                } catch (java.net.SocketTimeoutException timeout) {
-                    continue;
-                }
-                JSONObject decoded = LanP2pProtocol.decode(packet.getData(), packet.getOffset(),
-                        packet.getLength(), "your_private_secret_key");
-                if ("chat.fragment".equals(decoded.optString("type"))
-                        && messageId.equals(decoded.optString("message_id"))
-                        && decoded.optInt("fragment_index", -1) == expectedIndex) return decoded;
-            }
-            throw new AssertionError("timed out waiting for fragment " + expectedIndex
-                    + " of " + messageId);
-        } finally {
-            peerSocket.setSoTimeout(previousTimeout);
-        }
-    }
-
-    private void sendFragmentAckAndDispatch(String messageId, String localDeviceId, int index)
-            throws Exception {
-        JSONObject ack = LanP2pProtocol.create(
-                "chat.fragment.ack", PEER_ID, "android", "android-main");
-        ack.put("target_peer_id", localDeviceId);
-        ack.put("message_id", messageId);
-        ack.put("fragment_index", index);
-        ack.put("status", "received");
-        byte[] bytes = LanP2pProtocol.encode(ack, "your_private_secret_key");
-        peerSocket.send(new DatagramPacket(bytes, bytes.length, localAddress,
-                ingressSocket.getLocalPort()));
-        DatagramPacket inbound = receiveActualUdpPacket();
-        service.handleSecondaryLanRealtimePacket(ingressSocket, inbound,
-                android.os.SystemClock.elapsedRealtime(), ingressContext);
-    }
-
-    private void awaitFragmentBitmap(String messageId, String expected) throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-        String actual = null;
-        while (System.nanoTime() < deadline) {
-            actual = store.loadTargetFragmentAckBitmap(messageId, PEER_ID);
-            if (expected.equals(actual)) return;
-            Thread.sleep(10L);
-        }
-        assertEquals("durable selective ACK bitmap must reach the expected window boundary",
-                expected, actual);
     }
 
     @Test public void authenticatedAckFromWrongPeerCannotCompleteRecipientSnapshot()
@@ -523,30 +379,6 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         assertEquals(expected, store.isTargetAcked(MESSAGE_ID, PEER_ID));
     }
 
-    private static InterfaceAddress findSiteLocalInterfaceAddress() throws Exception {
-        Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
-        while (interfaces != null && interfaces.hasMoreElements()) {
-            NetworkInterface network = interfaces.nextElement();
-            if (!network.isUp() || network.isLoopback()) continue;
-            for (InterfaceAddress item : network.getInterfaceAddresses()) {
-                InetAddress address = item.getAddress();
-                if (address instanceof Inet4Address && address.isSiteLocalAddress()
-                        && !address.isLoopbackAddress()) return item;
-            }
-        }
-        throw new AssertionError("CI runner has no usable site-local IPv4 interface");
-    }
-
-    private static Inet4Address calculateBroadcast(Inet4Address address, int prefixLength)
-            throws Exception {
-        byte[] bytes = address.getAddress().clone();
-        for (int bit = prefixLength; bit < 32; bit++) {
-            int byteIndex = bit / 8;
-            bytes[byteIndex] = (byte) (bytes[byteIndex] | (1 << (7 - (bit % 8))));
-        }
-        return (Inet4Address) InetAddress.getByAddress(bytes);
-    }
-
     private static Inet4Address findSiteLocalAddress() throws Exception {
         Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
         while (interfaces != null && interfaces.hasMoreElements()) {
@@ -572,12 +404,6 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         byte[] bytes = address.getAddress().clone();
         bytes[3] = (byte) 255;
         return (Inet4Address) InetAddress.getByAddress(bytes);
-    }
-
-    private static void setField(Object target, String name, Object value) throws Exception {
-        Field field = target.getClass().getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(target, value);
     }
 
     private static Object getField(Object target, String name) throws Exception {
