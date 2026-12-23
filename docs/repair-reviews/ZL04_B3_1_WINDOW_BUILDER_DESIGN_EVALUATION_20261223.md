@@ -180,3 +180,12 @@ B3.1 建议拆成三个小批，避免一次改动过大：
 - 没有新增 idle work / background worker / timer / polling / scan。
 
 **状态：** `B3_1_DESIGN_EVALUATED / OPTION_B_RECOMMENDED / OPTION_A_REFERENCE_RETAINED / IMPLEMENTATION_NOT_STARTED / CANDIDATE_ONLY / NOT_MERGED / DEVICE_E4_E5_PENDING`。
+
+
+## 9. B3.1-A 实施结果（2026-12-23）
+
+方案 B 的第一阶段已在候选分支完成：新增独立 `LanChatFragmentWindowBuilder`，只负责 initial window、ACK bitmap window 和 all-acked completion probe 的 target-specific JSON/HMAC 构建；不接 TrackingService、不持久化 packet bytes。新增 8 个单测，使用真实 `LanP2pProtocol.encode()` 的计数包装器证明 378 片首窗只编码 8 片、ACKed skip、窗口推进、completion probe 只编码最后一片、peer isolation 和 wildcard 首窗。
+
+最终候选 SHA `576f84e6d75ae3e5319f2c081e41e6cbe22ee27c`；Run #4343 / 51328019313 8/8 success，Android unit tests / debug / slim release build 均通过。变更 2 文件 +428/-0。两次中间失败（#4341 Java 方法名、#4342 Robolectric runner）已修复并保留在专项报告。
+
+B3.1-A 已完成；B3.1-B Service 接入尚未开始。当前没有生产调用者，不能宣称真实发送链已实现按需构建。详见 `ZL04_B3_1_A_WINDOW_BUILDER_20261223.md`。
