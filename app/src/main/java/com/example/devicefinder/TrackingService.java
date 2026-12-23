@@ -8249,11 +8249,21 @@ public class TrackingService extends Service implements LocationListener {
     boolean handleLanChatPrimaryDispatchFailure(String messageId, String peerId,
             LanChatPathRegistry.RouteBinding primaryBinding, byte[] peerData,
             LanChatFragmentWindowBuilder.Window peerFragments, LanChatStore store, Exception failure) {
+        return handleLanChatPrimaryDispatchFailure(messageId, peerId, primaryBinding,
+                peerData, peerFragments, store, failure, true);
+    }
+
+    /** Continuation windows are part of the existing Outbox attempt, not a new retry epoch. */
+    private boolean handleLanChatPrimaryDispatchFailure(String messageId, String peerId,
+            LanChatPathRegistry.RouteBinding primaryBinding, byte[] peerData,
+            LanChatFragmentWindowBuilder.Window peerFragments, LanChatStore store,
+            Exception failure, boolean chargeFallbackAttempt) {
         boolean fallbackDispatched = false;
         if (primaryBinding != null && (peerData != null
                 || peerFragments != null && !peerFragments.fragments.isEmpty())) {
             fallbackDispatched = tryLanChatFallbackDispatch(
-                    messageId, peerId, primaryBinding, peerData, peerFragments, store);
+                    messageId, peerId, primaryBinding, peerData, peerFragments, store,
+                    chargeFallbackAttempt);
         }
         if (!fallbackDispatched) {
             final String sendError = failure == null ? "UnknownSendFailure"
@@ -8284,7 +8294,8 @@ public class TrackingService extends Service implements LocationListener {
      */
     private boolean tryLanChatFallbackDispatch(String messageId, String peerId,
             LanChatPathRegistry.RouteBinding primaryBinding, byte[] peerData,
-            LanChatFragmentWindowBuilder.Window peerFragments, LanChatStore store) {
+            LanChatFragmentWindowBuilder.Window peerFragments, LanChatStore store,
+            boolean chargeFallbackAttempt) {
         if (serviceDestroyed || store == null || primaryBinding == null
                 || lanChatListenerRuntime.unicastListenerCount() <= 1) return false;
         long now = android.os.SystemClock.elapsedRealtime();
@@ -8305,10 +8316,25 @@ public class TrackingService extends Service implements LocationListener {
                     fallback.route.pathFingerprint, fallback.route.listenerGeneration);
             if (context == null || !context.isCurrent()) continue;
             String endpointKey = endpoint.getAddress().getHostAddress() + ":" + endpoint.getPort();
-            if (!store.markAttempt(messageId, peerId, endpointKey, "primary-path-failed")) {
-                // The endpoint may already have been tried in this retry tier or the
-                // durable retry budget may have been exhausted; do not bypass that gate.
-                continue;
+            if (chargeFallbackAttempt) {
+                if (!store.markAttempt(messageId, peerId, endpointKey, "primary-path-failed")) {
+                    // The endpoint may already have been tried in this retry tier or the
+                    // durable retry budget may have been exhausted; do not bypass that gate.
+                    continue;
+                }
+            } else {
+                // ACK continuation is still inside the already-charged message attempt.
+                // It may use a newly verified alternate path, but must not reserve another
+                // retry epoch or be blocked merely because Path B was used for the first window.
+                boolean attemptAlreadyCharged = false;
+                for (LanChatStore.Target target : store.loadTargets(messageId)) {
+                    if (peerId.equals(target.peerId) && target.attemptCount > 0
+                            && !"acked".equals(target.status)) {
+                        attemptAlreadyCharged = true;
+                        break;
+                    }
+                }
+                if (!attemptAlreadyCharged || store.isTargetAcked(messageId, peerId)) continue;
             }
             boolean dispatched = false;
             try {
@@ -9383,10 +9409,14 @@ public class TrackingService extends Service implements LocationListener {
                     dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext,
                             probe, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
                 } catch (Exception primaryFailure) {
+                    // A stale/revoked ingress receipt may persist its ACK, but it cannot
+                    // authorize a continuation after the Listener Lease or RouteBinding retires.
+                    if (!ingressContext.isCurrent() || routeBinding == null
+                            || !lanChatPathRegistry.isCurrentBinding(routeBinding)) return;
                     // Preserve the already authenticated completion-probe bytes across
-                    // Path A -> Path B; fallback reuses this exact Window, not a rebuilt packet list.
+                    // Path A -> Path B without charging a second Outbox retry epoch.
                     handleLanChatPrimaryDispatchFailure(messageId, peerId, routeBinding,
-                            null, window, store, primaryFailure);
+                            null, window, store, primaryFailure, false);
                 }
             } else {
                 for (LanChatFragmentWindowBuilder.EncodedFragment encoded : window.fragments) {
@@ -9398,10 +9428,15 @@ public class TrackingService extends Service implements LocationListener {
                         if (dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext,
                                 packet, "CHAT_FRAGMENT_ACK_WINDOW", encoded.index, false)) sent++;
                     } catch (Exception primaryFailure) {
+                        // A retired Path/Lease cannot be used as an excuse to dispatch on
+                        // another path; only a live primary binding may transfer this window.
+                        if (!ingressContext.isCurrent() || routeBinding == null
+                                || !lanChatPathRegistry.isCurrentBinding(routeBinding)) return;
                         // One failed Path A datagram transfers the still-missing current
-                        // window to the verified alternate path, preserving encoded bytes.
+                        // window to the verified alternate path, preserving encoded bytes
+                        // without charging a second Outbox retry epoch.
                         handleLanChatPrimaryDispatchFailure(messageId, peerId, routeBinding,
-                                null, window, store, primaryFailure);
+                                null, window, store, primaryFailure, false);
                         break;
                     }
                 }
