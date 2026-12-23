@@ -898,3 +898,15 @@ ZL-03 A–D 集成只证明该工作线内部组合，不证明与 ZL-04/ZL-05 �
 - Run #4339 / 51317986843 精确 SHA 8/8 success；仅自动化证据，不等同设备验收。
 - 本批只读审计，无代码修改。B5 FileLogger 暂缓；下一批 B3.1 优先比较 packet cache 与按需 window builder，并补 Service-level long-message/final ACK 测试。
 - #4029 final ACK/Outbox terminal、E4/E5 仍 pending；未 PR/merge/cherry-pick/install/deploy。
+
+
+## 52. ZL-04 B3.1 按需 Fragment Window Builder 方案评估（2026-12-23）
+
+- 评估报告：`docs/repair-reviews/ZL04_B3_1_WINDOW_BUILDER_DESIGN_EVALUATION_20261223.md`。
+- 方案 A 已在 ZL-03 Batch C 实现并通过 Run #4288；进入 A–D 集成候选 `integration/zl03-a-d-20261223`，HEAD `5cadabf54fd4ae5dcb345bb9dcf2f920298570b1`，Run #4299 8/8 success；PR #17 仍 Draft/not merged。
+- 方案 A 的全量 packet cache identity 和 peer HMAC isolation 有测试；但首次 miss 仍构建完整 N 片，cache 4 MiB cap 在 build 后才计算，不能限制临时全量分配峰值。
+- 推荐 B：复用 B3 PreparedMessage，只编码当前 ACK bitmap 缺失窗口最多 8 片；all-acked 只编码最后一片 completion probe；wildcard broadcast 只编码首 8 片；短消息路径不变。
+- 必须改造初始单播、首次广播、ACK continuation 和 Path A→B fallback；window build 发生在对应 endpoint markAttempt 前，fallback 复用同一窗口 bytes 或按最新 bitmap 只重建当前窗口。RouteBinding/Lease/generation/dispatch gate 不变。
+- 只读设计评估，0 runtime/test changes；未创建分支/PR、未合并/安装/部署。
+- 后续如获实施授权，分 B3.1-A builder/count tests、B3.1-B initial/broadcast/continuation integration、B3.1-C Path fallback + long-message final ACK/Outbox terminal E2E。
+- #4029/E4/E5 pending；B5 FileLogger 暂缓。
