@@ -47,3 +47,14 @@
 - **证据：** 原源码在 Batch A 候选基线 bd45f12aa40428142f24af1d430aad684cda1dbb；候选修复 bacdec84dbf61071a044c6dcdbada4ec2dd6d220；最终 CI #4284。详见 Batch B acceptance review。
 - **限制：** 当前 E2 planner/virtual-time policy + source contract + CI；尚无真实 Android timer 可控调度集成、真机/CPU/能耗数据。60秒 fallback 仍会触发共享 Outbox batch，不能把它描述为完全 peer-scoped I/O。
 - **关联：** DR-DF-005、TP-DF-005、RA-DF-003。
+
+## FP-DF-004 — ACK-window只发送小窗口，却反复完整重建目标专属分片包
+
+- **类别/状态：** Failure Pattern / PROJECT_CONFIRMED（生产基线源码与现场诊断记录确认；候选修复通过CI）。
+- **症状：** 每次收到fragment ACK后，continuation重新对整条body执行split、SHA-256、Base64、JSON/HMAC，随后只发送当前8片窗口或completion probe。
+- **影响：** continuation次数与整条消息分片数相乘，重复CPU、分配和认证编码成本；消息越长、窗口越多，放大越明显。
+- **根因：** packet builder与window sender耦合；没有稳定消息身份下的目标专属packet reuse。
+- **修复模式：** 以messageId×peerId缓存完整target-specific authenticated packet set；命中核验sender/recipient/message/body/createdAt；严格entry/byte/TTL/LRU上限；Service destroy清理；miss/expiry/eviction/restart安全重建。
+- **证据：** 生产源码continuation路径；现场378片/143次完整重建记录；候选HEAD 115451c1ca5c79b323ce59121bd9ffd14a7ee434；CI #4288。
+- **限制：** 54,054片为历史记录推导，不是本轮缓存运行测量；未做真实ACK→UDP E3、真机、CPU/能耗。跨peer HMAC packet绝不能共享。
+- **关联：** DR-DF-006、TP-DF-006、RA-DF-004。
