@@ -43,7 +43,11 @@ final class LanChatOutboxWakePlanner {
                     || (fresh != null && fresh.contains(target.peerId))) continue;
             Long last = lastProbeAtMs == null ? null : lastProbeAtMs.get(target.peerId);
             long baseline = last == null || last <= 0L ? now : last;
-            earliest = Math.min(earliest, safeAdd(baseline, LanChatRetryPolicy.OUTBOX_ROUTE_PROBE_INTERVAL_MS));
+            long deadline = safeAdd(baseline, LanChatRetryPolicy.OUTBOX_ROUTE_PROBE_INTERVAL_MS);
+            // A due peer behind the bounded 3x3 batch waits one short continuation slice,
+            // not a 1ms overdue-timer loop; its challenge gate still allows it immediately.
+            if (deadline <= now) deadline = safeAdd(now, LanChatRetryPolicy.OUTBOX_RETRY_FIRST_DELAY_MS);
+            earliest = Math.min(earliest, deadline);
         }
         return earliest;
     }

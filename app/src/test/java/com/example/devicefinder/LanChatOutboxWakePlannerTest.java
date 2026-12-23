@@ -35,6 +35,11 @@ public class LanChatOutboxWakePlannerTest {
   assertEquals(Long.MAX_VALUE,LanChatOutboxWakePlanner.earliestRouteProbeAtMs(
     Collections.singletonList(noEndpoint),Collections.emptySet(),Collections.emptyMap(),1_000L));
  }
+ @Test public void overdueProbeBehindBatchGetsBoundedContinuationNotOneMillisecondLoop() {
+  LanChatStore.Target offline=new LanChatStore.Target("offline","pending",1,"192.168.1.7",8888,"",1_000L);
+  assertEquals(101_500L,LanChatOutboxWakePlanner.earliestRouteProbeAtMs(
+    Collections.singletonList(offline),Collections.emptySet(),Collections.singletonMap("offline",1_000L),100_000L));
+ }
  @Test public void healthyPeerDeadlineIsNotDelayedByOfflineFallback() {
   long now=100_000L;
   LanChatStore.Target offline=new LanChatStore.Target("offline","pending",2,"192.168.1.7",8888,"192.168.1.7:8888",10_000L);
