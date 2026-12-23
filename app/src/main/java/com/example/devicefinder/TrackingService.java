@@ -775,6 +775,9 @@ public class TrackingService extends Service implements LocationListener {
     private final java.util.Set<String> pendingLanChatFragmentAdvances =
             java.util.Collections.newSetFromMap(
                     new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    // Process-local, bounded reuse for ACK-window continuations; Outbox remains durable source of truth.
+    private final LanChatFragmentPacketCache lanChatFragmentPacketCache =
+            new LanChatFragmentPacketCache();
 
     // Peer presence announcements may perform SQLite work and directed challenges.
     // Bounded FIFO isolation keeps peer presence bursts from delaying authenticated ACK commits.
@@ -7148,8 +7151,6 @@ public class TrackingService extends Service implements LocationListener {
                                                     buildAuthenticatedLanChatPacket(
                                                             senderPeerId, target.peerId, messageId, message));
                                         } catch (Exception oversizedSinglePacket) {
-                                            LanChatTargetBuildAdmission.recordBuildForTests(
-                                                    target.peerId, "fragment");
                                             preparedPeerFragmentPackets.put(target.peerId,
                                                     buildAuthenticatedLanChatFragmentPackets(
                                                             senderPeerId, target.peerId, messageId,
@@ -8609,6 +8610,17 @@ public class TrackingService extends Service implements LocationListener {
     private java.util.List<byte[]> buildAuthenticatedLanChatFragmentPackets(
             String senderId, String targetPeerId, String messageId, String body,
             long createdAtMs) throws Exception {
+        return lanChatFragmentPacketCache.getOrBuild(senderId, targetPeerId, messageId,
+                body, createdAtMs, android.os.SystemClock.elapsedRealtime(),
+                () -> buildAuthenticatedLanChatFragmentPacketsUncached(
+                        senderId, targetPeerId, messageId, body, createdAtMs));
+    }
+
+    /** Expensive target-specific split/digest/Base64/JSON/HMAC builder; called only on cache miss. */
+    private java.util.List<byte[]> buildAuthenticatedLanChatFragmentPacketsUncached(
+            String senderId, String targetPeerId, String messageId, String body,
+            long createdAtMs) throws Exception {
+        LanChatTargetBuildAdmission.recordBuildForTests(targetPeerId, "fragment");
         java.util.List<LanP2pFragments.Fragment> fragments = LanP2pFragments.split(body);
         java.util.List<byte[]> packets = new java.util.ArrayList<>(fragments.size());
         if (createdAtMs <= 0L) throw new IllegalArgumentException("Invalid stable chat timestamp");
@@ -11259,6 +11271,8 @@ public class TrackingService extends Service implements LocationListener {
             }
             revokeAllLanPathResourceOwnersForService();
         });
+        // Packet cache is process-local optimization only; durable Outbox/ACK bitmap survives restart.
+        lanChatFragmentPacketCache.clear();
         // Serialize with scheduleNextReport so no stale hardware alarm survives teardown.
         synchronized (alarmScheduleLock) {
             handler.removeCallbacks(inMemoryReportRunnable);

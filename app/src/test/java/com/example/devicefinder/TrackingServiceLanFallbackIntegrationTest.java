@@ -79,6 +79,47 @@ public class TrackingServiceLanFallbackIntegrationTest {
         if (controller != null) controller.destroy();
     }
 
+    // TS 2026-12-23: the real authenticated packet builder must hit the bounded cache on ACK continuation.
+    @Test
+    public void serviceFragmentBuilderReusesPacketsForSamePeerButNeverAcrossPeers() throws Exception {
+        final String messageId = "zl03-fragment-cache-service";
+        final String body = repeat('C', 2400);
+        final long createdAt = 1766500000000L;
+        final java.util.List<String> builds = new java.util.concurrent.CopyOnWriteArrayList<>();
+        LanChatTargetBuildAdmission.setBuildObserverForTests(
+                (peerId, kind) -> builds.add(peerId + ":" + kind));
+        try {
+            Method builder = TrackingService.class.getDeclaredMethod(
+                    "buildAuthenticatedLanChatFragmentPackets", String.class, String.class,
+                    String.class, String.class, long.class);
+            builder.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            java.util.List<byte[]> peerAFirst = (java.util.List<byte[]>) builder.invoke(
+                    service, "desktop-peer", PEER_ID, messageId, body, createdAt);
+            @SuppressWarnings("unchecked")
+            java.util.List<byte[]> peerAContinuation = (java.util.List<byte[]>) builder.invoke(
+                    service, "desktop-peer", PEER_ID, messageId, body, createdAt);
+            @SuppressWarnings("unchecked")
+            java.util.List<byte[]> peerB = (java.util.List<byte[]>) builder.invoke(
+                    service, "desktop-peer", "another-peer", messageId, body, createdAt);
+
+            assertSame("ACK-window continuation must reuse the original authenticated packet set",
+                    peerAFirst, peerAContinuation);
+            assertNotSame("another recipient must receive a separately authenticated packet set",
+                    peerAFirst, peerB);
+            assertEquals("only cache misses perform complete split/SHA/Base64/JSON/HMAC builds",
+                    java.util.Arrays.asList(PEER_ID + ":fragment", "another-peer:fragment"), builds);
+            JSONObject packetA = LanP2pProtocol.decode(peerAFirst.get(0), "your_private_secret_key");
+            JSONObject packetB = LanP2pProtocol.decode(peerB.get(0), "your_private_secret_key");
+            assertEquals(PEER_ID, packetA.optString("target_peer_id"));
+            assertEquals("another-peer", packetB.optString("target_peer_id"));
+            assertEquals(messageId, packetA.optString("message_id"));
+            assertEquals(createdAt, packetA.optLong("created_at_ms"));
+        } finally {
+            LanChatTargetBuildAdmission.setBuildObserverForTests(null);
+        }
+    }
+
     @Test
     public void mixedTargetsBuildOnlyEligiblePeerAndUseRealPathAToPathBDispatch() throws Exception {
         final String messageId = "zl03-mixed-target-admission";
