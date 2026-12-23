@@ -77,6 +77,68 @@ public class TrackingServiceLanFallbackIntegrationTest {
     }
 
     @Test
+    public void singleArgumentUiEntryPersistsAndAutomaticallyFallsBackFromPathAToPathB()
+            throws Exception {
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, InetSocketAddress> verifiedRoutes =
+                (java.util.Map<String, InetSocketAddress>) getField(service, "verifiedChatPeers");
+        verifiedRoutes.put(PEER_ID,
+                new InetSocketAddress(InetAddress.getByName("192.168.50.11"), 8887));
+
+        String body = "single argument UI entry integration";
+        Method send = TrackingService.class.getDeclaredMethod("sendLocalUdpMessage", String.class);
+        send.setAccessible(true);
+        send.invoke(service, body);
+
+        DatagramPacket received = new DatagramPacket(new byte[4096], 4096);
+        receiver.receive(received);
+        String payload = new String(received.getData(), received.getOffset(),
+                received.getLength(), StandardCharsets.UTF_8);
+        assertTrue("single-argument UI entry must reach the real Path B UDP send",
+                payload.contains("chat.message"));
+        assertTrue("the delivered packet must retain the accepted body", payload.contains(body));
+
+        LanChatStore.PendingMessage accepted = null;
+        for (LanChatStore.PendingMessage pending : store.loadPending(50)) {
+            if (body.equals(pending.body)) {
+                accepted = pending;
+                break;
+            }
+        }
+        assertNotNull("the UI entry must persist the message before network dispatch", accepted);
+        assertFalse("the generated message id must be durable and non-empty",
+                accepted.messageId == null || accepted.messageId.isEmpty());
+        LanChatStore.Target target = store.loadTargets(accepted.messageId).get(0);
+        assertEquals("the real Path A failure and Path B send each charge one attempt",
+                2, target.attemptCount);
+        assertEquals("Path B endpoint must be the durable last attempted endpoint",
+                "192.168.51.12:8887", target.lastAttemptEndpoint);
+        assertFalse("Path B UDP send is not an authenticated final chat.ack",
+                store.isTargetAcked(accepted.messageId, PEER_ID));
+        assertTrue("Path A remains bound; only its send operation failed",
+                primarySocket.isBound() && !primarySocket.isClosed());
+    }
+
+    @Test
+    public void singleArgumentUiEntryRejectsOversizedBodyBeforeOutboxAdmission() throws Exception {
+        String oversized = repeat('x', LanP2pFragments.MAX_MESSAGE_BYTES + 1);
+        Method send = TrackingService.class.getDeclaredMethod("sendLocalUdpMessage", String.class);
+        send.setAccessible(true);
+        send.invoke(service, oversized);
+
+        assertEquals("oversized input must not create another durable Outbox row",
+                1, store.loadPending(50).size());
+        assertEquals("the pre-existing fixture row must remain unchanged",
+                MESSAGE_ID, store.loadPending(50).get(0).messageId);
+    }
+
+    private static String repeat(char value, int count) {
+        StringBuilder out = new StringBuilder(count);
+        for (int i = 0; i < count; i++) out.append(value);
+        return out.toString();
+    }
+
+    @Test
     public void realTrackingServiceSendEntryAutomaticallyFallsBackFromPathAToPathB()
             throws Exception {
         Method send = TrackingService.class.getDeclaredMethod(
