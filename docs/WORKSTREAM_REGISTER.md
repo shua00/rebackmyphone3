@@ -794,4 +794,4 @@ WS-ASSETS 从原来的冷启动/对话校准资产链维护，扩展为覆盖整
 
 ## §42 ZL-03 A–D 集成候选状态（2026-12-23）
 
-A–D 已组合为单一集成候选 `integration/zl03-a-d-20261223`，HEAD `5cadabf54fd4ae5dcb345bb9dcf2f920298570b1`；从生产 HEAD `14daf4e...` 建立，23 files，+2,340/-250。CI #4299 8/8 jobs success，Android unit/debug/slim release build通过。状态：INTEGRATED_CANDIDATE_CI_ACCEPTED；非生产合并/部署验收。E4/E5、真实设备I/O、CPU/能耗未测。详见 `docs/repair-reviews/ZL-03_A-D_INTEGRATION_ACCEPTANCE_20261223.md`。
+A–D 已组合为单一集成候选 `integration/zl03-a-d-20261223`，HEAD `5cadabf54fd4ae5dcb345bb9dcf2f920298570b1`；从生产 HEAD `14daf4e...` 建立，23 files，+2,340/-250。CI #4299 8/8 jobs success，Android unit/debug/slim release build通过。状态：INTEGRATED_CANDIDATE_CI_ACCEPTED；Draft PR #17 已创建，未合并；非生产部署验收。E4/E5、真实设备I/O、CPU/能耗未测。详见 `docs/repair-reviews/ZL-03_A-D_INTEGRATION_ACCEPTANCE_20261223.md`。
