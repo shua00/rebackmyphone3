@@ -144,3 +144,16 @@ A–D 独立批次完成后，已从当前生产HEAD建立集成候选 `integrat
 - B3 fragment payload cache / protocol preflight：候选 CI #4338 8/8；同一长消息的 UTF-8/SHA/Base64 fragments 跨目标和 ACK windows 复用；目标认证报文独立；缓存有界、惰性过期、无后台 worker。
 - 当前承载分支仍为 test/zl04-target-admission-20261223，B3 final e02b90751a1e1c5ae9196bbed38303411ae51c51。B1–B3 均候选-only，未创建 PR/合并/部署/安装。
 - 下一批建议 B4 mixed-target / Path-A→Path-B 生产入口集成回归；完成完整 CI 后再评估组合候选。#4029 最终 ACK/Outbox terminal state、设备 E4/E5 仍未闭环。
+
+
+## §10 ZL-04/ZL-05 B4 mixed-target / Path-A→Path-B 集成回归（2026-12-23）
+
+B4 已在现有候选分支完成；报告：`docs/repair-reviews/ZL04_B4_MIXED_TARGET_PATH_A_TO_B_INTEGRATION_20261223.md`。
+
+- 候选 `test/zl04-target-admission-20261223`；base e02b90751a1e1c5ae9196bbed38303411ae51c51；final/tested SHA c43d193b634794f2388739be128c7a3ff96a2cec；1 test file，+67/-0；生产 runtime 0。
+- 新增真实 TrackingService send entry 的 mixed-target 测试：ACKed peer 不重发；live peer Path A send failure 进入生产 failure handler 并经 Path B real loopback UDP；no-route/backoff peer 不额外扣 attempt。
+- 断言 final ACK / Outbox terminal state 不会由 UDP send 成功冒充；Path B Listener Lease current。已有 Path generation stale-context、ACK dispatch gate 与真实 fallback dispatcher 测试继续通过。
+- 最终 CI #4339 / 51317986843，8/8 success；Python 617/1 skipped；Windows/Ubuntu simulator、Rescue2 model、socket binding、Android unit/debug/release slim build 均成功。Artifact 17654444647，845,883 bytes，未安装。
+- 本轮无 CI failure/rerun；无生产 Java、依赖、线程、timer、polling、DB schema 或 wire protocol 变化。
+- 证据为 Robolectric 合成 Path identity + real loopback UDP；不是物理 LAN/真机验收。E4/E5、#4029 final ACK/Outbox terminal state、CPU/能耗测量仍 pending。
+- 候选-only，未创建 PR/合并/cherry-pick/安装/部署。B1–B4 自动化候选批次已完成，下一步为组合差异与项目原则复核，不自动关闭整个 ZL-04/ZL-05。
