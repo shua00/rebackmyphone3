@@ -8107,6 +8107,7 @@ public class TrackingService extends Service implements LocationListener {
             final java.util.concurrent.CountDownLatch completionAck = ack;
             final int completionTotalPeerCount = totalPeerCount;
             final int completionBuildAdmittedPeerCount = buildAdmittedPeerCount;
+            final int completionRouteCandidatePeerCount = routeCandidatePeerCount;
             final LanChatStore completionStore = store;
             final long completionStartedAt = ackLoopStartedAt;
             // Publish the grace state before scheduling: a fast scheduler must never
@@ -8116,8 +8117,9 @@ public class TrackingService extends Service implements LocationListener {
             boolean completionScheduled = scheduleLanChatTask("chat-ack-grace-" + messageId, () -> {
                 Runnable completion = () -> completeLanChatAckWindow(messageId,
                         completionAwaitingPeerIds, completionAck,
-                        completionTotalPeerCount, completionBuildAdmittedPeerCount,
-                        completionStore, completionStartedAt, hadUdpDispatchAttempt.get());
+                        completionTotalPeerCount, completionRouteCandidatePeerCount,
+                        completionBuildAdmittedPeerCount, completionStore,
+                        completionStartedAt, hadUdpDispatchAttempt.get());
                 try {
                     lanChatIoExecutor.execute(completion);
                 } catch (java.util.concurrent.RejectedExecutionException rejected) {
@@ -8129,8 +8131,8 @@ public class TrackingService extends Service implements LocationListener {
                 ackCleanupDeferred = false;
                 completeLanChatAckWindow(messageId, completionAwaitingPeerIds,
                         completionAck, completionTotalPeerCount,
-                        completionBuildAdmittedPeerCount, completionStore, completionStartedAt,
-                        hadUdpDispatchAttempt.get());
+                        completionRouteCandidatePeerCount, completionBuildAdmittedPeerCount,
+                        completionStore, completionStartedAt, hadUdpDispatchAttempt.get());
             }
         } finally {
             if (!ackCleanupDeferred) {
@@ -8148,7 +8150,7 @@ public class TrackingService extends Service implements LocationListener {
     private void completeLanChatAckWindow(String messageId,
             java.util.Set<String> awaitingPeerIds,
             java.util.concurrent.CountDownLatch ack,
-            int totalPeerCount, int buildAdmittedPeerCount,
+            int totalPeerCount, int routeCandidatePeerCount, int buildAdmittedPeerCount,
             LanChatStore store, long ackStartedAt, boolean hadUdpDispatchAttempt) {
         boolean requestRouteRefresh = false;
         try {
@@ -8182,17 +8184,22 @@ public class TrackingService extends Service implements LocationListener {
                 FileLogger.log(this, "CHAT", "✅ P2P 固定目标全部持久化 ACK: "
                         + durableAckProgress + "，消息 " + messageId);
             } else {
-                // A missing message ACK does not revoke a verified route, but it does
-                // justify one bounded subnet discovery. This catches silent peer-IP changes.
-                // Re-arm only if a packet was actually attempted (or no endpoint existed);
-                // a retry rejected by attempt backoff must not create a tight wake loop.
-                if (hadUdpDispatchAttempt || buildAdmittedPeerCount == 0) {
-                    // Keep the last discovery timestamp: a route-refresh request must not
-                    // bypass PEER_DISCOVERY_COOLDOWN_MS on every ACK-grace completion.
-                    requestRouteRefresh = true;
-                }
+                // Keep route candidates, packet-build admission, actual UDP attempts,
+                // and durable ACK completion independent. A route held only by retry
+                // backoff is still a route and must not trigger subnet discovery.
+                LanChatAckGraceRouteRefreshPolicy.Decision routeRefreshDecision =
+                        LanChatAckGraceRouteRefreshPolicy.evaluate(totalPeerCount,
+                                routeCandidatePeerCount, buildAdmittedPeerCount,
+                                hadUdpDispatchAttempt, persistedAllTargetsAcked);
+                requestRouteRefresh = routeRefreshDecision.requestsRefresh();
+                FileLogger.logD("CHAT", "P2P ACK grace route decision=" + routeRefreshDecision
+                        + " targets=" + totalPeerCount
+                        + " routeCandidates=" + routeCandidatePeerCount
+                        + " buildAdmitted=" + buildAdmittedPeerCount
+                        + " udpAttempted=" + hadUdpDispatchAttempt
+                        + " allAcked=" + persistedAllTargetsAcked);
                 FileLogger.log(this, "CHAT", "⚠️ P2P 消息仍待确认并保留本地队列: "
-                        + durableAckProgress + "，保留已验证路由并触发有界路由刷新，消息 " + messageId);
+                        + durableAckProgress + "，按独立路由/准入/发送状态决定是否刷新，消息 " + messageId);
             }
             if (elapsed >= 400L) {
                 FileLogger.logD("CHAT", "P2P ACK grace elapsedMs=" + elapsed
