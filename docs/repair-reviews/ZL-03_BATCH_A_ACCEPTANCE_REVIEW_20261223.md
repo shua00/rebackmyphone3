@@ -97,3 +97,14 @@ Remaining ZL-03 work:
 - Batch B: per-target Outbox nextEligibleAt/wake scheduling.
 - Batch C: ACK-window full-fragment rebuild and safe bounded reuse.
 - Batch D: FileLogger file-I/O batching/cleanup cadence, preserving logs and retention semantics.
+
+
+## 8. 权威文档同步的树基线纠正记录
+
+文档同步过程中曾误用临时负向对照提交的 tree 作为生产分支文档提交基树，产生一个短暂中间提交 `accb636f8449505f34a4765310d4b01a714dc1ab`，其树包含非生产 runtime/test/workflow 文件。回读 compare 发现后，立即以生产基线 `99b4010e7b07d2082f4c24118481275a160a815b` 重新构建 docs-only tree，并将 clean commit `439c9e064eb6232f91a0f195961d4b426fc67f79` 的 parent 直接设为该生产基线；后续仅追加 docs-only commits。错误中间提交不在当前生产分支 ancestry 中。
+
+- 临时树 run #4271 失败；恢复生产代码树后的 #4272 为 8/8 success。
+- 当前生产 HEAD `bf8afdab8c7dfff5c57e8030c37497da720cc794` 相对生产基线只变更 13 个 `docs/` 文件，非 docs 文件数为 0。
+- 未合并候选 runtime、未部署、未安装 APK、未进行设备操作。
+
+该纠正已通过当前分支文件清单和基线 compare 复核；本节保留该过程记录，不把临时中间提交描述为最终状态。
