@@ -412,6 +412,7 @@ public class TrackingService extends Service implements LocationListener {
     private final Object lanChatRetryWakeLock = new Object();
     private java.util.concurrent.ScheduledFuture<?> lanChatRetryWakeFuture;
     private long lanChatRetryWakeAtMs = Long.MAX_VALUE;
+    private long lanChatRetryWakeGeneration = 0L;
     private final Object lanChatRouteProbeLock = new Object();
     private final java.util.Map<String, Long> lanChatRouteProbeLastAtMs = new java.util.HashMap<>();
     // Coalesce delayed/outstanding Outbox planning requests across all message IDs.
@@ -7411,10 +7412,11 @@ public class TrackingService extends Service implements LocationListener {
                     && lanChatRetryWakeAtMs <= deadlineAtMs) return;
             if (lanChatRetryWakeFuture != null) lanChatRetryWakeFuture.cancel(false);
             final long scheduledAt = deadlineAtMs;
+            final long generation = ++lanChatRetryWakeGeneration;
             try {
                 lanChatRetryWakeFuture = lanChatScheduler.schedule(() -> {
                     synchronized (lanChatRetryWakeLock) {
-                        if (lanChatRetryWakeAtMs != scheduledAt) return;
+                        if (lanChatRetryWakeGeneration != generation) return;
                         lanChatRetryWakeFuture = null;
                         lanChatRetryWakeAtMs = Long.MAX_VALUE;
                     }
@@ -7442,6 +7444,7 @@ public class TrackingService extends Service implements LocationListener {
     private void cancelLanChatOutboxWake() {
         synchronized (lanChatRetryWakeLock) {
             if (lanChatRetryWakeFuture != null) lanChatRetryWakeFuture.cancel(false);
+            lanChatRetryWakeGeneration++;
             lanChatRetryWakeFuture = null;
             lanChatRetryWakeAtMs = Long.MAX_VALUE;
         }
