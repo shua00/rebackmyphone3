@@ -466,3 +466,20 @@
 - 中间 build 的两次失败均由测试误用非公开 Network 构造器造成；最终改用 Robolectric 反射构造 synthetic Network，最终 Run 覆盖修复。没有放宽生产门禁/跳过测试。
 - 生产运行时代码未修改、未合并、APK 未安装；设备/混合网络/真实 ACK 验证待做。
 - 状态：`PERSISTED_SEND_PATH_A_TO_B_AUTOMATIC_FALLBACK_VERIFIED / CI_GREEN / DEVICE_AND_ACK_VALIDATION_PENDING`。
+
+
+## 33. ZL-05B-8：单参数 UI 入口与低成本消息准入验证
+
+候选分支 `test/zl04-target-admission-20261223` 最终 HEAD `2663e40934299de69492388bd93a23b2b6687e82`。
+- 修复点：原单参数 `sendLocalUdpMessage(String)` 在 Outbox 前调用完整 `buildAuthenticatedLanChatFragmentPackets()`，短/长消息均提前 split、SHA-256、Base64、Fragment 和认证 JSON/HMAC；结果丢弃后真实发送再次构建。
+- 新增 `LanP2pFragments.validateMessageBody()`，不分配 byte[]/Fragment/Base64/摘要/packet，只按 Unicode scalar 规则计数 UTF-8 字节并验证非空、256 KiB 与分片数量边界；`split()` 复用 validator。协议分片格式不变，peer ID 128-byte 预算仍由协议层校验。
+- 单参数 UI 入口 Robolectric 集成测试：调用真实 overload，自动生成 message_id，先经持久化 executor 和 `enqueueWithRecipientSnapshot()` 原子入 Outbox，再进 immediate executor/真实发送链；Path A 在真实 send() 点失败，生产逻辑自动切到 Path B，loopback 收到 `chat.message`；attemptCount=2、lastAttemptEndpoint=`192.168.51.12:8887`，Path A bound/open，消息仍未 ACK。
+- 超过 256 KiB 的输入在 Outbox admission 前拒绝，不增加 Outbox 行。
+- 单元测试覆盖 UTF-8 1/2/3/4-byte、300-byte、256 KiB、超限、空/null、孤立 surrogate；Python source contract 约束 UI 入队前不得调用 packet/fragment builder，并保留 peer ID 预算契约。
+- 资源结论限于源码行为：删除了入队前被丢弃的完整分片物化；没有 CPU/电量/墙钟基准，不声称量化资源节省。
+- Run `51234281545` / #4206：终态 success，8/8 jobs 成功。Python 616/1 skipped；Windows socket binding 14/1 skipped；Windows/Ubuntu simulator 各 57；Windows/Ubuntu Rescue2 model 各 15；Android unit tests、Debug APK、slim Release APK 全成功。
+- Artifact `17620723196`，833,916 bytes，ZIP SHA-256 `5448e623ccc92fe5847985d84c39a91974caaf7f67fb15b7a7399a9c1ef10d5b`。
+- Run #4205 的 Android build 被 path filter 跳过（该次 push 仅改 Python test）；因此不计为 Android build evidence。最终 #4206 包含 app 测试文件变更，Android detector=true，实际构建通过。
+- 仍待：authenticated `chat.ack` 真正回包/持久化闭环、迟到/重复 ACK 与路径撤销竞态、APK 安装及 ZTE/Note8/Redmi 4X/STA+AP/VPN/漫游设备验证。
+- 生产分支运行时代码未改、候选未合并、APK 未安装。
+- 状态：`UI_SINGLE_ARGUMENT_DURABLE_SEND_PATH_A_TO_B_VERIFIED / CI_GREEN / AUTHENTICATED_ACK_AND_DEVICE_VALIDATION_PENDING`。
