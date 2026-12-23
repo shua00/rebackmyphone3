@@ -2092,7 +2092,10 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("final int batchSize = LanChatRetryPolicy.RETRY_BATCH_SIZE", recovery)
         self.assertIn("int startIndex = batchNo * batchSize", recovery)
         self.assertIn("scheduleLanChatRetryFromOutbox()", recovery)
-        self.assertIn("lanChatRetryWakeScheduled", tracking)
+        self.assertIn("lanChatRetryWakeFuture", tracking)
+        self.assertIn("lanChatRetryWakeAtMs", tracking)
+        self.assertIn("scheduleLanChatOutboxWakeAt(", tracking)
+        self.assertIn("cancelLanChatOutboxWake()", tracking)
         self.assertIn("item.retryAttempts > 0", tracking)
         self.assertIn("MAX_AUTOMATIC_RETRY_ATTEMPTS", tracking)
         self.assertIn("retryPendingLanChatMessages(true)", tracking)
@@ -2707,7 +2710,9 @@ class LanP2PCoreTests(unittest.TestCase):
         retry_start = source.index("private void scheduleLanChatRetryFromOutbox()")
         retry_end = source.index("private void transmitLocalUdpMessageInternal(", retry_start)
         retry_method = source[retry_start:retry_end]
-        self.assertIn('scheduleLanChatTask("outbox-retry"', retry_method)
+        self.assertIn("scheduleLanChatOutboxWakeAt(earliestEligibleAtMs)", retry_method)
+        self.assertIn("lanChatScheduler.schedule(", retry_method)
+        self.assertIn("lanChatRetryWakeGeneration", retry_method)
         self.assertNotIn("handler.postDelayed(", retry_method)
 
         self.assertIn('scheduleLanChatTask("peer-verified-retry"', source)
