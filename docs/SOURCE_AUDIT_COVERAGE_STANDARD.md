@@ -105,3 +105,14 @@ Batch A 示例与证据：`docs/repair-reviews/ZL-03_BATCH_A_ACCEPTANCE_REVIEW_2
 6. 证据分层：纯 planner 虚拟时间测试是 E2 policy evidence，不等于 Android Service 实际 timer 集成；source-contract 不等于运行时验证。CPU、wake count、DB scan rows 和能耗必须分别测量，不能由60秒常量推断节能收益。
 
 Batch B 示例与边界：docs/repair-reviews/ZL-03_BATCH_B_ACCEPTANCE_REVIEW_20261223.md。
+
+### 9.10 ACK-window认证分片packet reuse与缓存安全边界（2026-12-23起强制）
+
+1. 对ACK continuation审计时，分别统计raw split/digest、target-specific JSON/HMAC packet build、实际发送窗口；不能用“发送8片”掩盖每次重建整条消息的成本。
+2. 复用认证包时，缓存key必须包含recipient身份；命中必须核验sender、recipient、messageId、body和稳定createdAt。含target_peer_id/HMAC的packet bytes禁止跨peer共享。
+3. 缓存必须同时限制entry数量、估算字节数和TTL，使用有界LRU/惰性过期；不得为缓存新增常驻线程、poller或高频清理timer。
+4. Service/process owner销毁时清空进程内缓存；expiry/eviction/restart/key mismatch必须安全重建；durable Outbox与ACK bitmap仍是事实来源。
+5. 测试至少覆盖同peer重复命中、跨peer隔离、sender/body/timestamp变更、TTL、entry/byte上限、Service clear、真实packet认证字段解码；源码契约不得冒充真实ACK→UDP集成。
+6. 性能结论分开报告构建次数、分片生成量、CPU、内存和能耗。历史日志推导的可避免工作量不是本轮实测收益。
+
+Batch C示例与证据边界：docs/repair-reviews/ZL-03_BATCH_C_ACCEPTANCE_REVIEW_20261223.md。
