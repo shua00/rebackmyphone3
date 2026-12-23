@@ -35,12 +35,40 @@ public final class LanP2pFragments {
         }
     }
 
+    /** Cheap protocol preflight: scalar-valid UTF-8 size and bounded fragment count only. */
+    public static final class Preflight {
+        public final int totalBytes;
+        public final int fragmentCount;
+        public final boolean fragmented;
+
+        private Preflight(int totalBytes, int fragmentCount) {
+            this.totalBytes = totalBytes;
+            this.fragmentCount = fragmentCount;
+            this.fragmented = fragmentCount > 1;
+        }
+    }
+
+    /** Immutable message-scoped payload shared by all target-specific authenticated packets. */
+    public static final class PreparedMessage {
+        public final int totalBytes;
+        public final int fragmentCount;
+        public final String sha256;
+        public final List<Fragment> fragments;
+
+        private PreparedMessage(int totalBytes, String sha256, List<Fragment> fragments) {
+            this.totalBytes = totalBytes;
+            this.fragmentCount = fragments.size();
+            this.sha256 = sha256;
+            this.fragments = java.util.Collections.unmodifiableList(
+                    new ArrayList<>(fragments));
+        }
+    }
+
     /**
-     * TS 2026-12-23: Cheap pre-admission validation for the interactive Outbox entry.
-     * Counts UTF-8 bytes and validates Unicode scalars without allocating encoded bytes,
-     * fragment objects, Base64 strings, digests, or authenticated JSON packets.
+     * TS 2026-12-23 B3: bounded preflight counts UTF-8 bytes and validates Unicode scalars
+     * without allocating encoded bytes, fragment objects, Base64 strings, digests or JSON.
      */
-    public static int validateMessageBody(String body) {
+    public static Preflight preflightMessageBody(String body) {
         if (body == null) throw new IllegalArgumentException("Missing chat body");
         if (body.isEmpty()) throw new IllegalArgumentException("Empty chat body");
         int utf8Bytes = 0;
@@ -69,13 +97,25 @@ public final class LanP2pFragments {
         if (fragments < 1 || fragments > MAX_FRAGMENTS) {
             throw new IllegalArgumentException("Too many chat fragments");
         }
-        return utf8Bytes;
+        return new Preflight(utf8Bytes, fragments);
     }
 
-    public static List<Fragment> split(String body) throws Exception {
-        validateMessageBody(body);
+    /** Compatibility API used by the Outbox admission path. */
+    public static int validateMessageBody(String body) {
+        return preflightMessageBody(body).totalBytes;
+    }
+
+    /**
+     * Build the immutable message-scoped fragment payload once. Target identity is deliberately
+     * absent here; each recipient still gets its own authenticated JSON/HMAC datagrams.
+     */
+    public static PreparedMessage prepare(String body) throws Exception {
+        Preflight preflight = preflightMessageBody(body);
         byte[] raw = body.getBytes(StandardCharsets.UTF_8);
-        int count = (raw.length + RAW_FRAGMENT_BYTES - 1) / RAW_FRAGMENT_BYTES;
+        if (raw.length != preflight.totalBytes) {
+            throw new IllegalArgumentException("UTF-8 preflight/encoding length mismatch");
+        }
+        int count = preflight.fragmentCount;
         String digest = sha256(raw);
         ArrayList<Fragment> result = new ArrayList<>(count);
         for (int index = 0; index < count; index++) {
@@ -86,7 +126,11 @@ public final class LanP2pFragments {
             result.add(new Fragment(index, count, raw.length, digest,
                     Base64.encodeToString(chunk, Base64.NO_WRAP)));
         }
-        return result;
+        return new PreparedMessage(raw.length, digest, result);
+    }
+
+    public static List<Fragment> split(String body) throws Exception {
+        return prepare(body).fragments;
     }
 
     public static String assemble(List<Fragment> fragments) throws Exception {
