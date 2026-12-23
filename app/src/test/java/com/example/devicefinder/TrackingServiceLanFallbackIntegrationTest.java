@@ -597,10 +597,14 @@ public class TrackingServiceLanFallbackIntegrationTest {
     private static final class RedirectingDatagramSocket extends DatagramSocket {
         private volatile InetAddress destinationAddress = InetAddress.getLoopbackAddress();
         private volatile int receiverPort;
+        private final DatagramSocket siteLocalRelay;
         private final List<byte[]> deliveredPayloads = Collections.synchronizedList(new ArrayList<byte[]>());
         RedirectingDatagramSocket(int receiverPort) throws Exception {
-            super(0, findSiteLocalAddress());
+            // Keep the ordinary fallback fixture on loopback; a separate real UDP relay is
+            // used only when a test explicitly redirects the remote peer to a LAN address.
+            super(0, InetAddress.getByName("127.0.0.1"));
             this.receiverPort = receiverPort;
+            this.siteLocalRelay = new DatagramSocket(0, findSiteLocalAddress());
         }
         void redirectTo(InetAddress address, int port) {
             this.destinationAddress = address;
@@ -610,8 +614,14 @@ public class TrackingServiceLanFallbackIntegrationTest {
             byte[] payload = new byte[packet.getLength()];
             System.arraycopy(packet.getData(), packet.getOffset(), payload, 0, packet.getLength());
             deliveredPayloads.add(payload.clone());
-            super.send(new DatagramPacket(payload, payload.length,
-                    destinationAddress, receiverPort));
+            DatagramPacket redirected = new DatagramPacket(payload, payload.length,
+                    destinationAddress, receiverPort);
+            if (destinationAddress.isLoopbackAddress()) super.send(redirected);
+            else siteLocalRelay.send(redirected);
+        }
+        @Override public void close() {
+            super.close();
+            siteLocalRelay.close();
         }
         int deliveredPayloadCount() { return deliveredPayloads.size(); }
         byte[] deliveredPayload(int index) { return deliveredPayloads.get(index).clone(); }
