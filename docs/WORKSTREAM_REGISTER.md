@@ -821,3 +821,18 @@ ZL-03 A–D 集成只证明该工作线内部组合，不证明与 ZL-04/ZL-05 �
 
 ### 45.3 分支生命周期
 本轮只建立完整快照，不删除、不归档、不重置分支。候选、历史父分支、测试资产、诊断资产、第三方审计分支分别保留；任何归档提议必须先核对唯一提交、PR/CI/Artifact、文档引用和可恢复性。CI 状态必须绑定 tested SHA，不得把 branch HEAD 自动视为已测试 SHA。
+
+
+## 46. ZL-03 ↔ ZL-04/ZL-05 跨工作线语义审计（2026-12-23）
+
+**审计报告：** docs/repair-reviews/ZL-03_ZL-04_CROSS_WORKSTREAM_AUDIT_20261223.md。
+
+- ZL-03 集成：integration/zl03-a-d-20261223 / 5cadabf54fd4ae5dcb345bb9dcf2f920298570b1；Run #4299 / 51297326082，8/8 jobs success。
+- ZL-04/ZL-05：test/zl04-target-admission-20261223 / 14f3dd92d99b4b6301adcab68182b6971db0b6a9；Run #4228 / 51243691554，8/8 jobs success。
+- compare merge-base 6d48010604b84ab0e2e235f703e82c1efdaed69c，diverged，ZL-03 ahead 199 / behind 96；两者是并行分叉，不是父子工作线。
+- 已完成 TrackingService、target admission、retry deadline、ACK wait set、fragment cache、Path/Lease/generation、FileLogger 和测试差异审计。
+- 主要冲突：ZL-04 消息级 scheduler/5秒未尝试路由探测/boolean wake 与 ZL-03 per-target deadline/60秒 per-peer fallback/deadline-generation timer 不可双轨并存；Store pending query cap 50 vs 200；ACK grace route-refresh 条件不同。
+- 组合原则：保留 ZL-03 per-target scheduler、deadline ownership、worst-case envelope preflight、fragment cache、FileLogger 批量 I/O；保留 ZL-04 primary failure handler seam 与 ZL-05B Listener/ACK/双 Service lifecycle 变化；带入 ZL-03 service-level mixed-target 和 Path A→B tests。
+- 证据限制：CI 各自 8/8 不代表跨线组合或现场验收；缓存没有完整 ACK ingress→continuation→UDP E3；设备 E4/E5、实际 I/O、CPU/能耗未测；#4029 最终 ACK/Outbox 终态仍 pending。
+- 状态：CROSS_WORKSTREAM_SOURCE_AUDIT_COMPLETE / INTEGRATION_NOT_ACCEPTED / TEST_PLAN_FROZEN。PR #17 保持 Draft，不整体合并；未修改 runtime、未新建分支、未执行设备操作。
+- 若进入实现，优先复用 test/zl04-target-admission-20261223 作为承载，按 B1 scheduler → B2 ACK refresh → B3 cache/protocol preflight → B4 Service mixed-target/Path A→B → B5 FileLogger 分批完成，每批完整 CI。
