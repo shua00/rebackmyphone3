@@ -7099,6 +7099,10 @@ public class TrackingService extends Service implements LocationListener {
             final java.util.Map<String, byte[]> preparedPeerPackets = new java.util.HashMap<>();
             final java.util.Map<String, java.util.List<byte[]>> preparedPeerFragmentPackets =
                     new java.util.HashMap<>();
+            // One immutable UTF-8/SHA-256/Base64 payload is shared by every recipient.
+            // Authenticated JSON/HMAC datagrams remain target-specific and are never shared.
+            final LanP2pFragments.PreparedMessage[] preparedFragmentPayload =
+                    new LanP2pFragments.PreparedMessage[1];
             final LanChatTargetRouteSnapshot preparedRouteSnapshot;
             int pendingSnapshotTargets = 0;
             for (LanChatStore.Target target : preparedTargets) {
@@ -7118,8 +7122,10 @@ public class TrackingService extends Service implements LocationListener {
                         preparedBroadcastFragments = null;
                     } catch (LanP2pProtocol.DatagramTooLargeException oversizedSinglePacket) {
                         preparedBroadcastData = null;
+                        preparedFragmentPayload[0] = LanP2pFragments.prepare(message);
                         preparedBroadcastFragments = buildAuthenticatedLanChatFragmentPackets(
-                                senderPeerId, "*", messageId, message, messageCreatedAtMs);
+                                senderPeerId, "*", messageId, messageCreatedAtMs,
+                                preparedFragmentPayload[0]);
                     }
                 } else {
                     preparedBroadcastData = null;
@@ -7156,10 +7162,13 @@ public class TrackingService extends Service implements LocationListener {
                                                     buildAuthenticatedLanChatPacket(
                                                             senderPeerId, target.peerId, messageId, message));
                                         } catch (LanP2pProtocol.DatagramTooLargeException oversizedSinglePacket) {
+                                            if (preparedFragmentPayload[0] == null) {
+                                                preparedFragmentPayload[0] = LanP2pFragments.prepare(message);
+                                            }
                                             preparedPeerFragmentPackets.put(target.peerId,
                                                     buildAuthenticatedLanChatFragmentPackets(
                                                             senderPeerId, target.peerId, messageId,
-                                                            message, messageCreatedAtMs));
+                                                            messageCreatedAtMs, preparedFragmentPayload[0]));
                                         }
                                     });
                     java.util.Map<String, java.net.InetSocketAddress> buildEligibleEndpoints =
@@ -8619,11 +8628,24 @@ public class TrackingService extends Service implements LocationListener {
         return LanP2pProtocol.encode(packet, RESCUE_SECRET);
     }
 
-    /** Build one logical long message as independently authenticated, MTU-bounded fragments. */
+    /** Build target-specific authenticated datagrams from a shared message-scoped fragment payload. */
     private java.util.List<byte[]> buildAuthenticatedLanChatFragmentPackets(
             String senderId, String targetPeerId, String messageId, String body,
             long createdAtMs) throws Exception {
-        java.util.List<LanP2pFragments.Fragment> fragments = LanP2pFragments.split(body);
+        return buildAuthenticatedLanChatFragmentPackets(senderId, targetPeerId, messageId,
+                createdAtMs, LanP2pFragments.prepare(body));
+    }
+
+    private java.util.List<byte[]> buildAuthenticatedLanChatFragmentPackets(
+            String senderId, String targetPeerId, String messageId, long createdAtMs,
+            LanP2pFragments.PreparedMessage prepared) throws Exception {
+        if (prepared == null || prepared.fragments.isEmpty()
+                || prepared.totalBytes < 1
+                || prepared.fragmentCount != prepared.fragments.size()
+                || prepared.sha256 == null || !prepared.sha256.matches("[0-9a-f]{64}")) {
+            throw new IllegalArgumentException("Invalid prepared chat fragment payload");
+        }
+        java.util.List<LanP2pFragments.Fragment> fragments = prepared.fragments;
         java.util.List<byte[]> packets = new java.util.ArrayList<>(fragments.size());
         if (createdAtMs <= 0L) throw new IllegalArgumentException("Invalid stable chat timestamp");
         for (LanP2pFragments.Fragment fragment : fragments) {
