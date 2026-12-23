@@ -2,6 +2,10 @@ package com.example.devicefinder;
 
 import org.junit.Test;
 
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
@@ -14,6 +18,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.*;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
 public class LanChatTargetBuildAdmissionTest {
     private static final class Target {
         final String peerId, status, lastEndpoint;
