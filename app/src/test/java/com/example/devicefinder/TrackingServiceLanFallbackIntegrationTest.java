@@ -3,6 +3,8 @@ package com.example.devicefinder;
 import android.content.Context;
 import android.net.Network;
 
+import org.json.JSONObject;
+
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
