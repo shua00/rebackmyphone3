@@ -7,9 +7,9 @@
 
 - Production authority branch before documentation sync: `feature/lan-p2p-v2-only`, HEAD `bd3ff1653e36e8661e55796d92b4b9e4df7754b5`.
 - Candidate branch: `test/zl03-batch-d-20261223`.
-- Final candidate HEAD: `c477710066ebee0a1128aaa7da1f2c34254f349b`.
-- Final CI: [Run #4294 / 51287307293](https://github.com/shua00/rebackmyphone3/actions/runs/51287307293), **8/8 jobs success**.
-- Artifact: `app-diagnostic-and-slim-apks`, ID `17643298078`, 832,566 bytes; SHA-256 `819b4ed6798937405de0d45a2a3b5546ed9edd16db8f2f907b8b8f4565dfd096`. Not installed.
+- Final candidate HEAD: `41af6b6f623171ed8ae487c341f566802aff999b`.
+- Final CI: [Run #4298 / 51289131055](https://github.com/shua00/rebackmyphone3/actions/runs/51289131055), **8/8 jobs success**.
+- Artifact: `app-diagnostic-and-slim-apks`, ID `17643604350`, 833,346 bytes; SHA-256 `d6519c1b787ee5d82dc983bcc063ab3c20869b84da84dde27ad2b32e7884067f`. Not installed.
 
 ## 2. Confirmed defect
 
@@ -38,11 +38,14 @@ FileLogger tests now cover:
 5. Cross-day archive-before-write behavior.
 6. 5MiB size rotation before an append would exceed the limit.
 7. Asynchronous log API queue drain and FIFO ordering.
-8. Existing peer-challenge failure memory snapshot coverage.
+8. Pending queue record-count overflow drops oldest and writes an explicit dropped-count marker.
+9. Pending queue estimated retained-memory limit and overflow marker.
+10. Archive rename failure preserves the original file.
+11. Existing peer-challenge failure memory snapshot coverage.
 
 The batch writer exposes package-private write statistics for deterministic tests; those counters are test evidence for the exercised writer path, not field telemetry.
 
-Final Run #4294: 8/8 jobs success:
+Final Run #4298: 8/8 jobs success:
 - Python: 613 tests, 1 skipped.
 - Windows Socket Binding: 14 tests, 1 skipped.
 - Three-node simulator: 57 tests on Windows and 57 on Ubuntu.
@@ -54,21 +57,23 @@ Intermediate CI corrections:
 - Run #4290 and #4291 succeeded on intermediate candidate SHAs.
 - Run #4292 failed because an attempted test stabilization changed `execute()`'s expected-case-count argument to 5000; this was corrected.
 - Run #4293 failed compilation because the test method had not declared the checked exception from the wait helper; the signature was corrected.
-- Final Run #4294 covers the final candidate HEAD and is 8/8 green.
+- Run #4294 passed before the final overflow/archive-failure tests were added.
+- Runs #4295, #4296 and #4297 all completed 8/8 success on intermediate queue-test revisions.
+- Final Run #4298 covers the final candidate HEAD, including queue count/memory overflow and archive rename failure tests, and is 8/8 green.
 
 ## 5. Cost
 
-Relative to the production baseline: **4 files, +408 / -62**.
+Relative to the production baseline: **4 files, +504 / -63**.
 
 | Area | Files | Added | Deleted |
 |---|---:|---:|---:|
-| Production Java (`FileLogger.java`) | 1 | 249 | 59 |
-| FileLogger tests | 1 | 146 | 2 |
+| Production Java (`FileLogger.java`) | 1 | 289 | 60 |
+| FileLogger tests | 1 | 202 | 2 |
 | Existing diagnostic test stabilization | 1 | 12 | 1 |
 | Candidate CI branch filter | 1 | 1 | 0 |
-| Total | 4 | 408 | 62 |
+| Total | 4 | 504 | 63 |
 
-The production Java net change is +190 lines. No dependency, schema or wire-protocol change.
+The production Java net change is +229 lines. No dependency, schema or wire-protocol change.
 
 ## 6. Evidence boundary and trade-offs
 
@@ -76,6 +81,8 @@ The production Java net change is +190 lines. No dependency, schema or wire-prot
 |---|---|
 | Multiple records use one append stream and one flush in the normal batch path | E2 filesystem test: PASS |
 | FIFO ordering for queued records | E2 asynchronous queue test: PASS |
+| Record-count and estimated-memory queue bounds, overflow marker | E2 queue tests: PASS |
+| Archive rename failure preserves source | E2 injected failure test: PASS |
 | Size and day rollover behavior | E2 filesystem tests: PASS |
 | Retention cleanup cadence and seven-day expiry | E2 filesystem tests: PASS |
 | Full CI | 8/8 jobs: PASS |
