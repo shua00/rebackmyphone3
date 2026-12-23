@@ -133,6 +133,73 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 MESSAGE_ID, store.loadPending(50).get(0).messageId);
     }
 
+
+    // TS 2026-12-23 B4: mixed fixed recipients must remain independently gated.
+    @Test
+    public void mixedTargetsKeepAckedAndBackoffPeersIsolatedWhileLivePeerUsesPathBFallback()
+            throws Exception {
+        final String mixedMessageId = "mixed-target-path-a-to-b";
+        final String ackedPeerId = "already-acked-peer";
+        final String offlinePeerId = "offline-backoff-peer";
+        java.util.Map<String, InetSocketAddress> recipients = new java.util.LinkedHashMap<>();
+        recipients.put(ackedPeerId, new InetSocketAddress(
+                InetAddress.getByName("192.168.50.13"), 8887));
+        recipients.put(PEER_ID, new InetSocketAddress(
+                InetAddress.getByName("192.168.50.11"), 8887));
+        recipients.put(offlinePeerId, new InetSocketAddress(
+                InetAddress.getByName("192.168.50.14"), 8887));
+        assertTrue(store.enqueueWithRecipientSnapshot(mixedMessageId, "desktop-peer",
+                "mixed recipient integration", System.currentTimeMillis(), recipients));
+        assertTrue("the first target must be durably ACKed before the send snapshot",
+                store.acknowledge(mixedMessageId, ackedPeerId));
+        assertTrue("the no-route target starts in persisted retry backoff",
+                store.markAttempt(mixedMessageId, offlinePeerId,
+                        "192.168.50.14:8887", "prior-no-route"));
+
+        Method send = TrackingService.class.getDeclaredMethod(
+                "sendLocalUdpMessage", String.class, String.class);
+        send.setAccessible(true);
+        send.invoke(service, "mixed recipient integration", mixedMessageId);
+
+        DatagramPacket received = new DatagramPacket(new byte[4096], 4096);
+        receiver.receive(received);
+        String payload = new String(received.getData(), received.getOffset(),
+                received.getLength(), StandardCharsets.UTF_8);
+        assertTrue("only the live fixed target should receive the Path B packet",
+                payload.contains(mixedMessageId) && payload.contains("mixed recipient integration"));
+
+        java.util.Map<String, LanChatStore.Target> targets = new java.util.HashMap<>();
+        for (LanChatStore.Target target : store.loadTargets(mixedMessageId)) {
+            targets.put(target.peerId, target);
+        }
+        assertEquals("ACKed target must not be sent again", 0,
+                targets.get(ackedPeerId).attemptCount);
+        assertEquals("primary failure and one distinct Path B endpoint each consume one attempt",
+                2, targets.get(PEER_ID).attemptCount);
+        assertEquals("no-route/backoff target must not be charged again in this pass", 1,
+                targets.get(offlinePeerId).attemptCount);
+        assertEquals("fallback endpoint evidence belongs only to the active peer",
+                "192.168.51.12:8887", targets.get(PEER_ID).lastAttemptEndpoint);
+        assertTrue("the ACKed target remains durably ACKed",
+                store.isTargetAcked(mixedMessageId, ackedPeerId));
+        assertFalse("Path B UDP send alone must not mark the active peer delivered",
+                store.isTargetAcked(mixedMessageId, PEER_ID));
+        assertFalse("a mixed target set cannot become terminal while two targets remain pending",
+                store.allTargetsAcked(mixedMessageId));
+        assertTrue("Path A listener remains bound after send-only failure",
+                primarySocket.isBound() && !primarySocket.isClosed());
+        LanChatListenerRuntime runtime =
+                (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
+        String primaryFingerprint = (String) getField(service, "rescueSocketPathFingerprint");
+        boolean currentFallbackLease = false;
+        for (LanChatListenerRuntime.Lease lease : runtime.snapshot()) {
+            if (!primaryFingerprint.equals(lease.pathFingerprint)
+                    && runtime.isCurrent(lease)) currentFallbackLease = true;
+        }
+        assertTrue("Path B fallback must still be backed by a current Listener Lease",
+                currentFallbackLease);
+    }
+
     private static String repeat(char value, int count) {
         StringBuilder out = new StringBuilder(count);
         for (int i = 0; i < count; i++) out.append(value);
