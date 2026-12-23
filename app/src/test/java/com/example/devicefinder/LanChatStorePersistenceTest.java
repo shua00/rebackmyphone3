@@ -899,6 +899,64 @@ public class LanChatStorePersistenceTest {
     }
 
     @Test
+    public void incomingFragmentCacheEnforcesSessionCapAndExpiresWithoutBackgroundCleanup() throws Exception {
+        String body = "x".repeat(LanP2pFragments.RAW_FRAGMENT_BYTES + 1);
+        LanP2pFragments.PreparedMessage prepared = LanP2pFragments.prepare(body);
+        String firstFragment = prepared.fragments.get(0).base64Data;
+        long now = 10_000L;
+        String receiver = "android:cache-boundary";
+        String sender = "android-cache-sender";
+
+        for (int i = 0; i < LanChatStore.MAX_FRAGMENT_SESSIONS; i++) {
+            assertEquals("stored", store.storeIncomingFragment(receiver, sender,
+                    "cache-session-" + i, 0, prepared.fragmentCount, prepared.totalBytes,
+                    prepared.sha256, 1_234L, firstFragment, now));
+        }
+        assertEquals("32 partial sessions must consume the bounded session budget",
+                LanChatStore.MAX_FRAGMENT_SESSIONS,
+                store.getReadableDatabase().compileStatement(
+                        "SELECT COUNT(*) FROM lan_chat_fragment_sessions").simpleQueryForLong());
+        assertEquals("rejected", store.storeIncomingFragment(receiver, sender,
+                "cache-session-overflow", 0, prepared.fragmentCount, prepared.totalBytes,
+                prepared.sha256, 1_234L, firstFragment, now));
+
+        long afterExpiry = now + LanChatStore.FRAGMENT_SESSION_TTL_MS + 1L;
+        assertEquals("stored", store.storeIncomingFragment(receiver, sender,
+                "cache-session-after-expiry", 0, prepared.fragmentCount, prepared.totalBytes,
+                prepared.sha256, 1_234L, firstFragment, afterExpiry));
+        assertTrue(store.loadIncomingFragments(receiver, sender, "cache-session-0",
+                afterExpiry).isEmpty());
+        assertEquals("expired session deletion cascades its fragment rows", 0L,
+                store.getReadableDatabase().compileStatement(
+                        "SELECT COUNT(*) FROM lan_chat_fragments WHERE message_id='cache-session-0'")
+                        .simpleQueryForLong());
+    }
+
+    @Test
+    public void incomingFragmentCacheAcceptsIdenticalDuplicatesAndRejectsConflictingIndexReuse() throws Exception {
+        String body = "a".repeat(LanP2pFragments.RAW_FRAGMENT_BYTES + 1);
+        LanP2pFragments.PreparedMessage prepared = LanP2pFragments.prepare(body);
+        String changedBody = "b".repeat(LanP2pFragments.RAW_FRAGMENT_BYTES + 1);
+        LanP2pFragments.PreparedMessage changed = LanP2pFragments.prepare(changedBody);
+        String receiver = "android:cache-duplicate";
+        String sender = "android-cache-sender";
+        String message = "cache-duplicate-message";
+        long now = 20_000L;
+
+        assertEquals("stored", store.storeIncomingFragment(receiver, sender, message,
+                0, prepared.fragmentCount, prepared.totalBytes, prepared.sha256,
+                1_234L, prepared.fragments.get(0).base64Data, now));
+        assertEquals("duplicate", store.storeIncomingFragment(receiver, sender, message,
+                0, prepared.fragmentCount, prepared.totalBytes, prepared.sha256,
+                1_234L, prepared.fragments.get(0).base64Data, now + 1L));
+        assertEquals("rejected", store.storeIncomingFragment(receiver, sender, message,
+                0, prepared.fragmentCount, prepared.totalBytes, prepared.sha256,
+                1_234L, changed.fragments.get(0).base64Data, now + 2L));
+        assertEquals(1, store.loadIncomingFragments(receiver, sender, message,
+                now + 2L).size());
+    }
+
+    @Test
     public void broadcastFragmentAckBitmapsArePeerScopedIdempotentAndDurable() {
         assertTrue(store.enqueue(
                 "broadcast-fragment-ledger", "desktop-peer", "x".repeat(3000), 1234L));
