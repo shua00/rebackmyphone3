@@ -84,6 +84,6 @@
 - **过载：** pending queue必须有明确条数/内存上限；若丢弃文件队列记录，必须累计计数并写出可见marker，Logcat/内存快照行为要明确，不得静默丢弃。
 - **耐久性：** 明确最大缓冲延迟、flush时机、进程突然退出可能丢失的pending窗口、写失败/部分append时的重试与重复风险。
 - **保留语义：** 测试FIFO、换日/size rotation、archive failure、retention age、清理频率和并发生产者；不能以I/O优化破坏诊断顺序或唯一归档证据。
-- **证据：** Batch D candidate HEAD `c477710066ebee0a1128aaa7da1f2c34254f349b`；CI #4294；验收卡ZL-03_BATCH_D_ACCEPTANCE_REVIEW_20261223.md。
+- **证据：** Batch D candidate HEAD `41af6b6f623171ed8ae487c341f566802aff999b`；CI  #4298；验收卡ZL-03_BATCH_D_ACCEPTANCE_REVIEW_20261223.md。
 - **限制：** 没有设备I/O/CPU/energy测量；跨项目状态仍为候选。
 - **关联：** FP-DF-005、TP-DF-007、RA-DF-005。
