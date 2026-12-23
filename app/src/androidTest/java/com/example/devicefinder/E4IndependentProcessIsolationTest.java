@@ -123,7 +123,15 @@ public final class E4IndependentProcessIsolationTest {
                         + "bitmap=" + senderStatus.getString("ackBitmap")
                         + ", targetAcked=" + senderStatus.getBoolean("targetAcked")
                         + ", receiverInbox=" + receiverDiagnostic.getBoolean("inboxPresent")
-                        + ", partialFragments=" + receiverDiagnostic.getInt("partialFragmentCount"));
+                        + ", partialFragments=" + receiverDiagnostic.getInt("partialFragmentCount")
+                        + ", usableWifiLanPath=" + senderStatus.getBoolean("usableWifiLanPath")
+                        + ", sessionSocketCurrent=" + senderStatus.getBoolean("sessionSocketCurrent")
+                        + ", targetCount=" + senderStatus.getInt("targetCount")
+                        + ", targets=" + senderStatus.getString("targets")
+                        + ", dispatchRouteCount=" + senderStatus.getInt("dispatchRouteCount")
+                        + ", dispatchRoutes=" + senderStatus.getString("dispatchRoutes")
+                        + ", ackReceiverRunning=" + senderStatus.getBoolean("ackReceiverRunning")
+                        + ", ackReceiverFailure=" + senderStatus.getString("ackReceiverFailure"));
             }
 
             assertEquals("all nine fragment ACKs must be durable in sender Outbox",
