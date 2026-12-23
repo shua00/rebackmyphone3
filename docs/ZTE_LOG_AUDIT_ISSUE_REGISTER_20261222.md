@@ -577,3 +577,12 @@ Run #4209 曾因测试端口断言误期待 8887 而在生产 handler 前失败�
 - **证据限制：** 文件系统E2 batch writer/queue order/rotation/retention tests与CI；没有设备真实open/flush/scan计数、CPU、能耗、过载频率或E4/E5。100ms缓冲和队列overflow行为是明确折衷，见验收卡。
 - **未做：** 未合并、未部署、未安装APK。下一步A-D跨批次集成评审，不直接关闭ZL-03。
 - 验收：`docs/repair-reviews/ZL-03_BATCH_D_ACCEPTANCE_REVIEW_20261223.md`。
+
+
+## ZL-03 A–D 跨批次集成状态（2026-12-23）
+
+- A/B/C 为累计候选，D 为独立 FileLogger候选；已按基线/merge-base/文件重叠审计后组装为 `integration/zl03-a-d-20261223`。
+- 集成HEAD：`5cadabf54fd4ae5dcb345bb9dcf2f920298570b1`；CI #4299 8/8；23 files，+2,340/-250。
+- 已覆盖A逐目标构建准入、B Outbox wake planning、C fragment packet cache、D bounded async FileLogger。
+- 状态为集成候选CI通过，不代表真机E4/E5、现场性能、CPU/能耗或生产合并已完成。
+- 详细证据：`docs/repair-reviews/ZL-03_A-D_INTEGRATION_ACCEPTANCE_20261223.md`。
