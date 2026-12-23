@@ -76,3 +76,13 @@
 - **CI：** 候选 HEAD bacdec84dbf61071a044c6dcdbada4ec2dd6d220；最终 #4284 / 51275824332，8/8 jobs success；Python 615（1 skipped），Windows Socket Binding14（1 skipped），三节点模拟器各57，Rescue2模型各15，Android unit/debug/release build success。
 - **硬边界：** 虚拟时间测试调用纯 planner，不运行真实 Android scheduler；source-contract 不等于运行时集成。不能声称实测60秒内设备 wake 数、DB扫描行数、CPU或电量改善。后续应补可控 scheduler seam / service-level timer integration，再考虑更高证据等级。
 - **关联：** FP-DF-003、DR-DF-005、RA-DF-003。
+
+## TP-DF-006 — 目标专属认证包缓存的身份、边界与安全失效
+
+- **类别/状态：** Test Pattern / PROJECT_VALIDATED（E2 cache policy + real builder/HMAC decode + source contract + CI）。
+- **必须验证：** 同sender/recipient/message/body/createdAt重复请求命中且builder只执行一次；recipient变化不得共享；sender/body/createdAt变化必须miss；TTL过期、LRU/entry/byte上限触发安全淘汰；Service clear后重建。
+- **认证验证：** 对真实packet builder输出至少解码首片并核对messageId、target_peer_id、created_at_ms；不同recipient分别解码，确认目标身份正确。
+- **调用链契约：** ACK continuation必须调用缓存包装的统一builder；真正split/SHA/Base64/JSON/HMAC仅位于cache-miss builder。source-contract仅证明源码结构，不能代替真实ACK ingress/UDP流程。
+- **CI：** 候选HEAD 115451c1ca5c79b323ce59121bd9ffd14a7ee434；#4288 / 51280081514，8/8 jobs success；Python615（1 skipped）、Windows Socket Binding14（1 skipped）、三节点模拟器各57、Rescue2模型各15、Android unit/debug/release build success。
+- **硬边界：** 没有E3真实ACK continuation重复ACK与UDP发包测试、E4/E5、真机、CPU/能耗测量。不得把理论避免构建量写成测得的CPU节省。
+- **关联：** FP-DF-004、DR-DF-006、RA-DF-004。
