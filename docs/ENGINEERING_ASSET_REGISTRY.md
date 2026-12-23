@@ -347,3 +347,11 @@ WS-ASSETS 当前覆盖：
 | RA-DF-005 | CONFIRMED | 逐条flush/cleanup与无界队列风险已识别；替代方案通过CI | 跨项目独立验证 |
 
 候选HEAD：`41af6b6f623171ed8ae487c341f566802aff999b`；CI  #4298。无跨项目采用/独立验证证据；无新增FIELD_COMPATIBILITY条目。Batch D不代表生产runtime已合并。
+
+
+## 27. ZL-03 A–D 跨批次集成验证资产（2026-12-23）
+
+- `TP-DF-008`：多批次累计/独立候选基线审计与文件级组合；在本项目由A/B/C累计候选+C/D文件路径差异验证。
+- 集成证据：`integration/zl03-a-d-20261223` HEAD `5cadabf...`，CI #4299 8/8；23 files，+2,340/-250。
+- 状态：PROJECT_VALIDATED（CI集成）；跨项目GENERALIZED待其他项目独立采用验证。
+- 限制：CI不证明真机E4/E5、真实磁盘syscall、CPU/能耗或现场可靠性。
