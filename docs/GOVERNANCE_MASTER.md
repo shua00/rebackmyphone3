@@ -1735,3 +1735,12 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - CI证据：候选分支当前Actions runs查询为0。现有Build APK workflow的push分支过滤不包含该候选分支；workflow_dispatch尚未执行。因此新增测试**未运行**，不能标记通过。当前环境也未能clone仓库执行本地Gradle测试。
 - 状态：ZL-05A_CODE_ADDED / NOT_INTEGRATED / TESTS_NOT_RUN / CI_NOT_RUN / DEVICE_NOT_VERIFIED。ZL-05总修复仍未完成；不生成/安装APK、不部署、不做设备验证。
 - 下一步：ZL-05B抽取与复用当前真实RouteBinding/单监听器缓存回退选择，取得一致的目标发送资格快照，再只为准入目标构建；同时处理ACK观察集合与实际已构建目标集合的一致性，保留发现/challenge行为、最终门禁及Path A→Path B真实失败链。
+
+
+## 3.70 ZL-05B：目标预编码准入审计补充（2026-12-23）
+
+候选分支 `test/zl04-target-admission-20261223` 的 ZL-05B 源码复核确认：当前 `transmitLocalUdpMessage()` 在进入 `transmitLocalUdpMessageInternal()` 路由解析前，已对所有未 ACK 固定目标执行单包编码/分片构建；实际主路由选择（`LanAdaptiveRouteSelector.selectPrimaryBinding()`、当前绑定校验及单监听器缓存路由约束）发生在后续阶段。仅把 ZL-05A 的 `isTargetBuildEligible()` 接入预编码循环仍不充分，必须先用与真实发送一致的路由规则生成只读路由快照，并以实际准备发送的目标集合建立 ACK 等待集合。预检仅用于避免无效构建，发送前仍须重新验证 RouteBinding、Socket/Listener Lease、generation，并由 `markAttempt()` 做事务性最终准入。
+
+另确认 `LanP2pProtocol.encode()` 以通用 `IllegalArgumentException` 表示超出 `MAX_DATAGRAM_BYTES`，而 `TrackingService` 当前捕获任意 `Exception` 就回退分片。协议校验/JSON/HMAC 等非超限异常不应被误判为超长消息。后续实现应引入明确的“数据报超限”异常类型，只有该异常允许单包转分片；其他异常必须保留为真实构建失败。
+
+本批仅完成源码链路审计与修复约束细化；没有新增候选代码、没有运行测试/CI、没有 APK 或设备验证。生产运行时代码未修改。状态：`ZL-05B_AUDIT_COMPLETE / IMPLEMENTATION_PENDING`。
