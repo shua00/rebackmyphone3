@@ -696,3 +696,23 @@ WS-ASSETS 从原来的冷启动/对话校准资产链维护，扩展为覆盖整
 - **下一项唯一主任务：** 在后续每个适用 P0/P1 修复批次中实际执行“修复验收 + 学习复盘 + 知识条目更新 + 门禁回归”，并在下一次里程碑复审时首次汇总可核验的资产健康度和效果指标；不为填指标而虚构数据或启动无价值测量。
 - **关闭条件：** WS-ASSETS 作为持续性治理工作线不以一次文档批次关闭；A1–A3 建设批次可关闭，但工作线保持 ACTIVE，按触发器和季度节奏持续维护。
 - **授权边界：** 本次仅更新治理文档；没有 runtime/tests/workflow/schema/build/deployment 变更，没有创建分支、合并候选、APK 安装、Armbian 操作或真机测试。docs-only 不代表运行时 CI 通过。
+
+
+## 39. ZL-05B-12 修复验收与经验复盘（2026-12-23）
+
+评价卡：`docs/repair-reviews/ZL-05B-12_ACCEPTANCE_REVIEW.md`；候选分支 `test/zl04-target-admission-20261223`；tested SHA `14f3dd92d99b4b6301adcab68182b6971db0b6a9`；CI #4228（`51243691554`），8/8 success。
+
+**验收状态：**
+- `ROOT_CAUSE_CONFIRMED`：PASS。
+- `CODE_FIX_VERIFIED`：PASS。
+- `CI_GREEN`：PASS。
+- `DOCUMENTED_AND_REVIEWED`：PASS。
+- 独立 OS 进程/实体设备阶段：`INSUFFICIENT_EVIDENCE`，继续 pending。
+
+**回归测试复核：**`idleListenerBlocksWithoutPollingAndSocketCloseWakesRestart` 的 `SO_TIMEOUT == 0` 断言能使旧 3000ms timeout 代码失败；这是源码对照结论，不是旧 SHA 实际执行测试。350ms 空闲观察本身不足以等待旧 timeout 到期。双 Service 会话维持 E3，只有一端使用生产主 Listener，另一端使用测试 ingress socket 接生产认证处理链。
+
+**经验回流：**此前审计缺少“空闲周期唤醒”独立审计项。后续审计必须检查 `setSoTimeout`、`SocketTimeoutException`、timeout/continue、timer/扫描，并追踪是否存在可替代的生命周期事件唤醒。复用 `DR-DF-001`、`FP-DF-001`、`TP-DF-001`，不重复创建同义资产。
+
+**未关闭项：**Android↔Android 多设备真实网络矩阵、两个独立 OS 进程/设备同时运行生产 Listener、Android↔Rescue2 实机、长消息/分片物理网络闭环，以及 CPU/调度/能耗实测。候选不合并，APK 未安装。
+
+本批只完成验收与学习复盘，不替代下一项 ZL-03 资源准入/消息构建优化工作；后续按问题台账 §7/§8 的顺序开展，不重做 ZL-05B-12 已覆盖部分。
