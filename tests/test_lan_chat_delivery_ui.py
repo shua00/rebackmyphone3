@@ -33,6 +33,7 @@ class LanChatDeliveryUiTests(unittest.TestCase):
         end = service.index("private void notifyLanChatSendRejected", start)
         admission = service[start:end]
         self.assertIn("LanP2pFragments.validateMessageBody(message)", admission)
+        self.assertIn("LanP2pProtocol.validateWorstCaseChatFragmentEnvelope(getUniqueDeviceId(), messageId)", admission)
         self.assertNotIn("buildAuthenticatedLanChatFragmentPackets", admission)
         self.assertNotIn("buildAuthenticatedLanChatPacket(", admission)
         self.assertNotIn("LanP2pProtocol.encode(", admission)
