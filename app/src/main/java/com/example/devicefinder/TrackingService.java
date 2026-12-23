@@ -10081,7 +10081,7 @@ public class TrackingService extends Service implements LocationListener {
                     rescueSocket.setBroadcast(true);
                     rescueSocket.bind(new InetSocketAddress(8888));
                 }
-                rescueSocket.setSoTimeout(3000);
+                // Blocking receive is intentionally woken by the owning lifecycle closing this socket.
                 final DatagramSocket publishedSocket = rescueSocket;
                 final java.util.concurrent.atomic.AtomicBoolean socketPublished =
                         new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -10154,9 +10154,6 @@ public class TrackingService extends Service implements LocationListener {
                                 || listenerInstance.isStopRequested()
                                 || (listenerPathVersion != null
                                     && !lanPathLifecycle.isCurrent(listenerPathVersion))) break;
-                    } catch (java.net.SocketTimeoutException te) {
-                        continue;
-                    }
                     if (plannedPrimaryPath != null && !isDatagramFromLanPath(plannedPrimaryPath, packet)) {
                         continue;
                     }
@@ -10393,6 +10390,14 @@ public class TrackingService extends Service implements LocationListener {
             } catch (java.net.BindException be) {
                 listenerFailed = true;
                 FileLogger.log(this, "UDP", "❌ bind 失败: " + be.getMessage());
+            } catch (java.net.SocketException socketClosed) {
+                // Intentional retirement closes the blocking receive socket after revoking
+                // its exact Lease. Treat that wake-up as lifecycle completion, not failure.
+                if (!serviceDestroyed && !listenerInstance.isStopRequested()) {
+                    listenerFailed = true;
+                    FileLogger.log(this, "UDP", "❌ Listener socket 意外关闭: "
+                            + socketClosed.getClass().getSimpleName());
+                }
             } catch (Exception e) {
                 listenerFailed = true;
                 Log.e("TrackingService", "UDP 监听异常: " + e.toString());
