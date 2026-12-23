@@ -31,7 +31,7 @@ final class LanChatAckGraceRouteRefreshPolicy {
         if (allTargetsAcked) return Decision.ALL_TARGETS_ACKED;
         if (hadUdpDispatchAttempt) return Decision.UDP_ATTEMPTED_WITH_MISSING_ACK;
         if (routeCandidateCount == 0) return Decision.NO_ROUTE_CANDIDATE;
-        // Includes buildAdmittedCount == 0 when every candidate is in retry backoff.
+        // A candidate may remain outside this build because its retry deadline has not arrived.
         return Decision.ROUTE_CANDIDATE_HELD_BEFORE_UDP;
     }
 }
