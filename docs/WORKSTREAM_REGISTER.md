@@ -20,7 +20,7 @@
 
 | ID | 工作线路 | 优先级 | 状态 | 当前主任务 | 权威明细 |
 |---|---|---:|---|---|---|
-| WS-FIELD | #4029 手机现场问题调查 | P0 | IN_PROGRESS / CANDIDATE_READY | ZL-01/02完成；ZL-03设计定稿；ZL-04已复核相关分支与现有测试，并从生产HEAD建立唯一隔离候选test/zl04-target-admission-20261223；下一步在该候选实施目标级准入与测试 | PHONE_FIELD_TEST_LEDGER.md；[ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md](ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md) §7–§9；本文件 §20–§21 |
+| WS-FIELD | #4029 手机现场问题调查 | P0 | IN_PROGRESS / CANDIDATE_IMPLEMENTATION | ZL-01–04完成；ZL-05A已补齐候选目标重试快照和advisory策略，但尚未接入发送构建循环；ZL-05B待完成统一路由准入及短/长消息构建计数测试 | PHONE_FIELD_TEST_LEDGER.md；[ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md](ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md) §7–§10；本文件 §20–§22 |
 | WS-AUDIT | 第三方审计成果复核与 PAUSE-007 收尾 | P1 | PAUSED | 保留 U-01..U-38 成果；核实材料完整性并逐项映射当前生产代码 | PAUSED_WORK_RESUME_REGISTER.md §6/§8 |
 | WS-STAGE0 | 三服务异构独立进程 E2E | P1 | IN_PROGRESS / PARTIALLY_VERIFIED / NOT EXIT | 已有三服务独立 OS process harness；不再从零搭建。因WS-FIELD P0日志增长专项优先，Stage-0 M1暂缓 | GOVERNANCE_MASTER.md §3.64–§3.66；本文件 §17–§19；PR #14/#15/#16 |
 | WS-VALIDATION | 仿真、故障注入与测试逃逸改进 | P1 | PLANNED | 设计网络、ACK/fragment、进程编排、Android lifecycle harness | ENGINEERING_VALIDATION_STANDARD.md |
@@ -314,3 +314,27 @@
 - 候选：`test/zl04-target-admission-20261223`，基线`6d48010604b84ab0e2e235f703e82c1efdaed69c`。
 - IMPLEMENTATION_NOT_STARTED / CI_NOT_RUN / DEVICE_NOT_VERIFIED。
 - 下一步：在候选分支实施目标级准入，并添加短/长消息混合目标的构建计数测试；不得在生产分支直接改runtime。
+
+
+## 22. ZL-05A候选实现进度（2026-12-23）
+
+### 22.1 候选与改动
+
+- 候选分支`test/zl04-target-admission-20261223`，基线`6d48010604b84ab0e2e235f703e82c1efdaed69c`，当前HEAD`e010408bc593648c1540f58d123cb456a955cd1e`。
+- 仅改动`LanChatRetryPolicy.java`、`LanChatStore.java`、`LanChatRetryPolicyTest.java`、`LanChatStorePersistenceTest.java`。
+- Target快照补充SQLite已有的`last_attempt_endpoint`和`last_attempt_at`；新增纯advisory准入策略复用既有重试延迟。未修改数据库schema/版本。
+- 新增纯策略测试与Robolectric持久化快照测试；源码已回读确认新增字段、查询和断言存在，但未执行测试。
+
+### 22.2 当前边界
+
+- `isTargetBuildEligible()`目前尚未被TrackingService调用；因此本次提交只是构建准入所需的元数据/策略基础，不是有效运行时性能修复。
+- 仍需在ZL-05B统一解析RouteBinding和单监听器缓存回退路径；不可仅凭Peer存在或SQLite endpoint推断可发送。
+- ACK观察集合、实际可发送集合和packet map必须一致；不得因未到重试时间而错误等待ACK或改变发现/challenge行为。
+- 最终事务性`markAttempt()`、Socket/Listener Lease/generation检查、ACK持久化、真实Path A失败→Path B链均保持权威。
+
+### 22.3 状态
+
+- ZL-05A_CODE_ADDED / NOT_INTEGRATED / TESTS_NOT_RUN / CI_NOT_RUN / DEVICE_NOT_VERIFIED。
+- 当前候选4 commits、4文件变更；无PR、未合并。生产runtime未修改。
+- Build APK workflow的push过滤不包含该候选分支；Actions查询没有该分支run。workflow_dispatch未执行，故不得声称CI或新增测试通过。
+- 下一步ZL-05B：统一路由准入快照、接入短/长消息预构建过滤、增加混合可达性构建计数和恢复测试；保持最终发送门禁和Path A→Path B真实链。
