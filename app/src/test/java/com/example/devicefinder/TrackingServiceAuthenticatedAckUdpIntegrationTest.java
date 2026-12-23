@@ -116,7 +116,7 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
     @Test public void productionPathSenderAndRemoteUdpPeerCompleteMessageAckSession()
             throws Exception {
         LanDispatchGate gate = (LanDispatchGate) getField(service, "lanDispatchGate");
-        LanPathDatagramSender sender = new LanPathDatagramSender(gate, lifecycle);
+        LanChatPathDatagramSender sender = new LanChatPathDatagramSender(gate, lifecycle);
         String localDeviceId = (String) invoke(service, "getUniqueDeviceId");
         JSONObject message = LanP2pProtocol.create(
                 "chat.msg", localDeviceId, "android", "android-main");
