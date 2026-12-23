@@ -369,3 +369,16 @@
 - 真实发送边界的 RouteBinding/Lease/generation 最终校验不变。
 - 限制：快照调用点仍晚于预编码；本批不代表昂贵构建已按路由过滤，不代表 ACK 集合已调整。底层现有测试覆盖选择器/缓存策略/注册表生命周期，但无新服务级集成测试。未运行测试/CI/设备验证。
 - 状态：`ZL-05B-2_ROUTE_RESOLUTION_EXTRACTED / NOT_YET_PREBUILD_ADMISSION`。
+
+
+## 26. ZL-05B-3：构建前目标准入接入
+
+候选 `test/zl04-target-admission-20261223` HEAD `75b0490fdfe7eb7f11b09633945a3183442f24b9`：
+- 路由快照解析前移到短消息包/长消息分片预构建之前。
+- 固定目标逐一执行当前 ACK 复核、真实路由候选复核、重试预算/endpoint/backoff 准入；未通过者不构建数据包/分片。
+- 仅把实际准入并已构建的目标放入传递给发送阶段的 RouteSnapshot；ACK 等待集合仍从最终可发送 endpoint 集合生成。
+- 空目标首次发现广播与固定目标 directed challenge/discovery 保持原路径；发送事务 `markAttempt()` 和发送边界 RouteBinding/Lease/generation 校验保持。
+- ACK 快照后竞态：构建前再查一次 ACK，发送事务仍最终裁决。
+- 新增混合目标策略测试，模拟 1 个路由有效且重试到期目标 + 无路由/退避/ACK/预算耗尽 4 类排除项，期望 build admission count=1。
+- 测试未执行；Actions push 查询 0 runs，build.yml push 分支白名单不含该候选分支；无 APK/设备验证。
+- 状态：`ZL-05B-3_PREBUILD_ADMISSION_IMPLEMENTED / TESTS_AND_CI_PENDING`。生产运行时代码未改。
