@@ -181,3 +181,14 @@ ZL-03 Batch C 已有方案 A（per-peer full authenticated packet cache），Run
 B3.1 推荐方案 B：复用 ZL-04 B3 PreparedMessage，只为当前 ACK bitmap 缺失窗口最多 8 片生成 JSON/HMAC；全 ACK 只构建最后一片 completion probe；初始 wildcard broadcast 只构建首 8 片；短消息路径不变。窗口构建必须在对应 endpoint markAttempt 前，Path A→B fallback 复用同一窗口 bytes 或按最新 bitmap 重建最多 8 片，原 RouteBinding/Lease/generation/dispatch gate 保持不变。
 
 实施须另行授权，拆 B3.1-A builder/count tests、B3.1-B initial/broadcast/continuation integration、B3.1-C fallback + long-message final ACK/Outbox terminal E2E。B5 FileLogger 暂缓；#4029、E4/E5 pending。当前只完成设计评估，未改 runtime/tests。
+
+
+## §13 ZL-04 B3.1-A Window Builder 已完成（2026-12-23）
+
+报告：`docs/repair-reviews/ZL04_B3_1_A_WINDOW_BUILDER_20261223.md`。
+
+候选 `test/zl04-target-admission-20261223` 最终 SHA `576f84e6d75ae3e5319f2c081e41e6cbe22ee27c`。新增独立 `LanChatFragmentWindowBuilder` +203 行和 8 场景测试 +225 行。378 片首窗实际 encode 8 次；ACK bitmap skip、推进窗口、all-acked completion probe 1 片、peer HMAC isolation、wildcard 首窗、bitmap 边界、MTU 均有测试。
+
+最终 Run #4343 / 51328019313，8/8 jobs success；Android unit tests、debug build、slim release build 均通过。#4341 Java 标识符错误、#4342 Robolectric runner 缺失已修复并如实保留历史记录。
+
+当前只完成独立 builder，不接入 TrackingService。下一步 B3.1-B 接入 initial unicast/broadcast/ACK continuation；B3.1-C 接 Path A→B、long-message final ACK/Outbox terminal E2E。#4029 与 E4/E5 仍 pending。
