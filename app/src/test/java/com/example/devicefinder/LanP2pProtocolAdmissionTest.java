@@ -19,7 +19,7 @@ public class LanP2pProtocolAdmissionTest {
         String identity = LanP2pProtocol.maxPeerIdBudgetProbe();
         int encodedBytes = LanP2pProtocol.validateWorstCaseChatFragmentEnvelope(
                 identity, "message-id");
-        assertEquals(1197, encodedBytes);
+        assertEquals(1199, encodedBytes);
 
         // Verify the preflight count against the actual authenticated canonical wire packet.
         JSONObject packet = LanP2pProtocol.create("chat.fragment", identity, "android", "android-main");
@@ -35,6 +35,9 @@ public class LanP2pProtocolAdmissionTest {
         assertEquals("preflight must match the actual worst-case authenticated envelope",
                 encodedBytes, actual.length);
         assertTrue(actual.length <= LanP2pProtocol.MAX_DATAGRAM_BYTES);
+        assertThrows(IllegalArgumentException.class, () ->
+                LanP2pProtocol.validateWorstCaseChatFragmentEnvelope(
+                        repeat('"', 98), "message-id"));
     }
 
     @Test
