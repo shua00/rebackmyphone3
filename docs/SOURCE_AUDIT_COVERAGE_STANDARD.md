@@ -77,3 +77,8 @@ Android NetworkCallback、Service lifecycle、listener/socket generation、lease
 ### 9.6 修复验收与证据/分支治理标准（2026-12-23起强制）
 
 问题修复不得仅以代码提交或 CI 绿色作为完整结项。每项修复必须按 `docs/ISSUE_REPAIR_ACCEPTANCE_STANDARD.md` 完成根因、设计原则、测试设计、最终 CI、回归、成本、残余风险、独立复核和权威文档评价。测试可证明范围必须按 `docs/TEST_EVIDENCE_LEVELS.md` 标级，明确区分静态、单元、组件、同进程真实 I/O、独立进程、实体设备和长稳矩阵；不得跨级外推。分支复用/新建/关闭按 `docs/BRANCH_LIFECYCLE_STANDARD.md` 执行，禁止默认一问题一分支。生产同步仍需单独授权。
+
+
+### 9.7 持续学习、缺陷预防与真机前移发现（2026-12-23起强制）
+
+审计不只寻找当前代码缺陷，还必须检查本次变更是否复用已确认经验资产、是否引入已知失败模式，以及能否把风险前移到设计/编码/提交/CI 阶段。P0/P1、真机逃逸和每批修复必须进行学习复盘。审计输出应提出可执行的预防规则、旧缺陷回归测试、静态/CI 门禁或真机矩阵更新，并评估新增门禁的误报、运行时间和维护成本。具体执行见 `docs/EXPERIENCE_LEARNING_PREVENTION_STANDARD.md`。
