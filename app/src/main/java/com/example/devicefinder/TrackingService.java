@@ -8029,7 +8029,7 @@ public class TrackingService extends Service implements LocationListener {
             final java.util.Set<String> completionAwaitingPeerIds = awaitingPeerIds;
             final java.util.concurrent.CountDownLatch completionAck = ack;
             final int completionTotalPeerCount = totalPeerCount;
-            final int completionReachablePeerCount = buildAdmittedPeerCount;
+            final int completionBuildAdmittedPeerCount = buildAdmittedPeerCount;
             final LanChatStore completionStore = store;
             final long completionStartedAt = ackLoopStartedAt;
             // Publish the grace state before scheduling: a fast scheduler must never
@@ -8039,7 +8039,7 @@ public class TrackingService extends Service implements LocationListener {
             boolean completionScheduled = scheduleLanChatTask("chat-ack-grace-" + messageId, () -> {
                 Runnable completion = () -> completeLanChatAckWindow(messageId,
                         completionAwaitingPeerIds, completionAck,
-                        completionTotalPeerCount, completionReachablePeerCount,
+                        completionTotalPeerCount, completionBuildAdmittedPeerCount,
                         completionStore, completionStartedAt, hadUdpDispatchAttempt.get());
                 try {
                     lanChatIoExecutor.execute(completion);
@@ -8052,7 +8052,7 @@ public class TrackingService extends Service implements LocationListener {
                 ackCleanupDeferred = false;
                 completeLanChatAckWindow(messageId, completionAwaitingPeerIds,
                         completionAck, completionTotalPeerCount,
-                        completionReachablePeerCount, completionStore, completionStartedAt,
+                        completionBuildAdmittedPeerCount, completionStore, completionStartedAt,
                         hadUdpDispatchAttempt.get());
             }
         } finally {
