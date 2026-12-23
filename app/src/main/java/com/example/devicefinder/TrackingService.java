@@ -7090,7 +7090,7 @@ public class TrackingService extends Service implements LocationListener {
                         preparedBroadcastData = buildAuthenticatedLanChatPacket(
                                 senderPeerId, "*", messageId, message);
                         preparedBroadcastFragments = null;
-                    } catch (Exception oversizedSinglePacket) {
+                    } catch (LanP2pProtocol.DatagramTooLargeException oversizedSinglePacket) {
                         preparedBroadcastData = null;
                         preparedBroadcastFragments = buildAuthenticatedLanChatFragmentPackets(
                                 senderPeerId, "*", messageId, message, messageCreatedAtMs);
@@ -7103,7 +7103,7 @@ public class TrackingService extends Service implements LocationListener {
                         try {
                             preparedPeerPackets.put(target.peerId,
                                     buildAuthenticatedLanChatPacket(senderPeerId, target.peerId, messageId, message));
-                        } catch (Exception oversizedSinglePacket) {
+                        } catch (LanP2pProtocol.DatagramTooLargeException oversizedSinglePacket) {
                             preparedPeerFragmentPackets.put(target.peerId,
                                     buildAuthenticatedLanChatFragmentPackets(
                                             senderPeerId, target.peerId, messageId, message, messageCreatedAtMs));
