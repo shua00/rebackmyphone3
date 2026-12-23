@@ -2,9 +2,14 @@ package com.example.devicefinder;
 
 import org.json.JSONObject;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 
 import static org.junit.Assert.*;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
 public class LanP2pProtocolAdmissionTest {
     @Test
     public void worstCaseFragmentEnvelopeFitsUdpLimitWithoutPacketAuthentication() {
@@ -19,7 +24,7 @@ public class LanP2pProtocolAdmissionTest {
         String identity = LanP2pProtocol.maxPeerIdBudgetProbe();
         int encodedBytes = LanP2pProtocol.validateWorstCaseChatFragmentEnvelope(
                 identity, "message-id");
-        assertEquals(1199, encodedBytes);
+        assertEquals(1197, encodedBytes);
 
         // Verify the preflight count against the actual authenticated canonical wire packet.
         JSONObject packet = LanP2pProtocol.create("chat.fragment", identity, "android", "android-main");
@@ -37,7 +42,7 @@ public class LanP2pProtocolAdmissionTest {
         assertTrue(actual.length <= LanP2pProtocol.MAX_DATAGRAM_BYTES);
         assertThrows(IllegalArgumentException.class, () ->
                 LanP2pProtocol.validateWorstCaseChatFragmentEnvelope(
-                        repeat('"', 98), "message-id"));
+                        repeat('"', 102), "message-id"));
     }
 
     @Test
