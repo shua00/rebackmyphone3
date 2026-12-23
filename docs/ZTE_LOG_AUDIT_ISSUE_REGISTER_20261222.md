@@ -305,3 +305,10 @@ ACK latch 当前从真实 `dispatchEndpoints` 派生。未来按预编码资格�
 候选分支新增专用 `LanP2pProtocol.DatagramTooLargeException`，由 `encode()` 在实际 UTF-8 编码字节数超过 `MAX_DATAGRAM_BYTES` 时抛出。`TrackingService` 两处（空目标广播、固定目标定向发送）由捕获任意 `Exception` 改为仅捕获专用超限异常后构建分片；其他输入/协议/认证构建异常直接进入原有失败处理，不再被错误解释为消息过长。
 
 新增单元测试覆盖超限分类及无效协议类型不触发超限分类。候选 HEAD `674b440ead1cac4929d23a901d891a34a9ecedd0`。测试/CI/设备验证均未执行；生产运行时代码未改。此为 ZL-05B 第一子步骤，不代表目标预编码准入已完成。
+
+
+## 13. ZL-05B-2：路由资格解析集中化
+
+候选 `TrackingService` 已把原固定目标路由解析循环抽取为 `resolveLanChatTargetRoutes()`，返回只读包装的 `LanChatTargetRouteSnapshot`。规则保持原样：优先选当前 path-scoped RouteBinding 并检查 registry current；只有严格单监听器兼容路径满足当前 socket/lease/generation、持久化验证路由、同子网策略时才接受 SQLite endpoint。此抽取没有改变发现/challenge顺序和真实发送边界的最终校验。
+
+审计特别确认快照当前仍在预编码完成之后调用。因此它目前是规则集中化，不是性能修复；无路由目标仍会在前面构建数据包/分片。ACK 等待集合尚未随预编码资格过滤。底层选择器/缓存策略/Path Registry 测试已有覆盖，但无本次服务级快照测试。测试/CI/APK/设备均未运行/验证。候选 HEAD `b4c8693b670550f1d9741f5746975a8b64f6ebc2`；生产运行时代码未改。
