@@ -927,6 +927,97 @@ public class TrackingServiceLanFallbackIntegrationTest {
         assertTrue("Path B lease remains current", runtime.isCurrent(fallbackLease));
     }
 
+    @Test
+    public void serviceOutboxPlannerArmsOneDeadlineAndCancelsItAfterFinalAck() throws Exception {
+        LanChatOutboxWakeTimer timer =
+                (LanChatOutboxWakeTimer) getField(service, "lanChatOutboxWakeTimer");
+        Method plan = TrackingService.class.getDeclaredMethod("scheduleLanChatRetryFromOutbox");
+        plan.setAccessible(true);
+
+        long before = System.currentTimeMillis();
+        plan.invoke(service);
+        assertTrue("real Service planner must arm its owned scheduled wake",
+                timer.hasPendingWake());
+        long firstDeadline = timer.deadlineAtMs();
+        assertTrue("unattempted fixed target uses the first bounded retry delay",
+                firstDeadline >= before + LanChatRetryPolicy.OUTBOX_RETRY_FIRST_DELAY_MS - 100L
+                        && firstDeadline <= before + LanChatRetryPolicy.OUTBOX_RETRY_FIRST_DELAY_MS + 1000L);
+        long firstGeneration = timer.generation();
+
+        plan.invoke(service);
+        assertEquals("replanning later must not replace or postpone the earlier wake",
+                firstGeneration, timer.generation());
+        assertEquals(firstDeadline, timer.deadlineAtMs());
+
+        assertTrue("authenticated final ACK must commit the only target",
+                store.acknowledge(MESSAGE_ID, PEER_ID));
+        plan.invoke(service);
+        assertFalse("terminal Outbox rows must not retain a scheduled retry wake",
+                timer.hasPendingWake());
+        assertEquals(Long.MAX_VALUE, timer.deadlineAtMs());
+        assertTrue("cancellation must invalidate the earlier callback generation",
+                timer.generation() > firstGeneration);
+    }
+
+    @Test
+    public void realServiceScheduledWakeRunsRetryAndUsesPathBFallback() throws Exception {
+        assertTrue("seed a persisted completed attempt so the Service computes a near deadline",
+                store.markAttempt(MESSAGE_ID, PEER_ID, "192.168.50.11:8887", "wake-seed"));
+        LanChatOutboxWakeTimer timer =
+                (LanChatOutboxWakeTimer) getField(service, "lanChatOutboxWakeTimer");
+        Method plan = TrackingService.class.getDeclaredMethod("scheduleLanChatRetryFromOutbox");
+        plan.setAccessible(true);
+
+        long before = System.currentTimeMillis();
+        plan.invoke(service);
+        assertTrue("the Service must arm the real scheduler, not a test-only wake path",
+                timer.hasPendingWake());
+        assertTrue("the persisted first-attempt backoff should be near 250ms",
+                timer.deadlineAtMs() >= before + 100L
+                        && timer.deadlineAtMs() <= before + 1000L);
+
+        DatagramPacket received = new DatagramPacket(new byte[4096], 4096);
+        receiver.receive(received);
+        String payload = new String(received.getData(), received.getOffset(),
+                received.getLength(), StandardCharsets.UTF_8);
+        assertTrue("scheduled Service wake must enter the production chat send path",
+                payload.contains("chat.message") && payload.contains(MESSAGE_ID));
+        assertTrue("the scheduled retry must exercise the injected Path A send failure",
+                ((FailingDatagramSocket) primarySocket).attemptedPayloadCount() > 0);
+
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        LanChatStore.Target target = null;
+        while (System.nanoTime() < deadline) {
+            List<LanChatStore.Target> targets = store.loadTargets(MESSAGE_ID);
+            if (!targets.isEmpty()) target = targets.get(0);
+            if (target != null && target.attemptCount >= 3) break;
+            Thread.sleep(10L);
+        }
+        assertNotNull("the durable target must remain present after scheduled retry", target);
+        assertTrue("the wake must persist Path A failure and Path B fallback attempts",
+                target.attemptCount >= 3);
+        assertEquals("the final attempted endpoint must be the verified Path B route",
+                expectedPathBEndpoint(), target.lastAttemptEndpoint);
+        assertFalse("UDP fallback success is not a final authenticated ACK",
+                store.isTargetAcked(MESSAGE_ID, PEER_ID));
+    }
+
+    @Test
+    public void serviceDestroyClosesItsOutboxWakeTimerAndInvalidatesCallback() throws Exception {
+        LanChatOutboxWakeTimer timer =
+                (LanChatOutboxWakeTimer) getField(service, "lanChatOutboxWakeTimer");
+        assertTrue(timer.scheduleAt(System.currentTimeMillis() + 60_000L));
+        assertTrue(timer.hasPendingWake());
+
+        controller.destroy();
+        controller = null;
+
+        assertFalse("Service teardown must cancel the owned wake", timer.hasPendingWake());
+        assertEquals(Long.MAX_VALUE, timer.deadlineAtMs());
+        assertFalse("a destroyed Service timer cannot accept another wake",
+                timer.scheduleAt(System.currentTimeMillis() + 1L));
+    }
+
     /** Path A remains a valid bound lease but deterministically fails only at send(). */
     private static final class FailingDatagramSocket extends DatagramSocket {
         private final List<byte[]> attemptedPayloads = Collections.synchronizedList(new ArrayList<byte[]>());
