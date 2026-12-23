@@ -483,3 +483,17 @@
 - 仍待：authenticated `chat.ack` 真正回包/持久化闭环、迟到/重复 ACK 与路径撤销竞态、APK 安装及 ZTE/Note8/Redmi 4X/STA+AP/VPN/漫游设备验证。
 - 生产分支运行时代码未改、候选未合并、APK 未安装。
 - 状态：`UI_SINGLE_ARGUMENT_DURABLE_SEND_PATH_A_TO_B_VERIFIED / CI_GREEN / AUTHENTICATED_ACK_AND_DEVICE_VALIDATION_PENDING`。
+
+
+## 34. ZL-05B-9：真实 UDP authenticated ACK 入站闭环
+
+候选分支 `test/zl04-target-admission-20261223` 最终 HEAD `bcc27f1cf4ac391b7620035ebc41b0573dde097d`。
+- 本批相对 ZL-05B-8 仅新增 `app/src/test/java/com/example/devicefinder/TrackingServiceAuthenticatedAckUdpIntegrationTest.java`（232 行）；候选生产 runtime 未改。
+- 真实 UDP DatagramSocket 发出带 HMAC 的 v2 `chat.ack`，接收端真实 socket receive 后进入生产 `handleSecondaryLanRealtimePacket()` / authenticated decode / ACK ingress receipt / ACK worker / `LanChatStore.acknowledge()`，最终 SQLite target acked 且 Outbox all-targets-acked/delivered。
+- 覆盖有效 ACK、重复 ACK 异步处理后状态不回退、认证但未准入的 peer ID、同 peer 从未验证来源端口 8889、Lease 撤销后才到达的 ACK。既有 receipt tests 覆盖 ACK 已在有效 Lease 下捕获后才撤销：只允许精确 message-scoped durable mutation，不恢复 route/dispatch 权限；path-write gate 先撤销则捕获失败。
+- 测试边界：socket receive 是真实 UDP；随后调用生产 package-private realtime packet seam，不是生产 listener thread 的完整 receive-loop E2E。ACK 由测试端同一协议编码器生成，不等于双设备或 Rescue2 实机互操作，也未与 Path A→B 发送测试组成一次端到端会话。
+- Run `51237602222` / #4211：终态 success，8/8 jobs 全部成功。Python 616/1 skipped；Windows socket binding 14/1 skipped；双平台 simulator 各 57；双平台 Rescue2 model 各 15；Android unit tests、Debug、slim Release 全通过。
+- Artifact `17622502309`，834,088 bytes，ZIP SHA-256 `b3296790c3594a8e39d1fde85ced62bb0e9f7589a58ab5bddfa840f778c8467e`。
+- 过程：Run #4209 的 wrong-source-endpoint 夹具断言误固定 8887，实际数据报源端口为 8889，失败发生在生产 handler 前；修正端口断言后 #4210 全绿；重复 ACK 异步状态断言加强后的最终 #4211 全绿。未放宽生产门禁/跳过测试。
+- 未安装 APK；未完成 ZTE/Note8/Redmi 4X、Android↔Android/Rescue2、STA+AP/VPN/漫游实机验证；未合并候选。
+- 状态：`AUTHENTICATED_UDP_ACK_TO_DURABLE_OUTBOX_VERIFIED / CI_GREEN / TWO_DEVICE_AND_DEVICE_VALIDATION_PENDING`。
