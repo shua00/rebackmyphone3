@@ -48,10 +48,10 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
     private static final String SECOND_MESSAGE_ID = "two-service-b-to-a";
     private static final String SECRET = "your_private_secret_key";
 
-    private ServiceController<IsolatedIdentityService> receiverController;
-    private ServiceController<IsolatedIdentityService> senderController;
-    private IsolatedIdentityService receiver;
-    private IsolatedIdentityService sender;
+    private ServiceController<ReceiverService> receiverController;
+    private ServiceController<SenderService> senderController;
+    private ReceiverService receiver;
+    private SenderService sender;
     private LanChatStore receiverStore;
     private LanChatStore senderStore;
     private LanChatListenerRuntime receiverRuntime;
@@ -84,10 +84,9 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
         pathFingerprint = path.diagnosticFingerprint();
 
         // Receiver first: it owns the real production UDP/8888 primary receive loop.
-        receiverController = Robolectric.buildService(IsolatedIdentityService.class).create();
+        receiverController = Robolectric.buildService(ReceiverService.class).create();
         receiver = receiverController.get();
-        receiver.useIdentity("df_two_receiver_prefs", RECEIVER_ID);
-        receiverStore = replaceStore(receiver, "df_two_receiver_");
+        receiverStore = (LanChatStore) getField(receiver, "lanChatStore");
         receiverRuntime = (LanChatListenerRuntime) getField(receiver, "lanChatListenerRuntime");
         receiverRegistry = (LanChatPathRegistry) getField(receiver, "lanChatPathRegistry");
         receiverLifecycle = (LanPathLifecycle) getField(receiver, "lanPathLifecycle");
@@ -96,10 +95,9 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
         // The second Service is a distinct service instance. Its normal 8888 listener
         // cannot own the same local port, so its authenticated ingress is represented by
         // a dedicated test socket on the protocol-approved peer port 8887.
-        senderController = Robolectric.buildService(IsolatedIdentityService.class).create();
+        senderController = Robolectric.buildService(SenderService.class).create();
         sender = senderController.get();
-        sender.useIdentity("df_two_sender_prefs", SENDER_ID);
-        senderStore = replaceStore(sender, "df_two_sender_");
+        senderStore = (LanChatStore) getField(sender, "lanChatStore");
         senderRuntime = (LanChatListenerRuntime) getField(sender, "lanChatListenerRuntime");
         senderRegistry = (LanChatPathRegistry) getField(sender, "lanChatPathRegistry");
         senderLifecycle = (LanPathLifecycle) getField(sender, "lanPathLifecycle");
@@ -483,14 +481,6 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
         fail("receiver Service primary Listener did not publish a current UDP/8888 Lease");
     }
 
-    private static LanChatStore replaceStore(TrackingService service, String prefix) throws Exception {
-        LanChatStore old = (LanChatStore) getField(service, "lanChatStore");
-        if (old != null) old.close();
-        LanChatStore isolated = new LanChatStore(new IsolatedDatabaseContext(service, prefix));
-        setField(service, "lanChatStore", isolated);
-        return isolated;
-    }
-
     private static Inet4Address findSiteLocalAddress() throws Exception {
         Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
         while (interfaces != null && interfaces.hasMoreElements()) {
@@ -533,25 +523,25 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
     }
 
     private static Field getDeclaredField(Object target, String name) throws Exception {
-        Field field = target.getClass().getSuperclass().getDeclaredField(name);
-        field.setAccessible(true);
-        return field;
+        Class<?> type = target.getClass();
+        while (type != null) {
+            try {
+                Field field = type.getDeclaredField(name);
+                field.setAccessible(true);
+                return field;
+            } catch (NoSuchFieldException missing) {
+                type = type.getSuperclass();
+            }
+        }
+        throw new NoSuchFieldException(name);
     }
 
     private static Object getField(Object target, String name) throws Exception {
-        Field field;
-        try { field = target.getClass().getDeclaredField(name); }
-        catch (NoSuchFieldException inherited) { field = getDeclaredField(target, name); }
-        field.setAccessible(true);
-        return field.get(target);
+        return getDeclaredField(target, name).get(target);
     }
 
     private static void setField(Object target, String name, Object value) throws Exception {
-        Field field;
-        try { field = target.getClass().getDeclaredField(name); }
-        catch (NoSuchFieldException inherited) { field = getDeclaredField(target, name); }
-        field.setAccessible(true);
-        field.set(target, value);
+        getDeclaredField(target, name).set(target, value);
     }
 
     private static Object invoke(Object target, String name) throws Exception {
@@ -560,18 +550,29 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
 
     private static Object invoke(Object target, String name,
             Class<?>[] parameterTypes, Object... arguments) throws Exception {
-        Method method = target.getClass().getSuperclass().getDeclaredMethod(name, parameterTypes);
-        method.setAccessible(true);
-        return method.invoke(target, arguments);
+        Class<?> type = target.getClass();
+        while (type != null) {
+            try {
+                Method method = type.getDeclaredMethod(name, parameterTypes);
+                method.setAccessible(true);
+                return method.invoke(target, arguments);
+            } catch (NoSuchMethodException missing) {
+                type = type.getSuperclass();
+            }
+        }
+        throw new NoSuchMethodException(name);
     }
 
-    private static final class IsolatedIdentityService extends TrackingService {
+    private abstract static class IsolatedIdentityService extends TrackingService {
+        private Context databaseContext;
         private SharedPreferences identityPreferences;
 
-        void useIdentity(String preferencesName, String deviceId) {
-            identityPreferences = getApplicationContext().getSharedPreferences(
-                    preferencesName, Context.MODE_PRIVATE);
-            identityPreferences.edit().putString("saved_device_id", deviceId).commit();
+        protected abstract String databasePrefix();
+        protected abstract String preferencesName();
+        protected abstract String deviceId();
+
+        @Override public Context getApplicationContext() {
+            return databaseContext == null ? super.getApplicationContext() : databaseContext;
         }
 
         @Override public SharedPreferences getSharedPreferences(String name, int mode) {
@@ -580,6 +581,26 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
             }
             return super.getSharedPreferences(name, mode);
         }
+
+        @Override public void onCreate() {
+            databaseContext = new IsolatedDatabaseContext(this, databasePrefix());
+            identityPreferences = super.getSharedPreferences(
+                    preferencesName(), Context.MODE_PRIVATE);
+            identityPreferences.edit().putString("saved_device_id", deviceId()).commit();
+            super.onCreate();
+        }
+    }
+
+    private static final class ReceiverService extends IsolatedIdentityService {
+        @Override protected String databasePrefix() { return "df_two_receiver_"; }
+        @Override protected String preferencesName() { return "df_two_receiver_prefs"; }
+        @Override protected String deviceId() { return RECEIVER_ID; }
+    }
+
+    private static final class SenderService extends IsolatedIdentityService {
+        @Override protected String databasePrefix() { return "df_two_sender_"; }
+        @Override protected String preferencesName() { return "df_two_sender_prefs"; }
+        @Override protected String deviceId() { return SENDER_ID; }
     }
 
     /** Prefixes SQLiteOpenHelper's fixed DB name so each Service has an independent ledger. */
