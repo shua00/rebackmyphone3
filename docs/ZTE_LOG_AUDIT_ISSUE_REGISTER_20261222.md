@@ -275,3 +275,15 @@
 - 旧test/fragment-build-observability-20261222分支的FragmentBuildTimingTest测试CPU/墙钟诊断和WakeLock guard，不测试目标准入；该分支与当前生产HEAD高度分叉，不复用。
 - 现存相关候选分支均明显分叉或基线过旧，故不直接复用。新建`test/zl04-target-admission-20261223`，初始SHA与生产HEAD `6d48010604b84ab0e2e235f703e82c1efdaed69c`完全相同。
 - 当前仅完成分支/测试复核。没有runtime/tests/workflow改动，没有CI/构建/安装/设备测试。下一步在该候选实施最小逐目标准入，短/长消息均要断言无资格目标构建计数为0，并保留最终发送事务门禁和Path A→Path B真实链。
+
+
+## 10. ZL-05A候选目标重试快照与策略基础（2026-12-23）
+
+- 在隔离候选`test/zl04-target-admission-20261223`（base `6d48010604b84ab0e2e235f703e82c1efdaed69c`）完成第一段实现，HEAD `e010408bc593648c1540f58d123cb456a955cd1e`。
+- `LanChatStore.Target`与`loadTargets()`现在暴露现有SQLite列`last_attempt_endpoint`/`last_attempt_at`；无DB schema变更。
+- `LanChatRetryPolicy.isTargetBuildEligible()`复用现有重试delay，按ACK、attempt cap、候选endpoint、endpoint是否变化和上次尝试时间进行只读预判。它是advisory gate；事务性`markAttempt()`仍为最终门禁。
+- 新增策略测试和目标快照持久化测试。文件回读确认代码/断言写入成功，但未运行Gradle/JUnit。
+- **尚未形成实际资源优化：** TrackingService预构建循环尚未调用该策略，故不能宣称无路由/未到期目标已停止构建。统一真实路由选择与准入集合、短/长消息构建计数、恢复与ACK观察行为仍在ZL-05B。
+- Actions查询未发现该候选分支run；Build APK workflow push分支过滤不包含该分支，workflow_dispatch尚未执行。无CI通过证据。
+- 无PR、无合并、无生产runtime同步、无APK构建/安装、无部署/设备验证。系统安全服务耗电告警因果仍为UNVERIFIED。
+- 状态：ZL-05A_CODE_ADDED / NOT_INTEGRATED / TESTS_NOT_RUN / CI_NOT_RUN / DEVICE_NOT_VERIFIED。
