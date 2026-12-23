@@ -285,3 +285,14 @@ ZL-04 B3.1 推荐方案 B：保留 B3 PreparedMessage payload cache，只构建�
 ZL-04 候选 `test/zl04-target-admission-20261223` 最终 SHA `576f84e6d75ae3e5319f2c081e41e6cbe22ee27c`，新增 builder/test 两文件 +428/-0，8 个测试覆盖 378 片首窗最多 8 次真实 encode、ACK skip/窗口推进、completion probe 1 片、peer HMAC isolation、wildcard、bitmap 边界和 MTU。Run #4343 / 51328019313 8/8 success；Android unit tests、debug、slim release build 均通过。
 
 只新增独立 builder，没有接入 TrackingService；初始单播、广播、ACK continuation、markAttempt 顺序和 Path A→B 仍待 B3.1-B/C。中间失败 #4341/#4342 已修复并保留记录。#4029 与 E4/E5 pending。
+
+
+## 15. B3.1-B Service Fragment Window 接入完成（2026-12-23）
+
+报告：`docs/repair-reviews/ZL04_B3_1_B_SERVICE_WINDOW_INTEGRATION_20261223.md`。
+
+ZL-04 候选 `test/zl04-target-admission-20261223`，基线 B3.1-A `576f84e6d75ae3e5319f2c081e41e6cbe22ee27c`，最终 SHA `a3eaf687fe320969a0d95cdeb0203fb876f97acf`。4 files +197/-139。TrackingService 已把 fixed-target unicast、wildcard broadcast first flight、ACK continuation 接入独立 builder；只构建当前 8 片对齐窗口中的 missing entries，all-acked 只构建最后一片 completion probe。window/progress 准备在 markAttempt 前；fallback 复用 Window，并在发送前按最新 durable bitmap 跳过已 ACK 项。RouteBinding / Lease / generation / final dispatch gate 保持。
+
+新增 partial ACK aligned-window 单测，总计 9 个 builder scenarios。Run #4353 / 51332574683 对最终 SHA 8/8 success；Python 618 tests / 1 skipped；Android unit tests、debug APK、slim release APK success。Artifact 17663335149 / 850,204 bytes，未安装。迁移期失败 #4346–#4351 与 path-filter skip #4352 均记录于专项报告。
+
+本批不证明 Path A→B 故障注入 E2E 或 final ACK / Outbox terminal E2E；E4/E5 pending，#4029 未关闭。下一批 B3.1-C。
