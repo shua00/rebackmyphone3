@@ -118,7 +118,7 @@ final class E4CrossProcessSessionHarness {
 
         awaitSenderStartupListenerAttempt();
         List<LanNetworkPath> completePlan = allPaths(plan);
-        LanPathLifecycle.SnapshotResult snapshot = lifecycle.reconcileCompletePlan(completePlan);
+        LanPathLifecycle.Reconciliation snapshot = lifecycle.reconcileCompletePlan(completePlan);
         LanPathVersion version = snapshot.current.versionFor(path.identity());
         if (version == null) throw new IllegalStateException("sender PathVersion was not published");
 
@@ -205,7 +205,7 @@ final class E4CrossProcessSessionHarness {
         send.setAccessible(true);
         send.invoke(service, body, messageId);
         result.putString("messageId", messageId);
-        result.putInt("fragmentCount", LanP2pFragments.split(messageId, body).size());
+        result.putInt("fragmentCount", LanP2pFragments.preflightMessageBody(body).fragmentCount);
         result.putString("senderPeerId", service.e4DeviceId());
         result.putString("targetPeerId", service.e4PeerId());
     }
