@@ -2090,3 +2090,24 @@ A–D 已建立单一集成候选 `integration/zl03-a-d-20261223`，最终 HEAD 
 关键关系：Recovery/INIT-04 已形成隔离整合分支，PR #12 合入该隔离分支而非生产；PR #13 仍 Open/Draft 且范围较大。Stage-0 E2E/cross-platform 为测试资产链，CI通过不等于Stage-0 Exit。Fragment observability 与 Rescue2 diagnostics 是不同诊断工作线。ZL-03 A–D 内部集成候选为 `integration/zl03-a-d-20261223` / `5cadabf...`，PR #17 Open/Draft；ZL-04/ZL-05 当前候选为 `test/zl04-target-admission-20261223` / `14f3dd9...`。两条工作线有共同祖先和文件级重叠，但核心 TrackingService/target admission 实现不同，尚未跨线集成验收。
 
 本快照区分 branch HEAD、tested SHA、Actions Run、PR head/base/merge target；不把旧 Run 自动外推到当前 HEAD。41个分支完整清单、17个PR状态、历史CI边界和分类建议见登记册。当前不删除或归档任何分支，不合并 PR #13/#17，不授权设备操作。下一项唯一技术审计为 ZL-03 ↔ ZL-04/ZL-05 跨工作线语义对照。
+
+
+## 3.91 ZL-03 ↔ ZL-04/ZL-05 跨工作线语义审计（2026-12-23）
+
+正式审计报告：docs/repair-reviews/ZL-03_ZL-04_CROSS_WORKSTREAM_AUDIT_20261223.md。
+
+当前候选：ZL-03 A–D 集成 integration/zl03-a-d-20261223 / 5cadabf54fd4ae5dcb345bb9dcf2f920298570b1；ZL-04/ZL-05 test/zl04-target-admission-20261223 / 14f3dd92d99b4b6301adcab68182b6971db0b6a9。两分支 compare merge-base 为 6d48010604b84ab0e2e235f703e82c1efdaed69c，状态 diverged（ZL-03 ahead 199 / behind 96）；ZL-03 不是 ZL-04 的派生分支。当前 compare 45 files，+5,892/-256。
+
+两边各自精确 HEAD 的 CI 均为 8/8 jobs success：ZL-03 Run #4299 / 51297326082；ZL-04/ZL-05 Run #4228 / 51243691554。该证据不代表跨线组合、真实设备、E4/E5、现场 ACK、磁盘 I/O、CPU 或能耗已验证。
+
+主要语义结论：
+1. 两边都有低成本 body validator 和逐目标 build admission；ZL-03 另有 worst-case fragment envelope preflight、BuildObserver 及服务级混合目标 builder 计数测试。
+2. ACK wait set 的基本语义相同；route refresh 条件不同。ZL-03 以 routeCandidatePeerCount 判定无 route，ZL-04 以 buildAdmittedPeerCount 判定，后者可能把“存在 route 但目标处于 backoff”误作需刷新路由。
+3. Outbox scheduler 是核心冲突：ZL-04 为消息级 minimumAttempts + boolean wake + 5秒 unattempted probe；ZL-03 为 per-target deadline + 单一 ScheduledFuture/deadline/generation + 每 peer 60秒低频 lost peer.ack fallback。ZL-03 更符合事件驱动和减少空闲扫描原则。LanChatStore.loadPending SQL hard cap 在 ZL-04 为50、ZL-03 为200，必须与 MAX_PENDING_MESSAGES 一起统一。
+4. ZL-03 有 bounded per-message/per-peer fragment packet cache；ZL-04 无。缓存尚无完整 ACK ingress→continuation→UDP E3 闭环。
+5. 两边均保留 Path/Lease/generation 最终门禁和 Path A→B fallback；ZL-04 的 handleLanChatPrimaryDispatchFailure() 测试 seam 应保留，带入 ZL-03 混合目标/真实 UDP loopback service tests，禁止双重 fallback。
+6. ZL-03 FileLogger Batch D 与 TrackingService 调用面兼容、依赖相对独立；但 100ms pending buffer、队列 overflow drop、写入失败不重试是明确 trade-off，设备 I/O/CPU/能耗未测。
+
+#4029 现场问题是 ZL-03 的问题来源/量化证据之一，不是代码祖先；现场 113,186 字节/378 片长消息及 ACK-window 重建推动 A–D 工作，但 PHONE-ISSUE-0001 最终 ACK/Outbox 终态仍 UNKNOWN/PENDING。不能以 CI #4299 或 #4228 宣称现场问题已闭环。
+
+当前决策：PR #17 保持 Draft，不整体合并或 cherry-pick；无生产 runtime 修改、无生产同步授权。若批准进入实现，优先复用现有 ZL-04/ZL-05 候选作为承载，逐批移植 ZL-03 的逐目标调度、缓存、协议预检和 FileLogger，并保留 ZL-04 后续 Listener/ACK 生命周期修复。详细差异、证据和测试计划见专项审计报告。
