@@ -118,7 +118,22 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 LanAdaptiveRouteSelector.selectFallbackBindings(registry, PEER_ID, primaryBinding,
                         pathA, android.os.SystemClock.elapsedRealtime(),
                         LanAdaptiveRouteSelector.MAX_FALLBACK_ROUTES);
-        assertEquals("the service-owned registry must expose one verified alternate path",
+        LanNetworkPath debugPathB = LanNetworkPath.localInterfaceCandidate("wlan1",
+                (Inet4Address) InetAddress.getByName("192.168.51.2"), 24,
+                (Inet4Address) InetAddress.getByName("192.168.51.255"));
+        String debugFingerprintB = debugPathB.diagnosticFingerprint();
+        LanChatListenerRuntime.Lease debugLeaseB = runtime.get(debugFingerprintB);
+        LanChatPathRegistry.RouteBinding debugBindingB =
+                registry.getFreshPeerRouteBinding(PEER_ID, debugFingerprintB,
+                        android.os.SystemClock.elapsedRealtime());
+        assertEquals("alternate route diagnostics: listeners=" + runtime.unicastListenerCount()
+                        + ", pathB=" + debugFingerprintB
+                        + ", lease=" + (debugLeaseB != null)
+                        + ", socketUsable=" + (debugLeaseB != null && debugLeaseB.isSocketUsable())
+                        + ", leaseCurrent=" + (debugLeaseB != null && runtime.isCurrent(debugLeaseB))
+                        + ", ownerActive=" + (debugLeaseB != null && debugLeaseB.resourceOwner != null
+                                && debugLeaseB.resourceOwner.isActive())
+                        + ", routeBinding=" + (debugBindingB != null),
                 1, fallbackCandidates.size());
         LanChatPathRegistry.RouteBinding expectedFallback = fallbackCandidates.get(0);
         assertTrue("alternate RouteBinding must still be current", registry.isCurrentBinding(expectedFallback));
