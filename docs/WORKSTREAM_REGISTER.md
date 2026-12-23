@@ -790,3 +790,8 @@ WS-ASSETS 从原来的冷启动/对话校准资产链维护，扩展为覆盖整
 - 证据：文件系统E2 batch/open/flush/FIFO、队列异步顺序、轮转、retention cadence、完整CI；无设备I/O、CPU/能耗、queue overflow field frequency或E4/E5。
 - 生产分支仅同步文档；不合并runtime。ZL-03转入跨批次集成评审。
 - 正式验收：`docs/repair-reviews/ZL-03_BATCH_D_ACCEPTANCE_REVIEW_20261223.md`。
+
+
+## §42 ZL-03 A–D 集成候选状态（2026-12-23）
+
+A–D 已组合为单一集成候选 `integration/zl03-a-d-20261223`，HEAD `5cadabf54fd4ae5dcb345bb9dcf2f920298570b1`；从生产 HEAD `14daf4e...` 建立，23 files，+2,340/-250。CI #4299 8/8 jobs success，Android unit/debug/slim release build通过。状态：INTEGRATED_CANDIDATE_CI_ACCEPTED；非生产合并/部署验收。E4/E5、真实设备I/O、CPU/能耗未测。详见 `docs/repair-reviews/ZL-03_A-D_INTEGRATION_ACCEPTANCE_20261223.md`。
