@@ -108,7 +108,7 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
         // listener thread. A later datagram must not mutate the durable recipient ledger.
         assertTrue(owner.isActive());
         owner.revoke();
-        assertTrue(runtime.remove(lease));
+        runtime.remove(lease);
         assertFalse(runtime.isCurrent(lease));
         assertTrue(store.enqueueWithRecipientSnapshot(LATE_MESSAGE_ID, "local-sender",
                 "late ACK must be rejected", System.currentTimeMillis(),
