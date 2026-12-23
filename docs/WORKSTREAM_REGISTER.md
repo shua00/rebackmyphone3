@@ -451,3 +451,18 @@
 - 边界：服务级 failure handler/helper 与真实 Path B UDP 已验证；测试显式调用 failure handler，不等于从完整 `transmitLocalUdpMessage()` 入口驱动全部消息生命周期。实机/混合网络验证未做。
 - 生产运行时代码未改、未合并、APK 未安装。
 - 状态：`SERVICE_LEVEL_PATH_A_TO_B_UDP_VERIFIED / CI_GREEN / FULL_PIPELINE_AND_DEVICE_VALIDATION_PENDING`。
+
+
+## 32. ZL-05B-7：持久化消息发送入口自动 Path A→Path B 回退集成验证
+
+候选分支 `test/zl04-target-admission-20261223` 最终 HEAD `0d309b4ad1a3f8d9605e8097336f4c9c5d0a5312`。
+- 测试先通过 TrackingService 自有 Store 持久化固定收件人 Outbox 记录；不预先调用 `markAttempt()`，再进入双参数 `sendLocalUdpMessage(message,messageId)` / `transmitLocalUdpMessage()` 生产发送链。
+- Path A socket 保持 bound/open、lease/generation/owner 有效，仅真实 `send()` 抛出 SocketException；不直接调用 primary dispatch、failure handler 或 fallback helper。
+- 生产发送 catch 自动进入 `handleLanChatPrimaryDispatchFailure()` → `tryLanChatFallbackDispatch()`；Path B 经当前 RouteBinding/Lease/Owner 门禁并实际发 UDP，receiver 收到 `chat.message` 与 message_id。
+- SQLite attemptCount=2；lastAttemptEndpoint=`192.168.51.12:8887`；Path A 仍 bound/open；Path B lease current；UDP send 不等于最终 authenticated `chat.ack`。
+- 边界：覆盖已持久化 Outbox 消息的双参数服务发送 overload 到 Path B UDP；不覆盖单参数 UI 入口的异步持久化 executor/message_id 生成，也不模拟 authenticated ACK 或真实设备网络。不能称为 UI→ACK 全链路 E2E。
+- Run `51230977364` / #4195：终态 success，8/8 jobs 成功。Python 616/1 skipped；Windows socket binding 14/1 skipped；Windows/Ubuntu simulator 各 57；Windows/Ubuntu Rescue2 model 各 15；Android unit tests、Debug、slim Release 均成功。
+- Artifact `17619329245`，834,008 bytes，ZIP SHA-256 `63177c778b6ad0218e5a8a337b707312464a3796ff5bfac6b55111d83b0002ca`。
+- 中间 build 的两次失败均由测试误用非公开 Network 构造器造成；最终改用 Robolectric 反射构造 synthetic Network，最终 Run 覆盖修复。没有放宽生产门禁/跳过测试。
+- 生产运行时代码未修改、未合并、APK 未安装；设备/混合网络/真实 ACK 验证待做。
+- 状态：`PERSISTED_SEND_PATH_A_TO_B_AUTOMATIC_FALLBACK_VERIFIED / CI_GREEN / DEVICE_AND_ACK_VALIDATION_PENDING`。
