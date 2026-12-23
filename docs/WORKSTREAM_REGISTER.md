@@ -382,3 +382,17 @@
 - 新增混合目标策略测试，模拟 1 个路由有效且重试到期目标 + 无路由/退避/ACK/预算耗尽 4 类排除项，期望 build admission count=1。
 - 测试未执行；Actions push 查询 0 runs，build.yml push 分支白名单不含该候选分支；无 APK/设备验证。
 - 状态：`ZL-05B-3_PREBUILD_ADMISSION_IMPLEMENTED / TESTS_AND_CI_PENDING`。生产运行时代码未改。
+
+
+## 27. ZL-05B-3：最终候选 CI 验证
+
+候选分支 `test/zl04-target-admission-20261223` 最终 HEAD：`d2f0c7924493f1306ca6313643a417cacd714385`。Actions Run `51209718083` 终态 `success`，8/8 jobs 成功：
+- Python `validate-python`：613 tests，1 skipped，其余通过。
+- Windows socket binding、Windows/Ubuntu three-node simulator、Windows/Ubuntu Rescue2 diagnostic reference model 均通过。
+- Android `testDebugUnitTest assembleDebug` 成功。
+- Android slim release `assembleRelease -PincludeDiagnostics=false` 成功。
+- Artifact `app-diagnostic-and-slim-apks` ID `17612231150`，ZIP 831,096 bytes。
+
+中间测试失败已处理：更新 Python 静态契约测试以匹配抽取后的 route snapshot helper；给 `LanP2pProtocolDatagramLimitTest` 加 `RobolectricTestRunner`，避免 Android `org.json` stub 导致测试假失败。最终 CI 通过。候选分支单独增加 push branch filter；生产 workflow 未改。未安装 APK/未做设备验证。生产运行时代码未改、未合并。
+
+状态：`CI_GREEN / DEVICE_VALIDATION_PENDING`。
