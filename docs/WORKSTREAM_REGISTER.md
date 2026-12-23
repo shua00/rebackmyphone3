@@ -497,3 +497,36 @@
 - 过程：Run #4209 的 wrong-source-endpoint 夹具断言误固定 8887，实际数据报源端口为 8889，失败发生在生产 handler 前；修正端口断言后 #4210 全绿；重复 ACK 异步状态断言加强后的最终 #4211 全绿。未放宽生产门禁/跳过测试。
 - 未安装 APK；未完成 ZTE/Note8/Redmi 4X、Android↔Android/Rescue2、STA+AP/VPN/漫游实机验证；未合并候选。
 - 状态：`AUTHENTICATED_UDP_ACK_TO_DURABLE_OUTBOX_VERIFIED / CI_GREEN / TWO_DEVICE_AND_DEVICE_VALIDATION_PENDING`。
+
+
+
+## 35. ZL-05B-10/11：真实 UDP 消息—ACK 回环与生产主 Listener receive-loop / Lease 撤销验证（2026-12-23）
+
+候选分支 `test/zl04-target-admission-20261223` 最终 HEAD：`2c69e78c01cb677c6e31a8750e1d5b9f4161647e`。相对 ZL-05B-9 的差异仅为两个 Android 测试文件（一个修改 37 行、一个新增 243 行）；候选及生产分支均未修改生产 runtime。生产分支本次只更新治理/台账文档。
+
+**ZL-05B-10 — 生产 Path-Gated UDP sender 与远端 peer socket 的消息/ACK 回环：**
+- 使用生产 `LanChatPathDatagramSender`、当前 `LanChatDispatchContext` 和真实绑定的 UDP sender socket 发出协议 v2 HMAC 认证的 `chat.message`。
+- 独立 peer `DatagramSocket` 在真实 UDP 收包后验证源端口，使用生产 `LanP2pProtocol.decode()` 验证 HMAC/协议并检查 message_id/body。
+- peer socket 再通过反向 UDP 方向发回 authenticated `chat.ack`；sender socket 实际 receive 后进入生产 `TrackingService.handleSecondaryLanRealtimePacket()`，经 authenticated decode、ACK ingress receipt、ACK worker 和 `LanChatStore.acknowledge()`，断言 recipient target acked 且 Outbox all-targets-acked/delivered。
+- 这证明生产 path-gated sender 与远端 UDP endpoint 的消息/ACK 双向传输闭环；**远端是独立 socket peer，不是第二个独立 TrackingService 实例**。测试 ACK 入站后使用生产 package-private realtime packet seam；因此不宣称已完成两个独立服务实例或 Android↔Android/Android↔Rescue2 实机端到端互操作。
+
+**ZL-05B-11 — 生产主 Listener 接收循环与 Lease 撤销隔离：**
+- 通过真实 `TrackingService.triggerRescueListener()` 启动主 Listener；测试构造当前 Path Plan/PathVersion，等待 Listener 在 UDP/8888 发布对应 Runtime/Registry Lease，数据报由生产 Listener worker 自己的 `DatagramSocket.receive()` 循环接收，不调用测试侧 packet handler seam。
+- peer socket 向 UDP/8888 发送 authenticated `chat.ack`；生产主 Listener 解析、捕获 ACK ingress receipt 并持久化，Outbox recipient target 成为 acked/delivered。
+- 随后撤销 Listener **实际持有的** `Lease.resourceOwner` 并从 Runtime 移除该 Lease，再发送新的迟到 ACK；测试确认 target 未被确认、Outbox 不会错误转为 delivered。该用例覆盖“Lease 撤销后才到达”的真实 Listener receive-loop 时序。
+- 测试处理 service startup 可能先建立兼容 Listener 的竞态：若已有启动 Listener，则经生产 `requestRescueListenerRestart()` 退役旧资源并让新 Listener 绑定测试 PathVersion；不直接伪造 Runtime Lease 或直接调用接收处理器。
+
+**CI 最终证据：**Actions Run `51240506419`（#4220）第 2 次 attempt 终态 `success`，8/8 jobs 全部成功。Python 616 tests / 1 skipped；Windows Socket Binding 14 tests / 1 skipped；Windows/Ubuntu three-node simulator 各 57 tests；Windows/Ubuntu Rescue2 diagnostic reference model 各 15 tests；Android `testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 均成功。Artifact `app-diagnostic-and-slim-apks` ID `17624910273`，834,050 bytes，GitHub artifact ZIP SHA-256 `82e638a6c0475aaf0e59c655b83c8ea5c690c7a3299bbd4bfd15291f13f28ff5`。最终证据对应候选最终 HEAD。
+
+**失败与修复记录：**
+- #4212/#4213 的早期编译失败来自测试引用了错误 sender 类名，以及新增 Listener 测试遗漏 Robolectric runner import；均修正，没有跳过测试。
+- #4217 的 Android 单测发现测试夹具使用了不存在的 `chat.msg` 类型及写死 `/24` 前缀；按协议 v2 `chat.message` 和实际网卡 prefix/broadcast 修正。#4218 的 sender/ACK 回环测试通过，Listener 夹具仍暴露路径前缀问题；#4219 修正后 8/8 全绿。
+- #4220 第一次 attempt 在 Gradle 配置阶段因外部依赖 `org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.20-RC2` 解析失败，未进入测试；仅重跑失败的 build job 后，第 2 次 attempt 8/8 全绿。没有放宽认证、路径、Lease 或 ACK 门禁，没有跳过 Android 测试。
+
+**仍未关闭的边界/后续项：**
+1. 当前 ZL-05B-10 是“生产 sender + 独立远端 UDP socket + 真实 ACK 回流”，不是两个独立 `TrackingService` 实例的完整会话；独立服务实例及真实 Android↔Android/Android↔Rescue2 互操作仍需设备验证。
+2. ZL-05B-11 源码检查发现主 Listener 仍设置 `SO_TIMEOUT=3000`，`SocketTimeoutException` 后直接 `continue`；空闲时接收线程约每 3 秒醒来一次。它没有执行网络扫描，但不满足严格的零周期唤醒目标。本批仅增加测试，未擅自修改生产接收循环；必须作为后续低功耗/事件驱动专项审计项，评估 blocking receive + socket close/revoke 的确定性退出方案，并以真实停止/重建/路径代际测试证明不会损失恢复能力。
+3. 未安装 APK；ZTE A2023BH、Note8、Redmi 4X、STA+AP/VPN/漫游及多设备发现/双向 ACK 真机测试仍待进行。
+
+生产权威分支运行时代码未改，候选未合并，APK 未安装。
+状态：`ZL-05B-10_UDP_PATH_SENDER_AND_ACK_RETURN_VERIFIED / ZL-05B-11_PRIMARY_LISTENER_RECEIVE_LOOP_AND_LEASE_REVOCATION_VERIFIED / CI_GREEN / TWO_SERVICE_INSTANCE_AND_DEVICE_INTEROP_PENDING / IDLE_WAKEUP_AUDIT_OPEN`。
