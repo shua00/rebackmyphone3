@@ -1776,3 +1776,12 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 本轮中间失败已修正并由最终 run 覆盖：Python source-contract 测试从旧的“路由解析位于 internal sender”约束更新为“路由快照 helper 在预编码前调用”；协议测试加入 `RobolectricTestRunner`，修复 Android `org.json` stub 引起的两项测试失败。最终 Run `51209718083` 为本候选当前源码与测试的终态证据。候选分支 workflow push filter 仅在候选分支加入自身分支名以启用本次 CI；生产分支 workflow 未改。没有 APK 安装或真实设备验证。生产运行时代码仍未改，尚未合并。
 
 状态：`ZL-05B-3_PREBUILD_ADMISSION_IMPLEMENTED / CI_GREEN / DEVICE_VALIDATION_PENDING`。
+
+
+## 3.75 ZL-05B-4：构建准入诊断语义与耗时可观测性（2026-12-23）
+
+候选分支 `test/zl04-target-admission-20261223` 已修正 ZL-05B-3 之后暴露的诊断命名/计时缺口：在 `resolveLanChatTargetRoutes()` 外围单独计量 `preLockRouteAdmissionMs`，不再让预锁路由查询成本从阶段耗时统计中消失；日志分别输出路由候选数 `routeCandidatePeerCount`、实际构建准入/ACK 等待数 `buildAdmittedPeerCount` 和已验证路径路由数。原 `reachablePeerCount` 及 ACK grace completion 对应计数均改为 `buildAdmittedPeerCount`，避免把“有路由但因退避未构建”的目标误称为不可达。日志对差额使用“未纳入本轮ACK等待”，并明确计数不改变重试、RouteBinding、Lease 或最终发送门禁。
+
+候选最终提交：`42f225b0d2ab364dd2054bb9edeb8951bb4c4188`。Actions Run `51212108282`：Python 全量测试、Windows socket binding、Windows/Ubuntu three-node simulator、Windows/Ubuntu Rescue2 diagnostic reference model 均已成功。Android build 首次尝试因 Maven Central 对多个依赖返回 HTTP 429 而失败（依赖下载限流，尚未进入源码编译）；已对失败 build job 发起单 job 重跑，当前仍在运行，故 Android 单元测试/Debug/Release 构建和 artifact 尚未有终态证据。此前旧静态断言对变量改名失配，已更新；Run `51211958447` 的验证作业全绿但 Android build 被路径过滤跳过，不能作为构建证据。
+
+本批只调整诊断命名、阶段计时和对应静态测试，不改变目标准入策略、ACK 集合、重试时序或最终发送门禁。Path A→Path B 仍保留真实发送异常后调用 `tryLanChatFallbackDispatch()` 的源码链；本批没有新增服务级混合目标/短长消息构建计数集成测试，真实路径恢复、备用路径实际 UDP 和设备混合网络仍为证据缺口。生产运行时代码未修改、候选未合并、APK 未安装。状态：`ZL-05B-4_DIAGNOSTICS_UPDATED / NON_ANDROID_CI_GREEN / ANDROID_BUILD_RETRY_PENDING / DEVICE_VALIDATION_PENDING`。
