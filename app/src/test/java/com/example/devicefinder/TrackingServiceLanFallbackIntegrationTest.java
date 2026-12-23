@@ -200,6 +200,49 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 currentFallbackLease);
     }
 
+    // TS 2026-12-23 B3.1-C: long-message fallback must send only the current bounded window.
+    @Test
+    public void longFragmentWindowFallsBackThroughProductionSendEntryWithoutBuildingTail() throws Exception {
+        final String longMessageId = "long-window-path-a-to-b";
+        final String body = repeat('L', 2700); // 9 fragments: first dispatch must be bounded to 8.
+        assertTrue(store.enqueueWithRecipientSnapshot(longMessageId, "desktop-peer", body,
+                System.currentTimeMillis(), Collections.singletonMap(PEER_ID,
+                        new InetSocketAddress(InetAddress.getByName("192.168.50.11"), 8887))));
+
+        Method send = TrackingService.class.getDeclaredMethod(
+                "sendLocalUdpMessage", String.class, String.class);
+        send.setAccessible(true);
+        send.invoke(service, body, longMessageId);
+
+        java.util.Set<Integer> receivedIndexes = new java.util.HashSet<>();
+        for (int i = 0; i < 8; i++) {
+            DatagramPacket received = new DatagramPacket(new byte[4096], 4096);
+            receiver.receive(received);
+            JSONObject decoded = LanP2pProtocol.decode(received.getData(),
+                    received.getOffset(), received.getLength(), "your_private_secret_key");
+            assertEquals("chat.fragment", decoded.getString("type"));
+            assertEquals(longMessageId, decoded.getString("message_id"));
+            assertEquals(9, decoded.getInt("fragment_count"));
+            assertEquals(PEER_ID, decoded.getString("target_peer_id"));
+            receivedIndexes.add(decoded.getInt("fragment_index"));
+        }
+        assertEquals("Path B must receive exactly one first window, not all nine fragments",
+                8, receivedIndexes.size());
+        for (int index = 0; index < 8; index++) {
+            assertTrue("first window must contain fragment " + index, receivedIndexes.contains(index));
+        }
+
+        LanChatStore.Target target = store.loadTargets(longMessageId).get(0);
+        assertEquals("primary and fallback endpoint each charge exactly one durable attempt",
+                2, target.attemptCount);
+        assertEquals("fallback send must record Path B endpoint",
+                "192.168.51.12:8887", target.lastAttemptEndpoint);
+        assertEquals("fragment transport ACKs are not implied by UDP send",
+                "000000000", store.loadTargetFragmentAckBitmap(longMessageId, PEER_ID));
+        assertFalse("sending a bounded fragment window is not final delivery",
+                store.isTargetAcked(longMessageId, PEER_ID));
+    }
+
     private static String repeat(char value, int count) {
         StringBuilder out = new StringBuilder(count);
         for (int i = 0; i < count; i++) out.append(value);
