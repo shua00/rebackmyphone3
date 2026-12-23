@@ -5264,19 +5264,24 @@ class LanP2PEnvelopeBudgetParityTests(unittest.TestCase):
         self.assertGreaterEqual(enqueue.count("LanP2pProtocol.isValidPeerId(peerId)"), 2)
         self.assertIn("LanP2pProtocol.isValidPeerId(target.peerId)", set_targets)
 
-    def test_android_and_python_share_worst_case_recipient_preflight(self):
+    def test_android_and_python_share_peer_budget_while_ui_uses_cheap_body_admission(self):
         repo_root = Path(__file__).resolve().parents[1]
         protocol = (repo_root / "app/src/main/java/com/example/devicefinder/LanP2pProtocol.java").read_text(encoding="utf-8")
+        fragments = (repo_root / "app/src/main/java/com/example/devicefinder/LanP2pFragments.java").read_text(encoding="utf-8")
         service = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         python_core = (repo_root / "lan_p2p_core.py").read_text(encoding="utf-8")
         server = (repo_root / "server2.py").read_text(encoding="utf-8")
         self.assertIn("MAX_PEER_ID_BYTES = 128", protocol)
         self.assertIn("MAX_PEER_ID_BYTES = 128", python_core)
-        self.assertIn("LanP2pProtocol.maxPeerIdBudgetProbe()", service)
-        self.assertIn("build_authenticated_chat_fragment_packets(", server)
+        self.assertIn("maxPeerIdBudgetProbe()", protocol)
         self.assertIn("max_peer_id_budget_probe()", server)
-        self.assertIn("validatePeerId(packet, \"target_peer_id\")", protocol)
+        self.assertIn("build_authenticated_chat_fragment_packets(", server)
+        self.assertIn('validatePeerId(packet, "target_peer_id")', protocol)
         self.assertIn("_validate_peer_id_fields(packet)", python_core)
+        self.assertIn("public static int validateMessageBody(String body)", fragments)
+        self.assertIn("LanP2pFragments.validateMessageBody(message)", service)
+        self.assertNotIn("LanP2pProtocol.maxPeerIdBudgetProbe()", service)
+
 
 
 class LanP2PPeerIdentityUnicodeParityTests(unittest.TestCase):
