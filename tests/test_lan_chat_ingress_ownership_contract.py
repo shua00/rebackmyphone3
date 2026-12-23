@@ -325,8 +325,15 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn("target.endpointIp == null || target.endpointIp.isEmpty()", sender)
         self.assertIn("lanChatTargetDatagramDispatcher.dispatchIfPending(", sender)
         self.assertIn("sendDirectedPeerChallenge(socketDispatchContext, socket,", sender)
-        self.assertIn("directed-challenge candidate by default", sender)
-        self.assertNotIn("dispatchEndpoints.put(target.peerId, cachedRoute)", sender)
+        route_resolution = self._method(
+            "private LanChatTargetRouteSnapshot resolveLanChatTargetRoutes(",
+            "private boolean hasFreshLanChatPeerRoute(",
+        )
+        self.assertIn("directed-challenge candidate by default", route_resolution)
+        self.assertIn("LanAdaptiveRouteSelector.selectPrimaryBinding(", route_resolution)
+        self.assertIn("dispatchBindings.put(target.peerId, liveBinding)", route_resolution)
+        self.assertIn("dispatchEndpoints.put(target.peerId, liveBinding.route.endpoint)", route_resolution)
+        self.assertNotIn("dispatchEndpoints.put(target.peerId, cachedRoute)", route_resolution)
         binding_guard = self._method(
             "private boolean isCurrentLanChatSendBinding(",
             "private void scheduleLanChatFragmentWindowAdvance(",
@@ -334,7 +341,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn("lanChatPathRegistry.isCurrentBinding(binding)", binding_guard)
         self.assertIn("return false;", binding_guard)
         self.assertNotIn("listenerCount() == 1", binding_guard)
-        self.assertIn("dispatchBindings.put(target.peerId, liveBinding)", sender)
+        self.assertIn("routeSnapshot.dispatchEndpoints", sender)
         target_guard = self._method(
             "private boolean isCurrentLanChatTargetBinding(",
             "private void scheduleLanChatFragmentWindowAdvance(",
