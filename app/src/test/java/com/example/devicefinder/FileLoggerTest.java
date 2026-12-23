@@ -1,17 +1,47 @@
 package com.example.devicefinder;
 
 import static org.junit.Assert.*;
+
+import android.content.Context;
+
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
-import java.lang.reflect.Method;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.List;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
 public class FileLoggerTest {
+    private Context context;
+    private File logDir;
+
+    @Before public void setUp() {
+        context = RuntimeEnvironment.getApplication();
+        logDir = context.getExternalFilesDir(null);
+        assertNotNull(logDir);
+        File[] existing = logDir.listFiles();
+        if (existing != null) {
+            for (File file : existing) {
+                if (file.getName().equals("device_log.txt")
+                        || (file.getName().startsWith("device_log_")
+                        && file.getName().endsWith(".txt"))) {
+                    file.delete();
+                }
+            }
+        }
+        FileLogger.resetFileMaintenanceForTests();
+    }
+
     @Test public void fileLogRecordsUseRealLineBreaksAndEscapeEmbeddedEventBreaks() {
         String first = FileLogger.encodeLineRecord("first event");
         String second = FileLogger.encodeLineRecord("second\ncontinued");
@@ -23,10 +53,99 @@ public class FileLoggerTest {
         assertTrue(combined.endsWith("\n"));
     }
 
+    @Test public void batchUsesOneOpenAndOneFlushForMultipleRecordsAndPreservesOrder() throws Exception {
+        long now = System.currentTimeMillis();
+        List<String> lines = Arrays.asList("first", "second", "third");
+
+        FileLogger.BatchWriteStats stats = FileLogger.writeBatchToFile(context, lines, now);
+        File current = new File(logDir, "device_log.txt");
+        String content = new String(Files.readAllBytes(current.toPath()), StandardCharsets.UTF_8);
+
+        assertEquals(3, stats.recordsWritten);
+        assertEquals(1, stats.openCount);
+        assertEquals(1, stats.flushCount);
+        assertEquals(1, stats.cleanupScanCount);
+        assertEquals("first\nsecond\nthird\n", content);
+    }
+
+    @Test public void cleanupRunsOncePerTwentyFourHoursRatherThanForEveryBatch() throws Exception {
+        long now = System.currentTimeMillis();
+        FileLogger.writeBatchToFile(context, Arrays.asList("first"), now);
+
+        File agedBeforeFirstCleanup = new File(logDir, "device_log_aged-first.txt");
+        assertTrue(agedBeforeFirstCleanup.createNewFile());
+        agedBeforeFirstCleanup.setLastModified(now - 9L * 24L * 60L * 60L * 1000L);
+
+        FileLogger.BatchWriteStats withinWindow =
+                FileLogger.writeBatchToFile(context, Arrays.asList("second"), now + 1000L);
+        assertEquals(0, withinWindow.cleanupScanCount);
+        assertTrue("cleanup must be throttled inside the 24h window", agedBeforeFirstCleanup.exists());
+
+        FileLogger.BatchWriteStats afterWindow = FileLogger.writeBatchToFile(
+                context, Arrays.asList("third"), now + 24L * 60L * 60L * 1000L + 1L);
+        assertEquals(1, afterWindow.cleanupScanCount);
+        assertFalse("expired archive should be removed at the next scheduled cleanup",
+                agedBeforeFirstCleanup.exists());
+    }
+
+    @Test public void firstBatchCleansExpiredArchivesAndKeepsRecentArchives() throws Exception {
+        long now = System.currentTimeMillis();
+        File expired = new File(logDir, "device_log_expired.txt");
+        File recent = new File(logDir, "device_log_recent.txt");
+        assertTrue(expired.createNewFile());
+        assertTrue(recent.createNewFile());
+        expired.setLastModified(now - 8L * 24L * 60L * 60L * 1000L);
+        recent.setLastModified(now - 2L * 24L * 60L * 60L * 1000L);
+
+        FileLogger.writeBatchToFile(context, Arrays.asList("record"), now);
+
+        assertFalse(expired.exists());
+        assertTrue(recent.exists());
+    }
+
+    @Test public void dayRolloverArchivesExistingFileBeforeWritingNewDay() throws Exception {
+        long now = System.currentTimeMillis();
+        File current = new File(logDir, "device_log.txt");
+        try (FileOutputStream output = new FileOutputStream(current)) {
+            output.write("previous-day\n".getBytes(StandardCharsets.UTF_8));
+        }
+        current.setLastModified(now - 2L * 24L * 60L * 60L * 1000L);
+
+        FileLogger.BatchWriteStats stats =
+                FileLogger.writeBatchToFile(context, Arrays.asList("new-day"), now);
+
+        assertEquals(1, stats.archiveCount);
+        assertFalse("new current file must be created", current.length() == 0L);
+        assertTrue(new String(Files.readAllBytes(current.toPath()), StandardCharsets.UTF_8)
+                .contains("new-day\n"));
+        File[] archives = logDir.listFiles((dir, name) ->
+                name.startsWith("device_log_") && name.endsWith(".txt"));
+        assertNotNull(archives);
+        assertTrue(Arrays.stream(archives).anyMatch(file -> file.length() > 0L));
+    }
+
+    @Test public void sizeLimitArchivesBeforeAppendingRecordThatWouldExceedFiveMiB() throws Exception {
+        long now = System.currentTimeMillis();
+        File current = new File(logDir, "device_log.txt");
+        byte[] almostFull = new byte[(int) FileLogger.MAX_FILE_SIZE - 1];
+        Arrays.fill(almostFull, (byte) 'x');
+        try (FileOutputStream output = new FileOutputStream(current)) {
+            output.write(almostFull);
+        }
+
+        FileLogger.BatchWriteStats stats =
+                FileLogger.writeBatchToFile(context, Arrays.asList("y"), now);
+
+        assertEquals(1, stats.archiveCount);
+        assertEquals(2L, current.length());
+        assertEquals(1, stats.openCount);
+        assertEquals(1, stats.flushCount);
+    }
+
     @Test public void peerChallengeStageFailureIsIncludedInPersistentLoggerSnapshot() throws Exception {
         TrackingService service = Robolectric.buildService(TrackingService.class).create().get();
         String challengeId = "file-log-test-" + System.nanoTime();
-        Method logFailure = TrackingService.class.getDeclaredMethod(
+        java.lang.reflect.Method logFailure = TrackingService.class.getDeclaredMethod(
                 "logPeerChallengeStageFailure", String.class, String.class, String.class,
                 String.class, String.class, long.class);
         logFailure.setAccessible(true);
