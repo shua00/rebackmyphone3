@@ -337,3 +337,12 @@ ACK latch 当前从真实 `dispatchEndpoints` 派生。未来按预编码资格�
 Actions Run `51212108282` 的 Python、Windows socket binding、Windows/Ubuntu simulator、Windows/Ubuntu Rescue2 reference model 均成功。Android build 首次尝试因 Maven Central 多个依赖请求 HTTP 429 失败，属于依赖仓库限流；已重跑失败 job，尚未取得终态。前序静态契约测试对旧命名的断言已更新；Run `51211958447` 验证作业成功但 Android build 因仅变更测试文件而跳过，不能作为 APK 构建证据。
 
 未新增端到端构建调用计数或 Path A→Path B 实际备用 UDP 集成测试；真实设备与混合网络验收仍未执行。生产运行时代码未改、未合并。状态：`DIAGNOSTICS_UPDATED / NON_ANDROID_CI_GREEN / ANDROID_BUILD_RETRY_PENDING / DEVICE_VALIDATION_PENDING`。
+
+
+## 17. ZL-05B-4：候选 CI 终态通过
+
+候选 HEAD `42f225b0d2ab364dd2054bb9edeb8951bb4c4188`，Actions Run `51212108282` 最终 `success`，8/8 jobs 成功。Python 613 tests / 1 skipped；Windows socket binding、双平台 three-node simulator、双平台 Rescue2 diagnostic reference model 全部通过。Android `testDebugUnitTest assembleDebug` 与 `assembleRelease -PincludeDiagnostics=false` 均通过，artifact `app-diagnostic-and-slim-apks` ID `17612087315`，ZIP 831,532 bytes，SHA-256 `bbdd423ad15ee160b89a76a7d00e809aa9946c902f70a0ceb56e9cccc36b0842`。
+
+首次 Android build 因 Maven Central HTTP 429 失败，重跑失败 job 后通过；未更改依赖或构建配置。未安装 APK/未做实机验证。短长消息服务级构建调用计数、混合目标 ACK 等待集成测试及 Path A→Path B 实际备用 UDP 仍待补证。生产运行时代码未改、未合并。
+
+状态：`ZL-05B-4_DIAGNOSTICS_UPDATED / CI_GREEN / DEVICE_VALIDATION_PENDING`。
