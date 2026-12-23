@@ -444,7 +444,18 @@ public class TrackingServiceLanFallbackIntegrationTest {
             // Path A fails; Path B delivers the initial bounded 8-frame flight to the UDP peer.
             List<JSONObject> initialFragments = new ArrayList<>();
             for (int index = 0; index < 8; index++) {
-                JSONObject fragment = receivePeerFragment(peerSocket, longMessageId, index);
+                JSONObject fragment;
+                try {
+                    fragment = receivePeerFragment(peerSocket, longMessageId, index);
+                } catch (AssertionError missingWindow) {
+                    LanChatStore.Target diagnosticTarget = store.loadTargets(longMessageId).get(0);
+                    System.err.println("B3.1-C initial-window diagnostic index=" + index
+                            + " attempts=" + diagnosticTarget.attemptCount
+                            + " lastEndpoint=" + diagnosticTarget.lastAttemptEndpoint
+                            + " pathAAttempts=" + ((FailingDatagramSocket) primarySocket).attemptedPayloadCount()
+                            + " pathBDelivered=" + ((RedirectingDatagramSocket) fallbackSocket).deliveredPayloadCount());
+                    throw missingWindow;
+                }
                 assertEquals(9, fragment.getInt("fragment_count"));
                 initialFragments.add(fragment);
             }
