@@ -21,6 +21,8 @@ import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
 
 import java.io.File;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.Inet4Address;
@@ -148,8 +150,9 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
 
     @Test public void twoIndependentServicesCompleteBidirectionalDurableUdpAndAckSession()
             throws Exception {
-        assertTrue("sender and receiver must use separate SQLite files",
-                !senderStore.getDatabaseName().equals(receiverStore.getDatabaseName()));
+        assertNotEquals("sender and receiver must use separate SQLite files",
+                senderStore.getReadableDatabase().getPath(),
+                receiverStore.getReadableDatabase().getPath());
 
         // A -> B: sender's production path-gated socket emits the authenticated message.
         assertTrue(senderStore.enqueueWithRecipientSnapshot(FIRST_MESSAGE_ID, SENDER_ID,
