@@ -291,3 +291,21 @@ B1–B4 候选保持 candidate-only；本轮无 runtime 修改。B5 暂缓，下
 评估建议方案 B：只为 ACK bitmap 当前缺失窗口最多 8 片构建 target-specific JSON/HMAC；all-acked 仅构建最后一片 completion probe；broadcast 首窗只构建 8 片；短消息不变。方案 A 保留为已验证回退，但 full list cache miss 仍需先完整构建，4 MiB cap 不能限制构建时临时峰值。
 
 B3.1 尚未实施。需先获授权，按 builder、Service 接入、Path A→B/final ACK E2E 分批。未 PR/merge/install/deploy。
+
+
+## §15 B3.1-A Window Builder 实现与 CI（2026-12-23）
+
+| 项目 | 值 |
+|---|---|
+| 候选分支 | `test/zl04-target-admission-20261223` |
+| B3.1-A 基线 | `c43d193b634794f2388739be128c7a3ff96a2cec` |
+| 最终候选 HEAD | `576f84e6d75ae3e5319f2c081e41e6cbe22ee27c` |
+| 文件变化 | 2 files，+428/-0 |
+| 最终 CI | Run #4343 / 51328019313，8/8 success |
+| Android 测试/构建 | testDebugUnitTest、assembleDebug、slim assembleRelease success |
+| Artifact | 17660417394，849,872 bytes，未安装 |
+| PR / merge | 无 |
+
+报告：`docs/repair-reviews/ZL04_B3_1_A_WINDOW_BUILDER_20261223.md`。两次失败 (#4341 Java 标识符、#4342 Robolectric runner) 已记录并修正；#4343 精确验证最终 SHA。
+
+仅新增独立 builder 和测试，尚未接入 Service；不视为消息发送链已优化或 #4029 已关闭。下一批 B3.1-B。
