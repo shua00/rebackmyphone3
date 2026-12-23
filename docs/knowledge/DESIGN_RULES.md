@@ -26,3 +26,18 @@
 - **限制：** 本案例为两个独立 TrackingService 对象、身份和 SQLite 文件的同进程 E3 真实 UDP 集成；一个 ingress 使用测试持有的 UDP/8887 socket 并调用生产 authenticated handler。它不是 E4 独立 OS 进程，也不是 E5 实体设备。
 - **跨项目状态：** GENERALIZED（候选通用规则）；尚无其他项目采用或独立验证证据。
 - **关联：** `TEST_PATTERNS.md#TP-DF-002`。
+
+
+## DR-DF-003 — 昂贵工作必须位于资格准入之后，最终门禁仍不可省略
+
+- **类别/状态：** Design Rule / CONFIRMED（来源项目源码与现场证据确认问题机制；通用化候选）
+- **规则：** 对每个目标执行昂贵序列化、分片、摘要、编码、签名、磁盘物化或网络发送前，先以低成本状态完成资格准入。无资格对象必须证明昂贵工作计数为 0。前置准入只是资源过滤，不是授权；真正副作用前仍须在正确事务/同步边界复核状态、资源代际和所有权。
+- **消息发送映射：** 先检查固定收件人、ACK、预算、重试到期、当前 Route/Endpoint，再构建目标专属认证包；UDP 前仍执行事务性 markAttempt()、RouteBinding、Socket/Listener Lease 和 generation 复核。
+- **入队校验映射：** 只做 Unicode scalar 与 UTF-8 字节/大小边界验证；不得用完整 fragment/JSON/HMAC builder 验证输入。
+- **隔离原则：** 一个无路由/未到期目标不能触发其他目标的昂贵构建，也不能拖慢健康目标；恢复事件必须能重新准入对应目标。
+- **缓存约束：** 目标身份进入认证数据/HMAC 时，不能跨 peer 复用完整认证 packet；只有稳定消息元数据和密钥/协议版本均绑定后，才可讨论同 message+peer 的复用。
+- **最终门禁：** ACK、Route、Lease、generation 可能在预检查后变化；发送边界必须重新校验，不能因预构建成功就绕过事务性预算和资源所有权检查。
+- **来源证据：** ZL-03 审计记录 docs/repair-reviews/ZL-03_RESOURCE_ADMISSION_AUDIT_20261223.md；生产基线 HEAD bf6181227002d7939b2ec3bc038a0cec92a5489c；现场构建统计见问题台账 §7.2–§7.4。
+- **适用范围/限制：** 可迁移到其他昂贵、可重复的计算/IO流水线；各系统需定义权威资格状态、并发竞态窗口和最终副作用门禁。不能把一次快照当作长期授权。
+- **跨项目状态：** GENERALIZED（候选通用规则）；尚无其他项目采用或独立验证证据。
+- **关联：** FAILURE_PATTERNS.md#FP-DF-002；TEST_PATTERNS.md#TP-DF-003；REJECTED_APPROACHES.md#RA-DF-002。
