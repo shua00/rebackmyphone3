@@ -76,9 +76,19 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
         assertNotNull(pathVersion);
         setField(service, "lanChatListenerPathPlan", plan);
 
-        // Start the real TrackingService primary listener. Its own worker binds UDP/8888,
-        // publishes the Runtime/Registry Lease, and executes the production receive loop.
-        invoke(service, "triggerRescueListener");
+        // TrackingService startup may already have created its compatibility listener
+        // before this test publishes its deterministic path snapshot. Retire that exact
+        // listener through the production restart path so the new worker owns this PathVersion.
+        awaitStartupListenerSettled();
+        Object startupSocket = getField(service, "rescueSocketRef");
+        if (startupSocket instanceof DatagramSocket && !((DatagramSocket) startupSocket).isClosed()) {
+            invoke(service, "requestRescueListenerRestart",
+                    new Class<?>[]{String.class}, "primary-listener-integration-test");
+        } else {
+            invoke(service, "triggerRescueListener");
+        }
+        // The new worker binds UDP/8888, publishes its Runtime/Registry Lease, and runs
+        // the production receive loop; no test-side receive/dispatch seam is used here.
         awaitListenerReady();
         lease = runtime.get(path.diagnosticFingerprint());
         assertNotNull(lease);
@@ -132,6 +142,16 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
         ack.put("status", "stored");
         byte[] bytes = LanP2pProtocol.encode(ack, "your_private_secret_key");
         peerSocket.send(new DatagramPacket(bytes, bytes.length, localAddress, 8888));
+    }
+
+    private void awaitStartupListenerSettled() throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            Object socket = getField(service, "rescueSocketRef");
+            Object listening = getField(service, "isListeningForRescue");
+            if (socket instanceof DatagramSocket || Boolean.FALSE.equals(listening)) return;
+            Thread.sleep(10L);
+        }
     }
 
     private void awaitListenerReady() throws Exception {
@@ -206,6 +226,13 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
         Field field = target.getClass().getDeclaredField(name);
         field.setAccessible(true);
         field.set(target, value);
+    }
+
+    private static Object invoke(Object target, String name,
+            Class<?>[] parameterTypes, Object... arguments) throws Exception {
+        Method method = target.getClass().getDeclaredMethod(name, parameterTypes);
+        method.setAccessible(true);
+        return method.invoke(target, arguments);
     }
 
     private static Object invoke(Object target, String name) throws Exception {
