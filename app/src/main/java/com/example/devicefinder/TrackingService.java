@@ -8625,36 +8625,33 @@ public class TrackingService extends Service implements LocationListener {
         return LanP2pProtocol.encode(packet, RESCUE_SECRET);
     }
 
-    private java.util.List<byte[]> buildAuthenticatedLanChatFragmentPackets(
+    /**
+     * Build only the target's current durable ACK window. Progress initialization and bitmap
+     * reads happen before markAttempt(); JSON/HMAC work is bounded to at most eight datagrams.
+     */
+    private LanChatFragmentWindowBuilder.Window buildAuthenticatedLanChatFragmentWindow(
             String senderId, String targetPeerId, String messageId, long createdAtMs,
-            LanP2pFragments.PreparedMessage prepared) throws Exception {
-        if (prepared == null || prepared.fragments.isEmpty()
-                || prepared.totalBytes < 1
-                || prepared.fragmentCount != prepared.fragments.size()
-                || prepared.sha256 == null || !prepared.sha256.matches("[0-9a-f]{64}")) {
-            throw new IllegalArgumentException("Invalid prepared chat fragment payload");
+            LanP2pFragments.PreparedMessage prepared, LanChatStore store) throws Exception {
+        if (prepared == null || store == null || createdAtMs <= 0L) {
+            throw new IllegalArgumentException("Invalid prepared chat fragment request");
         }
-        java.util.List<LanP2pFragments.Fragment> fragments = prepared.fragments;
-        java.util.List<byte[]> packets = new java.util.ArrayList<>(fragments.size());
-        if (createdAtMs <= 0L) throw new IllegalArgumentException("Invalid stable chat timestamp");
-        for (LanP2pFragments.Fragment fragment : fragments) {
-            JSONObject packet = LanP2pProtocol.create(
-                    "chat.fragment", senderId, "android", "android-main");
-            packet.put("message_id", messageId);
-            packet.put("target_peer_id", targetPeerId);
-            packet.put("created_at_ms", createdAtMs);
-            packet.put("fragment_index", fragment.index);
-            packet.put("fragment_count", fragment.count);
-            packet.put("total_bytes", fragment.totalBytes);
-            packet.put("sha256", fragment.sha256);
-            packet.put("fragment_data", fragment.base64Data);
-            byte[] encoded = LanP2pProtocol.encode(packet, RESCUE_SECRET);
-            if (encoded.length > LanP2pProtocol.MAX_DATAGRAM_BYTES) {
-                throw new IllegalArgumentException("Authenticated chat fragment exceeds UDP datagram limit");
-            }
-            packets.add(encoded);
+        if (!store.initializeTargetFragmentProgress(messageId, targetPeerId, prepared.fragmentCount)) {
+            throw new IllegalStateException("Unable to initialize durable fragment progress");
         }
-        return packets;
+        String bitmap = store.loadTargetFragmentAckBitmap(messageId, targetPeerId);
+        if (bitmap == null || bitmap.length() != prepared.fragmentCount) {
+            throw new IllegalStateException("Durable fragment ACK bitmap unavailable");
+        }
+        if (bitmap.indexOf('0') < 0) {
+            return LanChatFragmentWindowBuilder.buildCompletionProbe(
+                    senderId, targetPeerId, messageId, createdAtMs,
+                    prepared, bitmap, RESCUE_SECRET);
+        }
+        int windowStart = (bitmap.indexOf('0') / LanChatFragmentWindowBuilder.WINDOW_SIZE)
+                * LanChatFragmentWindowBuilder.WINDOW_SIZE;
+        return LanChatFragmentWindowBuilder.buildAckWindow(
+                senderId, targetPeerId, messageId, createdAtMs,
+                prepared, bitmap, windowStart, RESCUE_SECRET);
     }
 
     private boolean handleAuthenticatedLanPacket(DatagramSocket socket, DatagramPacket packet,
@@ -9354,43 +9351,49 @@ public class TrackingService extends Service implements LocationListener {
             }
             if (target == null || "acked".equals(target.status)) return;
 
-            java.util.List<byte[]> packets = buildAuthenticatedLanChatFragmentPackets(
-                    pending.senderPeerId, peerId, messageId, pending.createdAtMs,
+            LanP2pFragments.PreparedMessage prepared =
                     lanChatFragmentPayloadCache.getOrPrepare(messageId, pending.body,
-                            android.os.SystemClock.elapsedRealtime()));
-            if (!store.initializeTargetFragmentProgress(messageId, peerId, packets.size())) return;
+                            android.os.SystemClock.elapsedRealtime());
+            if (!store.initializeTargetFragmentProgress(messageId, peerId, prepared.fragmentCount)) return;
             String bitmap = store.loadTargetFragmentAckBitmap(messageId, peerId);
-            if (bitmap == null || bitmap.length() != packets.size()) return;
-
+            if (bitmap == null || bitmap.length() != prepared.fragmentCount) return;
             int firstMissing = bitmap.indexOf('0');
+            LanChatFragmentWindowBuilder.Window window = firstMissing < 0
+                    ? LanChatFragmentWindowBuilder.buildCompletionProbe(
+                            pending.senderPeerId, peerId, messageId, pending.createdAtMs,
+                            prepared, bitmap, RESCUE_SECRET)
+                    : LanChatFragmentWindowBuilder.buildAckWindow(
+                            pending.senderPeerId, peerId, messageId, pending.createdAtMs,
+                            prepared, bitmap,
+                            (firstMissing / LanChatFragmentWindowBuilder.WINDOW_SIZE)
+                                    * LanChatFragmentWindowBuilder.WINDOW_SIZE,
+                            RESCUE_SECRET);
+
             java.net.InetSocketAddress endpoint = routeMatches
                     ? routeBinding.route.endpoint
                     : new java.net.InetSocketAddress(sourceAddress, sourcePort);
-            if (firstMissing < 0) {
-                // All fragment ACKs are still not final delivery. Probe the receiver's
-                // durable reassembly/inbox path so it can repeat chat.ack if that ACK was lost.
-                byte[] finalProbe = packets.get(packets.size() - 1);
+            int sent = 0;
+            if (window.completionProbe) {
+                byte[] finalProbe = window.fragments.get(0).copyPacket();
                 DatagramPacket probe = new DatagramPacket(
                         finalProbe, finalProbe.length, endpoint.getAddress(), endpoint.getPort());
                 if (!ingressContext.isCurrent()) return;
-                dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext, probe, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
-                return;
-            }
-            if (firstMissing % 8 != 0) return;
-            int windowEnd = Math.min(packets.size(), firstMissing + 8);
-            int sent = 0;
-            for (int i = firstMissing; i < windowEnd; i++) {
-                if (!ingressContext.isCurrent()) return;
-                if (bitmap.charAt(i) == '1') continue;
-                byte[] frame = packets.get(i);
-                DatagramPacket packet = new DatagramPacket(
-                        frame, frame.length, endpoint.getAddress(), endpoint.getPort());
-                if (dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext, packet, "CHAT_FRAGMENT_ACK_WINDOW", i, false)) sent++;
+                dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext,
+                        probe, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
+            } else {
+                for (LanChatFragmentWindowBuilder.EncodedFragment encoded : window.fragments) {
+                    if (!ingressContext.isCurrent()) return;
+                    byte[] frame = encoded.copyPacket();
+                    DatagramPacket packet = new DatagramPacket(
+                            frame, frame.length, endpoint.getAddress(), endpoint.getPort());
+                    if (dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext,
+                            packet, "CHAT_FRAGMENT_ACK_WINDOW", encoded.index, false)) sent++;
+                }
             }
             if (sent > 0) {
                 FileLogger.logD("CHAT", "P2P fragment ACK advanced window message=" + messageId
-                        + " peer=" + peerId + " start=" + firstMissing
-                        + " end=" + windowEnd + " sent=" + sent
+                        + " peer=" + peerId + " start=" + window.startInclusive
+                        + " end=" + window.endExclusive + " sent=" + sent
                         + " retryBudgetCharged=false");
             }
         } catch (Exception e) {
