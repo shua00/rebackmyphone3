@@ -2,12 +2,17 @@ package com.example.devicefinder;
 
 import org.json.JSONObject;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 
 import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.Assert.*;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
 public class LanChatFragmentWindowBuilderTest {
     private static final String SECRET = "window-builder-test-secret";
     private static final String SENDER = "sender-device";
