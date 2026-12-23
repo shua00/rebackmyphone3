@@ -111,7 +111,8 @@ public final class E4IndependentProcessIsolationTest {
                 String ingressFailure = senderStatus.getString("ackReceiverFailure", "");
                 assertTrue("sender production ACK ingress failed: " + ingressFailure,
                         ingressFailure.isEmpty());
-                if (senderStatus.getBoolean("allTargetsAcked")) break;
+                if (senderStatus.getBoolean("allTargetsAcked")
+                        && "111111111".equals(senderStatus.getString("ackBitmap"))) break;
                 Thread.sleep(100L);
             }
             assertNotNull(senderStatus);
