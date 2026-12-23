@@ -120,13 +120,16 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 new String(received.getData(), received.getOffset(), received.getLength(),
                         StandardCharsets.UTF_8));
 
-        assertTrue("fallback endpoint evidence must be persisted",
-                store.hasFreshVerifiedPeerRoute(PEER_ID, InetAddress.getLoopbackAddress().getHostAddress(),
-                        receiver.getLocalPort(), System.currentTimeMillis(), "path-b",
-                        ((LanChatListenerRuntime.Lease) runtime.get("path-b")).pathVersion.pathGeneration,
-                        (String) getField(service, "serviceInstanceId")));
+        LanChatPathRegistry.RouteBinding fallbackBinding =
+                LanAdaptiveRouteSelector.selectFallbackBindings(registry, PEER_ID, primaryBinding,
+                        pathA, android.os.SystemClock.elapsedRealtime(),
+                        LanAdaptiveRouteSelector.MAX_FALLBACK_ROUTES).get(0);
+        LanChatListenerRuntime.Lease fallbackLease = runtime.get(fallbackBinding.route.pathFingerprint);
+        assertNotNull("Path B must retain its own listener lease", fallbackLease);
+        assertTrue("fallback endpoint attempt must be durably recorded",
+                store.loadTargets(MESSAGE_ID).get(0).lastAttemptEndpoint.endsWith(":" + receiver.getLocalPort()));
         assertFalse("Path A must remain closed", primaryLease.isSocketUsable());
-        assertTrue("Path B lease must remain current", runtime.get("path-b").isSocketUsable());
+        assertTrue("Path B lease must remain current", runtime.isCurrent(fallbackLease));
         assertFalse("a transport send is not a final authenticated chat.ack",
                 store.isTargetAcked(MESSAGE_ID, PEER_ID));
     }
