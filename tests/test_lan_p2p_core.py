@@ -2006,9 +2006,11 @@ class LanP2PCoreTests(unittest.TestCase):
         end = tracking.index("private void transmitLocalUdpMessage(", start)
         retry = tracking[start:end]
         self.assertLess(
-            retry.index("if (recoveryEvent) lanChatRecoveryEventPending.set(true)"),
+            retry.index("if (recoveryEvent) {"),
             retry.index("lanChatRetryInFlight.compareAndSet(false, true)"),
         )
+        self.assertIn("lanChatRecoveryEventPending.set(true)", retry)
+        self.assertIn("lanChatRouteProbeLastAtMs.clear()", retry)
         self.assertIn("lanChatRecoveryEventPending.getAndSet(false)", retry)
         self.assertIn("resumeExhaustedRetriesForRecoveryEvent(System.currentTimeMillis())", retry)
 
@@ -3343,7 +3345,9 @@ class LanP2PCoreTests(unittest.TestCase):
         start = source.index("private void retryPendingLanChatMessages(boolean recoveryEvent)")
         end = source.index("// 仅由 lanChatSendExecutor 调用", start)
         retry = source[start:end]
-        self.assertIn("if (recoveryEvent) lanChatRecoveryEventPending.set(true)", retry)
+        self.assertIn("if (recoveryEvent) {", retry)
+        self.assertIn("lanChatRecoveryEventPending.set(true)", retry)
+        self.assertIn("lanChatRouteProbeLastAtMs.clear()", retry)
         self.assertIn("lanChatRecoveryEventPending.getAndSet(false)", retry)
         self.assertIn("LanChatRetryPolicy.shouldImmediatelyRetryForRecovery(", retry)
         self.assertIn("retryPendingLanChatMessages(lanChatRecoveryEventPending.get())", retry)
