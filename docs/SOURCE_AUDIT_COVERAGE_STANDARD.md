@@ -72,3 +72,8 @@ Android NetworkCallback、Service lifecycle、listener/socket generation、lease
 5. **边界必须逐项标注：** 区分独立对象、独立线程、独立 socket、独立 Service、独立进程、独立设备和真实物理网络。单 Service + fake peer、单 JVM + test packet seam、两个 Service 但共享数据库，均不得标注为双设备 E2E。若一个方向由生产 Listener 接收、另一个方向由测试 ingress seam 接收，必须明确说明。
 6. **资源与恢复不可互换：** 不能通过延迟必要恢复、忽略 socket close、放宽认证/Lease 门禁或把 ACK 当作发送成功来降低唤醒。CPU、能耗没有实测时，只能报告阻塞/调用次数/墙钟等已测指标，不得推断电量收益。
 
+
+
+### 9.6 修复验收与证据/分支治理标准（2026-12-23起强制）
+
+问题修复不得仅以代码提交或 CI 绿色作为完整结项。每项修复必须按 `docs/ISSUE_REPAIR_ACCEPTANCE_STANDARD.md` 完成根因、设计原则、测试设计、最终 CI、回归、成本、残余风险、独立复核和权威文档评价。测试可证明范围必须按 `docs/TEST_EVIDENCE_LEVELS.md` 标级，明确区分静态、单元、组件、同进程真实 I/O、独立进程、实体设备和长稳矩阵；不得跨级外推。分支复用/新建/关闭按 `docs/BRANCH_LIFECYCLE_STANDARD.md` 执行，禁止默认一问题一分支。生产同步仍需单独授权。
