@@ -2010,3 +2010,16 @@ WS-ASSETS 已从冷启动/对话校准资产维护扩展为完整的长期工程
 - A1、A2、A3 文档建设完成；WS-ASSETS 本身保持 ACTIVE，不因建设批次完成而关闭。
 - 下一项主任务是在后续适用 P0/P1 修复批次中真实执行学习复盘和知识/门禁回流，积累可核验指标基线。
 - 本次仅治理文档更新；无 runtime/tests/workflow/schema/build/deployment 变更，无合并、安装、部署或真机测试。docs-only 不构成 runtime CI 证据。
+
+
+## 3.84 ZL-05B-12 修复验收与学习复盘（2026-12-23）
+
+ZL-05B-12 已按修复验收标准完成正式评价，评价卡见 `docs/repair-reviews/ZL-05B-12_ACCEPTANCE_REVIEW.md`。
+
+- 根因、候选代码、E2 Listener 动态测试、E3 双 Service 同进程真实 UDP 会话及最终 CI #4228（8/8）通过。
+- 对旧 3000ms timeout 实现的回归失败能力由 `SO_TIMEOUT == 0` 直接断言及基线源码对照确认；未实际在旧 SHA 上执行测试。
+- 双 Service 测试不是独立 OS 进程/实体设备验证；跨进程、Android↔Android、Android↔Rescue2 实机及网络矩阵继续 pending。
+- 此前审计漏检原因是未将空闲周期唤醒作为独立资源审计维度。后续审计必须检查 socket timeout/timeout-continuation/timer/扫描，并追踪生命周期事件与 socket close 唤醒路径。
+- 代码成本为生产 +18/-14 行、测试 +498 行；未新增生产线程、定时器、轮询、扫描、依赖、协议或数据库字段。CPU/调度/能耗未测。
+
+阶段状态：代码与 CI 通过；跨进程/现场证据不足。候选未合并、APK 未安装。本次仅文档更新，不代表新的运行时代码 CI。
