@@ -121,7 +121,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
         assertEquals("the real Path A failure and Path B send each charge one attempt",
                 2, target.attemptCount);
         assertEquals("Path B endpoint must be the durable last attempted endpoint",
-                "192.168.51.12:8887", target.lastAttemptEndpoint);
+                expectedPathBEndpoint(), target.lastAttemptEndpoint);
         assertFalse("Path B UDP send is not an authenticated final chat.ack",
                 store.isTargetAcked(accepted.messageId, PEER_ID));
         assertTrue("Path A remains bound; only its send operation failed",
@@ -187,7 +187,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
         assertEquals("no-route/backoff target must not be charged again in this pass", 1,
                 targets.get(offlinePeerId).attemptCount);
         assertEquals("fallback endpoint evidence belongs only to the active peer",
-                "192.168.51.12:8887", targets.get(PEER_ID).lastAttemptEndpoint);
+                expectedPathBEndpoint(), targets.get(PEER_ID).lastAttemptEndpoint);
         assertTrue("the ACKed target remains durably ACKed",
                 store.isTargetAcked(mixedMessageId, ackedPeerId));
         assertFalse("Path B UDP send alone must not mark the active peer delivered",
@@ -244,7 +244,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
         assertEquals("primary and fallback endpoint each charge exactly one durable attempt",
                 2, target.attemptCount);
         assertEquals("fallback send must record Path B endpoint",
-                "192.168.51.12:8887", target.lastAttemptEndpoint);
+                expectedPathBEndpoint(), target.lastAttemptEndpoint);
         assertEquals("fragment transport ACKs are not implied by UDP send",
                 "000000000", store.loadTargetFragmentAckBitmap(longMessageId, PEER_ID));
         assertFalse("sending a bounded fragment window is not final delivery",
@@ -412,10 +412,9 @@ public class TrackingServiceLanFallbackIntegrationTest {
                     peerSocket.getLocalAddress(), peerSocket.getLocalPort());
             registry.recordVerifiedPeer(PEER_ID, primaryFingerprint, peerEndpoint,
                     now, now + 120000L);
-            // Keep the fixture's Path B route at its verified 192.168.51.12 endpoint.
-            // RedirectingDatagramSocket maps that synthetic LAN destination to the real
-            // CI peer socket; overwriting the route with the runner's 10.x address would
-            // correctly fail Path B subnet admission and invalidate the test.
+            // Path B's test interface shares the CI runner's LAN subnet so its real
+            // receive filter admits the UDP peer source. Interface identity remains distinct
+            // (wlan0 vs wlan1); the sender socket redirects to the peer emulator locally.
             LanChatPathRegistry.RouteBinding fallbackBinding = null;
             for (LanChatPathRegistry.RouteBinding binding :
                     registry.getFreshPeerRouteBindings(PEER_ID, now)) {
@@ -427,8 +426,9 @@ public class TrackingServiceLanFallbackIntegrationTest {
             }
             assertNotNull("Path B must retain a second verified route for the same peer", fallbackBinding);
             String fallbackFingerprint = fallbackBinding.route.pathFingerprint;
-            assertEquals("Path B route must remain inside its synthetic 192.168.51.0/24 subnet",
-                    "192.168.51.12", fallbackBinding.route.endpoint.getAddress().getHostAddress());
+            assertEquals("Path B route must be on the CI peer's actual LAN subnet",
+                    localAddress.getHostAddress(),
+                    fallbackBinding.route.endpoint.getAddress().getHostAddress());
             LanChatListenerRuntime.Lease fallbackLease = runtime.get(fallbackFingerprint);
             assertNotNull("Path B must retain its current Listener Lease", fallbackLease);
             LanChatDispatchContext receiverIngress = LanChatDispatchContext.capture(
@@ -700,7 +700,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
         assertEquals("primary failure and fallback each charge one endpoint attempt",
                 2, target.attemptCount);
         assertEquals("fallback attempt must be durably bound to Path B",
-                "192.168.51.12:8887", target.lastAttemptEndpoint);
+                expectedPathBEndpoint(), target.lastAttemptEndpoint);
         assertFalse("UDP transport success is not final authenticated chat.ack",
                 store.isTargetAcked(MESSAGE_ID, PEER_ID));
         assertTrue("Path A test socket remains bound but its send operation failed",
@@ -780,6 +780,10 @@ public class TrackingServiceLanFallbackIntegrationTest {
         throw new AssertionError("CI runner has no usable site-local IPv4 interface");
     }
 
+    private static String expectedPathBEndpoint() throws Exception {
+        return findSiteLocalAddress().getHostAddress() + ":8887";
+    }
+
     private static Inet4Address findSiteLocalAddress() throws Exception {
         return (Inet4Address) findSiteLocalInterfaceAddress().getAddress();
     }
@@ -836,9 +840,10 @@ public class TrackingServiceLanFallbackIntegrationTest {
                     : calculateBroadcast(localAddress, localInterface.getNetworkPrefixLength());
             LanNetworkPath pathA = LanNetworkPath.fromAndroidNetwork(networkA, "wlan0",
                     localAddress, localInterface.getNetworkPrefixLength(), localBroadcast);
+            // Use the same physical LAN subnet for the loopback peer emulator while keeping
+            // a distinct interface identity so Path A and Path B still have separate leases.
             LanNetworkPath pathB = LanNetworkPath.fromAndroidNetwork(networkB, "wlan1",
-                    (Inet4Address) InetAddress.getByName("192.168.51.2"), 24,
-                    (Inet4Address) InetAddress.getByName("192.168.51.255"));
+                    localAddress, localInterface.getNetworkPrefixLength(), localBroadcast);
             LanTransferPathSet pathSet = LanTransferPathSet.select(
                     Arrays.asList(pathA, pathB), Collections.<LanNetworkPath>emptyList(),
                     Collections.<String>emptySet());
@@ -868,7 +873,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
             registry.recordVerifiedPeer(PEER_ID, fingerprintA,
                     new InetSocketAddress(peerAddress, peerPort), now, now + 120_000L);
             registry.recordVerifiedPeer(PEER_ID, fingerprintB,
-                    new InetSocketAddress(InetAddress.getByName("192.168.51.12"), peerPort),
+                    new InetSocketAddress(localAddress, peerPort),
                     now, now + 120_000L);
             Field primaryPath = service.getClass().getDeclaredField("rescueSocketPathFingerprint");
             primaryPath.setAccessible(true);
