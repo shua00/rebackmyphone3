@@ -494,7 +494,8 @@ public class TrackingServiceLanFallbackIntegrationTest {
             // observing the probe alone cannot trigger durable Inbox reassembly.
             sendReverseFragmentToReceiver(peerSocket, fallbackSocket, service,
                     receiverIngress, localDeviceId, completionProbe);
-            receiveReceiverFragmentAck(peerSocket, longMessageId, 8, localDeviceId);
+            // A completed reassembly transitions directly to final chat.ack; it does not
+            // emit another ordinary fragment ACK for the completion probe.
             JSONObject receiverFinalAck = receivePeerFinalAck(peerSocket, longMessageId);
             assertEquals("the receiver Service must emit final ACK only after Inbox commit",
                     "stored", receiverFinalAck.getString("status"));
