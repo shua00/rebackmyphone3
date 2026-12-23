@@ -15,6 +15,7 @@ import org.robolectric.annotation.Config;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.Inet4Address;
@@ -50,12 +51,12 @@ public class TrackingServiceLanFallbackIntegrationTest {
         assertNotNull("TrackingService must initialize its durable Outbox", store);
         Context context = service.getApplicationContext();
         // Fixed recipient snapshots intentionally admit only protocol listener ports.
-        receiver = new DatagramSocket(8887, InetAddress.getByName("127.0.0.1"));
+        receiver = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
         receiver.setSoTimeout(2500);
         primarySocket = new DatagramSocket(0, InetAddress.getLoopbackAddress());
-        fallbackSocket = new DatagramSocket(0, InetAddress.getLoopbackAddress());
+        fallbackSocket = new RedirectingDatagramSocket(receiver.getLocalPort());
 
-        InetAddress primaryPeerAddress = InetAddress.getByName("127.0.0.1");
+        InetAddress primaryPeerAddress = InetAddress.getByName("192.168.50.11");
         InetSocketAddress primaryEndpoint =
                 new InetSocketAddress(primaryPeerAddress, receiver.getLocalPort());
         assertTrue(store.enqueueWithRecipientSnapshot(MESSAGE_ID, "desktop-peer",
@@ -138,6 +139,21 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 store.isTargetAcked(MESSAGE_ID, PEER_ID));
     }
 
+    /** Real UDP socket that redirects only the test's synthetic LAN destination to loopback. */
+    private static final class RedirectingDatagramSocket extends DatagramSocket {
+        private final int receiverPort;
+        RedirectingDatagramSocket(int receiverPort) throws Exception {
+            super(0, InetAddress.getByName("127.0.0.1"));
+            this.receiverPort = receiverPort;
+        }
+        @Override public void send(DatagramPacket packet) throws IOException {
+            byte[] payload = new byte[packet.getLength()];
+            System.arraycopy(packet.getData(), packet.getOffset(), payload, 0, packet.getLength());
+            super.send(new DatagramPacket(payload, payload.length,
+                    InetAddress.getByName("127.0.0.1"), receiverPort));
+        }
+    }
+
     private static Object getField(Object target, String name) throws Exception {
         Field field = target.getClass().getDeclaredField(name);
         field.setAccessible(true);
@@ -173,7 +189,8 @@ public class TrackingServiceLanFallbackIntegrationTest {
             registry.recordVerifiedPeer(PEER_ID, fingerprintA,
                     new InetSocketAddress(peerAddress, peerPort), now, now + 120_000L);
             registry.recordVerifiedPeer(PEER_ID, fingerprintB,
-                    new InetSocketAddress(InetAddress.getByName("127.0.0.1"), peerPort), now, now + 120_000L);
+                    new InetSocketAddress(InetAddress.getByName("192.168.51.12"), peerPort),
+                    now, now + 120_000L);
             Field primaryPath = service.getClass().getDeclaredField("rescueSocketPathFingerprint");
             primaryPath.setAccessible(true);
             primaryPath.set(service, fingerprintA);
