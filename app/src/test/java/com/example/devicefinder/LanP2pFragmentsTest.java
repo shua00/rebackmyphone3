@@ -33,6 +33,22 @@ public class LanP2pFragmentsTest {
         return out.toString();
     }
 
+    @Test public void cheapAdmissionValidationCountsUtf8AndRejectsInvalidOrOversizedBodies() {
+        assertEquals(1, LanP2pFragments.validateMessageBody("a"));
+        assertEquals(2, LanP2pFragments.validateMessageBody("é"));
+        assertEquals(3, LanP2pFragments.validateMessageBody("中"));
+        assertEquals(4, LanP2pFragments.validateMessageBody("🙂"));
+        assertEquals(300, LanP2pFragments.validateMessageBody(repeat('x', 300)));
+        assertEquals(LanP2pFragments.MAX_MESSAGE_BYTES,
+                LanP2pFragments.validateMessageBody(repeat('x', LanP2pFragments.MAX_MESSAGE_BYTES)));
+        assertThrows(IllegalArgumentException.class, () ->
+                LanP2pFragments.validateMessageBody(repeat('x', LanP2pFragments.MAX_MESSAGE_BYTES + 1)));
+        assertThrows(IllegalArgumentException.class, () -> LanP2pFragments.validateMessageBody(""));
+        assertThrows(IllegalArgumentException.class, () -> LanP2pFragments.validateMessageBody(null));
+        assertThrows(IllegalArgumentException.class, () -> LanP2pFragments.validateMessageBody("\\uD800"));
+        assertThrows(IllegalArgumentException.class, () -> LanP2pFragments.validateMessageBody("\\uDC00"));
+    }
+
     @Test public void utf8BodySplitsAndReassemblesOutOfOrder() throws Exception {
         StringBuilder body = new StringBuilder();
         for (int i = 0; i < 240; i++) body.append("设备🙂-").append(i).append('|');
