@@ -218,6 +218,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn("store.getTargetAckProgress(messageId)", completion)
         self.assertIn("store.allTargetsAcked(messageId)", completion)
         self.assertIn("保留已验证路由", completion)
+        self.assertIn("LanChatAckGraceRouteRefreshPolicy.evaluate(", completion)
         self.assertIn("lanChatRouteRefreshPending.set(true)", completion)
         self.assertIn("requestLanChatRetryPlan()", completion)
         self.assertNotIn("invalidatePath(", completion)
