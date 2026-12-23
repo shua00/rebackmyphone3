@@ -7985,7 +7985,7 @@ public class TrackingService extends Service implements LocationListener {
                             // Resolve the immutable packet before charging the durable send budget.
                             // A missing prebuilt frame is a local preparation failure, not a UDP attempt.
                             if (peerData == null) {
-                                if (peerFragments == null || peerFragments.isEmpty()) {
+                                if (peerFragments == null || peerFragments.fragments.isEmpty()) {
                                     FileLogger.log(this, "CHAT", "⚠️ P2P 缺少预编码目标数据包，保留发送预算 peer="
                                             + peerId + " message=" + messageId);
                                     continue;
@@ -8251,7 +8251,7 @@ public class TrackingService extends Service implements LocationListener {
             LanChatFragmentWindowBuilder.Window peerFragments, LanChatStore store, Exception failure) {
         boolean fallbackDispatched = false;
         if (primaryBinding != null && (peerData != null
-                || peerFragments != null && !peerFragments.isEmpty())) {
+                || peerFragments != null && !peerFragments.fragments.isEmpty())) {
             fallbackDispatched = tryLanChatFallbackDispatch(
                     messageId, peerId, primaryBinding, peerData, peerFragments, store);
         }
