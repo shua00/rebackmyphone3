@@ -214,3 +214,12 @@ B1 已在现有候选分支 `test/zl04-target-admission-20261223` 完成，最�
 最终 Actions Run #4308 / `51309884662` 在精确 tested SHA 上 8/8 jobs completed/success；Python 616 tests / 1 skipped；Android `testDebugUnitTest`、Debug build、Release build 成功。Android build 首次出现一次双 Service UDP session receive timeout，重跑同一 SHA 的失败 build job 后成功；作为间歇性测试观察项保留。
 
 B1 已完成 per-target deadline、single generation-owned timer、60s per-peer route fallback、真实 directed challenge dispatch cooldown、global/peer recovery 例外、1.5s bounded continuation 和 pending SQL limit 200。未修改生产 runtime；候选未合并、未创建 PR、未安装 APK、未做 E4/E5 设备验收。下一批为 B2 ACK route-refresh 语义审计/修复。
+
+
+## 9. B2 ACK grace route-refresh 实施结果（2026-12-23）
+
+B2 已在原候选分支完成，HEAD `db111737b6f1aa24dac2eb1502bea6c2aa33bfb3`；相对 B2 起点 `402375538350ebd643d01e9cee5b1c829a902f3c` ahead 9 / behind 0，5 files，+116/-21。新增独立 `LanChatAckGraceRouteRefreshPolicy`，把 routeCandidates、buildAdmitted、actual UDP attempts 和 durable ACK 分开。存在 route candidate 但目标因 retry backoff 未获 build admission 时，不再触发 subnet discovery；没有候选或真实 UDP attempt 后缺 ACK 才允许受限 refresh。空目标 discovery-window、all-ACK、冷却与最终 Path/Lease/send gate 保持独立。
+
+最终 CI Run #4317 / `51312704341`，精确 SHA，8/8 jobs success；Python 616 / 1 skipped；Windows/Ubuntu 模拟器、Rescue2 reference model、Android unit/debug/release 均通过。Artifact `17654032176`，843,181 bytes，未安装。Run #4312 的旧静态契约失败 3 failures / 2 errors 已通过更新测试语义修复；最终 Run #4317 绿灯。
+
+候选-only，无 PR/merge/cherry-pick/生产 runtime 修改，无设备 E4/E5 验收。#4029 最终 ACK/Outbox terminal state 仍 pending；B1 双 Service UDP receive timeout 仍为间歇性 CI 观察项。下一批 B3 fragment cache / protocol preflight。
