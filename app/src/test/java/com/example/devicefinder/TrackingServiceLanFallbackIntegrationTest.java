@@ -13,6 +13,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -159,9 +160,12 @@ public class TrackingServiceLanFallbackIntegrationTest {
             LanPathLifecycle lifecycle = (LanPathLifecycle) getField(service, "lanPathLifecycle");
             LanChatPathRegistry registry = (LanChatPathRegistry) getField(service, "lanChatPathRegistry");
             LanChatListenerRuntime runtime = (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
-            // The public SDK test stub exposes Network() without the hidden netId constructor.
-            // Distinct interface names still provide distinct LanPathIdentity values.
-            Network networkA = new Network();
+            // Android hides Network construction from application code. Robolectric can
+            // instantiate the SDK stub reflectively; distinct interface names keep path identities
+            // independent while sharing the same synthetic Network object.
+            Constructor<Network> networkConstructor = Network.class.getDeclaredConstructor();
+            networkConstructor.setAccessible(true);
+            Network networkA = networkConstructor.newInstance();
             Network networkB = networkA;
             LanNetworkPath pathA = LanNetworkPath.fromAndroidNetwork(networkA, "wlan0",
                     (Inet4Address) InetAddress.getByName("192.168.50.2"), 24,
