@@ -251,6 +251,12 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 body, System.currentTimeMillis(), recipients));
         assertTrue(store.acknowledge(messageId, ackedPeer));
         for (int i = 0; i < 3; i++) {
+            if (i > 0) {
+                // Advance the durable clock between same-endpoint attempts without sleeping in CI.
+                store.getWritableDatabase().execSQL(
+                        "UPDATE lan_outbox_targets SET last_attempt_at=? WHERE message_id=? AND peer_id=?",
+                        new Object[]{System.currentTimeMillis() - 300L, messageId, backoffPeer});
+            }
             assertTrue(store.markAttempt(messageId, backoffPeer, "192.168.50.13:8887", "seed"));
         }
         for (int i = 0; i < LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS; i++) {
@@ -582,21 +588,20 @@ public class TrackingServiceLanFallbackIntegrationTest {
             assertEquals("the next window must contain only fragment 8",
                     8, continuation.getInt("fragment_index"));
             drainPeerSocket(peerSocket);
+            // Drop the first final ACK at the actual UDP socket boundary, not by racing
+            // the peer-side receive helper against the receiver's asynchronous Inbox commit.
+            ((RedirectingDatagramSocket) fallbackSocket).dropFirstFinalAckForMessage(longMessageId);
             sendReverseFragmentToReceiver(peerSocket, fallbackSocket, service,
                     receiverIngress, localDeviceId, continuation);
             receiveReceiverFragmentAck(peerSocket, longMessageId, 8, localDeviceId);
             sendFragmentAckToService(peerSocket, primarySocket, service, ingress,
                     longMessageId, 8);
             awaitFragmentBitmap(longMessageId, "111111111");
-            // TS 2026-12-23 B3.1-C: receivePeerFragment deliberately consumes and drops
-            // the first final chat.ack while waiting for this probe, modeling UDP ACK loss.
-            // The receiver must therefore recognize its durable Inbox row and retransmit final ACK.
-            java.util.concurrent.atomic.AtomicBoolean firstFinalAckDropped =
-                    new java.util.concurrent.atomic.AtomicBoolean(false);
-            JSONObject completionProbe = receivePeerFragment(
-                    peerSocket, longMessageId, 8, firstFinalAckDropped);
-            assertTrue("the initial Inbox commit must have emitted a final ACK that this test drops",
-                    firstFinalAckDropped.get());
+            awaitInboxCommitted("android:" + localDeviceId, PEER_ID, longMessageId);
+            awaitFirstFinalAckDropped(longMessageId);
+            // The sender must probe because the receiver's first committed ACK was lost.
+            // Replaying the final fragment must hit the durable Inbox identity and re-ACK.
+            JSONObject completionProbe = receivePeerFragment(peerSocket, longMessageId, 8);
             assertEquals("the sender must probe completion by repeating the last fragment",
                     8, completionProbe.getInt("fragment_index"));
             // The peer must feed that probe back through the real receiver Service path;
@@ -851,6 +856,33 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 expected, actual);
     }
 
+    private void awaitInboxCommitted(String receiverScope, String senderId,
+            String messageId) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            android.database.Cursor cursor = store.getReadableDatabase().rawQuery(
+                    "SELECT 1 FROM lan_inbox WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                    new String[]{receiverScope, senderId, messageId});
+            try {
+                if (cursor.moveToFirst()) return;
+            } finally {
+                cursor.close();
+            }
+            Thread.sleep(10L);
+        }
+        throw new AssertionError("receiver did not durably commit Inbox before final ACK loss");
+    }
+
+    private void awaitFirstFinalAckDropped(String messageId) throws Exception {
+        RedirectingDatagramSocket redirect = (RedirectingDatagramSocket) fallbackSocket;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            if (redirect.wasFirstFinalAckDropped()) return;
+            Thread.sleep(10L);
+        }
+        throw new AssertionError("receiver did not attempt the first final chat.ack for " + messageId);
+    }
+
     @Test
     public void realTrackingServiceSendEntryAutomaticallyFallsBackFromPathAToPathB()
             throws Exception {
@@ -875,12 +907,16 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 expectedPathBEndpoint(), target.lastAttemptEndpoint);
         assertFalse("UDP transport success is not final authenticated chat.ack",
                 store.isTargetAcked(MESSAGE_ID, PEER_ID));
-        assertTrue("Path A test socket remains bound but its send operation failed",
-                primarySocket.isBound() && !primarySocket.isClosed());
         LanChatListenerRuntime runtime =
                 (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
-        LanChatListenerRuntime.Lease fallbackLease = null;
         String primaryFingerprint = (String) getField(service, "rescueSocketPathFingerprint");
+        LanChatListenerRuntime.Lease primaryLease = runtime.get(primaryFingerprint);
+        assertTrue("Path A send failure must not retire its still-current listener: "
+                        + primarySocket.closeDiagnostics()
+                        + " primaryLeaseCurrent=" + runtime.isCurrent(primaryLease),
+                primarySocket.isBound() && !primarySocket.isClosed()
+                        && runtime.isCurrent(primaryLease));
+        LanChatListenerRuntime.Lease fallbackLease = null;
         for (LanChatListenerRuntime.Lease lease : runtime.snapshot()) {
             if (!primaryFingerprint.equals(lease.pathFingerprint)) fallbackLease = lease;
         }
@@ -891,14 +927,32 @@ public class TrackingServiceLanFallbackIntegrationTest {
     /** Path A remains a valid bound lease but deterministically fails only at send(). */
     private static final class FailingDatagramSocket extends DatagramSocket {
         private final List<byte[]> attemptedPayloads = Collections.synchronizedList(new ArrayList<byte[]>());
+        private final java.util.concurrent.atomic.AtomicInteger closeCalls =
+                new java.util.concurrent.atomic.AtomicInteger();
+        private volatile String firstCloseStack = "";
         FailingDatagramSocket(InetAddress bindAddress) throws Exception {
             super(0, bindAddress);
         }
         @Override public void send(DatagramPacket packet) throws IOException {
             byte[] payload = new byte[packet.getLength()];
-            System.arraycopy(packet.getData(), packet.getOffset(), payload, 0, packet.getLength());
+            System.arraycopy(packet.getData(), packet.getOffset(), payload, 0, packet.length);
             attemptedPayloads.add(payload);
             throw new SocketException("injected Path A send failure");
+        }
+        @Override public void close() {
+            if (closeCalls.incrementAndGet() == 1) {
+                StringBuilder trace = new StringBuilder();
+                for (StackTraceElement frame : Thread.currentThread().getStackTrace()) {
+                    trace.append(frame).append(" <- ");
+                    if (trace.length() >= 1800) break;
+                }
+                firstCloseStack = trace.toString();
+            }
+            super.close();
+        }
+        String closeDiagnostics() {
+            return "bound=" + isBound() + ",closed=" + isClosed()
+                    + ",closeCalls=" + closeCalls.get() + ",firstCloseStack=" + firstCloseStack;
         }
         int attemptedPayloadCount() { return attemptedPayloads.size(); }
         byte[] attemptedPayload(int index) { return attemptedPayloads.get(index).clone(); }
@@ -908,6 +962,9 @@ public class TrackingServiceLanFallbackIntegrationTest {
     private static final class RedirectingDatagramSocket extends DatagramSocket {
         private volatile InetAddress destinationAddress = InetAddress.getLoopbackAddress();
         private volatile int receiverPort;
+        private volatile String dropFirstFinalAckMessageId;
+        private final java.util.concurrent.atomic.AtomicBoolean firstFinalAckDropped =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
         private final DatagramSocket siteLocalRelay;
         private final List<byte[]> deliveredPayloads = Collections.synchronizedList(new ArrayList<byte[]>());
         RedirectingDatagramSocket(int receiverPort) throws Exception {
@@ -921,9 +978,23 @@ public class TrackingServiceLanFallbackIntegrationTest {
             this.destinationAddress = address;
             this.receiverPort = port;
         }
+        void dropFirstFinalAckForMessage(String messageId) {
+            dropFirstFinalAckMessageId = messageId;
+            firstFinalAckDropped.set(false);
+        }
+        boolean wasFirstFinalAckDropped() { return firstFinalAckDropped.get(); }
         @Override public void send(DatagramPacket packet) throws IOException {
             byte[] payload = new byte[packet.getLength()];
             System.arraycopy(packet.getData(), packet.getOffset(), payload, 0, packet.getLength());
+            String dropMessageId = dropFirstFinalAckMessageId;
+            if (dropMessageId != null) {
+                String wire = new String(payload, StandardCharsets.UTF_8);
+                if (wire.contains("\"type\":\"chat.ack\"")
+                        && wire.contains("\"message_id\":\"" + dropMessageId + "\"")
+                        && firstFinalAckDropped.compareAndSet(false, true)) {
+                    return;
+                }
+            }
             deliveredPayloads.add(payload.clone());
             DatagramPacket redirected = new DatagramPacket(payload, payload.length,
                     destinationAddress, receiverPort);
