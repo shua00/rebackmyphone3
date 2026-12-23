@@ -58,3 +58,13 @@
 - **证据：** 生产源码continuation路径；现场378片/143次完整重建记录；候选HEAD 115451c1ca5c79b323ce59121bd9ffd14a7ee434；CI #4288。
 - **限制：** 54,054片为历史记录推导，不是本轮缓存运行测量；未做真实ACK→UDP E3、真机、CPU/能耗。跨peer HMAC packet绝不能共享。
 - **关联：** DR-DF-006、TP-DF-006、RA-DF-004。
+
+## FP-DF-005 — 每条日志都独立flush并触发历史目录清理，放大高频日志I/O
+
+- **状态：** PROJECT_CONFIRMED（生产FileLogger源码确认；候选修复CI通过）。
+- **症状：** log()每条记录提交独立executor任务；每个任务打开文件、追加单行、flush、close并调用archive directory cleanup。
+- **影响：** 上游日志频率被转换成大量文件open/flush/close和目录扫描；这不是日志生成根因，但会增加存储I/O和worker负载。
+- **修复模式：** 单writer FIFO批处理；调用线程只做轻量入队；批次有条数/内存上限；清理按低频cadence；保留轮转/保留期限；过载显式marker。
+- **证据：** 生产FileLogger旧源码逐记录写/清理路径；12/21 CHAT 132,422行；候选HEAD `c477710066ebee0a1128aaa7da1f2c34254f349b`；CI #4294。
+- **限制：** 132,422是日志行数，不是实测磁盘syscall数；未测设备I/O、CPU或能耗；bounded queue overflow会舍弃部分文件队列记录但保留Logcat和memory snapshot。
+- **关联：** DR-DF-007、TP-DF-007、RA-DF-005。
