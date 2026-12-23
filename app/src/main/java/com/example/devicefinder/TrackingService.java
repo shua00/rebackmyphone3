@@ -9379,16 +9379,31 @@ public class TrackingService extends Service implements LocationListener {
                 DatagramPacket probe = new DatagramPacket(
                         finalProbe, finalProbe.length, endpoint.getAddress(), endpoint.getPort());
                 if (!ingressContext.isCurrent()) return;
-                dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext,
-                        probe, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
+                try {
+                    dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext,
+                            probe, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
+                } catch (Exception primaryFailure) {
+                    // Preserve the already authenticated completion-probe bytes across
+                    // Path A -> Path B; fallback reuses this exact Window, not a rebuilt packet list.
+                    handleLanChatPrimaryDispatchFailure(messageId, peerId, routeBinding,
+                            null, window, store, primaryFailure);
+                }
             } else {
                 for (LanChatFragmentWindowBuilder.EncodedFragment encoded : window.fragments) {
                     if (!ingressContext.isCurrent()) return;
                     byte[] frame = encoded.copyPacket();
                     DatagramPacket packet = new DatagramPacket(
                             frame, frame.length, endpoint.getAddress(), endpoint.getPort());
-                    if (dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext,
-                            packet, "CHAT_FRAGMENT_ACK_WINDOW", encoded.index, false)) sent++;
+                    try {
+                        if (dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext,
+                                packet, "CHAT_FRAGMENT_ACK_WINDOW", encoded.index, false)) sent++;
+                    } catch (Exception primaryFailure) {
+                        // One failed Path A datagram transfers the still-missing current
+                        // window to the verified alternate path, preserving encoded bytes.
+                        handleLanChatPrimaryDispatchFailure(messageId, peerId, routeBinding,
+                                null, window, store, primaryFailure);
+                        break;
+                    }
                 }
             }
             if (sent > 0) {
