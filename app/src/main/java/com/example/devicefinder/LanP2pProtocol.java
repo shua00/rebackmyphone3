@@ -196,6 +196,44 @@ public final class LanP2pProtocol {
     }
 
     /**
+     * Cheap preflight for the largest possible authenticated fragment envelope.
+     * It uses a fixed-size Base64 placeholder and a 64-character auth placeholder,
+     * then measures canonical UTF-8 JSON without splitting the message, hashing,
+     * performing Base64 encoding or calculating HMAC.
+     */
+    public static int validateWorstCaseChatFragmentEnvelope(String senderPeerId, String messageId)
+            throws Exception {
+        if (messageId == null || messageId.isEmpty()) {
+            throw new IllegalArgumentException("Missing message ID");
+        }
+        JSONObject packet = create("chat.fragment", senderPeerId, "android", "android-main");
+        packet.put("message_id", messageId);
+        packet.put("target_peer_id", maxPeerIdBudgetProbe());
+        packet.put("created_at_ms", Long.MAX_VALUE);
+        int maximumFragmentCount = (LanP2pFragments.MAX_MESSAGE_BYTES
+                + LanP2pFragments.RAW_FRAGMENT_BYTES - 1)
+                / LanP2pFragments.RAW_FRAGMENT_BYTES;
+        packet.put("fragment_index", maximumFragmentCount - 1);
+        packet.put("fragment_count", maximumFragmentCount);
+        packet.put("total_bytes", LanP2pFragments.MAX_MESSAGE_BYTES);
+        packet.put("sha256", repeatAscii('0', 64));
+        int maximumBase64Bytes = 4 * ((LanP2pFragments.RAW_FRAGMENT_BYTES + 2) / 3);
+        packet.put("fragment_data", repeatAscii('A', maximumBase64Bytes));
+        packet.put("auth", repeatAscii('0', 64));
+        int encodedBytes = canonical(packet).getBytes(StandardCharsets.UTF_8).length;
+        if (encodedBytes <= 0 || encodedBytes > MAX_DATAGRAM_BYTES) {
+            throw new IllegalArgumentException("Worst-case authenticated fragment envelope exceeds UDP limit");
+        }
+        return encodedBytes;
+    }
+
+    private static String repeatAscii(char value, int count) {
+        StringBuilder result = new StringBuilder(count);
+        for (int i = 0; i < count; i++) result.append(value);
+        return result.toString();
+    }
+
+    /**
      * A valid maximum-length ID whose quotes expand to two JSON bytes each.
      * Preflight with this value so a later directed packet cannot exceed the envelope
      * merely because its real recipient ID is longer than the broadcast wildcard.
