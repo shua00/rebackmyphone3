@@ -37,6 +37,8 @@ final class LanChatRetryPolicy {
         return Math.min(RECOVERY_FAILURE_RETRY_MAX_DELAY_MS,
                 RECOVERY_FAILURE_RETRY_DELAY_MS << shift);
     }
+    /** Low-frequency fallback only for a lost initial peer.ack; real recovery events remain immediate. */
+    static final long OUTBOX_ROUTE_PROBE_INTERVAL_MS = 60_000L;
     static final long UNATTEMPTED_ROUTE_PROBE_MAX_DELAY_MS = 5_000L;
     static final int RETRY_BATCH_SIZE = 3;
     static final int MAX_RETRY_BATCHES_PER_WAKE = 3;
@@ -72,6 +74,22 @@ final class LanChatRetryPolicy {
     private static final long[] RETRY_DELAY_AFTER_ATTEMPT_MS =
             {250L, 250L, 10_000L, 20_000L, 40_000L};
     private static final long RETRY_DELAY_CEILING_MS = 60_000L;
+
+    /**
+     * Advisory per-target prebuild gate. It mirrors markAttempt()'s endpoint-change
+     * and persisted backoff conditions; the SQLite transaction remains authoritative.
+     * A missing candidate endpoint is never eligible for packet construction.
+     */
+    static boolean isTargetBuildEligible(String status, int attemptCount,
+            String lastAttemptEndpoint, long lastAttemptAtMs,
+            String candidateEndpoint, long nowMs) {
+        if ("acked".equals(status) || attemptCount >= MAX_AUTOMATIC_RETRY_ATTEMPTS
+                || candidateEndpoint == null || candidateEndpoint.isEmpty()) return false;
+        if (attemptCount <= 0 || lastAttemptEndpoint == null
+                || !lastAttemptEndpoint.equals(candidateEndpoint)) return true;
+        long delayMs = retryDelayAfterAttemptMs(attemptCount);
+        return lastAttemptAtMs <= nowMs - delayMs;
+    }
 
     static long retryDelayAfterAttemptMs(int completedAttempts) {
         if (completedAttempts >= 1 && completedAttempts <= RETRY_DELAY_AFTER_ATTEMPT_MS.length) {
