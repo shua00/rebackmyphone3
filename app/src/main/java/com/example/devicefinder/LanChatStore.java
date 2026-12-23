@@ -1323,7 +1323,7 @@ public final class LanChatStore extends SQLiteOpenHelper {
         }
     }
 
-    /** True only when this still-pending recipient already has a durable send-attempt reservation. */
+    /** RS 2026-12-23 B3.1-C: one-row read for a previously charged, still-pending target. */
     public boolean hasChargedTargetAttempt(String messageId, String peerId) {
         if (messageId == null || messageId.isEmpty() || peerId == null || peerId.isEmpty()) return false;
         Cursor c = null;
