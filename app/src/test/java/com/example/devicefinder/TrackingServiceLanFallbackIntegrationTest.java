@@ -473,10 +473,13 @@ public class TrackingServiceLanFallbackIntegrationTest {
                     peerSocket, longMessageId);
             assertEquals("the receiver Service must emit final ACK only after Inbox commit",
                     "stored", receiverFinalAck.getString("status"));
+            assertEquals("the receiver final ACK must be emitted by this Service's local identity",
+                    localDeviceId, receiverFinalAck.getString("sender_id"));
+            assertEquals(PEER_ID, receiverFinalAck.getString("target_peer_id"));
             String receiverScope = "android:" + localDeviceId;
             boolean inboxCommitted = false;
             for (LanChatStore.IncomingMessage incoming : store.loadUndisplayedIncoming(receiverScope, 50)) {
-                if (longMessageId.equals(incoming.messageId) && body.equals(incoming.message)) {
+                if (longMessageId.equals(incoming.messageId) && body.equals(incoming.body)) {
                     inboxCommitted = true;
                     break;
                 }
@@ -627,24 +630,6 @@ public class TrackingServiceLanFallbackIntegrationTest {
         if (finalAck == null) throw new AssertionError(
                 "timed out waiting for receiver final chat.ack message=" + messageId);
         return finalAck;
-    }
-
-    private static JSONObject receivePeerFinalAck(DatagramSocket peerSocket,
-            String messageId) throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (System.nanoTime() < deadline) {
-            DatagramPacket packet = new DatagramPacket(new byte[4096], 4096);
-            try {
-                peerSocket.receive(packet);
-            } catch (java.net.SocketTimeoutException timeout) {
-                continue;
-            }
-            JSONObject decoded = LanP2pProtocol.decode(packet.getData(), packet.getOffset(),
-                    packet.getLength(), "your_private_secret_key");
-            if ("chat.ack".equals(decoded.optString("type"))
-                    && messageId.equals(decoded.optString("message_id"))) return decoded;
-        }
-        throw new AssertionError("timed out waiting for receiver final chat.ack message=" + messageId);
     }
 
     private static void sendFragmentAckToService(DatagramSocket peerSocket,
