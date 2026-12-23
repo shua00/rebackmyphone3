@@ -157,3 +157,16 @@ B4 已在现有候选分支完成；报告：`docs/repair-reviews/ZL04_B4_MIXED_
 - 本轮无 CI failure/rerun；无生产 Java、依赖、线程、timer、polling、DB schema 或 wire protocol 变化。
 - 证据为 Robolectric 合成 Path identity + real loopback UDP；不是物理 LAN/真机验收。E4/E5、#4029 final ACK/Outbox terminal state、CPU/能耗测量仍 pending。
 - 候选-only，未创建 PR/合并/cherry-pick/安装/部署。B1–B4 自动化候选批次已完成，下一步为组合差异与项目原则复核，不自动关闭整个 ZL-04/ZL-05。
+
+
+## §11 B1–B4 累计组合审计与 B3.1 优先级（2026-12-23）
+
+报告：`docs/repair-reviews/ZL04_B1_B4_COMBINED_AUDIT_20261223.md`。
+
+B1–B4 累计候选 HEAD `c43d193b634794f2388739be128c7a3ff96a2cec`，相对 B1 baseline ahead 40 / behind 0；18 files，+952/-83；最终 Run #4339 8/8 success。
+
+审计发现：B3 payload cache 只复用 UTF-8/SHA/chunk/Base64；每次 fragment ACK continuation 仍重建全部 target-specific JSON/HMAC packet list，再选择最多 8 片发送。长消息重复构建成本仍在，#4029 不能关闭。另缺 Service-level long-message ACK-window → final chat.ack → Outbox terminal E2E；B4 Service mixed-target 新测试只覆盖 short message。
+
+下一批优先 B3.1：评估 per-peer packet cache 与按需 8-fragment window builder，选最小内存/最低重复构建方案；补长消息 mixed-target、ACK continuation、final ACK 和 Outbox terminal 测试。并补 B1 controlled scheduler Service integration、SQL 200/201 边界，清理 `activePeers` 无用集合。B5 FileLogger 暂缓。
+
+本轮只读审计，无代码修改；未 PR/merge/cherry-pick/install/deploy。E4/E5 与 #4029 现场闭环仍 pending。
