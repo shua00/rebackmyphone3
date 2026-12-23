@@ -44,13 +44,15 @@ final class LanChatFragmentWindowBuilder {
         final int startInclusive;
         final int endExclusive;
         final boolean completionProbe;
+        final int totalFragmentCount;
         final List<EncodedFragment> fragments;
 
         Window(int startInclusive, int endExclusive, boolean completionProbe,
-               List<EncodedFragment> fragments) {
+               int totalFragmentCount, List<EncodedFragment> fragments) {
             this.startInclusive = startInclusive;
             this.endExclusive = endExclusive;
             this.completionProbe = completionProbe;
+            this.totalFragmentCount = totalFragmentCount;
             this.fragments = Collections.unmodifiableList(new ArrayList<>(fragments));
         }
 
@@ -99,10 +101,12 @@ final class LanChatFragmentWindowBuilder {
         if (ackBitmap.indexOf('0') < 0) {
             throw new IllegalArgumentException("All fragments ACKed; use completion probe");
         }
+        int firstMissing = ackBitmap.indexOf('0');
+        int expectedWindowStart = (firstMissing / WINDOW_SIZE) * WINDOW_SIZE;
         if (windowStart < 0 || windowStart >= prepared.fragmentCount
                 || windowStart % WINDOW_SIZE != 0
-                || ackBitmap.indexOf('0') != windowStart) {
-            throw new IllegalArgumentException("Window start is not the first missing fragment");
+                || windowStart != expectedWindowStart) {
+            throw new IllegalArgumentException("Window start does not contain the first missing fragment");
         }
         int end = Math.min(prepared.fragmentCount, windowStart + WINDOW_SIZE);
         return encodeRange(senderPeerId, targetPeerId, messageId, createdAtMs,
@@ -156,7 +160,7 @@ final class LanChatFragmentWindowBuilder {
             }
             encoded.add(new EncodedFragment(index, bytes));
         }
-        return new Window(start, end, completionProbe, encoded);
+        return new Window(start, end, completionProbe, prepared.fragmentCount, encoded);
     }
 
     private static void validateRequest(String senderPeerId, String targetPeerId, String messageId,
