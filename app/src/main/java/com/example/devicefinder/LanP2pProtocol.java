@@ -273,7 +273,7 @@ public final class LanP2pProtocol {
 
     /**
      * Worst-case escaped identity that fits the maximum authenticated fragment envelope
-     * when both sender_peer_id and target_peer_id use this value (1197 bytes).
+     * when both sender_peer_id and target_peer_id use this value (1199 bytes).
      * The general peer-ID schema remains independently bounded at MAX_PEER_ID_BYTES.
      */
     public static String maxPeerIdBudgetProbe() {
