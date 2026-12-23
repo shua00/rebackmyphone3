@@ -35,8 +35,8 @@ public class FileLogger {
 
     private static final int MAX_BATCH_RECORDS = 64;
     private static final int MAX_BATCH_BYTES = 64 * 1024;
-    private static final int MAX_PENDING_RECORDS = 2048;
-    private static final int MAX_PENDING_BYTES = 1024 * 1024;
+    static final int MAX_PENDING_RECORDS = 2048;
+    static final int MAX_PENDING_BYTES = 1024 * 1024;
     private static final long BATCH_DELAY_MS = 100L;
     private static final long CLEANUP_INTERVAL_MS = 24L * 60L * 60L * 1000L;
 
@@ -111,21 +111,7 @@ public class FileLogger {
                 memoryLogs.removeFirst();
             }
 
-            PendingLog pending = new PendingLog(line);
-            if (pending.estimatedRetainedBytes <= MAX_PENDING_BYTES) {
-                while (!pendingLogs.isEmpty()
-                        && (pendingLogs.size() >= MAX_PENDING_RECORDS
-                        || pendingBytes + pending.estimatedRetainedBytes > MAX_PENDING_BYTES)) {
-                    PendingLog removed = pendingLogs.removeFirst();
-                    pendingBytes -= removed.estimatedRetainedBytes;
-                    droppedPendingRecords++;
-                }
-                pendingLogs.addLast(pending);
-                pendingBytes += pending.estimatedRetainedBytes;
-            } else {
-                // Logcat and the in-memory snapshot still receive this record.
-                droppedPendingRecords++;
-            }
+            enqueuePendingLogLocked(new PendingLog(line));
 
             if (!drainScheduled) {
                 drainScheduled = true;
@@ -155,6 +141,53 @@ public class FileLogger {
     static String encodeLineRecord(String line) {
         String safe = line == null ? "" : line.replace("\r", "\\r").replace("\n", "\\n");
         return safe + "\n";
+    }
+
+    private static void enqueuePendingLogLocked(PendingLog pending) {
+        if (pending.estimatedRetainedBytes <= MAX_PENDING_BYTES) {
+            while (!pendingLogs.isEmpty()
+                    && (pendingLogs.size() >= MAX_PENDING_RECORDS
+                    || pendingBytes + pending.estimatedRetainedBytes > MAX_PENDING_BYTES)) {
+                PendingLog removed = pendingLogs.removeFirst();
+                pendingBytes -= removed.estimatedRetainedBytes;
+                droppedPendingRecords++;
+            }
+            pendingLogs.addLast(pending);
+            pendingBytes += pending.estimatedRetainedBytes;
+        } else {
+            // Logcat and the in-memory snapshot still receive this record.
+            droppedPendingRecords++;
+        }
+    }
+
+    static void resetPendingQueueForTests() {
+        synchronized (LOG_LOCK) {
+            pendingLogs.clear();
+            pendingBytes = 0;
+            droppedPendingRecords = 0L;
+        }
+    }
+
+    static void enqueuePendingForTests(String line) {
+        synchronized (LOG_LOCK) {
+            enqueuePendingLogLocked(new PendingLog(line));
+        }
+    }
+
+    static int pendingLogCountForTests() {
+        synchronized (LOG_LOCK) {
+            return pendingLogs.size();
+        }
+    }
+
+    static long droppedPendingRecordsForTests() {
+        synchronized (LOG_LOCK) {
+            return droppedPendingRecords;
+        }
+    }
+
+    static void drainPendingLogsForTests(Context context) {
+        drainPendingLogs(context);
     }
 
     private static void drainPendingLogs(Context context) {
@@ -293,7 +326,7 @@ public class FileLogger {
     /**
      * Archive failure preserves the source file and stops the current batch.
      */
-    private static boolean archiveCurrentLog(File dir, File current, Date now) {
+    static boolean archiveCurrentLog(File dir, File current, Date now) {
         if (current == null || !current.exists() || current.length() == 0L) return true;
         String stamp = new SimpleDateFormat("yyyy-MM-dd_HHmmss_SSS", Locale.US).format(now);
         File archived = new File(dir, LOG_FILE_PREFIX + stamp + ".txt");
