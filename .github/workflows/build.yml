@@ -166,7 +166,7 @@ jobs:
 
   android-e4-process-isolation:
     name: Android E4 Debug process and SQLite isolation
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     env:
       ANDROID_I_WANT_MY_TCG: yes
     steps:
@@ -187,6 +187,9 @@ jobs:
           api-level: 30
           arch: x86_64
           profile: pixel_2
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -cores 2 -memory 2048
+          disable-animations: true
           script: gradle connectedDebugAndroidTest --stacktrace
 
   build:
