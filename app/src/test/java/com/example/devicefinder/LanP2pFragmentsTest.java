@@ -77,6 +77,22 @@ public class LanP2pFragmentsTest {
                 LanP2pFragments.assemble(java.util.Arrays.asList(first, inconsistent)));
     }
 
+    @Test public void lowCostAdmissionCountsUtf8BytesAndRejectsInvalidOrOversizedInput() {
+        assertEquals(10, LanP2pFragments.validateMessageBody("Aé中🙂"));
+        assertEquals(LanP2pFragments.MAX_MESSAGE_BYTES,
+                LanP2pFragments.validateMessageBody(repeat('x', LanP2pFragments.MAX_MESSAGE_BYTES)));
+        assertThrows(IllegalArgumentException.class, () ->
+                LanP2pFragments.validateMessageBody(repeat('x', LanP2pFragments.MAX_MESSAGE_BYTES + 1)));
+        assertThrows(IllegalArgumentException.class, () ->
+                LanP2pFragments.validateMessageBody("\\uD800"));
+        assertThrows(IllegalArgumentException.class, () ->
+                LanP2pFragments.validateMessageBody("\\uDC00"));
+        assertThrows(IllegalArgumentException.class, () ->
+                LanP2pFragments.validateMessageBody(""));
+        assertThrows(IllegalArgumentException.class, () ->
+                LanP2pFragments.validateMessageBody(null));
+    }
+
     @Test public void malformedBase64DigestMismatchAndInvalidUnicodeAreRejected() throws Exception {
         LanP2pFragments.Fragment valid = LanP2pFragments.split("a").get(0);
         LanP2pFragments.Fragment malformed = new LanP2pFragments.Fragment(
