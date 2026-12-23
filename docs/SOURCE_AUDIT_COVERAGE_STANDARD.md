@@ -116,3 +116,15 @@ Batch B 示例与边界：docs/repair-reviews/ZL-03_BATCH_B_ACCEPTANCE_REVIEW_20
 6. 性能结论分开报告构建次数、分片生成量、CPU、内存和能耗。历史日志推导的可避免工作量不是本轮实测收益。
 
 Batch C示例与证据边界：docs/repair-reviews/ZL-03_BATCH_C_ACCEPTANCE_REVIEW_20261223.md。
+
+### 9.11 FileLogger高频I/O、队列与清理节流（2026-12-23起强制）
+
+1. 审计日志写入时同时统计上游事件行数、入队任务数、文件open/flush/close、目录扫描和实际写入bytes；日志行数不能直接冒充磁盘syscall计数。
+2. 调用线程必须与编码/文件I/O分离；检查每条log是否触发任务分配、UTF-8编码、文件open/flush/close或目录遍历。
+3. 单writer批处理必须保持FIFO；明确batch records/bytes、pending records/retained memory、coalescing delay和overflow policy。
+4. 队列有界时，丢弃必须计数并可见；明确Logcat、memory snapshot和file persistence各自的保留语义。
+5. 分别验证5MiB rotation、day rollover、archive failure、retention days、cleanup cadence、进程重启后的首次cleanup。
+6. 报告100ms缓冲导致的异常退出丢失窗口、写失败与partial append重试/重复策略；不能宣称无损，除非有durability证据。
+7. 性能收益分开报告batch open/flush counts、真实设备I/O、CPU、内存和能耗；CI文件系统测试不等于现场性能实测。
+
+Batch D示例与证据边界：`docs/repair-reviews/ZL-03_BATCH_D_ACCEPTANCE_REVIEW_20261223.md`。
