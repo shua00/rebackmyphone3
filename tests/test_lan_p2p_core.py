@@ -8588,7 +8588,8 @@ while True:
         internal = extract_java_method(service, "private void transmitLocalUdpMessageInternal(")
         self.assertIn("for (String peerId : buildAdmission.admittedPeerIds)", transmit)
         self.assertIn("new LanChatTargetRouteSnapshot(", transmit)
-        self.assertIn("routeSnapshot.dispatchEndpoints.keySet()", internal)
+        self.assertIn("dispatchEndpoints = routeSnapshot.dispatchEndpoints;", internal)
+        self.assertIn("awaitingPeerIds.addAll(dispatchEndpoints.keySet());", internal)
         self.assertIn("final java.util.Set<String> completionAwaitingPeerIds = awaitingPeerIds;", internal)
 
     def test_android_primary_send_failure_uses_real_fallback_dispatch_chain(self):
