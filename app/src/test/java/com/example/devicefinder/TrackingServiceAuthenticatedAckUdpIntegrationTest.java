@@ -107,8 +107,10 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         DatagramPacket duplicate = receiveActualUdpPacket();
         service.handleSecondaryLanRealtimePacket(ingressSocket, duplicate,
                 android.os.SystemClock.elapsedRealtime(), ingressContext);
-        awaitTargetAck(true);
-        assertTrue(store.isTargetAcked(MESSAGE_ID, PEER_ID));
+        Thread.sleep(250L);
+        assertTrue("duplicate authenticated ACK must not regress the durable delivered state",
+                store.isTargetAcked(MESSAGE_ID, PEER_ID));
+        assertTrue(store.allTargetsAcked(MESSAGE_ID));
     }
 
     @Test public void authenticatedAckFromWrongPeerCannotCompleteRecipientSnapshot()
