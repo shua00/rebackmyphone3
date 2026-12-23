@@ -2138,3 +2138,17 @@ B2 已在既有候选分支 `test/zl04-target-admission-20261223` 完成；详�
 - Artifact ID `17654032176`，843,181 bytes，SHA256 `417173e0a0a8958940f2e9c56d06434b7b24c513dbc066f7b3bff1494ab4047a`；仅生成未安装。
 - 候选-only：未建 PR、未合并/ cherry-pick、生产 runtime 0 修改；未部署或设备验收。#4029 最终 ACK/Outbox terminal state 仍未闭环。B1 双 Service UDP timeout 仍保留为间歇性 CI 观察项。
 - 下一批建议 B3：fragment cache / protocol preflight；不得据 B2 CI 推断 E4/E5 已完成。
+
+
+## 3.94 ZL-04/ZL-05 B3 fragment payload cache / protocol preflight 完成（2026-12-23）
+
+B3 已在既有候选分支完成；详见 docs/repair-reviews/ZL04_B3_FRAGMENT_CACHE_PREFLIGHT_20261223.md。
+
+- 候选：test/zl04-target-admission-20261223；B3 base db111737b6f1aa24dac2eb1502bea6c2aa33bfb3；最终 HEAD e02b90751a1e1c5ae9196bbed38303411ae51c51；ahead 21 / behind 0；8 files，+383/-18。
+- 发送端增加无分配 UTF-8 protocol preflight、不可变消息级 PreparedMessage 与有界惰性 fragment payload cache：4 entries / 768 KiB Base64 chars / 2min TTL / LRU；多个目标及 ACK window continuation 复用消息级分片数据，目标认证 JSON/HMAC 报文仍独立生成。无后台 timer/worker；Service teardown close。
+- 接收端原持久缓存边界经审计并补测：32 sessions / 2 MiB / 30min TTL；惰性清理、session cascade、duplicate idempotency 与 conflicting index reject；Inbox commit 前不发 final chat.ack。
+- 最终 CI Run #4338 / 51315686128，精确 SHA，8/8 success；Python 617 / 1 skipped；Windows/Ubuntu simulator、Rescue2 model、socket binding、Android unit/debug/release 均通过。Artifact 17656255228，846,106 bytes，SHA256 c526f96eb123102be9afc1f2f9df25f2655206752a1746184c645e7911b6ca45，未安装。
+- 失败记录：Run #4329 2 个旧静态契约失败；Run #4336 1 个旧调用层级断言失败；调整测试边界后 Run #4338 全绿。前两轮 Python job 失败，依赖的 Android build 未运行；最终轮完整执行 Android。
+- 分支操作纠错：一次测试文件创建遗漏 branch 参数，短暂落在默认分支 main；随即删除，当前 main 树已验证该文件不存在。详情见 B3 报告。没有生产 authoritative branch runtime 变化。
+- 候选-only：无 PR/merge/cherry-pick/安装/部署。#4029 最终 ACK/Outbox terminal state 与 E4/E5 仍 pending；B1 UDP timeout 仍是 CI 观察项。
+- 下一批建议 B4：mixed-target / Path-A→Path-B 真正集成发送链回归。
