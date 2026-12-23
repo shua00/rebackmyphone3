@@ -2,10 +2,13 @@ package com.example.devicefinder;
 
 import org.json.JSONObject;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
 
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+@RunWith(RobolectricTestRunner.class)
 public class LanP2pProtocolDatagramLimitTest {
     @Test public void oversizedValidMessageHasDedicatedExceptionType() throws Exception {
         JSONObject packet = LanP2pProtocol.create(
