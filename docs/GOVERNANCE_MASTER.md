@@ -2152,3 +2152,19 @@ B3 已在既有候选分支完成；详见 docs/repair-reviews/ZL04_B3_FRAGMENT_
 - 分支操作纠错：一次测试文件创建遗漏 branch 参数，短暂落在默认分支 main；随即删除，当前 main 树已验证该文件不存在。详情见 B3 报告。没有生产 authoritative branch runtime 变化。
 - 候选-only：无 PR/merge/cherry-pick/安装/部署。#4029 最终 ACK/Outbox terminal state 与 E4/E5 仍 pending；B1 UDP timeout 仍是 CI 观察项。
 - 下一批建议 B4：mixed-target / Path-A→Path-B 真正集成发送链回归。
+
+
+## 3.95 ZL-04/ZL-05 B4 mixed-target / Path-A→Path-B 集成回归完成（2026-12-23）
+
+B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_MIXED_TARGET_PATH_A_TO_B_INTEGRATION_20261223.md`。
+
+- 候选 `test/zl04-target-admission-20261223`；B4 base `e02b90751a1e1c5ae9196bbed38303411ae51c51`；final/tested SHA `c43d193b634794f2388739be128c7a3ff96a2cec`；ahead 1 / behind 0；1 test file，+67/-0；生产 runtime 0 files。
+- 新增 TrackingService 真实两参数发送入口 mixed-target integration：预先 ACK 的 peer 不再发送；具备有效 Path A/Path B route 的 peer 在 Path A socket send 异常后由生产 failure handler 转入 Path B 真实 loopback UDP；无 route/backoff peer attempt count 不增加。
+- 断言 Path A + Path B distinct endpoint attempts=2；ACKed target attempts=0；offline/backoff target attempts 保持1；UDP send success 不视为 final chat.ack；Outbox 仍有未 ACK target 时不 terminal；Path B Listener Lease current。
+- 同一候选已有 dispatcher 级 real UDP fallback、旧 DispatchContext 不能借用 replacement Lease、Path Generation 递增、ACK-before-dispatch 与不同 peer 并发门禁测试继续执行。
+- 最终 CI Run #4339 / `51317986843`，tested SHA 精确等于候选 final，8/8 jobs success；Python 617 tests / 1 skipped；Windows/Ubuntu simulator、Rescue2 reference model、socket binding、Android testDebugUnitTest / Debug / Release slim 均通过。Artifact `17654444647`，845,883 bytes，仅生成未安装。
+- 本批没有 CI failure 或 rerun；没有生产 Java 变化、依赖/线程/timer/polling/扫描/DB schema/wire protocol 变化。
+- 证据为 Robolectric 合成 path identity + 真实 UDP loopback Service integration，不是物理 LAN / OEM / 真机验收。E4/E5、现场 CPU/能耗、#4029 final ACK/Outbox terminal state 仍 pending；B1 双 Service UDP timeout 观察项仍保留。
+- 候选-only：无 PR、merge、cherry-pick、生产 runtime 同步、APK 安装或部署。生产分支本次仅文档更新。
+
+状态：`B4_IMPLEMENTED / FINAL_CI_GREEN / SERVICE_MIXED_TARGET_INTEGRATION_TESTED / CANDIDATE_ONLY / NOT_MERGED / DEVICE_E4_E5_PENDING`。下一步先做 B1–B4 组合候选复核，不因 B4 单项 CI 绿灯而关闭 ZL-04/ZL-05 或 #4029 现场问题。
