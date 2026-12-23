@@ -538,7 +538,7 @@ Run #4209 曾因测试端口断言误期待 8887 而在生产 handler 前失败�
 - **状态：** Batch A candidate verified；生产 runtime merge pending。最终候选 `test/zl03-batch-a-20261223` HEAD `bd45f12aa40428142f24af1d430aad684cda1dbb`。
 - **修复范围：** UI 入队低成本 UTF-8/body + worst-case UDP envelope 校验；逐目标 Route/ACK/budget/retry admission；builder 只为 admitted targets 执行；ACK wait set 只含成功构建目标。
 - **负向对照：** 旧 TrackingService 运行 #4267，524 个 Android tests 中 3 个目标测试预期失败，证明旧版无资格预构建与 UI fragment preflight 可被测试捕获。
-- **最终 CI：** #4273 / `51261595705`，8/8 jobs success；Python 614 tests（1 skipped）；Windows Socket Binding 14（1 skipped）；Windows/Ubuntu three-node 各57；Windows/Ubuntu Rescue2 各15；Android unit tests/debug/release build success。Artifact `17632892745`，835,305 bytes。
+- **最终 CI：** #4273 / `51261595705`，8/8 jobs success；Python 614 tests（1 skipped）；Windows Socket Binding 14（1 skipped）；Windows/Ubuntu three-node 各57；Windows/Ubuntu Rescue2 各15；Android unit tests/debug/release build success。Artifact `17632892745`，835,315 bytes。
 - **证据等级：** 同进程真实 UDP E3；ACK/SQLite final gate E2。没有 E4/E5、真机、CPU/电量测量。
 - **成本：** 16 files，+1,254/-137；生产 Java +405/-114，测试 +848/-23，workflow +1。无 DB schema、协议 wire fields、依赖、线程/timer/scanner。
 - **后续：** Batch B Outbox 调度、Batch C ACK-window 重建/缓存、Batch D FileLogger I/O；各批独立验收。详见 `docs/repair-reviews/ZL-03_BATCH_A_ACCEPTANCE_REVIEW_20261223.md`。

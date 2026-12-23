@@ -72,7 +72,7 @@ Run **#4273**: `https://github.com/shua00/rebackmyphone3/actions/runs/5126159570
 - Three-node simulator: Windows 57, Ubuntu 57.
 - Rescue2 diagnostic reference model: Windows 15, Ubuntu 15.
 - Android `testDebugUnitTest`, `assembleDebug` and `assembleRelease -PincludeDiagnostics=false`: success.
-- Artifact `app-diagnostic-and-slim-apks`: ID `17632892745`, 835,305 bytes.
+- Artifact `app-diagnostic-and-slim-apks`: ID `17632892745`, 835,315 bytes.
 - Artifact URL: `https://github.com/shua00/rebackmyphone3/actions/runs/51261595705/artifacts/17632892745`.
 
 Intermediate failures were not hidden: #4268 exposed an insufficient receive timeout in the long-fragment integration test; the test now waits for fragment admission and uses an 8-second bounded receive timeout. #4269 exposed an existing API25 callback rollback test racing automatic startup registration; the test now disables startup registration before explicit fault injection. Both were followed by the final green #4273.
