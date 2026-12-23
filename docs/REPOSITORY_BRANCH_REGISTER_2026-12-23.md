@@ -212,3 +212,22 @@ B2 已把 ACK grace route refresh 拆为独立策略：route candidate 存在但
 Run #4312 首轮旧契约 3 failures / 2 errors，修正后 Run #4317 精确最终 SHA 8/8 success。Run #4312 Android build 曾被连续 push 的路径检测漏过，Run #4317 已完整执行 Android unit/debug/release build。Artifact `17654032176`，843,181 bytes，SHA256 `417173e0a0a8958940f2e9c56d06434b7b24c513dbc066f7b3bff1494ab4047a`，未安装。
 
 没有生产 runtime 变化、PR、APK 安装或设备验收。#4029 最终 ACK/Outbox 终态未闭环。B1 UDP receive timeout 继续登记为间歇性 CI 观察项。下一批 B3。
+
+
+## §11 B3 fragment payload cache / protocol preflight 增量（2026-12-23）
+
+| 项目 | 最新值 |
+|---|---|
+| 分支 | test/zl04-target-admission-20261223 |
+| B3 base | db111737b6f1aa24dac2eb1502bea6c2aa33bfb3 |
+| 最新 HEAD | e02b90751a1e1c5ae9196bbed38303411ae51c51 |
+| compare | ahead 21 / behind 0 |
+| changed files | 8，+383/-18 |
+| CI | Run #4338 / 51315686128，8/8 jobs success |
+| PR | 未创建；未合并 |
+
+B3 增加 message-scoped immutable PreparedMessage 与 bounded lazy fragment payload cache，跨目标和 ACK window 复用 UTF-8/SHA/Base64 分片；target-specific JSON/HMAC 保持独立。Cache 4 entries / 768 KiB / 2min lazy TTL，无 timer/worker，Service teardown close。接收端既有 cache bounds（32 sessions / 2 MiB / 30min）补充了 expiry、cascade、duplicate/conflict tests。
+
+Run #4329 两个旧契约失败，Run #4336 一个旧调用层级断言失败；更新后 Run #4338 精确 final SHA 8/8 success。Python 617/1 skipped；Windows/Ubuntu simulator、Rescue2、socket binding、Android unit/debug/release 成功。Artifact 17656255228，846,106 bytes，SHA256 c526f96eb123102be9afc1f2f9df25f2655206752a1746184c645e7911b6ca45，未安装。
+
+一次 test file 创建遗漏 branch 参数，短暂落入 main 后立即删除，当前 main 树已确认无残留；无生产 authoritative branch runtime 变化。详见 B3 专项报告。#4029 最终 ACK/Outbox terminal state 与 E4/E5 仍 pending；下一批 B4。
