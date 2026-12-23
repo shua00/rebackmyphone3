@@ -617,7 +617,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
             System.err.println("B3.1-C peer inbound type=" + decoded.optString("type")
                     + " message=" + decoded.optString("message_id")
                     + " index=" + decoded.optInt("fragment_index", -1)
-                    + " sender=" + decoded.optString("sender_id"));
+                    + " sender=" + decoded.optString("sender_peer_id"));
             if ("chat.fragment.ack".equals(decoded.optString("type"))
                     && messageId.equals(decoded.optString("message_id"))
                     && expectedIndex == decoded.optInt("fragment_index", -1)
