@@ -170,3 +170,14 @@ B1–B4 累计候选 HEAD `c43d193b634794f2388739be128c7a3ff96a2cec`，相对 B1
 下一批优先 B3.1：评估 per-peer packet cache 与按需 8-fragment window builder，选最小内存/最低重复构建方案；补长消息 mixed-target、ACK continuation、final ACK 和 Outbox terminal 测试。并补 B1 controlled scheduler Service integration、SQL 200/201 边界，清理 `activePeers` 无用集合。B5 FileLogger 暂缓。
 
 本轮只读审计，无代码修改；未 PR/merge/cherry-pick/install/deploy。E4/E5 与 #4029 现场闭环仍 pending。
+
+
+## §12 ZL-04 B3.1 按需 Fragment Window Builder（2026-12-23）
+
+方案评估报告：`docs/repair-reviews/ZL04_B3_1_WINDOW_BUILDER_DESIGN_EVALUATION_20261223.md`。
+
+ZL-03 Batch C 已有方案 A（per-peer full authenticated packet cache），Run #4288 8/8；A–D 集成候选 Run #4299 8/8，PR #17 仍 Draft/not merged。A 有缓存命中与 peer isolation 证据，但首次 miss 仍构建完整 N 片，4 MiB cap 只限制 retained cache，不限制全量 builder 的临时峰值。
+
+B3.1 推荐方案 B：复用 ZL-04 B3 PreparedMessage，只为当前 ACK bitmap 缺失窗口最多 8 片生成 JSON/HMAC；全 ACK 只构建最后一片 completion probe；初始 wildcard broadcast 只构建首 8 片；短消息路径不变。窗口构建必须在对应 endpoint markAttempt 前，Path A→B fallback 复用同一窗口 bytes 或按最新 bitmap 重建最多 8 片，原 RouteBinding/Lease/generation/dispatch gate 保持不变。
+
+实施须另行授权，拆 B3.1-A builder/count tests、B3.1-B initial/broadcast/continuation integration、B3.1-C fallback + long-message final ACK/Outbox terminal E2E。B5 FileLogger 暂缓；#4029、E4/E5 pending。当前只完成设计评估，未改 runtime/tests。
