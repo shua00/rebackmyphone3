@@ -4976,22 +4976,26 @@ class AndroidLanTransmitFairnessTests(unittest.TestCase):
 
 
 class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
-    def test_fixed_targets_without_a_first_udp_send_keep_a_route_probe_wakeup(self):
+    def test_fixed_targets_without_a_current_route_wait_for_recovery_events(self):
         repo_root = Path(__file__).resolve().parents[1]
         tracking = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
-        store = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
-        pending_targets = extract_java_method(store, "public boolean hasUnattemptedTargets(")
-        self.assertIn("t.attempt_count=0", pending_targets)
-        self.assertIn("t.status!='acked'", pending_targets)
-        self.assertIn("'delivered','expired','waiting_peers','retry_paused'", pending_targets)
-
+        planner = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatOutboxWakePlanner.java").read_text(encoding="utf-8")
         scheduler = extract_java_method(tracking, "private void scheduleLanChatRetryFromOutbox(")
-        self.assertIn("store.hasUnattemptedTargets(item.messageId)", scheduler)
-        self.assertIn("hasUnattemptedRouteTargets", scheduler)
-        self.assertIn("LanChatRetryPolicy.outboxRetryWakeDelayMs(", scheduler)
-        self.assertIn("if (minimumAttempts == Integer.MAX_VALUE && !hasUnattemptedRouteTargets) return", scheduler)
-        self.assertIn("markAttempt()", scheduler)
-        self.assertIn("has correctly not consumed a delivery attempt", scheduler)
+        self.assertIn("hasFreshLanChatPeerRoute(target.peerId)", scheduler)
+        self.assertIn("LanChatOutboxWakePlanner.earliestTargetRetryAtMs(", scheduler)
+        self.assertIn("A missing route is event-driven", scheduler)
+        self.assertNotIn("store.hasUnattemptedTargets(item.messageId)", scheduler)
+        self.assertNotIn("hasUnattemptedRouteTargets", scheduler)
+        self.assertIn("earliestEligibleAtMs == Long.MAX_VALUE", scheduler)
+        self.assertIn("targets without routes wait for the", planner.lower())
+        self.assertIn("target.lastAttemptAtMs", planner)
+        self.assertIn("retryDelayAfterAttemptMs(target.attemptCount)", planner)
+
+    def test_scheduler_loads_the_complete_bounded_pending_set_for_earliest_deadline(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        store = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
+        load_pending = extract_java_method(store, "public List<PendingMessage> loadPending(")
+        self.assertIn("Math.min(MAX_PENDING_MESSAGES, limit)", load_pending)
 
     def test_android_lan_chat_requires_current_wifi_socket_before_charging_attempt(self):
         repo_root = Path(__file__).resolve().parents[1]
