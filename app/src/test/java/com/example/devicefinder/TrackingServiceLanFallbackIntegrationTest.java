@@ -114,10 +114,34 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 LanAdaptiveRouteSelector.selectPrimaryBinding(registry, PEER_ID, pathA,
                         android.os.SystemClock.elapsedRealtime());
         assertNotNull(primaryBinding);
+        java.util.List<LanChatPathRegistry.RouteBinding> fallbackCandidates =
+                LanAdaptiveRouteSelector.selectFallbackBindings(registry, PEER_ID, primaryBinding,
+                        pathA, android.os.SystemClock.elapsedRealtime(),
+                        LanAdaptiveRouteSelector.MAX_FALLBACK_ROUTES);
+        assertEquals("the service-owned registry must expose one verified alternate path",
+                1, fallbackCandidates.size());
+        LanChatPathRegistry.RouteBinding expectedFallback = fallbackCandidates.get(0);
+        assertTrue("alternate RouteBinding must still be current", registry.isCurrentBinding(expectedFallback));
+        LanChatListenerRuntime.Lease expectedFallbackLease =
+                runtime.get(expectedFallback.route.pathFingerprint);
+        assertNotNull(expectedFallbackLease);
+        assertTrue("alternate Listener Lease must still be current", runtime.isCurrent(expectedFallbackLease));
+        LanChatDispatchContext expectedFallbackContext = LanChatDispatchContext.capture(
+                runtime, expectedFallbackLease.socket, expectedFallback.route.pathFingerprint,
+                expectedFallbackLease.generation);
+        assertNotNull("alternate dispatch context must be capturable", expectedFallbackContext);
+        assertTrue(expectedFallbackContext.isCurrent());
+
         byte[] fallbackPayload = "tracking-service-path-b-real-udp".getBytes(StandardCharsets.UTF_8);
-        assertTrue("production primary-failure handler must dispatch through verified Path B",
-                service.handleLanChatPrimaryDispatchFailure(MESSAGE_ID, PEER_ID, primaryBinding,
-                        fallbackPayload, null, store, new SocketException("simulated Path A send failure")));
+        boolean fallbackDispatched = service.handleLanChatPrimaryDispatchFailure(
+                MESSAGE_ID, PEER_ID, primaryBinding, fallbackPayload, null, store,
+                new SocketException("simulated Path A send failure"));
+        LanChatStore.Target afterFallback = store.loadTargets(MESSAGE_ID).get(0);
+        assertTrue("production primary-failure handler must dispatch through verified Path B"
+                        + "; attemptCount=" + afterFallback.attemptCount
+                        + "; lastAttemptEndpoint=" + afterFallback.lastAttemptEndpoint
+                        + "; lastSentEndpoint=" + afterFallback.endpointIp + ":" + afterFallback.endpointPort,
+                fallbackDispatched);
 
         DatagramPacket received = new DatagramPacket(new byte[256], 256);
         receiver.receive(received);
@@ -132,7 +156,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
         LanChatListenerRuntime.Lease fallbackLease = runtime.get(fallbackBinding.route.pathFingerprint);
         assertNotNull("Path B must retain its own listener lease", fallbackLease);
         assertTrue("fallback endpoint attempt must be durably recorded",
-                store.loadTargets(MESSAGE_ID).get(0).lastAttemptEndpoint.endsWith(":8887"));
+                "192.168.51.12:8887".equals(store.loadTargets(MESSAGE_ID).get(0).lastAttemptEndpoint));
         assertFalse("Path A must remain closed", primaryLease.isSocketUsable());
         assertTrue("Path B lease must remain current", runtime.isCurrent(fallbackLease));
         assertFalse("a transport send is not a final authenticated chat.ack",
