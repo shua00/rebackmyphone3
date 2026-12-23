@@ -765,3 +765,15 @@ WS-ASSETS 从原来的冷启动/对话校准资产链维护，扩展为覆盖整
 - 证据：E2 deterministic planner/virtual-time policy + Python source contract + full CI；无 Android Service 真实 timer 可控时钟集成测试、E4/E5、真机、CPU/能耗证据。
 - 生产分支未合并 runtime，当前仅追加治理文档。Batch C ACK-window rebuild/cache、Batch D FileLogger I/O 仍 ACTIVE；WS-ZL-03 不关闭。
 - 正式验收：docs/repair-reviews/ZL-03_BATCH_B_ACCEPTANCE_REVIEW_20261223.md。
+
+## 43. ZL-03 Batch C ACK-window fragment packet reuse 候选验证完成（2026-12-23）
+
+- 候选：test/zl03-batch-c-20261223；HEAD 115451c1ca5c79b323ce59121bd9ffd14a7ee434；基于 Batch B 候选 bacdec84dbf61071a044c6dcdbada4ec2dd6d220。
+- 修复：ACK-window continuation 复用已有的 target-specific authenticated fragment packet set；cache key messageId×peerId，并校验 sender/recipient/message/body/createdAtMs。
+- 有界策略：8 entries、4MiB retained estimate、30min TTL、LRU；无后台清理线程；Service destroy清空；eviction/expiry/restart安全重建。
+- 最终 CI #4288 / 51280081514：8/8 success；Python615（1 skipped）、Windows Socket Binding14（1 skipped）、三节点模拟器Win/Ubuntu各57、Rescue2模型Win/Ubuntu各15；Android unit/debug/release build success。
+- Artifact 17638734583，842,497 bytes；未安装。
+- 代码成本相对 Batch B：5 files，+292/-4；生产Java +143/-2；测试/契约 +149/-2。
+- 证据：缓存策略单测、真实TrackingService builder/HMAC decode集成、源码契约、完整CI；无真实ACK ingress到UDP continuation的E3端到端复测、E4/E5、真机、CPU/能耗测量。
+- 生产分支仅同步文档，不合并runtime。Batch D FileLogger I/O仍ACTIVE；WS-ZL-03不关闭。
+- 正式验收：docs/repair-reviews/ZL-03_BATCH_C_ACCEPTANCE_REVIEW_20261223.md。
