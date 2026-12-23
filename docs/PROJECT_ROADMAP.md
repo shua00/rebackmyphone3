@@ -192,3 +192,14 @@ B3.1 推荐方案 B：复用 ZL-04 B3 PreparedMessage，只为当前 ACK bitmap 
 最终 Run #4343 / 51328019313，8/8 jobs success；Android unit tests、debug build、slim release build 均通过。#4341 Java 标识符错误、#4342 Robolectric runner 缺失已修复并如实保留历史记录。
 
 当前只完成独立 builder，不接入 TrackingService。下一步 B3.1-B 接入 initial unicast/broadcast/ACK continuation；B3.1-C 接 Path A→B、long-message final ACK/Outbox terminal E2E。#4029 与 E4/E5 仍 pending。
+
+
+## §14 ZL-04 B3.1-B Service Window 接入完成（2026-12-23）
+
+报告：`docs/repair-reviews/ZL04_B3_1_B_SERVICE_WINDOW_INTEGRATION_20261223.md`。
+
+候选 `test/zl04-target-admission-20261223`，最终 SHA `a3eaf687fe320969a0d95cdeb0203fb876f97acf`。Service 已接入 fixed-target unicast、wildcard broadcast first window、ACK continuation；仅构建当前 8 片对齐窗口中的 missing fragments，all-acked 只构建最后一片 completion probe。窗口构建 / bitmap progress 读取位于 `markAttempt()` 前；target-specific HMAC isolation 与原最终 dispatch gates 保留。fallback payload 改为 Window 并跳过最新 bitmap 中已 ACK 项。
+
+4 files +197/-139。Run #4353 / 51332574683，精确 SHA，8/8 success；Python 618 tests / 1 skipped；Android unit tests、debug、slim release 全通过。Artifact 17663335149 / 850,204 bytes，未安装。迁移期 #4346–#4351 Python contract failures、#4352 Android build skip 已记录，不能把它们算作最终成功。
+
+下一批 B3.1-C：Path A→B 实际故障注入、mixed-target outcome、ACK race、final chat.ack / Outbox terminal E2E。#4029 与 E4/E5 仍 pending；无 PR/merge/install/deploy。
