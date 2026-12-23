@@ -334,11 +334,12 @@ public class TrackingServiceLanFallbackIntegrationTest {
                     8, decodedContinuation.getInt("fragment_index"));
             assertEquals(longMessageId, decodedContinuation.getString("message_id"));
             assertTrue("the continuation dispatch must attempt Path A before fallback",
-                    primarySocket.attemptedPayloadCount() >= 9);
+                    ((FailingDatagramSocket) primarySocket).attemptedPayloadCount() >= 9);
             assertTrue("the continuation dispatch must reach Path B",
-                    fallbackSocket.deliveredPayloadCount() >= 9);
+                    ((RedirectingDatagramSocket) fallbackSocket).deliveredPayloadCount() >= 9);
             assertArrayEquals("Path B must reuse the exact Path A continuation datagram bytes",
-                    primarySocket.attemptedPayload(8), fallbackSocket.deliveredPayload(8));
+                    ((FailingDatagramSocket) primarySocket).attemptedPayload(8),
+                    ((RedirectingDatagramSocket) fallbackSocket).deliveredPayload(8));
             assertEquals("continuation dispatch must not charge a new Outbox retry epoch",
                     2, store.loadTargets(longMessageId).get(0).attemptCount);
             assertFalse("a continuation UDP send is not final durable delivery",
