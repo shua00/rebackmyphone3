@@ -73,3 +73,15 @@
 - Stage-0 三服务独立进程 E2E 尚未完成。
 - R1-R7 是规划，不表示已启动或完成。
 - 未获授权不修改 runtime、测试、workflow、schema、build/deployment，不合并、不安装 APK、不部署/重启 Armbian、不执行真机测试。
+
+
+## 6. ZL-03 资源效率修复路线（2026-12-23）
+
+ZL-03 源码审计和测试方案已冻结，正式记录见 `docs/repair-reviews/ZL-03_RESOURCE_ADMISSION_AUDIT_20261223.md`。
+
+1. Batch A：低成本入队校验 + 逐目标构建准入；必须以真实 TrackingService 混合目标反例证明无路由、未到期、已 ACK、预算耗尽目标零构建，并保留事务性发送/Path/Lease 最终门禁。
+2. Batch B：逐目标 Outbox nextEligibleAt 与事件驱动恢复，避免单个无路由目标拉起全量消息扫描/构建。
+3. Batch C：处理 ACK-window continuation 完整重建；先区分 raw split 与 target-specific HMAC packet，只有测量证明收益且生命周期/内存/密钥约束清楚时才实现缓存。
+4. Batch D：独立评估 FileLogger 批量写入和目录清理节流；保留日志顺序、flush、轮转、容量和保留语义，不降级或删除必要日志。
+
+当前：源码审计完成、测试方案冻结；生产修复未完成。既有候选与生产分支分叉，不直接合并。未跑本批 CI，未构建/安装 APK，未进行设备/能耗验证。不得将日志 duration 或系统耗电弹窗写成 CPU/电量因果证据。
