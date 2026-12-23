@@ -226,6 +226,8 @@ public class TrackingServiceNetworkCallbackRegistrationRollbackTest {
         ServiceController<TrackingService> controller =
                 Robolectric.buildService(TrackingService.class).create();
         TrackingService service = controller.get();
+        // Keep startup's automatic registration from racing this explicit retry/failure injection.
+        disableStartupForDirectRegistrationTest(service);
         try {
             Method register = TrackingService.class.getDeclaredMethod("registerNetworkCallback");
             register.setAccessible(true);
