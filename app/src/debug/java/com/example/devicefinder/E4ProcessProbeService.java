@@ -13,6 +13,8 @@ import android.os.Process;
 import android.os.RemoteException;
 
 import java.lang.reflect.Field;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Debug-only probe surface. It exposes process and ledger facts to instrumentation;
@@ -23,6 +25,7 @@ abstract class E4ProcessProbeService extends TrackingService {
     private SharedPreferences identityPreferences;
     private Messenger probeMessenger;
     private E4CrossProcessSessionHarness sessionHarness;
+    private ExecutorService probeExecutor;
 
     protected abstract String databasePrefix();
     protected abstract String deviceId();
@@ -52,47 +55,56 @@ abstract class E4ProcessProbeService extends TrackingService {
         identityPreferences.edit().putString("saved_device_id", deviceId()).commit();
         super.onCreate();
         sessionHarness = new E4CrossProcessSessionHarness(this);
+        probeExecutor = Executors.newSingleThreadExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "E4-Debug-Probe");
+            thread.setDaemon(true);
+            return thread;
+        });
         probeMessenger = new Messenger(new Handler(getMainLooper()) {
             @Override public void handleMessage(Message message) {
-                Bundle result = new Bundle();
-                try {
-                    if (message.what >= E4CrossProcessSessionHarness.CONFIGURE_RECEIVER) {
-                        sessionHarness.handle(message.what, message.getData(), result);
-                    } else {
-                        LanChatStore store = currentStore();
-                        SQLiteDatabase db = store.getWritableDatabase();
-                        if (message.what == 2) {
-                            db.execSQL("INSERT OR REPLACE INTO lan_meta(key,value) VALUES(?,?)",
-                                    new Object[]{message.getData().getString("key"),
-                                            message.getData().getString("value")});
-                        } else if (message.what == 3) {
-                            android.database.Cursor cursor = db.rawQuery(
-                                    "SELECT value FROM lan_meta WHERE key=?",
-                                    new String[]{message.getData().getString("key")});
-                            try {
-                                result.putBoolean("present", cursor.moveToFirst());
-                                if (cursor.moveToFirst()) result.putString("value", cursor.getString(0));
-                            } finally { cursor.close(); }
-                        }
-                        result.putBoolean("ok", true);
-                    }
-                    result.putInt("pid", Process.myPid());
-                    result.putString("databasePath",
-                            currentStore().getWritableDatabase().getPath());
-                } catch (Throwable failure) {
-                    result.putBoolean("ok", false);
-                    result.putString("error", failure.toString());
-                }
-                Message reply = Message.obtain(null, message.what);
-                reply.setData(result);
-                try { if (message.replyTo != null) message.replyTo.send(reply); }
-                catch (RemoteException ignored) { }
+                probeExecutor.execute(() -> handleProbeMessage(message));
             }
         });
     }
 
+    private void handleProbeMessage(Message message) {
+        Bundle result = new Bundle();
+        try {
+            if (message.what >= E4CrossProcessSessionHarness.CONFIGURE_RECEIVER) {
+                sessionHarness.handle(message.what, message.getData(), result);
+            } else {
+                LanChatStore store = currentStore();
+                SQLiteDatabase db = store.getWritableDatabase();
+                if (message.what == 2) {
+                    db.execSQL("INSERT OR REPLACE INTO lan_meta(key,value) VALUES(?,?)",
+                            new Object[]{message.getData().getString("key"),
+                                    message.getData().getString("value")});
+                } else if (message.what == 3) {
+                    android.database.Cursor cursor = db.rawQuery(
+                            "SELECT value FROM lan_meta WHERE key=?",
+                            new String[]{message.getData().getString("key")});
+                    try {
+                        result.putBoolean("present", cursor.moveToFirst());
+                        if (cursor.moveToFirst()) result.putString("value", cursor.getString(0));
+                    } finally { cursor.close(); }
+                }
+                result.putBoolean("ok", true);
+            }
+            result.putInt("pid", Process.myPid());
+            result.putString("databasePath", currentStore().getWritableDatabase().getPath());
+        } catch (Throwable failure) {
+            result.putBoolean("ok", false);
+            result.putString("error", failure.toString());
+        }
+        Message reply = Message.obtain(null, message.what);
+        reply.setData(result);
+        try { if (message.replyTo != null) message.replyTo.send(reply); }
+        catch (RemoteException ignored) { }
+    }
+
     @Override public void onDestroy() {
         if (sessionHarness != null) sessionHarness.close();
+        if (probeExecutor != null) probeExecutor.shutdownNow();
         super.onDestroy();
     }
 
