@@ -38,7 +38,7 @@ class LanChatDeliveryUiTests(unittest.TestCase):
 
         fragments = (JAVA / "LanP2pFragments.java").read_text(encoding="utf-8")
         start = fragments.index("public static int validateMessageBody(String body)")
-        end = fragments.index("public static List<Fragment> split", start)
+        end = fragments.index("public static PreparedMessage prepare", start)
         validator = fragments[start:end]
         for expensive_operation in ("getBytes(", "sha256(", "Base64.encodeToString(", "new Fragment(", "split("):
             self.assertNotIn(expensive_operation, validator)
