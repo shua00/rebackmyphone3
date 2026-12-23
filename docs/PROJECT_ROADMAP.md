@@ -122,11 +122,11 @@ ZL-03 源码审计和测试方案已冻结，正式记录见 `docs/repair-review
 
 ## 10. ZL-03 Batch D 当前状态与跨批次评审入口（2026-12-23）
 
-**Batch D candidate verified：** `test/zl03-batch-d-20261223` HEAD `c477710066ebee0a1128aaa7da1f2c34254f349b`；最终CI #4294 8/8 success；Python613（1 skipped）、Windows Socket Binding14（1 skipped）、三节点模拟器Win/Ubuntu各57、Rescue2模型Win/Ubuntu各15、Android unit/debug/release slim build success。Artifact17643298078（832,566 bytes），未安装。
+**Batch D candidate verified：** `test/zl03-batch-d-20261223` HEAD `41af6b6f623171ed8ae487c341f566802aff999b`；最终CI  #4298 8/8 success；Python613（1 skipped）、Windows Socket Binding14（1 skipped）、三节点模拟器Win/Ubuntu各57、Rescue2模型Win/Ubuntu各15、Android unit/debug/release slim build success。Artifact17643604350（833,346 bytes），未安装。
 
 - FileLogger从每条日志一次open/append/flush/close/cleanup scan，改为单线程100ms coalescing、FIFO批量append、正常批次单open/flush/close。
 - 每批最多64条/约64KiB估算保留内存；pending queue最多2048条/1MiB估算保留内存；overflow显式marker；logcat与memory snapshot即时写入。
 - 5MiB轮转、跨天归档、7天保留不变；历史目录清理首次成功写入后每进程每24h至多一次。
-- 成本4 files，+408/-62；生产FileLogger +249/-59。
+- 成本4 files，+504/-63；生产FileLogger +289/-60。
 - 证据为文件系统E2测试+完整CI；没有真机磁盘I/O、CPU/能耗或E4/E5。100ms缓冲和队列过载丢弃边界见Batch D验收卡。
 - A/B/C/D候选尚未合并/部署/安装。下一步做跨批次组合评审与集成回归，评估E3 ACK continuation及E4/E5门槛；ZL-03仍ACTIVE，不能仅凭A-D各自CI绿灯就认定组合完成。
