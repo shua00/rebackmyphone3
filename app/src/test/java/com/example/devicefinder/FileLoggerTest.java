@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Date;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
@@ -40,6 +41,7 @@ public class FileLoggerTest {
             }
         }
         FileLogger.resetFileMaintenanceForTests();
+        FileLogger.resetPendingQueueForTests();
     }
 
     @Test public void fileLogRecordsUseRealLineBreaksAndEscapeEmbeddedEventBreaks() {
@@ -165,6 +167,53 @@ public class FileLoggerTest {
         assertTrue("queued records should reach persistent storage", first >= 0);
         assertTrue("second record should be persisted", second > first);
         assertTrue("third record should be persisted", third > second);
+    }
+
+    @Test public void boundedPendingQueueDropsOldestWithVisibleOverflowMarker() throws Exception {
+        FileLogger.resetPendingQueueForTests();
+        for (int i = 0; i < FileLogger.MAX_PENDING_RECORDS; i++) {
+            FileLogger.enqueuePendingForTests("queue-record-" + i);
+        }
+        FileLogger.enqueuePendingForTests("queue-record-last");
+
+        assertEquals(FileLogger.MAX_PENDING_RECORDS, FileLogger.pendingLogCountForTests());
+        assertEquals(1L, FileLogger.droppedPendingRecordsForTests());
+
+        FileLogger.drainPendingLogsForTests(context);
+        String content = new String(Files.readAllBytes(
+                new File(logDir, "device_log.txt").toPath()), StandardCharsets.UTF_8);
+        assertTrue(content.contains("pending file-log queue overflow; dropped=1"));
+        assertFalse(content.contains("queue-record-0"));
+        assertTrue(content.contains("queue-record-1"));
+        assertTrue(content.contains("queue-record-last"));
+        assertEquals(0, FileLogger.pendingLogCountForTests());
+    }
+
+    @Test public void pendingQueueAlsoEnforcesEstimatedRetainedMemoryLimit() throws Exception {
+        FileLogger.resetPendingQueueForTests();
+        String payload = new String(new char[3000]).replace('\0', 'x');
+        for (int i = 0; i < 500; i++) {
+            FileLogger.enqueuePendingForTests("memory-record-" + i + "-" + payload);
+        }
+
+        assertTrue(FileLogger.pendingLogCountForTests() < 500);
+        assertTrue(FileLogger.droppedPendingRecordsForTests() > 0L);
+        FileLogger.drainPendingLogsForTests(context);
+        String content = new String(Files.readAllBytes(
+                new File(logDir, "device_log.txt").toPath()), StandardCharsets.UTF_8);
+        assertTrue(content.contains("pending file-log queue overflow; dropped="));
+        assertEquals(0, FileLogger.pendingLogCountForTests());
+    }
+
+    @Test public void archiveRenameFailurePreservesOriginalLogFile() {
+        File source = new File(logDir, "unmovable-device-log.txt") {
+            @Override public boolean exists() { return true; }
+            @Override public long length() { return 10L; }
+            @Override public boolean renameTo(File destination) { return false; }
+        };
+
+        assertFalse(FileLogger.archiveCurrentLog(logDir, source, new Date()));
+        assertTrue(source.exists());
     }
 
     @Test public void peerChallengeStageFailureIsIncludedInPersistentLoggerSnapshot() throws Exception {
