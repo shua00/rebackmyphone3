@@ -1966,3 +1966,16 @@ Path A 使用保持 bound/open、Lease/Generation/Owner 均有效的 DatagramSoc
 4. 本批没有安装 APK，也没有把 CI socket 环境结果描述为电量/CPU 实测。
 
 状态：`ZL-05B-12_BLOCKING_IDLE_RECEIVE_AND_SOCKET_CLOSE_WAKEUP_VERIFIED / TWO_TRACKINGSERVICE_BIDIRECTIONAL_DURABLE_UDP_SESSION_VERIFIED_WITH_ONE_PRODUCTION_PRIMARY_LISTENER / CI_GREEN / PHYSICAL_DEVICE_AND_CROSS_PROCESS_INTEROP_PENDING`。
+
+
+## GOV-2026-12-23-19：问题修复评价、测试证据分级与分支收敛制度（2026-12-23）
+
+用户批准将 ZL-05B-12 多轮修复经验固化为长期治理标准。新增：
+- `docs/ISSUE_REPAIR_ACCEPTANCE_STANDARD.md`：问题分级、基线冻结、根因确认、修复方案审查、测试先行、完整 CI、回归/成本评价、独立复核、文档和分阶段关闭。
+- `docs/TEST_EVIDENCE_LEVELS.md`：E0 静态审查至 E6 现场/长稳矩阵的证据层级及禁止外推规则；ZL-05B-12 被明确标注为 E2 Listener 动态验证和 E3 双 Service 同进程真实 UDP 集成，不是 E4/E5。
+- `docs/BRANCH_LIFECYCLE_STANDARD.md`：先复用、后新建；不采用一问题一分支；分支以工作流/候选为单位，提交和 CI/Artifact/评价卡保存批次证据；规定 ACTIVE、DEVICE_PENDING、SUPERSEDED 等状态及收敛门槛。
+- `docs/SOURCE_AUDIT_COVERAGE_STANDARD.md` §9.6：将上述标准纳入后续审计强制检查。
+
+**执行约束：**生产权威分支本次只提交治理文档，无 runtime、测试代码、workflow、schema 或 build/deployment 修改；不创建新测试分支，不合并候选、不安装 APK、不部署设备。当前 `test/zl04-target-admission-20261223` 可继续作为 ZL-04/ZL-05B 当前候选，不因问题编号拆分。每项问题仍保留独立 commit 和独立验收记录。
+
+**本次变更范围：**新增三份标准文档，并更新总控、工作线登记、源码审计覆盖标准及本月治理事件。所有新增标准以 v1.0 生效；后续如需调整，必须通过治理事件记录版本变更。
