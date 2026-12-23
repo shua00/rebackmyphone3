@@ -396,3 +396,16 @@
 中间测试失败已处理：更新 Python 静态契约测试以匹配抽取后的 route snapshot helper；给 `LanP2pProtocolDatagramLimitTest` 加 `RobolectricTestRunner`，避免 Android `org.json` stub 导致测试假失败。最终 CI 通过。候选分支单独增加 push branch filter；生产 workflow 未改。未安装 APK/未做设备验证。生产运行时代码未改、未合并。
 
 状态：`CI_GREEN / DEVICE_VALIDATION_PENDING`。
+
+
+## 28. ZL-05B-4：构建准入诊断语义与阶段计时
+
+候选分支 `test/zl04-target-admission-20261223` HEAD `42f225b0d2ab364dd2054bb9edeb8951bb4c4188`：
+- 增加预锁路由准入计时 `preLockRouteAdmissionMs`。
+- 诊断计数拆分为路由候选、构建准入/ACK 等待、已验证路径路由；将 `reachablePeerCount` 统一改名为 `buildAdmittedPeerCount`，包括 ACK grace completion 逻辑，避免把退避拦截目标标成不可达。
+- 日志差额明确为“未纳入本轮ACK等待”，诊断字段不影响准入和最终发送门禁。
+- 更新 Python 静态契约测试，旧断言不再要求历史误导性命名。
+- Actions Run `51212108282`：非 Android 作业全部成功；Android build 首次尝试因 Maven Central HTTP 429 依赖限流失败，已重跑失败 job，仍在运行。尚无最终 Android build/artifact 证据。
+- 本批未新增服务级混合目标/短长消息构建计数测试；Path A→Path B 保留真实异常调用备用路径函数，但实际备用 UDP 端到端证据仍不足。无设备验证。
+- 生产运行时代码未改、未合并。
+- 状态：`DIAGNOSTICS_UPDATED / NON_ANDROID_CI_GREEN / ANDROID_BUILD_RETRY_PENDING / DEVICE_VALIDATION_PENDING`。
