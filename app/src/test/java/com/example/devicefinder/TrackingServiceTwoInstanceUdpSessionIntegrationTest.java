@@ -218,11 +218,32 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (System.nanoTime() < deadline) {
             Object listening = getField(sender, "isListeningForRescue");
-            Object socket = getField(sender, "rescueSocketRef");
-            if (Boolean.FALSE.equals(listening) && socket == null) return;
+            Object socketValue = getField(sender, "rescueSocketRef");
+            if (socketValue instanceof DatagramSocket) {
+                DatagramSocket socket = (DatagramSocket) socketValue;
+                if (!socket.isClosed()) {
+                    Thread worker = (Thread) getField(sender, "rescueListenerThread");
+                    LanChatListenerInstance instance =
+                            (LanChatListenerInstance) getField(sender, "activeLanChatListenerInstance");
+                    assertNotNull("second Service must expose the exact startup listener owner", instance);
+                    invoke(sender, "revokeLanChatListenerResource",
+                            new Class<?>[]{LanChatListenerInstance.class}, instance);
+                    socket.close();
+                    awaitThreadStopped(worker);
+                }
+                return;
+            }
+            if (Boolean.FALSE.equals(listening)) return;
             Thread.sleep(10L);
         }
-        fail("second Service did not finish its expected competing UDP/8888 bind attempt");
+        fail("second Service did not settle its initial UDP/8888 listener attempt");
+    }
+
+    private static void awaitThreadStopped(Thread thread) throws Exception {
+        if (thread == null) return;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (System.nanoTime() < deadline && thread.isAlive()) Thread.sleep(5L);
+        assertFalse("retiring the exact listener socket must wake its receive worker", thread.isAlive());
     }
 
     private DatagramPacket receiveFromSenderSocket(int expectedSourcePort) throws Exception {
