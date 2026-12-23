@@ -2125,3 +2125,16 @@ B1 已按用户批准在现有候选分支 `test/zl04-target-admission-20261223`
 - Artifact：ID `17653101960`，841,278 bytes，zip SHA256 `295971660abbedac5833435843271a27597a5e5f410bc2c8ef84536e045721d6`；仅生成未安装。
 - 候选-only：未建 PR、未合并、未 cherry-pick、生产 runtime 0 修改；未进行真机/Armbian/E4/E5 验收。#4029 最终 ACK/Outbox terminal state 不因 B1 CI 而宣告闭环。
 - 下一批：B2 ACK grace route-refresh 判定，区分 routeCandidates、buildAdmitted、actual UDP attempts、ACKed；B2 完成前不进入 B3。
+
+
+## 3.93 ZL-04/ZL-05 B2 ACK grace route-refresh 判定完成（2026-12-23）
+
+B2 已在既有候选分支 `test/zl04-target-admission-20261223` 完成；详见 `docs/repair-reviews/ZL04_B2_ACK_GRACE_ROUTE_REFRESH_20261223.md`。
+
+- B2 起点：`402375538350ebd643d01e9cee5b1c829a902f3c`；最终 HEAD：`db111737b6f1aa24dac2eb1502bea6c2aa33bfb3`；ahead 9 / behind 0；5 files，+116/-21。
+- 最终 CI：Run #4317 / `51312704341`，精确 tested SHA，8/8 jobs completed/success。Python 616/1 skipped；Windows/Ubuntu 模拟器和 Rescue2 模型通过；Android unit、Debug、Release slim build 通过。
+- ACK grace 将 routeCandidates、buildAdmitted、actual UDP attempts、durable ACK 分离。route candidate 存在但 build admission=0（例如 retry backoff）不触发 subnet discovery；无 route candidate 或真实 UDP attempt 后缺 ACK 才允许受限 refresh；all-ACK 与空目标路径保持各自语义。
+- 首轮 Run #4312 的 3 failures / 2 errors 来自旧静态契约对旧表达式/日志措辞的依赖；已更新契约并补充 policy 单测。Run #4312 的 Android build 因连续 push 的 before/after 检测范围而跳过；Run #4317 对最终 SHA 完整执行 Android build 并成功。
+- Artifact ID `17654032176`，843,181 bytes，SHA256 `417173e0a0a8958940f2e9c56d06434b7b24c513dbc066f7b3bff1494ab4047a`；仅生成未安装。
+- 候选-only：未建 PR、未合并/ cherry-pick、生产 runtime 0 修改；未部署或设备验收。#4029 最终 ACK/Outbox terminal state 仍未闭环。B1 双 Service UDP timeout 仍保留为间歇性 CI 观察项。
+- 下一批建议 B3：fragment cache / protocol preflight；不得据 B2 CI 推断 E4/E5 已完成。
