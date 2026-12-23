@@ -54,6 +54,22 @@ public class LanChatStorePersistenceTest {
     }
 
     @Test
+    public void targetSnapshotIncludesDurableLastAttemptEndpointAndTimestamp() {
+        long createdAt = System.currentTimeMillis();
+        assertTrue(store.enqueueWithRecipientSnapshot("target-attempt-metadata", "desktop-peer",
+                "target attempt metadata", createdAt,
+                Collections.singletonMap("metadata-peer",
+                        new InetSocketAddress("192.0.2.40", 8888))));
+        long beforeAttempt = System.currentTimeMillis();
+        assertTrue(store.markAttempt("target-attempt-metadata", "metadata-peer",
+                "192.0.2.40:8888", "metadata-test"));
+        LanChatStore.Target target = store.loadTargets("target-attempt-metadata").get(0);
+        assertEquals("192.0.2.40:8888", target.lastAttemptEndpoint);
+        assertTrue(target.lastAttemptAtMs >= beforeAttempt);
+        assertEquals(1, target.attemptCount);
+    }
+
+    @Test
     public void knownOfflinePeersWithoutCurrentRoutesAreFrozenAndNeverExpandedAfterRestart() {
         SQLiteDatabase db = store.getWritableDatabase();
         db.execSQL("INSERT INTO lan_peers(peer_id,endpoint_ip,endpoint_port,last_seen_at,status) " +
