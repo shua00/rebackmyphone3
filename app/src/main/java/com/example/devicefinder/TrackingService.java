@@ -6547,14 +6547,10 @@ public class TrackingService extends Service implements LocationListener {
     private void sendLocalUdpMessage(final String message) {
         final String messageId = java.util.UUID.randomUUID().toString();
         try {
-            // Reserve the largest valid, worst-case JSON-escaped recipient ID before durable admission.
-            // A wildcard-only check is insufficient: the later directed datagram carries a real peer ID.
-            // Admission validation must accept the same bounded fragment format used by
-            // the actual send path. Valid long messages must not be rejected as one UDP frame.
-            LanChatTargetBuildAdmission.recordBuildForTests("admission-probe", "fragment-preflight");
-            buildAuthenticatedLanChatFragmentPackets(getUniqueDeviceId(),
-                    LanP2pProtocol.maxPeerIdBudgetProbe(), messageId, message,
-                    System.currentTimeMillis());
+            // Validate Unicode scalar and exact UTF-8 byte bounds only. Do not split,
+            // hash, Base64-encode, serialize authenticated JSON or calculate HMAC before
+            // a durable message and an eligible recipient exist.
+            LanP2pFragments.validateMessageBody(message);
         } catch (Exception tooLargeOrInvalid) {
             FileLogger.log(this, "CHAT", "⚠️ LAN 对讲消息超过单个 UDP 数据包限制，未入队: "
                     + tooLargeOrInvalid.getClass().getSimpleName());
@@ -7063,19 +7059,19 @@ public class TrackingService extends Service implements LocationListener {
             } else {
                 preparedAttemptNumber = -1;
             }
-            // Build immutable authenticated datagrams before FIFO admission. Packet contents depend
-            // only on the durable message/peer snapshot, not on the selected route. This keeps JSON
-            // canonicalization and HMAC work out of the shared sender lock and before attempt charging.
-            final String senderPeerId = getUniqueDeviceId();
-            final long messageCreatedAtMs = store.getMessageCreatedAtMs(messageId);
-            if (messageCreatedAtMs <= 0L) {
-                FileLogger.log(this, "CHAT", "⚠️ 无法读取消息稳定创建时间，拒绝构建分片以避免会话元数据漂移 message="
-                        + messageId);
-                return;
-            }
+            // Resolve path-scoped route candidates before expensive JSON/HMAC/fragment work.
+            // This snapshot is advisory only; markAttempt, RouteBinding, socket Lease and
+            // generation are revalidated at the actual UDP side-effect boundary.
+            final long routeAdmissionStartedAt = android.os.SystemClock.elapsedRealtime();
+            final LanChatTargetRouteSnapshot candidateRouteSnapshot =
+                    resolveLanChatTargetRoutes(messageId, preparedTargets, store, socket, socketGeneration);
+            final long preLockRouteAdmissionMs = Math.max(0L,
+                    android.os.SystemClock.elapsedRealtime() - routeAdmissionStartedAt);
+            final int routeCandidatePeerCount = candidateRouteSnapshot.dispatchEndpoints.size();
             final java.util.Map<String, byte[]> preparedPeerPackets = new java.util.HashMap<>();
             final java.util.Map<String, java.util.List<byte[]>> preparedPeerFragmentPackets =
                     new java.util.HashMap<>();
+            final LanChatTargetRouteSnapshot preparedRouteSnapshot;
             int pendingSnapshotTargets = 0;
             for (LanChatStore.Target target : preparedTargets) {
                 if (target != null && target.peerId != null && !"acked".equals(target.status)) {
@@ -7087,31 +7083,84 @@ public class TrackingService extends Service implements LocationListener {
             java.util.List<byte[]> preparedBroadcastFragments;
             try {
                 if (pendingSnapshotTargets == 0) {
+                    // Empty recipient snapshots retain their bounded first-discovery broadcast
+                    // behavior. This is one logical broadcast, not per-target preconstruction.
+                    preparedRouteSnapshot = candidateRouteSnapshot;
                     try {
+                        LanChatTargetBuildAdmission.recordBuildForTests("*", "broadcast-short");
                         preparedBroadcastData = buildAuthenticatedLanChatPacket(
                                 senderPeerId, "*", messageId, message);
                         preparedBroadcastFragments = null;
                     } catch (Exception oversizedSinglePacket) {
                         preparedBroadcastData = null;
+                        LanChatTargetBuildAdmission.recordBuildForTests("*", "broadcast-fragment");
                         preparedBroadcastFragments = buildAuthenticatedLanChatFragmentPackets(
                                 senderPeerId, "*", messageId, message, messageCreatedAtMs);
                     }
                 } else {
                     preparedBroadcastData = null;
                     preparedBroadcastFragments = null;
-                    for (LanChatStore.Target target : preparedTargets) {
-                        if (target == null || target.peerId == null || "acked".equals(target.status)) continue;
-                        try {
-                            LanChatTargetBuildAdmission.recordBuildForTests(target.peerId, "short");
-                            preparedPeerPackets.put(target.peerId,
-                                    buildAuthenticatedLanChatPacket(senderPeerId, target.peerId, messageId, message));
-                        } catch (Exception oversizedSinglePacket) {
-                            LanChatTargetBuildAdmission.recordBuildForTests(target.peerId, "fragment");
-                            preparedPeerFragmentPackets.put(target.peerId,
-                                    buildAuthenticatedLanChatFragmentPackets(
-                                            senderPeerId, target.peerId, messageId, message, messageCreatedAtMs));
+                    // One target enters the expensive builder only after route, ACK, endpoint,
+                    // cooldown and finite-budget checks. The builder result is peer-specific.
+                    final LanChatTargetBuildAdmission.Result buildAdmission =
+                            LanChatTargetBuildAdmission.buildEligibleTargets(
+                                    preparedTargets, candidateRouteSnapshot.dispatchEndpoints,
+                                    System.currentTimeMillis(),
+                                    new LanChatTargetBuildAdmission.TargetAccess<LanChatStore.Target>() {
+                                        @Override public String peerId(LanChatStore.Target target) {
+                                            return target.peerId;
+                                        }
+                                        @Override public String status(LanChatStore.Target target) {
+                                            return target.status;
+                                        }
+                                        @Override public int attemptCount(LanChatStore.Target target) {
+                                            return target.attemptCount;
+                                        }
+                                        @Override public String lastAttemptEndpoint(LanChatStore.Target target) {
+                                            return target.lastAttemptEndpoint;
+                                        }
+                                        @Override public long lastAttemptAtMs(LanChatStore.Target target) {
+                                            return target.lastAttemptAtMs;
+                                        }
+                                        @Override public boolean isAcked(String peerId) {
+                                            return store.isTargetAcked(messageId, peerId);
+                                        }
+                                    },
+                                    (target, endpoint) -> {
+                                        try {
+                                            LanChatTargetBuildAdmission.recordBuildForTests(
+                                                    target.peerId, "short");
+                                            preparedPeerPackets.put(target.peerId,
+                                                    buildAuthenticatedLanChatPacket(
+                                                            senderPeerId, target.peerId, messageId, message));
+                                        } catch (Exception oversizedSinglePacket) {
+                                            LanChatTargetBuildAdmission.recordBuildForTests(
+                                                    target.peerId, "fragment");
+                                            preparedPeerFragmentPackets.put(target.peerId,
+                                                    buildAuthenticatedLanChatFragmentPackets(
+                                                            senderPeerId, target.peerId, messageId,
+                                                            message, messageCreatedAtMs));
+                                        }
+                                    });
+                    java.util.Map<String, java.net.InetSocketAddress> buildEligibleEndpoints =
+                            new java.util.HashMap<>();
+                    java.util.Map<String, LanChatPathRegistry.RouteBinding> buildEligibleBindings =
+                            new java.util.HashMap<>();
+                    java.util.Set<String> buildEligibleVerifiedPeers = new java.util.HashSet<>();
+                    for (String peerId : buildAdmission.admittedPeerIds) {
+                        java.net.InetSocketAddress endpoint =
+                                candidateRouteSnapshot.dispatchEndpoints.get(peerId);
+                        if (endpoint == null) continue;
+                        buildEligibleEndpoints.put(peerId, endpoint);
+                        LanChatPathRegistry.RouteBinding binding =
+                                candidateRouteSnapshot.dispatchBindings.get(peerId);
+                        if (binding != null) buildEligibleBindings.put(peerId, binding);
+                        if (candidateRouteSnapshot.verifiedRoutePeerIds.contains(peerId)) {
+                            buildEligibleVerifiedPeers.add(peerId);
                         }
                     }
+                    preparedRouteSnapshot = new LanChatTargetRouteSnapshot(
+                            buildEligibleEndpoints, buildEligibleBindings, buildEligibleVerifiedPeers);
                 }
             } catch (Exception packetBuildFailure) {
                 FileLogger.log(this, "CHAT", "⚠️ LAN v2 消息预编码失败，保留账本且不消耗发送预算: "
@@ -7121,7 +7170,8 @@ public class TrackingService extends Service implements LocationListener {
             final long packetBuildMs = android.os.SystemClock.elapsedRealtime() - packetBuildStartedAt;
             if (packetBuildMs >= 50L) {
                 FileLogger.log(this, "CHAT", "P2P authenticated packet prebuild message="
-                        + messageId + " targets=" + pendingSnapshotTargets
+                        + messageId + " routeCandidates=" + routeCandidatePeerCount
+                        + " buildAdmitted=" + preparedRouteSnapshot.dispatchEndpoints.size()
                         + " buildMs=" + packetBuildMs);
             }
             final long preLockBroadcastLookupStartedAt = android.os.SystemClock.elapsedRealtime();
@@ -7181,7 +7231,8 @@ public class TrackingService extends Service implements LocationListener {
                             preparedTargets, targetLoadMs, senderPeerId, preparedPeerPackets,
                             preparedPeerFragmentPackets, preparedBroadcastData, preparedBroadcastFragments,
                             packetBuildMs, preparedBroadcastAddress,
-                            preLockBroadcastLookupMs);
+                            preLockBroadcastLookupMs, preLockRouteAdmissionMs,
+                            routeCandidatePeerCount, preparedRouteSnapshot);
                 }
             } finally {
                 long lockHoldMs = android.os.SystemClock.elapsedRealtime() - lockAcquiredAt;
@@ -7444,7 +7495,9 @@ public class TrackingService extends Service implements LocationListener {
             final java.util.Map<String, java.util.List<byte[]>> preparedPeerFragmentPackets,
             final byte[] preparedBroadcastData, final java.util.List<byte[]> preparedBroadcastFragments,
             long packetBuildMs,
-            final String preparedBroadcastAddress, long preLockBroadcastLookupMs) {
+            final String preparedBroadcastAddress, long preLockBroadcastLookupMs,
+            long preLockRouteAdmissionMs, int routeCandidatePeerCount,
+            final LanChatTargetRouteSnapshot routeSnapshot) {
         final long preparationStartedAt = android.os.SystemClock.elapsedRealtime();
         if (!isCurrentLanChatSocket(socket, socketGeneration)) {
             FileLogger.log(this, "CHAT", "ℹ️ P2P send rejected for stale UDP socket generation message=" + messageId);
@@ -7721,68 +7774,18 @@ public class TrackingService extends Service implements LocationListener {
         }
         routeProbeMs = Math.max(0L, android.os.SystemClock.elapsedRealtime()
                 - routeProbeStartedAt);
-        java.util.Map<String, java.net.InetSocketAddress> dispatchEndpoints = new java.util.HashMap<>();
+        java.util.Map<String, java.net.InetSocketAddress> dispatchEndpoints =
+                routeSnapshot.dispatchEndpoints;
         java.util.Map<String, LanChatPathRegistry.RouteBinding> dispatchBindings =
-                new java.util.HashMap<>();
-        java.util.Set<String> verifiedRoutePeerIds = new java.util.HashSet<>();
-        final String preferredChatPath = rescueSocketPathFingerprint;
-        final long routeLookupNow = android.os.SystemClock.elapsedRealtime();
-        for (LanChatStore.Target target : savedTargets) {
-            if (target == null || target.peerId == null || "acked".equals(target.status)
-                    || store.isTargetAcked(messageId, target.peerId)) continue;
-            // The selector preserves the O(1) single-listener fast path. It only enumerates
-            // peer routes when multiple listeners are actually registered; path authentication
-            // and the captured socket/generation remain attached to the selected binding.
-            LanChatPathRegistry.RouteBinding liveBinding =
-                    LanAdaptiveRouteSelector.selectPrimaryBinding(
-                            lanChatPathRegistry, target.peerId, preferredChatPath, routeLookupNow);
-            if (liveBinding != null && lanChatPathRegistry.isCurrentBinding(liveBinding)) {
-                dispatchBindings.put(target.peerId, liveBinding);
-                dispatchEndpoints.put(target.peerId, liveBinding.route.endpoint);
-                verifiedRoutePeerIds.add(target.peerId);
-                continue;
-            }
-            // The SQLite endpoint is a directed-challenge candidate by default; only the
-            // narrowly guarded single-listener case below may reuse it for chat payloads.
-            // Compatibility fallback is deliberately narrow: the durable peer row must
-            // carry the exact current Path Generation, the listener must be the only active
-            // chat path, and the endpoint must still be on that path's IPv4 subnet.
-            // Multi-listener topologies continue to require a live path-scoped RouteBinding.
-            LanChatListenerRuntime.Lease cachedLease = preferredChatPath == null
-                    ? null : lanChatListenerRuntime.get(preferredChatPath);
-            LanChatListenerPathPlan cachedPlan = lanChatListenerPathPlan;
-            LanNetworkPath cachedPath = cachedPlan == null ? null : cachedPlan.primary();
-            java.net.Inet4Address cachedPeerAddress =
-                    LanChatCachedRoutePolicy.parseIpv4Literal(target.endpointIp);
-            long cachedPathGeneration = cachedLease == null || cachedLease.pathVersion == null
-                    ? socketGeneration : cachedLease.pathVersion.pathGeneration;
-            boolean singleCurrentListener = cachedLease != null && cachedPath != null
-                    && lanChatListenerRuntime.unicastListenerCount() == 1
-                    && lanChatPathRegistry.unicastListenerCount() == 1
-                    && cachedLease.socket == socket
-                    && cachedLease.generation == cachedPathGeneration
-                    && cachedLease.pathFingerprint.equals(preferredChatPath)
-                    && cachedPath.diagnosticFingerprint().equals(preferredChatPath)
-                    && lanChatListenerRuntime.isCurrent(cachedLease)
-                    && isCurrentLanChatSocket(socket, socketGeneration);
-            boolean durableCurrentRoute = cachedPeerAddress != null && target.endpointPort > 0
-                    && store.hasFreshVerifiedPeerRoute(target.peerId, target.endpointIp,
-                            target.endpointPort, System.currentTimeMillis(),
-                            preferredChatPath, cachedPathGeneration, serviceInstanceId);
-            if (LanChatCachedRoutePolicy.isEligible(singleCurrentListener, durableCurrentRoute,
-                    cachedPath == null ? null : cachedPath.localAddress,
-                    cachedPath == null ? 0 : cachedPath.prefixLength, cachedPeerAddress)) {
-                dispatchEndpoints.put(target.peerId, new java.net.InetSocketAddress(
-                        cachedPeerAddress, target.endpointPort));
-                FileLogger.logD("CHAT", "P2P single-listener cached route fallback peer="
-                        + target.peerId + " path=" + preferredChatPath);
-            }
-        }
+                routeSnapshot.dispatchBindings;
+        java.util.Set<String> verifiedRoutePeerIds = routeSnapshot.verifiedRoutePeerIds;
         java.util.Set<String> awaitingPeerIds = java.util.Collections.newSetFromMap(
                 new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
         awaitingPeerIds.addAll(dispatchEndpoints.keySet());
         final int totalPeerCount = pendingTargetIds.size();
-        final int reachablePeerCount = awaitingPeerIds.size();
+        // This is a build-admitted set, not a reachability claim. The final dispatch gate
+        // still checks durable ACK, endpoint, PathBinding, Listener Lease and generation.
+        final int buildAdmittedPeerCount = awaitingPeerIds.size();
         final int verifiedRouteCount = verifiedRoutePeerIds.size();
 
         boolean firstDiscoveryWindowOpen = false;
@@ -7801,7 +7804,7 @@ public class TrackingService extends Service implements LocationListener {
             return;
         }
         java.util.concurrent.CountDownLatch ack = new java.util.concurrent.CountDownLatch(
-                reachablePeerCount > 0 ? reachablePeerCount : (totalPeerCount == 0 ? 1 : 0));
+                buildAdmittedPeerCount > 0 ? buildAdmittedPeerCount : (totalPeerCount == 0 ? 1 : 0));
         pendingChatAckPeers.put(messageId, awaitingPeerIds);
         pendingChatAckStartedAt.put(messageId, android.os.SystemClock.elapsedRealtime());
         pendingChatAcks.put(messageId, ack);
@@ -7816,8 +7819,11 @@ public class TrackingService extends Service implements LocationListener {
                     + " otherLockMs=" + Math.max(0L, preparationMs - routeProbeMs));
         }
         FileLogger.log(this, "CHAT", "⏱️ P2P UDP 开始发送，固定目标 " + totalPeerCount
-                + "，已验证路径路由 " + verifiedRouteCount + "，待路径验证目标 "
-                + Math.max(0, totalPeerCount - reachablePeerCount) + "，消息 " + messageId);
+                + "，路由候选 " + routeCandidatePeerCount
+                + "，构建准入 " + buildAdmittedPeerCount
+                + "，已验证路径路由 " + verifiedRouteCount
+                + "，未纳入本轮ACK等待 " + Math.max(0, totalPeerCount - buildAdmittedPeerCount)
+                + "，消息 " + messageId);
         long ackLoopStartedAt = android.os.SystemClock.elapsedRealtime();
         java.util.concurrent.atomic.AtomicBoolean hadUdpDispatchAttempt =
                 new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -8997,6 +9003,86 @@ public class TrackingService extends Service implements LocationListener {
      * exist in the path-scoped registry for at least one current listener before it may
      * suppress discovery or a directed challenge.
      */
+    /** Immutable-by-convention read-only route admission snapshot for one message target set. */
+    private static final class LanChatTargetRouteSnapshot {
+        final java.util.Map<String, java.net.InetSocketAddress> dispatchEndpoints;
+        final java.util.Map<String, LanChatPathRegistry.RouteBinding> dispatchBindings;
+        final java.util.Set<String> verifiedRoutePeerIds;
+
+        LanChatTargetRouteSnapshot(
+                java.util.Map<String, java.net.InetSocketAddress> dispatchEndpoints,
+                java.util.Map<String, LanChatPathRegistry.RouteBinding> dispatchBindings,
+                java.util.Set<String> verifiedRoutePeerIds) {
+            this.dispatchEndpoints = java.util.Collections.unmodifiableMap(
+                    new java.util.HashMap<>(dispatchEndpoints));
+            this.dispatchBindings = java.util.Collections.unmodifiableMap(
+                    new java.util.HashMap<>(dispatchBindings));
+            this.verifiedRoutePeerIds = java.util.Collections.unmodifiableSet(
+                    new java.util.HashSet<>(verifiedRoutePeerIds));
+        }
+    }
+
+    /**
+     * Capture the same live RouteBinding and narrowly guarded cached-route candidates used by
+     * the existing dispatch path. This is advisory only: send boundaries must revalidate the
+     * binding, listener lease, socket generation and durable route again.
+     */
+    private LanChatTargetRouteSnapshot resolveLanChatTargetRoutes(
+            String messageId, java.util.List<LanChatStore.Target> savedTargets,
+            LanChatStore store, DatagramSocket socket, long socketGeneration) {
+        java.util.Map<String, java.net.InetSocketAddress> dispatchEndpoints = new java.util.HashMap<>();
+        java.util.Map<String, LanChatPathRegistry.RouteBinding> dispatchBindings =
+                new java.util.HashMap<>();
+        java.util.Set<String> verifiedRoutePeerIds = new java.util.HashSet<>();
+        final String preferredChatPath = rescueSocketPathFingerprint;
+        final long routeLookupNow = android.os.SystemClock.elapsedRealtime();
+        for (LanChatStore.Target target : savedTargets) {
+            if (target == null || target.peerId == null || "acked".equals(target.status)
+                    || store.isTargetAcked(messageId, target.peerId)) continue;
+            LanChatPathRegistry.RouteBinding liveBinding =
+                    LanAdaptiveRouteSelector.selectPrimaryBinding(
+                            lanChatPathRegistry, target.peerId, preferredChatPath, routeLookupNow);
+            if (liveBinding != null && lanChatPathRegistry.isCurrentBinding(liveBinding)) {
+                dispatchBindings.put(target.peerId, liveBinding);
+                dispatchEndpoints.put(target.peerId, liveBinding.route.endpoint);
+                verifiedRoutePeerIds.add(target.peerId);
+                continue;
+            }
+            // Persisted SQLite endpoints are not routes by themselves. The compatibility
+            // fallback remains limited to one current listener, one current Path Generation,
+            // and an endpoint on that path's IPv4 subnet.
+            LanChatListenerRuntime.Lease cachedLease = preferredChatPath == null
+                    ? null : lanChatListenerRuntime.get(preferredChatPath);
+            LanChatListenerPathPlan cachedPlan = lanChatListenerPathPlan;
+            LanNetworkPath cachedPath = cachedPlan == null ? null : cachedPlan.primary();
+            java.net.Inet4Address cachedPeerAddress =
+                    LanChatCachedRoutePolicy.parseIpv4Literal(target.endpointIp);
+            long cachedPathGeneration = cachedLease == null || cachedLease.pathVersion == null
+                    ? socketGeneration : cachedLease.pathVersion.pathGeneration;
+            boolean singleCurrentListener = cachedLease != null && cachedPath != null
+                    && lanChatListenerRuntime.unicastListenerCount() == 1
+                    && lanChatPathRegistry.unicastListenerCount() == 1
+                    && cachedLease.socket == socket
+                    && cachedLease.generation == cachedPathGeneration
+                    && cachedLease.pathFingerprint.equals(preferredChatPath)
+                    && cachedPath.diagnosticFingerprint().equals(preferredChatPath)
+                    && lanChatListenerRuntime.isCurrent(cachedLease)
+                    && isCurrentLanChatSocket(socket, socketGeneration);
+            boolean durableCurrentRoute = cachedPeerAddress != null && target.endpointPort > 0
+                    && store.hasFreshVerifiedPeerRoute(target.peerId, target.endpointIp,
+                            target.endpointPort, System.currentTimeMillis(),
+                            preferredChatPath, cachedPathGeneration, serviceInstanceId);
+            if (LanChatCachedRoutePolicy.isEligible(singleCurrentListener, durableCurrentRoute,
+                    cachedPath == null ? null : cachedPath.localAddress,
+                    cachedPath == null ? 0 : cachedPath.prefixLength, cachedPeerAddress)) {
+                dispatchEndpoints.put(target.peerId, new java.net.InetSocketAddress(
+                        cachedPeerAddress, target.endpointPort));
+            }
+        }
+        return new LanChatTargetRouteSnapshot(
+                dispatchEndpoints, dispatchBindings, verifiedRoutePeerIds);
+    }
+
     private boolean hasFreshLanChatPeerRoute(String peerId) {
         if (peerId == null || peerId.trim().isEmpty()) return false;
         long now = android.os.SystemClock.elapsedRealtime();
