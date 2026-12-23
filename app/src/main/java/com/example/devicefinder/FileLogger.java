@@ -60,11 +60,14 @@ public class FileLogger {
 
     private static final class PendingLog {
         final String line;
-        final byte[] encoded;
+        final int estimatedRetainedBytes;
 
         PendingLog(String line) {
             this.line = line;
-            this.encoded = encodeLineRecord(line).getBytes(StandardCharsets.UTF_8);
+            // String storage is UTF-16; include a conservative per-record object allowance.
+            // Avoid UTF-8 encoding on the caller thread: encoding belongs to the writer.
+            long estimate = 2L * (line == null ? 0 : line.length()) + 64L;
+            this.estimatedRetainedBytes = (int) Math.min(Integer.MAX_VALUE, estimate);
         }
     }
 
@@ -109,16 +112,16 @@ public class FileLogger {
             }
 
             PendingLog pending = new PendingLog(line);
-            if (pending.encoded.length <= MAX_PENDING_BYTES) {
+            if (pending.estimatedRetainedBytes <= MAX_PENDING_BYTES) {
                 while (!pendingLogs.isEmpty()
                         && (pendingLogs.size() >= MAX_PENDING_RECORDS
-                        || pendingBytes + pending.encoded.length > MAX_PENDING_BYTES)) {
+                        || pendingBytes + pending.estimatedRetainedBytes > MAX_PENDING_BYTES)) {
                     PendingLog removed = pendingLogs.removeFirst();
-                    pendingBytes -= removed.encoded.length;
+                    pendingBytes -= removed.estimatedRetainedBytes;
                     droppedPendingRecords++;
                 }
                 pendingLogs.addLast(pending);
-                pendingBytes += pending.encoded.length;
+                pendingBytes += pending.estimatedRetainedBytes;
             } else {
                 // Logcat and the in-memory snapshot still receive this record.
                 droppedPendingRecords++;
@@ -170,13 +173,13 @@ public class FileLogger {
 
                 while (!pendingLogs.isEmpty() && batch.size() < MAX_BATCH_RECORDS) {
                     PendingLog next = pendingLogs.peekFirst();
-                    if (!batch.isEmpty() && batchBytes + next.encoded.length > MAX_BATCH_BYTES) {
+                    if (!batch.isEmpty() && batchBytes + next.estimatedRetainedBytes > MAX_BATCH_BYTES) {
                         break;
                     }
                     pendingLogs.removeFirst();
-                    pendingBytes -= next.encoded.length;
+                    pendingBytes -= next.estimatedRetainedBytes;
                     batch.add(next.line);
-                    batchBytes += next.encoded.length;
+                    batchBytes += next.estimatedRetainedBytes;
                 }
 
                 if (batch.isEmpty()) {
