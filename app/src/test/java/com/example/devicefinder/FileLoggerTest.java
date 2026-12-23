@@ -142,6 +142,31 @@ public class FileLoggerTest {
         assertEquals(1, stats.flushCount);
     }
 
+    @Test public void asynchronousLogApiDrainsQueuedRecordsInInsertionOrder() throws Exception {
+        String marker = "file-logger-queue-" + System.nanoTime();
+        FileLogger.log(context, "BATCH_QUEUE_TEST", marker + "-one");
+        FileLogger.log(context, "BATCH_QUEUE_TEST", marker + "-two");
+        FileLogger.log(context, "BATCH_QUEUE_TEST", marker + "-three");
+
+        File current = new File(logDir, "device_log.txt");
+        long deadline = System.currentTimeMillis() + 5000L;
+        String content = "";
+        while (System.currentTimeMillis() < deadline) {
+            if (current.exists()) {
+                content = new String(Files.readAllBytes(current.toPath()), StandardCharsets.UTF_8);
+                if (content.contains(marker + "-three")) break;
+            }
+            Thread.sleep(20L);
+        }
+
+        int first = content.indexOf(marker + "-one");
+        int second = content.indexOf(marker + "-two");
+        int third = content.indexOf(marker + "-three");
+        assertTrue("queued records should reach persistent storage", first >= 0);
+        assertTrue("second record should be persisted", second > first);
+        assertTrue("third record should be persisted", third > second);
+    }
+
     @Test public void peerChallengeStageFailureIsIncludedInPersistentLoggerSnapshot() throws Exception {
         TrackingService service = Robolectric.buildService(TrackingService.class).create().get();
         String challengeId = "file-log-test-" + System.nanoTime();
