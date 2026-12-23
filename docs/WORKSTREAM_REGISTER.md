@@ -934,3 +934,19 @@ ZL-03 A–D 集成只证明该工作线内部组合，不证明与 ZL-04/ZL-05 �
 - #4346–#4351 旧静态契约在迁移中失败；#4352 Android build path-filter skip；#4353 是唯一最终完整验收。详细见专项报告。
 - 尚未完成 Path A→B fault-injection、mixed-target ACK/backoff/no-route E2E、final ACK / Outbox terminal E2E；E4/E5 pending，#4029 未关闭。
 - 下一批 B3.1-C，复用当前候选分支，不新建分支。
+
+
+## 55. ZL-04 B3.1-C Path fallback 与长消息最终 ACK / Outbox 闭环候选完成（2026-12-24）
+
+- 专项报告：docs/repair-reviews/ZL04_B3_1_C_PATH_FALLBACK_LONG_MESSAGE_E2E_20261224.md。
+- 候选 test/zl04-target-admission-20261223，基线 B3.1-B a3eaf687fe320969a0d95cdeb0203fb876f97acf，最终 SHA dfd5f6a4bde551a13501f26799266277e4870f7a。
+- Path A 初始 window 与 ACK continuation 真实 send failure → Path B；continuation bytes 完全相同；mixed-target ACK/backoff/offline/live target 隔离。
+- 长消息 9-fragment loopback E2E 覆盖 durable fragment ACK、bitmap、completion probe、Inbox commit、first final ACK loss/replay、最终 authenticated ACK 进入 sender Service 并完成 Outbox target terminal。
+- 旧 Inbox timestamp compatibility 已补：已交付消息用 sender/message ID/body length+SHA-256 识别；未完成 session 仍严格要求 created_at_ms 相同。
+- ACK receipt identity、wrong endpoint/peer/message/Lease、Lease revoke、Path Write Gate race 与 dispatch gate 测试已复核。
+- 7 files +1001/-44；runtime +120/-15；tests/contracts +881/-29。
+- 最终 Run #4412 / 51405532882，8/8 success；Python 618 / 1 skipped；Android unit test、Debug、Slim Release 成功；Artifact 17693916372 / 852,536 bytes，仅生成未安装。
+- #4401–#4410 的失败与修正、#4411 中间全绿均保留；#4412 为最终精确 SHA 验收。
+- 候选未合并/未 PR/未安装/未部署。#4029、E4/E5 现场验收及 B1 intermittent dual-Service UDP receive timeout 仍未关闭。
+
+状态：B3_1_C_CANDIDATE_COMPLETE / CI_4412_8_OF_8 / NOT_MERGED / E4_E5_PENDING。

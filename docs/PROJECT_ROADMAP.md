@@ -203,3 +203,16 @@ B3.1 推荐方案 B：复用 ZL-04 B3 PreparedMessage，只为当前 ACK bitmap 
 4 files +197/-139。Run #4353 / 51332574683，精确 SHA，8/8 success；Python 618 tests / 1 skipped；Android unit tests、debug、slim release 全通过。Artifact 17663335149 / 850,204 bytes，未安装。迁移期 #4346–#4351 Python contract failures、#4352 Android build skip 已记录，不能把它们算作最终成功。
 
 下一批 B3.1-C：Path A→B 实际故障注入、mixed-target outcome、ACK race、final chat.ack / Outbox terminal E2E。#4029 与 E4/E5 仍 pending；无 PR/merge/install/deploy。
+
+
+## §15 ZL-04 B3.1-C Path A→Path B 与长消息可靠性闭环完成（2026-12-24）
+
+专项报告：docs/repair-reviews/ZL04_B3_1_C_PATH_FALLBACK_LONG_MESSAGE_E2E_20261224.md。
+
+候选分支 test/zl04-target-admission-20261223 最终 SHA dfd5f6a4bde551a13501f26799266277e4870f7a，相对 B3.1-B 基线 a3eaf687fe320969a0d95cdeb0203fb876f97acf。初始 8 片 window 与 ACK continuation 均验证 Path A 真实 send failure → Path B；continuation Path A/B datagram bytes 完全相同。mixed-target 维持 peer 独立状态与预算。
+
+长消息 2700 bytes / 9 fragments 经 Service Outbox、真实 UDP send/receive handler、durable fragment ACK、completion probe、reassembly/SHA-256、Inbox commit、最终 ACK loss/replay、sender Outbox terminal 的 loopback E2E。另补旧 Inbox 时间戳兼容：相同 sender/message ID/body length/SHA-256 的已提交 Inbox 可在 timestamp 不同的升级场景重发 final ACK；未完成 fragment session 仍严格检查 timestamp。
+
+最终 Run #4412 / 51405532882，精确 SHA，8/8 jobs success；Python 618 tests / 1 skipped；Android unit tests、Debug、Slim Release 均通过。Artifact 17693916372 / 852,536 bytes，仅生成未安装。失败历史与代码成本详见专项报告。
+
+本批只证明候选 CI/loopback 证据，不等同真机网络可靠性验收。候选尚未合并；#4029 整体关闭、ZTE/Note8/Redmi E4/E5、B1 intermittent dual-Service UDP receive timeout 均 pending。未经后续授权不合并、不部署。

@@ -2230,3 +2230,19 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - 本批仍为候选分支；无 PR/merge/install/deploy。Path A→B fault-injection、mixed-target E2E、final chat.ack / Outbox terminal E2E、E4/E5 未完成；#4029 未关闭。
 
 状态：`B3_1_B_SERVICE_INTEGRATED / CI_4353_8_OF_8 / CANDIDATE_ONLY / NOT_MERGED / E4_E5_PENDING`。
+
+
+## 3.100 ZL-04 B3.1-C Path A→Path B 与长消息最终 ACK / Outbox 闭环完成（2026-12-24）
+
+- 专项报告：docs/repair-reviews/ZL04_B3_1_C_PATH_FALLBACK_LONG_MESSAGE_E2E_20261224.md。
+- 候选分支 test/zl04-target-admission-20261223；B3.1-B 基线 a3eaf687fe320969a0d95cdeb0203fb876f97acf；最终候选 / CI tested SHA dfd5f6a4bde551a13501f26799266277e4870f7a。
+- Path A 初始窗口真实 send failure → Path B bounded window；ACK continuation 的 Path A failure → Path B，并断言两路径 continuation datagram byte-for-byte 相同；mixed-target 保持 ACKed/backoff/offline/active 目标隔离。
+- 长消息 2700 bytes / 9 fragments 经真实 Service Outbox send、UDP receive、durable fragment ACK、bitmap advancement、completion probe、重组/SHA-256、Inbox commit、最终 chat.ack 与 sender Outbox terminal。测试明确丢弃第一次 final ACK，验证 completion probe 能从 durable Inbox 恢复最终 ACK。
+- RouteBinding / source endpoint / Listener Lease generation / ACK receipt / Path Write Gate / target dispatch gate 的身份、撤销与竞态测试通过；包括 path retirement 赢得 gate race 后拒绝 capture。
+- 向后兼容修复：已提交旧 Inbox 可能保存本地接收时间；已存在 Inbox 的重放识别改为 authenticated sender + message ID + UTF-8 body length/SHA-256，允许时间戳不同的相同消息恢复 final ACK；不放宽未完成 fragment session 的 created_at_ms 严格匹配。新增旧 Inbox 兼容、正文冲突拒绝、未完成 session timestamp mismatch 拒绝测试。
+- 相对 B3.1-B 基线 7 files +1001/-44；runtime +120/-15（TrackingService +96/-12，LanChatStore +24/-3），tests/contracts +881/-29。
+- 最终 Run #4412 / 51405532882，精确 SHA，8/8 jobs success；Python 618 tests / 1 skipped；Android testDebugUnitTest、Debug、Slim Release 均成功。Artifact 17693916372 / 852,536 bytes，仅生成未安装。
+- 失败历史 #4401–#4410 与中间成功 #4408/#4411 均在专项报告中分类保留；#4411 是旧 Inbox timestamp compatibility 前的中间全绿，#4412 才是最终验收。
+- 候选未合并、未创建 PR、未安装/部署。#4029 整体关闭、E4/E5 真机验收、B1 intermittent dual-Service UDP receive timeout 仍 pending。
+
+状态：B3_1_C_CANDIDATE_COMPLETE / CI_4412_8_OF_8 / LEGACY_INBOX_REPLAY_COMPATIBLE / NOT_MERGED / E4_E5_PENDING。
