@@ -7111,7 +7111,8 @@ public class TrackingService extends Service implements LocationListener {
                     java.util.Set<String> buildEligibleVerifiedPeers = new java.util.HashSet<>();
                     final long buildAdmissionNow = System.currentTimeMillis();
                     for (LanChatStore.Target target : preparedTargets) {
-                        if (target == null || target.peerId == null || "acked".equals(target.status)) continue;
+                        if (target == null || target.peerId == null || "acked".equals(target.status)
+                                || store.isTargetAcked(messageId, target.peerId)) continue;
                         java.net.InetSocketAddress candidateEndpoint =
                                 candidateRouteSnapshot.dispatchEndpoints.get(target.peerId);
                         if (candidateEndpoint == null || candidateEndpoint.getAddress() == null) continue;
