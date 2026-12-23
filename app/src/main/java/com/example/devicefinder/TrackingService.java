@@ -6552,9 +6552,9 @@ public class TrackingService extends Service implements LocationListener {
             // prebuilding them here duplicates the later per-target packet construction.
             LanP2pFragments.validateMessageBody(message);
         } catch (Exception tooLargeOrInvalid) {
-            FileLogger.log(this, "CHAT", "⚠️ LAN 对讲消息超过单个 UDP 数据包限制，未入队: "
+            FileLogger.log(this, "CHAT", "⚠️ LAN 对讲消息超出协议范围或包含无效 Unicode，未入队: "
                     + tooLargeOrInvalid.getClass().getSimpleName());
-            notifyLanChatSendRejected("消息过长，未进入发送队列");
+            notifyLanChatSendRejected("消息为空、过长或格式无效，未进入发送队列");
             return;
         }
         final long enqueueAt = android.os.SystemClock.elapsedRealtime();
