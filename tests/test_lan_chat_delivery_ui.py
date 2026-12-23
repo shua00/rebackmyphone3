@@ -27,13 +27,21 @@ class LanChatDeliveryUiTests(unittest.TestCase):
         self.assertIn("清理已结束记录", activity)
         self.assertIn("expireOutboxMessages", activity)
 
-    def test_long_messages_are_validated_with_fragment_framing_before_outbox_admission(self):
+    def test_interactive_admission_uses_bounded_utf8_validation_not_fragment_prebuild(self):
         service = (JAVA / "TrackingService.java").read_text(encoding="utf-8")
         start = service.index("private void sendLocalUdpMessage(final String message) {")
         end = service.index("private void notifyLanChatSendRejected", start)
         admission = service[start:end]
-        self.assertIn("buildAuthenticatedLanChatFragmentPackets", admission)
+        self.assertIn("LanP2pFragments.validateMessageBody(message)", admission)
+        self.assertNotIn("buildAuthenticatedLanChatFragmentPackets", admission)
         self.assertNotIn("buildAuthenticatedLanChatPacket(", admission)
+
+        fragments = (JAVA / "LanP2pFragments.java").read_text(encoding="utf-8")
+        start = fragments.index("public static int validateMessageBody(String body)")
+        end = fragments.index("public static List<Fragment> split", start)
+        validator = fragments[start:end]
+        for expensive_operation in ("getBytes(", "sha256(", "Base64", "new Fragment", "split("):
+            self.assertNotIn(expensive_operation, validator)
 
     def test_chat_composer_has_stable_height_and_compact_actions(self):
         layout = (RES / "layout/activity_chat.xml").read_text(encoding="utf-8")
