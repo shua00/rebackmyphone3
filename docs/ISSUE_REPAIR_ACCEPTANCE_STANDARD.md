@@ -122,3 +122,10 @@
 - 分支复用、保留和收敛：见 `BRANCH_LIFECYCLE_STANDARD.md`。
 - 事件驱动、资源效率及调用链审计：见 `SOURCE_AUDIT_COVERAGE_STANDARD.md`。
 - 项目当前状态以 `GOVERNANCE_MASTER.md` 和 `WORKSTREAM_REGISTER.md` 为准。
+
+
+## 7. 强制学习与预防复盘
+
+每个 P0/P1、每个真机逃逸问题，以及每批修复结束时，必须按 `docs/EXPERIENCE_LEARNING_PREVENTION_STANDARD.md` 进行学习复盘。必须回答：缺陷为何产生、此前哪一层本可发现、漏检原因、最早且成本最低的可靠门禁、是否能建立旧版本失败的新回归测试、是否需要横向排查同类代码，以及如何验证预防改进有效。不得只写“加强测试/注意审查”。
+
+修复验收卡必须增加“经验资产 ID/链接”“预防门禁改进”“同类横向排查范围”“复发风险”字段。修复关闭不代表学习复盘结束；预防改进可登记独立行动项并跟踪到完成。
