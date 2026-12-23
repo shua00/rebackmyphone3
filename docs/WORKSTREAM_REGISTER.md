@@ -922,3 +922,15 @@ ZL-03 A–D 集成只证明该工作线内部组合，不证明与 ZL-04/ZL-05 �
 - 本批不改 TrackingService / dispatch / markAttempt / ACK store / Path fallback；builder 尚未进入生产调用链。无 PR/merge/install/deploy。
 - 下一批 B3.1-B：接入 initial unicast、wildcard broadcast 首窗、ACK continuation；验证 builder 在 markAttempt 前，且最终 target dispatch gate 不变。
 - B3.1-C 再处理 Path A→B、ACK race、final chat.ack、Outbox terminal E2E。#4029/E4/E5 pending。
+
+
+## 54. ZL-04 B3.1-B Service Window 接入完成（2026-12-23）
+
+- 专项报告：`docs/repair-reviews/ZL04_B3_1_B_SERVICE_WINDOW_INTEGRATION_20261223.md`。
+- 候选 `test/zl04-target-admission-20261223`：B3.1-A 基线 `576f84e6d75ae3e5319f2c081e41e6cbe22ee27c`；最终 SHA `a3eaf687fe320969a0d95cdeb0203fb876f97acf`。
+- 4 files +197/-139；TrackingService +123/-123，以 Window 替代全量 authenticated fragment packet lists。fixed target unicast、wildcard 首 8 片、ACK continuation 已接入 builder；fallback 复用 target-specific Window 并按最新 bitmap 跳过已 ACK 项。
+- 窗口内 partial ACK 边界已修正；firstMissing 向下对齐到当前 8 片窗口，ACKed entries 不做 JSON/HMAC。新增 1 个 builder 单测，总计 9 个。
+- 最终 Run #4353 / 51332574683，8/8 success；Python 618/1 skipped；Android unit test、debug、slim release 全通过。Artifact 17663335149 / 850,204 bytes，未安装。
+- #4346–#4351 旧静态契约在迁移中失败；#4352 Android build path-filter skip；#4353 是唯一最终完整验收。详细见专项报告。
+- 尚未完成 Path A→B fault-injection、mixed-target ACK/backoff/no-route E2E、final ACK / Outbox terminal E2E；E4/E5 pending，#4029 未关闭。
+- 下一批 B3.1-C，复用当前候选分支，不新建分支。
