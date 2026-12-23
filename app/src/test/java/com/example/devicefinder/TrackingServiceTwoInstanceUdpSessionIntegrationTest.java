@@ -258,14 +258,20 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
 
         assertTrue("receiver Inbox must commit before final ACK is accepted",
                 hasInboxRecord(receiverStore, RECEIVER_ID, SENDER_ID, messageId));
-        LanChatStore.IncomingMessage incoming = null;
-        for (LanChatStore.IncomingMessage item :
-                receiverStore.loadUndisplayedIncoming(receiverScope, 50)) {
-            if (messageId.equals(item.messageId)) incoming = item;
+        // The Service may asynchronously append a committed Inbox row to legacy chat
+        // history and mark it displayed before this assertion runs. Query the durable
+        // Inbox ledger directly; undisplayed UI state is not the delivery source of truth.
+        Cursor inboxCursor = receiverStore.getReadableDatabase().rawQuery(
+                "SELECT body FROM lan_inbox WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?",
+                new String[]{receiverScope, SENDER_ID, messageId});
+        try {
+            assertTrue("receiver must persist the complete message in its own Inbox",
+                    inboxCursor.moveToFirst());
+            assertEquals("reassembled body must match the sender's original UTF-8 content",
+                    body, inboxCursor.getString(0));
+        } finally {
+            inboxCursor.close();
         }
-        assertNotNull("receiver must persist the complete message in its own Inbox", incoming);
-        assertEquals("reassembled body must match the sender's original UTF-8 content",
-                body, incoming.body);
         assertTrue("committed receiver Inbox must release its partial fragment session",
                 receiverStore.loadIncomingFragments(receiverScope, SENDER_ID, messageId,
                         System.currentTimeMillis()).isEmpty());
