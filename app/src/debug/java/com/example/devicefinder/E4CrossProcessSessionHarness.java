@@ -83,6 +83,7 @@ final class E4CrossProcessSessionHarness {
 
     private void configureReceiver(Bundle result) throws Exception {
         requireRole(false, "receiver");
+        awaitStartupInitialization();
         LanChatListenerPathPlan plan = ensureCurrentPathPlan();
         LanNetworkPath path = plan.primary();
         String fingerprint = path.diagnosticFingerprint();
@@ -110,6 +111,7 @@ final class E4CrossProcessSessionHarness {
 
     private void configureSender(Bundle result) throws Exception {
         requireRole(true, "sender");
+        awaitStartupInitialization();
         LanChatListenerPathPlan plan = ensureCurrentPathPlan();
         LanNetworkPath path = plan.primary();
         String fingerprint = path.diagnosticFingerprint();
@@ -241,6 +243,15 @@ final class E4CrossProcessSessionHarness {
                 scope, service.e4PeerId(), messageId, System.currentTimeMillis());
         result.putInt("partialFragmentCount", fragments.size());
         result.putString("receiverScope", scope);
+    }
+
+    private void awaitStartupInitialization() throws Exception {
+        Thread startup = (Thread) field("startupThread");
+        if (startup == null || startup == Thread.currentThread()) return;
+        startup.join(TimeUnit.SECONDS.toMillis(20));
+        if (startup.isAlive()) {
+            throw new IllegalStateException("TrackingService startup did not settle before E4 session setup");
+        }
     }
 
     private LanChatListenerPathPlan ensureCurrentPathPlan() throws Exception {
