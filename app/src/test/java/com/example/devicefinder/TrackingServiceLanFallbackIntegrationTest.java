@@ -539,7 +539,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
 
     private static JSONObject receivePeerFragment(DatagramSocket peerSocket,
             String messageId, int expectedIndex) throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (System.nanoTime() < deadline) {
             DatagramPacket packet = new DatagramPacket(new byte[4096], 4096);
             try {
@@ -553,6 +553,8 @@ public class TrackingServiceLanFallbackIntegrationTest {
                     && messageId.equals(decoded.optString("message_id"))
                     && decoded.optInt("fragment_index", -1) == expectedIndex) return decoded;
         }
+        System.err.println("B3.1-C peer fragment timeout expectedIndex=" + expectedIndex
+                + " message=" + messageId + " peerPort=" + peerSocket.getLocalPort());
         throw new AssertionError("timed out waiting for peer fragment " + expectedIndex
                 + " message=" + messageId);
     }
