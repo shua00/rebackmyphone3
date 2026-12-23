@@ -108,3 +108,14 @@ ZL-03 源码审计和测试方案已冻结，正式记录见 `docs/repair-review
 - route lookup 按 peer 去重；pending scan 使用完整有界上限200；无新线程、DB schema、wire protocol 或第三方依赖。
 
 **证据限制：**虚拟时间验证的是 planner 策略，不是 Android Service 实际60秒 wall-clock timer；无 E4/E5、真机、CPU/能耗测量。候选未合并/部署/安装。下一步 Batch C：ACK-window fragment rebuild/cache；随后 Batch D：FileLogger I/O。ZL-03 继续 ACTIVE。
+
+## 9. ZL-03 Batch C 当前状态（2026-12-23）
+
+**Batch C candidate verified：** test/zl03-batch-c-20261223 HEAD 115451c1ca5c79b323ce59121bd9ffd14a7ee434；最终CI #4288 8/8 jobs success，Python615（1 skipped）、Windows Socket Binding14（1 skipped）、三节点模拟器Win/Ubuntu各57、Rescue2模型Win/Ubuntu各15，Android unit/debug/release build success。
+
+- ACK-window continuation通过统一builder读取进程内缓存，避免每次ACK后重复split/SHA-256/Base64/JSON/HMAC完整分片集合。
+- Cache严格按 messageId×peerId隔离，并复核sender、recipient、body、createdAtMs；不能跨peer复用认证包。
+- 限额8项/4MiB/30min TTL/LRU；不增加后台清理工作；Service销毁清空；淘汰/重启时安全重建。
+- 相对Batch B候选：5 files，+292/-4；生产Java+143/-2，测试/契约+149/-2。
+
+**证据限制：**缓存策略单测、真实TrackingService builder/HMAC decode集成测试、源码契约和完整CI通过；没有完整ACK ingress→continuation→真实UDP的E3流程复测，也没有E4/E5、真机、CPU/能耗实测。现场378片/143次 continuation对应约54,054片重建属于机制推导的可避免工作量，不是本轮性能实测。候选未合并/部署/安装。下一步Batch D：FileLogger I/O批处理/清理节流；ZL-03仍ACTIVE。
