@@ -2092,7 +2092,16 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("final int batchSize = LanChatRetryPolicy.RETRY_BATCH_SIZE", recovery)
         self.assertIn("int startIndex = batchNo * batchSize", recovery)
         self.assertIn("scheduleLanChatRetryFromOutbox()", recovery)
-        self.assertIn("lanChatRetryWakeScheduled", tracking)
+        self.assertIn("LanChatOutboxWakeTimer lanChatOutboxWakeTimer", tracking)
+        self.assertIn("scheduleLanChatOutboxWakeAt(earliestEligibleAtMs)", tracking)
+        self.assertIn("lanChatOutboxWakeTimer.scheduleAt(deadlineAtMs)", tracking)
+        self.assertIn("lanChatOutboxWakeTimer.cancel()", tracking)
+        timer = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatOutboxWakeTimer.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn("private long generation", timer)
+        self.assertIn("if (closed || token != generation) return", timer)
+        self.assertIn("future.cancel()", timer)
         self.assertIn("item.retryAttempts > 0", tracking)
         self.assertIn("MAX_AUTOMATIC_RETRY_ATTEMPTS", tracking)
         self.assertIn("retryPendingLanChatMessages(true)", tracking)
@@ -2122,6 +2131,8 @@ class LanP2PCoreTests(unittest.TestCase):
         load = extract_java_method(store, "public List<PendingMessage> loadPending(")
         self.assertIn("t.status!='acked' AND t.attempt_count<?", load)
         self.assertIn("NOT EXISTS (SELECT 1 FROM lan_outbox_targets", load)
+        self.assertIn("Math.min(MAX_PENDING_MESSAGES, limit)", load)
+        self.assertNotIn("Math.min(50, limit)", load)
         self.assertIn("o.retry_attempt_count<?", load)
         resume = extract_java_method(store, "public int resumeExhaustedRetriesForRecoveryEvent(")
         self.assertIn("last_recovery_at_ms<=?", resume)
@@ -2716,7 +2727,9 @@ class LanP2PCoreTests(unittest.TestCase):
         retry_start = source.index("private void scheduleLanChatRetryFromOutbox()")
         retry_end = source.index("private void transmitLocalUdpMessageInternal(", retry_start)
         retry_method = source[retry_start:retry_end]
-        self.assertIn('scheduleLanChatTask("outbox-retry"', retry_method)
+        self.assertIn("scheduleLanChatOutboxWakeAt(earliestEligibleAtMs)", retry_method)
+        self.assertIn("LanChatOutboxWakePlanner.earliestTargetRetryAtMs", retry_method)
+        self.assertIn("lanChatScheduler.schedule(task, delayMs, TimeUnit.MILLISECONDS)", source)
         self.assertNotIn("handler.postDelayed(", retry_method)
 
         self.assertIn('scheduleLanChatTask("peer-verified-retry"', source)
@@ -4997,12 +5010,23 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         self.assertIn("'delivered','expired','waiting_peers','retry_paused'", pending_targets)
 
         scheduler = extract_java_method(tracking, "private void scheduleLanChatRetryFromOutbox(")
-        self.assertIn("store.hasUnattemptedTargets(item.messageId)", scheduler)
-        self.assertIn("hasUnattemptedRouteTargets", scheduler)
-        self.assertIn("LanChatRetryPolicy.outboxRetryWakeDelayMs(", scheduler)
-        self.assertIn("if (minimumAttempts == Integer.MAX_VALUE && !hasUnattemptedRouteTargets) return", scheduler)
-        self.assertIn("markAttempt()", scheduler)
-        self.assertIn("has correctly not consumed a delivery attempt", scheduler)
+        self.assertIn("store.loadTargets(item.messageId)", scheduler)
+        self.assertIn("LanChatOutboxWakePlanner.earliestRouteProbeAtMs", scheduler)
+        self.assertIn("LanChatOutboxWakePlanner.earliestTargetRetryAtMs", scheduler)
+        self.assertIn("LanChatRetryPolicy.OUTBOX_ROUTE_PROBE_INTERVAL_MS", (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatRetryPolicy.java"
+        ).read_text(encoding="utf-8"))
+        self.assertIn("hasFreshLanChatPeerRoute(target.peerId)", scheduler)
+        self.assertIn("if (targets.isEmpty())", scheduler)
+        self.assertIn("LanChatRetryPolicy.outboxRetryWakeDelayMs(item.retryAttempts, false)", scheduler)
+        self.assertNotIn("hasUnattemptedRouteTargets", scheduler)
+        self.assertNotIn("UNATTEMPTED_ROUTE_PROBE_MAX_DELAY_MS", scheduler)
+        transmit = extract_java_method(tracking, "private void transmitLocalUdpMessage(")
+        self.assertIn("markAttempt()", transmit)
+        planner = (
+            repo_root / "app/src/main/java/com/example/devicefinder/LanChatOutboxWakePlanner.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn("OUTBOX_RETRY_FIRST_DELAY_MS", planner)
 
     def test_android_lan_chat_requires_current_wifi_socket_before_charging_attempt(self):
         repo_root = Path(__file__).resolve().parents[1]
