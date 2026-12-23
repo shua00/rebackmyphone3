@@ -151,6 +151,85 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 "192.168.51.12:8887", byPeer.get(PEER_ID).lastAttemptEndpoint);
     }
 
+    @Test
+    public void longMixedTargetsBuildFragmentsOnlyForEligiblePeerAndSendWindowOverPathB()
+            throws Exception {
+        final String messageId = "zl03-long-mixed-target-admission";
+        final String backoffPeer = "service-backoff-peer";
+        final String ackedPeer = "service-acked-peer";
+        final String budgetPeer = "service-budget-peer";
+        final String noRoutePeer = "service-no-route-peer";
+        final InetSocketAddress readyEndpoint =
+                new InetSocketAddress(InetAddress.getByName("192.168.50.11"), 8887);
+        final InetSocketAddress backoffEndpoint =
+                new InetSocketAddress(InetAddress.getByName("192.168.50.13"), 8887);
+        final InetSocketAddress ackedEndpoint =
+                new InetSocketAddress(InetAddress.getByName("192.168.50.14"), 8887);
+        final InetSocketAddress budgetEndpoint =
+                new InetSocketAddress(InetAddress.getByName("192.168.50.15"), 8887);
+        final InetSocketAddress noRouteEndpoint =
+                new InetSocketAddress(InetAddress.getByName("192.168.50.16"), 8887);
+        java.util.Map<String, InetSocketAddress> recipients = new java.util.LinkedHashMap<>();
+        recipients.put(PEER_ID, readyEndpoint);
+        recipients.put(backoffPeer, backoffEndpoint);
+        recipients.put(ackedPeer, ackedEndpoint);
+        recipients.put(budgetPeer, budgetEndpoint);
+        recipients.put(noRoutePeer, noRouteEndpoint);
+        String body = repeat('L', 2000);
+        assertTrue(store.enqueueWithRecipientSnapshot(messageId, "desktop-peer",
+                body, System.currentTimeMillis(), recipients));
+
+        assertTrue(store.acknowledge(messageId, ackedPeer));
+        String backoffEndpointKey = "192.168.50.13:8887";
+        assertTrue(store.markAttempt(messageId, backoffPeer, backoffEndpointKey, "seed"));
+        assertTrue(store.markAttempt(messageId, backoffPeer, "192.168.50.99:8887", "seed"));
+        assertTrue(store.markAttempt(messageId, backoffPeer, backoffEndpointKey, "seed"));
+        String budgetEndpointKey = "192.168.50.15:8887";
+        for (int i = 0; i < LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS; i++) {
+            String endpoint = (i % 2 == 0) ? budgetEndpointKey : "192.168.50.99:8887";
+            assertTrue(store.markAttempt(messageId, budgetPeer, endpoint, "seed"));
+        }
+
+        java.util.List<String> builds = new java.util.concurrent.CopyOnWriteArrayList<>();
+        LanChatTargetBuildAdmission.setBuildObserverForTests(
+                (peerId, kind) -> builds.add(peerId + ":" + kind));
+        try {
+            Method send = TrackingService.class.getDeclaredMethod(
+                    "sendLocalUdpMessage", String.class, String.class);
+            send.setAccessible(true);
+            send.invoke(service, body, messageId);
+
+            java.util.Set<Integer> fragmentIndexes = new java.util.HashSet<>();
+            for (int i = 0; i < 7; i++) {
+                DatagramPacket received = new DatagramPacket(new byte[4096], 4096);
+                receiver.receive(received);
+                JSONObject packet = LanP2pProtocol.decode(received.getData(),
+                        received.getOffset(), received.getLength(), "your_private_secret_key");
+                assertEquals("chat.fragment", packet.optString("type"));
+                assertEquals(messageId, packet.optString("message_id"));
+                assertEquals(PEER_ID, packet.optString("target_peer_id"));
+                assertEquals(7, packet.optInt("fragment_count"));
+                fragmentIndexes.add(packet.optInt("fragment_index"));
+            }
+            assertEquals("all first-window fragments must arrive over the real Path B UDP socket",
+                    new java.util.HashSet<>(java.util.Arrays.asList(0, 1, 2, 3, 4, 5, 6)),
+                    fragmentIndexes);
+            assertEquals("only the eligible target may enter short and fragment builders",
+                    java.util.Arrays.asList(PEER_ID + ":short", PEER_ID + ":fragment"), builds);
+        } finally {
+            LanChatTargetBuildAdmission.setBuildObserverForTests(null);
+        }
+
+        java.util.Map<String, LanChatStore.Target> byPeer = new java.util.HashMap<>();
+        for (LanChatStore.Target target : store.loadTargets(messageId)) byPeer.put(target.peerId, target);
+        assertEquals(2, byPeer.get(PEER_ID).attemptCount);
+        assertEquals(3, byPeer.get(backoffPeer).attemptCount);
+        assertEquals(LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS,
+                byPeer.get(budgetPeer).attemptCount);
+        assertEquals("acked", byPeer.get(ackedPeer).status);
+        assertEquals(0, byPeer.get(noRoutePeer).attemptCount);
+    }
+
     // TS 2026-12-23: exercise the UI-facing overload through durable enqueue and real Path A→B send.
     @Test
     public void singleArgumentUiEntryPersistsAndAutomaticallyFallsBackFromPathAToPathB()
