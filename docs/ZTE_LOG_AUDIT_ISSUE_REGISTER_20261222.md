@@ -328,3 +328,12 @@ ACK latch 当前从真实 `dispatchEndpoints` 派生。未来按预编码资格�
 此前 Python 静态契约测试因源代码职责从 `transmitLocalUdpMessageInternal()` 抽取到 `resolveLanChatTargetRoutes()` 而失配，已同步更新契约；Android 协议测试因缺少 Robolectric runner 导致 `org.json` stub 异常，已添加 `@RunWith(RobolectricTestRunner.class)`。最终 CI 结果覆盖当前候选代码和测试。候选分支单独加入自身 push filter 以触发本次 CI，生产 workflow 未改。APK 未安装，真实设备/混合网络验收仍待进行；生产运行时代码未改，未合并。
 
 状态：`ZL-05B-3_PREBUILD_ADMISSION_IMPLEMENTED / CI_GREEN / DEVICE_VALIDATION_PENDING`。
+
+
+## 16. ZL-05B-4：构建准入诊断语义修正与 CI 状态
+
+候选 `test/zl04-target-admission-20261223` HEAD `42f225b0d2ab364dd2054bb9edeb8951bb4c4188`。修正此前诊断把构建准入数命名为 reachable 的语义错误：分开记录真实路由候选数、实际 packet/fragment build admission/ACK wait 数、已验证路径路由数；补充 `preLockRouteAdmissionMs`，将 ACK grace completion 的对应变量一并改名为 `buildAdmittedPeerCount`。此变更仅修正可观测性，不改变准入规则、重试策略或最终发送门禁。
+
+Actions Run `51212108282` 的 Python、Windows socket binding、Windows/Ubuntu simulator、Windows/Ubuntu Rescue2 reference model 均成功。Android build 首次尝试因 Maven Central 多个依赖请求 HTTP 429 失败，属于依赖仓库限流；已重跑失败 job，尚未取得终态。前序静态契约测试对旧命名的断言已更新；Run `51211958447` 验证作业成功但 Android build 因仅变更测试文件而跳过，不能作为 APK 构建证据。
+
+未新增端到端构建调用计数或 Path A→Path B 实际备用 UDP 集成测试；真实设备与混合网络验收仍未执行。生产运行时代码未改、未合并。状态：`DIAGNOSTICS_UPDATED / NON_ANDROID_CI_GREEN / ANDROID_BUILD_RETRY_PENDING / DEVICE_VALIDATION_PENDING`。
