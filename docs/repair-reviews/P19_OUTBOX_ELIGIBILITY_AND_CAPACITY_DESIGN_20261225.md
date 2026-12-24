@@ -172,18 +172,18 @@ PR #19 来源同样保留 200 行 / 8 MiB 入队容量及 7 天 TTL；其 `loadP
 
 ## 13. TTL、终态历史保留与手动清理专项核查（2026-12-25）
 
-本节依据长期集成主线 HEAD \`cacc0a463a1ab1689a2c619b4b1e3f5040c0be9f\` 的只读源码核查。未修改 runtime/schema/tests/workflow；无 CI、AVD、真机或 Armbian 验收结论。
+本节依据长期集成主线 HEAD `cacc0a463a1ab1689a2c619b4b1e3f5040c0be9f` 的只读源码核查。未修改 runtime/schema/tests/workflow；无 CI、AVD、真机或 Armbian 验收结论。
 
 ### 13.1 当前实现事实
 
-- \`LanChatRetryPolicy.OUTBOX_MESSAGE_TTL_MS\` 当前是编译期常量 7 天，不是运行时可调配置。
-- 入队时 \`LanChatStore.safeExpiry(createdAtMs)\` 将绝对 \`expires_at_ms\` 写入每条消息；后续 TTL 扫描使用该持久化 deadline。旧数据库 v12 迁移回填 deadline 时也读取当时编译常量。
-- 因此只调整常量不会改变已入队记录的 \`expires_at_ms\`；现有实现天然是“入队时分配期限”，但未来配置变化是否追溯影响未过期消息仍需明确产品语义。
-- \`expireOutboxMessages(now)\` 只将到期非终态消息改为 \`expired\`、设置 \`terminal_reason=ttl\`，不删除正文或 ACK ledger。
-- \`clearTerminalOutboxRecords()\` 在单个 SQLite transaction 中删除 \`delivered/expired\` Outbox 行及其 target 行。
-- **自动终态历史清理目前不存在。** 在集成主线源码中，\`clearTerminalOutboxRecords()\` 的实际调用入口是 \`ChatActivity.managePendingOutboxMessages()\` 的用户操作；TrackingService 的 TTL timer 只执行 expire 并重新安排下一次 expiry，没有自动调用 terminal cleanup。若用户长期不手动清理，终态记录可能持续占用数据库空间。
+- `LanChatRetryPolicy.OUTBOX_MESSAGE_TTL_MS` 当前是编译期常量 7 天，不是运行时可调配置。
+- 入队时 `LanChatStore.safeExpiry(createdAtMs)` 将绝对 `expires_at_ms` 写入每条消息；后续 TTL 扫描使用该持久化 deadline。旧数据库 v12 迁移回填 deadline 时也读取当时编译常量。
+- 因此只调整常量不会改变已入队记录的 `expires_at_ms`；现有实现天然是“入队时分配期限”，但未来配置变化是否追溯影响未过期消息仍需明确产品语义。
+- `expireOutboxMessages(now)` 只将到期非终态消息改为 `expired`、设置 `terminal_reason=ttl`，不删除正文或 ACK ledger。
+- `clearTerminalOutboxRecords()` 在单个 SQLite transaction 中删除 `delivered/expired` Outbox 行及其 target 行。
+- **自动终态历史清理目前不存在。** 在集成主线源码中，`clearTerminalOutboxRecords()` 的实际调用入口是 `ChatActivity.managePendingOutboxMessages()` 的用户操作；TrackingService 的 TTL timer 只执行 expire 并重新安排下一次 expiry，没有自动调用 terminal cleanup。若用户长期不手动清理，终态记录可能持续占用数据库空间。
 - **手动清理入口已经存在，不应重复开发。** 聊天页投递状态文案“发送状态（点此管理未完成消息）”进入管理对话框；“清理已结束记录”二次确认后执行 Store cleanup，并显示删除条数。
-- 当前手动清理只清理本机已送达、已取消、已过期的 Outbox 投递账本及 targets；不会删除聊天 transcript、远端 peer 或仍未终态的 \`pending/discovery_pending/retry_paused/waiting_peers\`。其中 \`waiting_peers\` 只有在 TTL 到期转为 \`expired\` 后才会被此入口清理。
+- 当前手动清理只清理本机已送达、已取消、已过期的 Outbox 投递账本及 targets；不会删除聊天 transcript、远端 peer 或仍未终态的 `pending/discovery_pending/retry_paused/waiting_peers`。其中 `waiting_peers` 只有在 TTL 到期转为 `expired` 后才会被此入口清理。
 - 另有旧 SharedPreferences mirror 的异步回收，它不是 Outbox 历史清理；不能把 mirror cleanup 当作终态账本自动清理。
 
 ### 13.2 设计约束与建议
@@ -191,10 +191,10 @@ PR #19 来源同样保留 200 行 / 8 MiB 入队容量及 7 天 TTL；其 `loadP
 将以下三个生命周期分开配置和验收：
 
 1. **未终态消息 TTL**：7 天只是当前默认值，未来必须集中配置、范围校验、可调；不与终态历史保留期共用一个参数。
-2. **自动终态历史保留期**：消息进入 \`delivered/expired\` 后开始计时，超过独立保留期限才允许自动删除；不得按创建时间直接删除长期未完成后才送达的记录。
+2. **自动终态历史保留期**：消息进入 `delivered/expired` 后开始计时，超过独立保留期限才允许自动删除；不得按创建时间直接删除长期未完成后才送达的记录。
 3. **手动终态清理**：保留现有用户入口和二次确认；清理范围默认仍限于终态 Outbox ledger，不扩大为聊天记录、peer、或未 ACK 消息清理。
 
-推荐为 Outbox 增加明确的终态时间戳（例如 \`terminal_at_ms\`），在 delivered ACK、TTL expiry、用户取消等终态转换的同一事务内写入。当前 schema v15 没有统一终态时间戳；仅凭 \`created_at_ms\` 无法准确表达“进入终态后保留多久”。迁移旧终态行时需采取保守策略，避免升级后立即误删历史。具体列名与迁移方案留待实现设计。
+推荐为 Outbox 增加明确的终态时间戳（例如 `terminal_at_ms`），在 delivered ACK、TTL expiry、用户取消等终态转换的同一事务内写入。当前 schema v15 没有统一终态时间戳；仅凭 `created_at_ms` 无法准确表达“进入终态后保留多久”。迁移旧终态行时需采取保守策略，避免升级后立即误删历史。具体列名与迁移方案留待实现设计。
 
 TTL 配置变化语义建议默认采用“新入队消息使用新 TTL，既有消息保持已持久化的 expires_at_ms”；若未来需要追溯调整既有未过期消息，应提供显式、可审计的批量重算策略，不应因普通配置热更新而静默缩短或延长已承诺的期限。该语义仍需用户确认后冻结。
 
@@ -202,43 +202,43 @@ TTL 配置变化语义建议默认采用“新入队消息使用新 TTL，既有
 
 ### 13.3 必须补充的测试
 
-- TTL 默认值与配置范围验证；新消息采用新配置；配置变化后既有 \`expires_at_ms\` 按已批准语义保持或显式重算。
+- TTL 默认值与配置范围验证；新消息采用新配置；配置变化后既有 `expires_at_ms` 按已批准语义保持或显式重算。
 - TTL deadline 前、恰好到期、到期后边界；expiry 只改状态、不立即删除正文/targets。
 - delivered、TTL expired、user-cancel 三种终态都准确写入 terminal timestamp；旧 v12/v15 迁移数据采取保守保留。
 - 自动清理只删除终态且超过终态保留期的记录；保留期边界前后、进程重启、调度失败重试、并发 ACK/expiry 均覆盖。
 - 手动清理回归：删除 delivered/expired/cancelled；不删除 pending/discovery_pending/retry_paused/waiting_peers；不删除聊天 transcript、peer；返回准确删除数；空列表时入口仍可访问。
 - 大量终态记录下的 SQLite/WAL/page 增长、清理批量上限和事务耗时。
 
-状态：\`TTL_CONFIGURABLE_DESIGN_REQUIRED / AUTO_TERMINAL_CLEANUP_MISSING / MANUAL_TERMINAL_CLEANUP_EXISTS / NOT_IMPLEMENTED / NOT_CI_VERIFIED\`。
+状态：`TTL_CONFIGURABLE_DESIGN_REQUIRED / AUTO_TERMINAL_CLEANUP_MISSING / MANUAL_TERMINAL_CLEANUP_EXISTS / NOT_IMPLEMENTED / NOT_CI_VERIFIED`。
 
 ## 14. Headroom 与 Recovery promotion 公平性的源码跟进（2026-12-25）
 
 ### 14.1 Headroom 的持久标记候选
 
-源码核实显示，现有字段可以构造“消息是否已经进入过首次 dispatch attempt”的候选判定，暂不必立即新增 \`ever_attempted\` 列：
+源码核实显示，现有字段可以构造“消息是否已经进入过首次 dispatch attempt”的候选判定，暂不必立即新增 `ever_attempted` 列：
 
-- 固定 target 消息：任一 target 的 \`attempt_count>0\` 表示已预留过 dispatch；target recovery 会将 \`attempt_count/last_attempt_at\` 归零，但保留 \`last_recovery_at_ms\`，因此 \`last_recovery_at_ms>0\` 仍能证明该 target 曾进入过 attempt/recovery epoch。
-- discovery-only 消息：\`retry_attempt_count>0\` 或 \`last_retry_at_ms>0\` 可证明曾预留过 discovery dispatch；\`last_event_retry_at_ms\` 可作为 recovery epoch 的辅助证据。
-- \`markAttempt()\` 和 \`recordOutboxAttempt()\` 都在实际 UDP send 前持久化 attempt reservation。因此 headroom 的释放点应定义为首次 dispatch reservation 成功提交，而不是 UDP send 成功或最终 ACK；socket send 后失败也属于已尝试，避免重复占用“新消息保留槽”。
+- 固定 target 消息：任一 target 的 `attempt_count>0` 表示已预留过 dispatch；target recovery 会将 `attempt_count/last_attempt_at` 归零，但保留 `last_recovery_at_ms`，因此 `last_recovery_at_ms>0` 仍能证明该 target 曾进入过 attempt/recovery epoch。
+- discovery-only 消息：`retry_attempt_count>0` 或 `last_retry_at_ms>0` 可证明曾预留过 discovery dispatch；`last_event_retry_at_ms` 可作为 recovery epoch 的辅助证据。
+- `markAttempt()` 和 `recordOutboxAttempt()` 都在实际 UDP send 前持久化 attempt reservation。因此 headroom 的释放点应定义为首次 dispatch reservation 成功提交，而不是 UDP send 成功或最终 ACK；socket send 后失败也属于已尝试，避免重复占用“新消息保留槽”。
 - 多 target 消息以“至少一个固定 target 已 attempt/recovery”作为消息级首次尝试标记候选。尚需用所有迁移版本、部分 ACK、target reset、discovery-only、send failure 交错测试证明其完整性。
 
 建议将 headroom 定义为 ACTIVE ceiling 内不可被 RECOVERY promotion 消耗的可用槽位；新入队消息可使用这些槽位，恢复晋升只能使用扣除 headroom 后的活动容量。headroom 数值仍由负载测量决定。该判定必须集中在 Store/容量策略层，不让 Service 自行猜测字段。
 
 ### 14.2 当前 recovery promotion 的阻塞点
 
-- 当前全局与 peer-scoped recovery 方法在 SQLite transaction 中立即把 \`retry_paused\` 改为 \`pending\`，同时重置 attempt counter；尚无 ACTIVE pool ceiling 检查。
+- 当前全局与 peer-scoped recovery 方法在 SQLite transaction 中立即把 `retry_paused` 改为 `pending`，同时重置 attempt counter；尚无 ACTIVE pool ceiling 检查。
 - 若未来 ACTIVE 已满，这种“先重开、后调度”的顺序会突破 ACTIVE ceiling；若改为先消费事件、后检查容量，又可能丢失恢复资格。
 - peer-scoped recovery 必须保留 peer 维度：peer A 的认证恢复只能给 A 对应的未 ACK target 授权，不能顺便重开 peer B。
 - 需要把“恢复事件已授予重试资格”和“已成功晋升进入 ACTIVE”分成两个事务阶段。ACTIVE 满载时，记录仍留在 RECOVERY，资格持久保留；只有在同一 SQLite transaction 中确认 ACTIVE 容量、重置对应 attempt epoch 并转入 ACTIVE，才算 promotion 成功。
-- 现有 \`last_recovery_at_ms\` / \`last_attempt_at\` 与 discovery-only 的 \`last_event_retry_at_ms\` / \`last_retry_at_ms\` 有机会编码“恢复资格待晋升”与“资格已消费”的先后关系，但不能未经专项测试就改变字段语义。若无法无歧义表达，应新增最小持久标记，而不是依赖 Service 内存 Set 跨重启保存资格。
+- 现有 `last_recovery_at_ms` / `last_attempt_at` 与 discovery-only 的 `last_event_retry_at_ms` / `last_retry_at_ms` 有机会编码“恢复资格待晋升”与“资格已消费”的先后关系，但不能未经专项测试就改变字段语义。若无法无歧义表达，应新增最小持久标记，而不是依赖 Service 内存 Set 跨重启保存资格。
 
 ### 14.3 调度与公平性建议
 
-- 不新增第二套 Outbox timer；复用现有 generation-owned \`LanChatOutboxWakeTimer\`，将 due recovery grants 纳入统一候选规划。
+- 不新增第二套 Outbox timer；复用现有 generation-owned `LanChatOutboxWakeTimer`，将 due recovery grants 纳入统一候选规划。
 - ACTIVE 满载时不做短周期轮询；等待容量释放事件。ACK 使消息进入 delivered、TTL expiry、用户取消使消息进入 expired 时，都应触发一次合并后的 Outbox re-plan，使待晋升 recovery 能及时使用释放的 ACTIVE slot。
 - 当前 ACK ingress 在完成持久化 ACK 后会异步清理 legacy mirror，但没有直接请求 Outbox re-plan；专用 TTL expiry timer 标记 expired 后也只 re-arm expiry，不直接触发 retry planner。未来 promotion 设计必须补这两个 capacity-release wake seam。
 - 多个 recovery grants 同时等待时，按最早授予时间优先，并用稳定 messageId/peerId tie-break；每次 wake 限制 promotion quantum，跨 peer 轮转，避免单个 peer/大量旧记录长期垄断 ACTIVE。具体 quantum 与轮转粒度由压力测试决定。
-- \`waiting_peers\` 永远不参与 recovery promotion；RECOVERY promotion 不能消耗新消息 headroom；所有 grant、capacity check、attempt reset、state transition 必须在事务内保持一致。
+- `waiting_peers` 永远不参与 recovery promotion；RECOVERY promotion 不能消耗新消息 headroom；所有 grant、capacity check、attempt reset、state transition 必须在事务内保持一致。
 - 手动清理只删除终态行，不释放 ACTIVE/RECOVERY/RETAINED 的非终态池槽；若未来全局存储硬上限把终态历史也纳入，需单独定义它对新入队 admission 的影响。
 
-状态：\`HEADROOM_MARKER_CANDIDATE_IDENTIFIED / RECOVERY_PROMOTION_FAIRNESS_DESIGN_REQUIRED / CAPACITY_RELEASE_WAKE_GAPS_IDENTIFIED / NOT_IMPLEMENTED\`。
+状态：`HEADROOM_MARKER_CANDIDATE_IDENTIFIED / RECOVERY_PROMOTION_FAIRNESS_DESIGN_REQUIRED / CAPACITY_RELEASE_WAKE_GAPS_IDENTIFIED / NOT_IMPLEMENTED`。

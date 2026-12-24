@@ -1119,11 +1119,11 @@ E4 Gate1 #55：Sender/Receiver instrumentation 各 OK (1 test)；两条 2700-cha
 
 ## §66 P19 Outbox retention、headroom 与 recovery fairness 补充审计（2026-12-25）
 
-专项报告：\`docs/repair-reviews/P19_OUTBOX_ELIGIBILITY_AND_CAPACITY_DESIGN_20261225.md\` §13–§14。
+专项报告：`docs/repair-reviews/P19_OUTBOX_ELIGIBILITY_AND_CAPACITY_DESIGN_20261225.md` §13–§14。
 
-- 当前 7 天 TTL 是编译期常量；每条消息入队时固化 \`expires_at_ms\`。未来 TTL 配置变化是否追溯影响既有消息必须明确，建议默认只影响新消息。
-- expiry 只标记 \`expired\`；自动终态 Outbox 历史清理缺失。手动“清理已结束记录”入口已存在，确认后只删 delivered/expired ledger + targets；保留聊天 transcript、peer 和所有非终态消息。
+- 当前 7 天 TTL 是编译期常量；每条消息入队时固化 `expires_at_ms`。未来 TTL 配置变化是否追溯影响既有消息必须明确，建议默认只影响新消息。
+- expiry 只标记 `expired`；自动终态 Outbox 历史清理缺失。手动“清理已结束记录”入口已存在，确认后只删 delivered/expired ledger + targets；保留聊天 transcript、peer 和所有非终态消息。
 - 三种策略分离：未终态 TTL、终态历史自动保留期、用户手动终态清理。自动清理需要可靠 terminal timestamp，复用现有 maintenance scheduler。
 - Headroom 可从 target attempt/recovery 与 discovery attempt 时间戳推导；首次 dispatch reservation 成功提交即视为已尝试，仍需跨迁移/部分 ACK/reset 测试。
 - Recovery 事件授权与 ACTIVE promotion 分离；满载时资格持久保留，容量释放后经现有单一 Outbox wake planner 公平晋升。当前 ACK/TTL 释放容量后缺少直接 re-plan seam。
-- 状态：\`RETENTION_AUDIT_COMPLETE / MANUAL_CLEANUP_EXISTS / AUTO_CLEANUP_MISSING / HEADROOM_CANDIDATE / RECOVERY_FAIRNESS_OPEN / READ_ONLY\`。无 runtime/schema/test/workflow/CI/AVD 变化。
+- 状态：`RETENTION_AUDIT_COMPLETE / MANUAL_CLEANUP_EXISTS / AUTO_CLEANUP_MISSING / HEADROOM_CANDIDATE / RECOVERY_FAIRNESS_OPEN / READ_ONLY`。无 runtime/schema/test/workflow/CI/AVD 变化。

@@ -2371,11 +2371,11 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 
 ## §23 P19 Outbox TTL、历史清理、Headroom 与 Recovery promotion 补充审计（2026-12-25）
 
-专项报告：\`docs/repair-reviews/P19_OUTBOX_ELIGIBILITY_AND_CAPACITY_DESIGN_20261225.md\` §13–§14。
+专项报告：`docs/repair-reviews/P19_OUTBOX_ELIGIBILITY_AND_CAPACITY_DESIGN_20261225.md` §13–§14。
 
-- 用户要求 7 天 TTL 可调、自动历史清理和手动清理都具备。当前 TTL 是编译期常量并在入队时固化为 \`expires_at_ms\`；普通改常量不会重算既有消息 deadline。
-- \`expireOutboxMessages()\` 只标记 expired，不删除历史。**自动终态 Outbox 历史清理目前缺失**；终态记录可能持续增长。
-- **手动清理已经存在**：ChatActivity 投递状态管理入口中的“清理已结束记录”二次确认调用 \`clearTerminalOutboxRecords()\`，仅清理 delivered/expired Outbox 与 targets，不清聊天 transcript、peer 或非终态消息。后续复用并补验收，不重复造入口。
+- 用户要求 7 天 TTL 可调、自动历史清理和手动清理都具备。当前 TTL 是编译期常量并在入队时固化为 `expires_at_ms`；普通改常量不会重算既有消息 deadline。
+- `expireOutboxMessages()` 只标记 expired，不删除历史。**自动终态 Outbox 历史清理目前缺失**；终态记录可能持续增长。
+- **手动清理已经存在**：ChatActivity 投递状态管理入口中的“清理已结束记录”二次确认调用 `clearTerminalOutboxRecords()`，仅清理 delivered/expired Outbox 与 targets，不清聊天 transcript、peer 或非终态消息。后续复用并补验收，不重复造入口。
 - TTL、终态历史自动保留期、手动清理是三个独立策略；建议新增终态时间戳，自动清理复用现有 maintenance scheduler，不新增常驻 worker/第二套 Outbox timer。
 - Headroom 可从现有 attempt/recovery 时间戳推导的候选已识别；首次 dispatch reservation 成功提交即释放新消息 headroom，不以 UDP 成功/ACK 为准，仍需迁移与并发测试。
 - Recovery promotion 必须先持久授予资格、容量可用时再事务性晋升；当前方法会立即将 retry_paused 改 pending 且无 ACTIVE cap。ACK/TTL 释放 ACTIVE 槽后的 re-plan wake seam 也需补齐。
