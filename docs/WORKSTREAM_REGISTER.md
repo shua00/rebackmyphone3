@@ -437,3 +437,52 @@
 
 > **权威性说明：** 本节记录集成分支测试修正和验证证据，不修改 `feature/lan-p2p-v2-only` 的生产权威状态，不构成实体设备或现场网络验收。
 
+
+
+## 24. 双实例 UDP 会话测试startup/teardown隔离与资源所有权验收（BATCH-ANDROID-STARTUP-ISOLATION-2026-12-24-04）
+
+### 24.1 审计发现与拓扑边界
+
+- **审计对象：** `TrackingServiceTwoInstanceUdpSessionIntegrationTest.java`。
+- **基线：** 测试文件初始 SHA `1dbe5bc92e5b1e20cf58fcfa6db6083cb618a95a`；集成分支生产 `TrackingService.java` SHA `ef394797d05536afa08516b129fb68a2e88fb6c6`。
+- **Startup问题：** Sender/Receiver 原先只观察 Socket 或 listening flag，没有证明各自 `TrackingService-Startup` thread 已终止；Receiver等待超时也没有形成明确失败屏障。只关闭初始 Socket/等待 worker，不能证明 startup 后续不会再次触发 Listener reconciliation。
+- **Teardown问题：** Service `onDestroy()` 会异步启动 `LanChat-Store-Close` 完成 Store 关闭。原测试在销毁两个 Service 后又直接调用 `senderStore.close()` / `receiverStore.close()` 并删除数据库，可能与生产异步关闭线程竞争；同时没有完整断言 Lease、ResourceOwner、Runtime Instance、Socket 的终态。
+- **必须保留的拓扑描述：** 本测试不是“两台 Service 各自运行完全独立生产 Listener”的严格拓扑。Receiver 使用真实生产 UDP/8888 Listener；Sender 使用测试拥有的 UDP/8887 Socket 接收 ACK 并进入生产认证处理器；长消息路径还通过测试反射将测试 Socket 安装为 Service primary。报告和后续引用不得将它夸大为两个完全独立的生产 Listener。
+- **根因边界：** 发现的是测试夹具对异步 Service startup、资源所有权和 Store close 完成屏障描述不足；没有证据证明生产 UDP/ACK 协议或生产 Listener Runtime 存在缺陷。
+
+### 24.2 修正提交与资源生命周期
+
+- **提交：**
+  - `d43f10dd6d7603cc6fe1ee50a107912dbb309046` — `test(lan): isolate both service startup and teardown lifecycles`。
+  - `cc56f8d01b87e2b01cec25c54c17a82e453af1e4` — `test(lan): retire synthetic sender instance after service teardown`。
+  - `dc761d842e189fc78c7870832ae7741229571eda` — `test(lan): retire sender lease in both session fixtures`。
+- **变更文件：** 三个提交均只修改 `app/src/test/java/com/example/devicefinder/TrackingServiceTwoInstanceUdpSessionIntegrationTest.java`。
+- **Startup隔离：** Sender 与 Receiver 分别等待 startup thread 最多 15 秒并断言线程退出；分别注销 NetworkCallbacks、drain 主 Looper、清空 Listener Path Plan、关闭真实 ingress、join workers、清理 Handler callbacks。保持 `serviceDestroyed=false`，避免让真实 callback handler 提前 return。Receiver隔离完成后才通过生产 `triggerRescueListener()` 启动被测真实 UDP/8888 Listener。
+- **Teardown与所有权：** 先捕获两个实例的 worker/socket；Service destroy 先于测试资源的最终清理，使生产 `onDestroy()` 能看到原始 Lease/Instance 关系并执行正常撤销。join Sender/Receiver workers；若测试合成 Sender Instance 残留，先断言其没有 production receive worker，再停止并按精确引用清理。两种消息拓扑均检查 Sender Lease，只有与 fixture 持有的 Lease 对象精确匹配时才撤销；保留 Runtime instance snapshot、Lease 和 Socket 终态断言。
+- **Store关闭：** 不再与生产异步关闭线程竞争地直接调用两个 Store 的 `close()`；等待 SQLite database 关闭以及 `LanChat-Store-Close` 线程结束后才清理数据库。
+- **未修改：** 生产 `TrackingService`、`LanChatListenerRuntime`、Lease/Generation实现、ACK协议、数据库 schema、生产 workflow 均未修改；未放宽生产断言或绕过认证 ACK ingress。
+
+### 24.3 完整CI记录（所有失败保留）
+
+| 轮次 | Build APK | E4 Gate 1 | 结论 |
+|---|---|---|---|
+| #4535 / commit `d43f10dd` | Run `51582625487`：9/10 Jobs success；Build测试失败，目标类短消息通过、长消息 teardown 留有 Sender Runtime Instance | Run #49 / `51582625451` success | 定位为测试合成 Instance 没有 production receive worker，不能依赖其 worker-finally 自动移除 Runtime Instance |
+| #4536 / commit `cc56f8d0` | Run `51583643724` Attempt 1：9/10 Jobs success；Build Job因 Maven Central HTTP 429 在依赖下载阶段失败，未进入编译/测试。仅重跑失败 Build Job后，Attempt 2 实际执行 602 项测试，目标双实例长消息 teardown仍失败 | Run #50 / `51583643741` success | 外部仓库限流与测试断言失败分别记录；修正 teardown 顺序后仍发现短消息路径 Sender Lease 未清理 |
+| #4537 / commit `dc761d84` | Run `51586063327`：10/10 Jobs success；Artifact `17767663461`，93 suites、602 tests、0 failures/errors/skipped；目标类 2/2 | Run #51 / `51586063326` Attempt 1 failed；只重跑失败 E4 Job，Attempt 2 success | 最终代码Build全绿；E4 首次失败保留，Attempt 2 的真实双 AVD UDP交付证据通过 |
+
+- **#4537 Build范围：** 10个Job全部completed/success；包括 Python、Windows Socket Binding、Rescue2 reference model（Ubuntu/Windows）、three-node simulator（Ubuntu/Windows）、Android E4 dual-AVD direct UDP topology smoke、Android E4 Debug process/SQLite isolation、change detection 和 Build APK。Unit-test XML为93 suites、602 tests、0 failures、0 errors、0 skipped；目标类2/2。Debug与slim Release APK构建成功。
+- **#4536外部失败：** Maven Central HTTP 429（protobuf、dagger等依赖）发生于Gradle编译/测试之前；单独复跑 Build Job 后进入测试阶段，暴露真实 teardown失败。两种失败均保留，不将429误报为代码失败，也不将后续成功改写为首次即通过。
+- **E4 #51 Attempt 1：** Run `51586063326` 首次失败；当时诊断Artifact仅包含两台 Emulator log，缺少预期 instrumentation/network诊断文件，故首次失败根因未确证。没有据此归因为生产协议故障或简单归因为模拟器环境。
+- **E4 #51 Attempt 2：** 同一 Run 的 Attempt 2、Job `159443793465` completed/success。两台独立冷启动 AVD 启动成功；topology smoke 与 Sender/Receiver production delivery instrumentation 均 `OK (1 test))。两条 2700 字符消息分别记录 `bitmap=111111111`、`targetStatus=acked`；Receiver分别记录 `RECEIVER_INBOX_COMMITTED`，`partialFragments=0`。清理前后诊断均未见应用进程、运行中 Service 或 UDP 8887/8888 Socket残留。
+- **重试规则：** E4 #51 Attempt 1失败历史保留；Attempt 2成功只表示复验通过，不抹去首次失败，也不反向证明首次失败根因。
+
+### 24.4 评价、边界与状态
+
+- **测试质量提升：** 两个 Service 的 startup completion、callback注销、真实 Listener worker退出、Runtime/Lease清理、Store异步关闭完成和数据库清理时序现在有显式屏障；不再用 Socket/flag瞬时状态替代 startup终态。
+- **资源所有权原则：** 测试仅能撤销自己精确持有的 Lease/Instance/Socket；先让生产 destroy路径处理仍有效的资源关系，再清理没有生产 worker负责回收的测试合成对象。不得用宽泛 remove 或提前撤销 Lease掩盖资源泄漏。
+- **生产影响：** 仅测试 source 修改；生产 TrackingService、Listener Runtime、ACK协议和生产权威分支均未修改。
+- **验证边界：** Build 10/10、602/602、目标类2/2、E4 Gate1 Attempt 2 双 AVD真实 UDP交付通过；仍未进行 ZTE/Note8/Redmi 真机、OEM电源管理、真实 RF、多接口/STA+AP/VPN现场验证。Sender 8887测试 Socket及长消息合成 primary的拓扑限制必须随该测试结论一起引用。
+- **状态：** `BATCH_B02_COMPLETE / BUILD_10_OF_10_PASSED / UNIT_TESTS_602_OF_602_PASSED / E4_GATE1_PASSED_ON_RETRY_WITH_INITIAL_FAILURE_RETAINED / DEVICE_NOT_VERIFIED / PRODUCTION_RUNTIME_UNCHANGED`。
+- **后续：** 继续按批次审计剩余 Android lifecycle测试；先确认真实 Service startup、callback handler目标、Listener worker/Lease/Store资源归属，再决定是否需要夹具修正。不得将本批测试专属清理方法机械复制到无相同拓扑的测试。
+
+> **权威性说明：** 本节是 `integration/device-finder-mainline` 的集成测试证据和经验记录；不修改 `feature/lan-p2p-v2-only` 的生产权威状态，不构成实体设备或现场网络验收。
