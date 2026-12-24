@@ -108,6 +108,113 @@ public final class E4IndependentProcessIsolationTest {
         }
     }
 
+    @Test public void completedInboxSurvivesReceiverProcessDeathAndUsesFreshServiceEpoch()
+            throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        BoundService sender = bind(context, E4LocalProcessService.class);
+        BoundService receiver = bind(context, E4RemoteProcessService.class);
+        BoundService restartedReceiver = null;
+        final String messageId = "e4-process-restart-inbox-20261224";
+        final String body = "E4 durable Inbox survives receiver process death and recreation";
+        try {
+            Bundle receiverInfo = request(receiver.messenger,
+                    E4CrossProcessSessionHarness.CONFIGURE_RECEIVER, null);
+            assertTrue(receiverInfo.getString("error", ""), receiverInfo.getBoolean("ok"));
+            Bundle senderInfo = request(sender.messenger,
+                    E4CrossProcessSessionHarness.CONFIGURE_SENDER, null);
+            assertTrue(senderInfo.getString("error", ""), senderInfo.getBoolean("ok"));
+            assertNotEquals("sender and receiver must be separate Linux processes",
+                    senderInfo.getInt("pid"), receiverInfo.getInt("pid"));
+            assertEquals("sender and receiver must share the selected emulator LAN path",
+                    receiverInfo.getString("pathFingerprint"), senderInfo.getString("pathFingerprint"));
+
+            Bundle send = new Bundle();
+            send.putString("messageId", messageId);
+            send.putString("body", body);
+            Bundle admitted = request(sender.messenger,
+                    E4CrossProcessSessionHarness.SEND_LONG_MESSAGE, send);
+            assertTrue(admitted.getString("error", ""), admitted.getBoolean("ok"));
+            assertEquals("short restart fixture must use one authenticated datagram",
+                    1, admitted.getInt("fragmentCount"));
+            assertEquals(1, admitted.getInt("targetCount"));
+
+            Bundle query = new Bundle();
+            query.putString("messageId", messageId);
+            Bundle senderStatus = null;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (System.nanoTime() < deadline) {
+                senderStatus = request(sender.messenger,
+                        E4CrossProcessSessionHarness.SENDER_STATUS, query);
+                assertTrue(senderStatus.getString("error", ""), senderStatus.getBoolean("ok"));
+                assertTrue("sender ACK ingress failed: "
+                                + senderStatus.getString("ackReceiverFailure", ""),
+                        senderStatus.getString("ackReceiverFailure", "").isEmpty());
+                if (senderStatus.getBoolean("allTargetsAcked")
+                        && senderStatus.getBoolean("targetAcked")) break;
+                Thread.sleep(100L);
+            }
+            assertNotNull(senderStatus);
+            assertTrue("sender must durably settle the message before receiver death",
+                    senderStatus.getBoolean("allTargetsAcked")
+                            && senderStatus.getBoolean("targetAcked"));
+
+            Bundle beforeDeath = request(receiver.messenger,
+                    E4CrossProcessSessionHarness.RECEIVER_STATUS, query);
+            assertTrue(beforeDeath.getBoolean("inboxPresent"));
+            assertEquals(body, beforeDeath.getString("inboxBody"));
+            assertEquals(0, beforeDeath.getInt("partialFragmentCount"));
+
+            int oldPid = receiverInfo.getInt("pid");
+            String oldDatabasePath = receiverInfo.getString("databasePath");
+            String oldServiceEpoch = receiverInfo.getString("serviceEpoch");
+            assertNotEquals("instrumentation must not kill its own process",
+                    android.os.Process.myPid(), oldPid);
+
+            // Kill the receiver while its Service binding is still held. Android must create
+            // a fresh Service process when a new client binds; no graceful onDestroy cleanup
+            // is allowed to masquerade as process-death recovery.
+            android.os.Process.killProcess(oldPid);
+            restartedReceiver = bind(context, E4RemoteProcessService.class);
+            Bundle restartedProbe = request(restartedReceiver.messenger, 1, null);
+            assertTrue(restartedProbe.getString("error", ""), restartedProbe.getBoolean("ok"));
+            assertNotEquals("receiver must be recreated in a new Linux process",
+                    oldPid, restartedProbe.getInt("pid"));
+            assertEquals("the recreated process must reopen the same durable SQLite file",
+                    oldDatabasePath, restartedProbe.getString("databasePath"));
+
+            Bundle restartedListener = request(restartedReceiver.messenger,
+                    E4CrossProcessSessionHarness.CONFIGURE_RECEIVER, null);
+            assertTrue(restartedListener.getString("error", ""), restartedListener.getBoolean("ok"));
+            assertNotEquals("a new Service Epoch must invalidate all old process-local PathVersions",
+                    oldServiceEpoch, restartedListener.getString("serviceEpoch"));
+            assertEquals(8888, restartedListener.getInt("listenerPort"));
+
+            Bundle afterRestart = request(restartedReceiver.messenger,
+                    E4CrossProcessSessionHarness.RECEIVER_STATUS, query);
+            assertTrue("the durable Inbox row must survive receiver process death",
+                    afterRestart.getBoolean("inboxPresent"));
+            assertEquals(body, afterRestart.getString("inboxBody"));
+            assertEquals("committed message must not recreate partial fragment state",
+                    0, afterRestart.getInt("partialFragmentCount"));
+            assertTrue("recreated primary Listener Socket must be current",
+                    afterRestart.getBoolean("receiverSocketCurrent"));
+            assertTrue("recreated Listener Lease must be current",
+                    afterRestart.getBoolean("receiverDispatchContextCurrent"));
+            assertTrue("recreated PathVersion must be current",
+                    afterRestart.getBoolean("receiverPathVersionCurrent"));
+            assertTrue("recreated resource owner must be active",
+                    afterRestart.getBoolean("receiverResourceOwnerActive"));
+        } finally {
+            try { request(sender.messenger, E4CrossProcessSessionHarness.STOP_SESSION, null); }
+            catch (Exception ignored) { }
+            context.unbindService(sender.connection);
+            context.unbindService(receiver.connection);
+            if (restartedReceiver != null) context.unbindService(restartedReceiver.connection);
+            context.stopService(new Intent(context, E4LocalProcessService.class));
+            context.stopService(new Intent(context, E4RemoteProcessService.class));
+        }
+    }
+
     private static void assertLongMessageRoundTrip(Messenger sender, Messenger receiver,
             String messageId, char fill) throws Exception {
         final String body = repeat(fill, 2700); // 9 fragments; exercises the 8-fragment window.
