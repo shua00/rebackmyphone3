@@ -73,9 +73,11 @@ public final class E4IndependentProcessIsolationTest {
             Bundle receiverInfo = request(receiver.messenger,
                     E4CrossProcessSessionHarness.CONFIGURE_RECEIVER, null);
             assertTrue(receiverInfo.getString("error", ""), receiverInfo.getBoolean("ok"));
+            stage = "configure sender";
             Bundle senderInfo = request(sender.messenger,
                     E4CrossProcessSessionHarness.CONFIGURE_SENDER, null);
             assertTrue(senderInfo.getString("error", ""), senderInfo.getBoolean("ok"));
+            stage = "send durable message";
 
             assertNotEquals("sender and receiver must be separate Linux processes",
                     senderInfo.getInt("pid"), receiverInfo.getInt("pid"));
@@ -96,6 +98,8 @@ public final class E4IndependentProcessIsolationTest {
                     "e4-cross-process-long-20261224-a", 'E');
             assertLongMessageRoundTrip(sender.messenger, receiver.messenger,
                     "e4-cross-process-long-20261224-b", 'R');
+        } catch (Throwable failure) {
+            throw new AssertionError("E4-C process-restart evidence failed at stage=" + stage, failure);
         } finally {
             try { request(sender.messenger, E4CrossProcessSessionHarness.STOP_SESSION, null); }
             catch (Exception ignored) { }
@@ -114,6 +118,7 @@ public final class E4IndependentProcessIsolationTest {
         BoundService sender = bind(context, E4LocalProcessService.class);
         BoundService receiver = bind(context, E4RemoteProcessService.class);
         BoundService restartedReceiver = null;
+        String stage = "initial bind";
         final String messageId = "e4-process-restart-inbox-20261224";
         final String body = "E4 durable Inbox survives receiver process death and recreation";
         try {
@@ -153,6 +158,7 @@ public final class E4IndependentProcessIsolationTest {
                         && senderStatus.getBoolean("targetAcked")) break;
                 Thread.sleep(100L);
             }
+            stage = "verify receiver Inbox before death";
             assertNotNull(senderStatus);
             assertTrue("sender must durably settle the message before receiver death",
                     senderStatus.getBoolean("allTargetsAcked")
@@ -173,8 +179,11 @@ public final class E4IndependentProcessIsolationTest {
             // Kill the receiver while its Service binding is still held. Android must create
             // a fresh Service process when a new client binds; no graceful onDestroy cleanup
             // is allowed to masquerade as process-death recovery.
+            stage = "kill receiver Linux process";
             android.os.Process.killProcess(oldPid);
+            stage = "bind recreated receiver process";
             restartedReceiver = bind(context, E4RemoteProcessService.class);
+            stage = "probe recreated receiver";
             Bundle restartedProbe = request(restartedReceiver.messenger, 1, null);
             assertTrue(restartedProbe.getString("error", ""), restartedProbe.getBoolean("ok"));
             assertNotEquals("receiver must be recreated in a new Linux process",
@@ -182,6 +191,7 @@ public final class E4IndependentProcessIsolationTest {
             assertEquals("the recreated process must reopen the same durable SQLite file",
                     oldDatabasePath, restartedProbe.getString("databasePath"));
 
+            stage = "configure recreated Listener";
             Bundle restartedListener = request(restartedReceiver.messenger,
                     E4CrossProcessSessionHarness.CONFIGURE_RECEIVER, null);
             assertTrue(restartedListener.getString("error", ""), restartedListener.getBoolean("ok"));
@@ -189,6 +199,7 @@ public final class E4IndependentProcessIsolationTest {
                     oldServiceEpoch, restartedListener.getString("serviceEpoch"));
             assertEquals(8888, restartedListener.getInt("listenerPort"));
 
+            stage = "verify durable Inbox after restart";
             Bundle afterRestart = request(restartedReceiver.messenger,
                     E4CrossProcessSessionHarness.RECEIVER_STATUS, query);
             assertTrue("the durable Inbox row must survive receiver process death",
