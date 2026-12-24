@@ -358,24 +358,31 @@ jobs:
           fi
           bounded_logcat emulator-5556 -s E4Gate1:I
 
-          # Use a RETURN-only observer chain: unlike a terminal ACCEPT rule, it
-          # counts matching packets and then resumes the original Android firewall rules.
-          for serial in emulator-5554 emulator-5556; do
-            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell iptables -N E4_G1_COUNT 2>/dev/null || true
-            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell iptables -F E4_G1_COUNT
-            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell iptables -A E4_G1_COUNT -j RETURN
+                    # Four independent RETURN-only observers separate forward data delivery
+          # from reverse ACK delivery. Each counter is attached to one exact guest
+          # direction; RETURN preserves the existing Android firewall traversal.
+          for spec in "emulator-5554 E4_G1_S_OUT" "emulator-5556 E4_G1_R_IN" "emulator-5556 E4_G1_R_OUT" "emulator-5554 E4_G1_S_IN"; do
+            read -r serial chain <<< "$spec"
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell iptables -N "$chain" 2>/dev/null || true
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell iptables -F "$chain"
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell iptables -A "$chain" -j RETURN
           done
-          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5554 shell iptables -I OUTPUT 1 -o wlan0 -p udp -s "$SENDER_IP" --sport 8887 -d "$RECEIVER_IP" --dport 8888 -j E4_G1_COUNT
-          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell iptables -I INPUT 1 -i wlan0 -p udp -s "$SENDER_IP" --sport 8887 -d "$RECEIVER_IP" --dport 8888 -j E4_G1_COUNT
-          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell iptables -I OUTPUT 1 -o wlan0 -p udp -s "$RECEIVER_IP" --sport 8888 -d "$SENDER_IP" --dport 8887 -j E4_G1_COUNT
-          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5554 shell iptables -I INPUT 1 -i wlan0 -p udp -s "$RECEIVER_IP" --sport 8888 -d "$SENDER_IP" --dport 8887 -j E4_G1_COUNT
+          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5554 shell iptables -I OUTPUT 1 -o wlan0 -p udp -s "$SENDER_IP" --sport 8887 -d "$RECEIVER_IP" --dport 8888 -j E4_G1_S_OUT
+          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell iptables -I INPUT 1 -i wlan0 -p udp -s "$SENDER_IP" --sport 8887 -d "$RECEIVER_IP" --dport 8888 -j E4_G1_R_IN
+          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell iptables -I OUTPUT 1 -o wlan0 -p udp -s "$RECEIVER_IP" --sport 8888 -d "$SENDER_IP" --dport 8887 -j E4_G1_R_OUT
+          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5554 shell iptables -I INPUT 1 -i wlan0 -p udp -s "$RECEIVER_IP" --sport 8888 -d "$SENDER_IP" --dport 8887 -j E4_G1_S_IN
 
+          dump_traffic_counters() {
+            local serial="$1" chain="$2"
+            echo "--- $serial $chain ---"
+            timeout --signal=TERM --kill-after=2s 5 "$ADB" -s "$serial" shell iptables -nvxL "$chain" --line-numbers || true
+          }
           {
-            echo "E4 Gate 1 RETURN-only UDP counter baseline; sender=$SENDER_IP:8887 receiver=$RECEIVER_IP:8888"
-            for serial in emulator-5554 emulator-5556; do
-              echo "===== $serial E4_G1_COUNT ====="
-              timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell iptables -nvxL E4_G1_COUNT --line-numbers || true
-            done
+            echo "E4 Gate 1 four-direction RETURN-only UDP counter baseline; sender=$SENDER_IP:8887 receiver=$RECEIVER_IP:8888"
+            dump_traffic_counters emulator-5554 E4_G1_S_OUT
+            dump_traffic_counters emulator-5556 E4_G1_R_IN
+            dump_traffic_counters emulator-5556 E4_G1_R_OUT
+            dump_traffic_counters emulator-5554 E4_G1_S_IN
           } > "$RUNNER_TEMP/e4-gate1-traffic-baseline-network.txt" 2>&1
 
           TRAFFIC_POLL_PID=""
@@ -389,10 +396,10 @@ jobs:
           (
             for sample in $(seq 1 180); do
               echo "===== sample=$sample utc=$(date -u +%Y-%m-%dT%H:%M:%SZ) ====="
-              for serial in emulator-5554 emulator-5556; do
-                echo "--- $serial E4_G1_COUNT ---"
-                timeout --signal=TERM --kill-after=2s 5 "$ADB" -s "$serial" shell iptables -nvxL E4_G1_COUNT --line-numbers || true
-              done
+              dump_traffic_counters emulator-5554 E4_G1_S_OUT
+              dump_traffic_counters emulator-5556 E4_G1_R_IN
+              dump_traffic_counters emulator-5556 E4_G1_R_OUT
+              dump_traffic_counters emulator-5554 E4_G1_S_IN
               sleep 1
             done
           ) > "$RUNNER_TEMP/e4-gate1-traffic-live-network.txt" 2>&1 &
