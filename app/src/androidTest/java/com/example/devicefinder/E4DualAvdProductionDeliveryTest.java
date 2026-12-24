@@ -142,6 +142,17 @@ public final class E4DualAvdProductionDeliveryTest {
                             + " pathCurrent=" + status.getBoolean("sessionPathVersionCurrent")
                             + " resourceOwnerActive=" + status.getBoolean("sessionResourceOwnerActive")
                             + " routeBindingCurrent=" + status.getBoolean("sessionRouteBindingCurrent")
+                            + " serviceSocketPresent=" + status.getBoolean("senderServiceUdpSocketPresent")
+                            + " serviceSocketBound=" + status.getBoolean("senderServiceUdpSocketBound")
+                            + " serviceSocketClosed=" + status.getBoolean("senderServiceUdpSocketClosed")
+                            + " serviceSocketLocal=" + status.getString("senderServiceUdpSocketLocal", "")
+                            + " serviceBoundPath=" + status.getString("senderServiceUdpBoundPath", "")
+                            + " serviceBoundNetwork=" + status.getString("senderServiceUdpBoundNetwork", "")
+                            + " serviceWifiNetwork=" + status.getString("senderServiceUdpWifiNetwork", "")
+                            + " defaultNetwork=" + status.getString("senderDefaultNetwork", "")
+                            + " defaultCaps=" + status.getString("senderDefaultNetworkCapabilities", "")
+                            + " defaultLinks=" + status.getString("senderDefaultNetworkLinkProperties", "")
+                            + " allNetworks=" + status.getString("senderAllAndroidNetworks", "")
                             + " senderLogs=" + status.getString("senderRecentLogs", ""),
                     "111111111", status.getString("ackBitmap"));
             assertTrue("final authenticated chat.ack must settle the target",
@@ -179,7 +190,17 @@ public final class E4DualAvdProductionDeliveryTest {
             }
             assertNotNull(status);
             assertTrue("receiver must commit the complete message to its own SQLite Inbox: "
-                    + messageId + " logs=" + status.getString("receiverRecentLogs"),
+                    + messageId
+                    + " serviceSocketPresent=" + status.getBoolean("receiverServiceUdpSocketPresent")
+                    + " serviceSocketBound=" + status.getBoolean("receiverServiceUdpSocketBound")
+                    + " serviceSocketClosed=" + status.getBoolean("receiverServiceUdpSocketClosed")
+                    + " serviceSocketLocal=" + status.getString("receiverServiceUdpSocketLocal", "")
+                    + " serviceBoundPath=" + status.getString("receiverServiceUdpBoundPath", "")
+                    + " serviceBoundNetwork=" + status.getString("receiverServiceUdpBoundNetwork", "")
+                    + " serviceWifiNetwork=" + status.getString("receiverServiceUdpWifiNetwork", "")
+                    + " defaultNetwork=" + status.getString("receiverDefaultNetwork", "")
+                    + " allNetworks=" + status.getString("receiverAllAndroidNetworks", "")
+                    + " logs=" + status.getString("receiverRecentLogs"),
                     status.getBoolean("inboxPresent"));
             assertEquals("durable Inbox body must match exact sender payload",
                     expectedBody, status.getString("inboxBody"));
