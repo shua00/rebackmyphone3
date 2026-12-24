@@ -7,6 +7,7 @@ import android.net.LinkProperties;
 import android.net.RouteInfo;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.os.SystemClock;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -22,6 +23,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
@@ -65,49 +67,100 @@ public final class E4DualAvdUdpTopologySmokeTest {
         assertNotNull("ConnectivityManager must be available", manager);
         InetAddress ownAddress = InetAddress.getByName(ownIp);
         InetAddress peerAddress = InetAddress.getByName(peerIp);
-        long deadline = SystemClock.elapsedRealtime() + 15000L;
-        String lastCandidate = "no WIFI transport candidate";
-        do {
-            for (Network network : manager.getAllNetworks()) {
-                NetworkCapabilities capabilities = manager.getNetworkCapabilities(network);
-                if (capabilities == null
-                        || !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-                    continue;
-                }
-                LinkProperties properties = manager.getLinkProperties(network);
-                if (properties == null) {
-                    lastCandidate = "network=" + network + " has no LinkProperties";
-                    continue;
-                }
-                boolean ownsLocalAddress = false;
-                for (android.net.LinkAddress address : properties.getLinkAddresses()) {
-                    if (ownAddress.equals(address.getAddress())) {
-                        ownsLocalAddress = true;
-                        break;
-                    }
-                }
-                boolean hasPeerRoute = false;
-                for (RouteInfo route : properties.getRoutes()) {
-                    if (route.matches(peerAddress)) {
-                        hasPeerRoute = true;
-                        break;
-                    }
-                }
-                lastCandidate = "network=" + network
-                        + " ownsLocalAddress=" + ownsLocalAddress
-                        + " hasPeerRoute=" + hasPeerRoute
-                        + " linkProperties=" + properties;
-                if (ownsLocalAddress && hasPeerRoute) {
-                    Log.i(TAG, "WIFI_NETWORK_READY own=" + ownIp + " peer=" + peerIp
-                            + " network=" + network + " routes=" + properties.getRoutes());
-                    return network;
+        AtomicReference<Network> callbackNetwork = new AtomicReference<>();
+        AtomicReference<String> callbackState = new AtomicReference<>("no WIFI callback yet");
+        ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(Network network) {
+                callbackNetwork.set(network);
+                callbackState.set("onAvailable network=" + network);
+            }
+
+            @Override public void onCapabilitiesChanged(
+                    Network network, NetworkCapabilities capabilities) {
+                if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    callbackNetwork.set(network);
+                    callbackState.set("onCapabilitiesChanged network=" + network
+                            + " capabilities=" + capabilities);
                 }
             }
-            SystemClock.sleep(250L);
-        } while (SystemClock.elapsedRealtime() < deadline);
+
+            @Override public void onLinkPropertiesChanged(
+                    Network network, LinkProperties properties) {
+                if (network.equals(callbackNetwork.get())) {
+                    callbackState.set("onLinkPropertiesChanged network=" + network
+                            + " linkProperties=" + properties);
+                }
+            }
+        };
+        long deadline = SystemClock.elapsedRealtime() + 45000L;
+        String lastCandidate = "no WIFI transport candidate";
+        manager.registerNetworkCallback(
+                new NetworkRequest.Builder()
+                        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                        .build(),
+                callback);
+        try {
+            do {
+                Network callbackCandidate = callbackNetwork.get();
+                Network[] networks = manager.getAllNetworks();
+                for (Network network : networks) {
+                    NetworkCapabilities capabilities = manager.getNetworkCapabilities(network);
+                    if (capabilities == null
+                            || !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        continue;
+                    }
+                    callbackCandidate = network;
+                    break;
+                }
+                if (callbackCandidate != null) {
+                    NetworkCapabilities capabilities =
+                            manager.getNetworkCapabilities(callbackCandidate);
+                    LinkProperties properties = manager.getLinkProperties(callbackCandidate);
+                    if (capabilities != null
+                            && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                            && properties != null) {
+                        boolean ownsLocalAddress = false;
+                        for (android.net.LinkAddress address : properties.getLinkAddresses()) {
+                            if (ownAddress.equals(address.getAddress())) {
+                                ownsLocalAddress = true;
+                                break;
+                            }
+                        }
+                        boolean hasPeerRoute = false;
+                        for (RouteInfo route : properties.getRoutes()) {
+                            if (route.matches(peerAddress)) {
+                                hasPeerRoute = true;
+                                break;
+                            }
+                        }
+                        lastCandidate = "network=" + callbackCandidate
+                                + " capabilities=" + capabilities
+                                + " ownsLocalAddress=" + ownsLocalAddress
+                                + " hasPeerRoute=" + hasPeerRoute
+                                + " linkProperties=" + properties;
+                        if (ownsLocalAddress && hasPeerRoute) {
+                            Log.i(TAG, "WIFI_NETWORK_READY own=" + ownIp + " peer=" + peerIp
+                                    + " network=" + callbackCandidate
+                                    + " routes=" + properties.getRoutes());
+                            return callbackCandidate;
+                        }
+                    } else {
+                        lastCandidate = "network=" + callbackCandidate
+                                + " capabilities=" + capabilities
+                                + " linkProperties=" + properties;
+                    }
+                } else {
+                    lastCandidate = "networkCount=" + networks.length
+                            + " callbackState=" + callbackState.get();
+                }
+                SystemClock.sleep(250L);
+            } while (SystemClock.elapsedRealtime() < deadline);
+        } finally {
+            manager.unregisterNetworkCallback(callback);
+        }
         throw new AssertionError("No WIFI Network with local address " + ownIp
-                + " and route to peer " + peerIp + " after bounded wait; lastCandidate="
-                + lastCandidate);
+                + " and route to peer " + peerIp + " after callback/readiness wait; lastCandidate="
+                + lastCandidate + "; callbackState=" + callbackState.get());
     }
 
     private static void runReceiver(String nonce, String ownIp, String expectedPeerIp) throws Exception {
