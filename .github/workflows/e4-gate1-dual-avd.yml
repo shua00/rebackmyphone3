@@ -57,7 +57,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
             "platform-tools" "platforms;android-30" "emulator" \
             "system-images;android-30;google_apis;x86_64"
-          version="$("$ANDROID_HOME/emulator/emulator" -version | head -n 1 | sed -E 's/.*version ([0-9]+\\.[0-9]+).*/\\1/')"
+          version="$("$ANDROID_HOME/emulator/emulator" -version | head -n 1 | grep -oE '[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+' | head -n 1)"
           python3 - "$version" <<'PY'
           import sys
           from packaging.version import Version
