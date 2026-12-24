@@ -238,3 +238,14 @@ ZL-03 A–D 集成候选与 ZL-04 同 merge-base，有 16 个 changed-path 重�
 INIT-04/Stage-0 由内部 PR #19 继续审查；ZL-03 A–D 由内部 PR #17 继续审查。均不得整体覆盖主线；ZL-04 B3.1 按需 8-fragment window 方案保持优先，ZL-03 full per-peer packet cache 不叠加。Fragment observability 分支需先审计是否引入常驻资源或额外唤醒。
 
 当前远端 42 branches / 8 open PRs。详细快照见 `docs/REPOSITORY_BRANCH_REGISTER_2026-12-24.md`。当前没有生产 runtime merge、APK install、device deploy 或 E4/E5 完成声明。阶段性生产晋级必须另行评审并获用户明确授权。
+
+
+## §18 PR #19 Outbox eligibility 与 Peer discovery 互补方案（2026-12-25）
+
+专项评估：`docs/repair-reviews/PR19_OUTBOX_PEER_DISCOVERY_COMPLEMENT_REVIEW_20261225.md`。
+
+- 不机械二选一：采用来源的 message-level eligibility 语义，但必须补有界分页/继续扫描；来源当前只过滤 Store 返回的 50 条候选，不能解决候选窗口外饥饿。当前主线先取最多 200 条，再处理最多 9 条，也没有该消息级过滤阶段。
+- 保留主线 target-level build admission、每次 wake 最多 9 条、单一 generation-owned Outbox timer、event-driven recovery。
+- 采用来源 peer miss 递增 backoff（60s→5min→15min cap）的状态策略，但不移植第二套 scheduler；reservation 防重复入队，confirmed miss 记录失败，二者分离。
+- 下一阶段先完成 P19-OUTBOX-DESIGN / P19-PEER-BACKOFF-DESIGN：keyset cursor 与扫描预算、peer state owner、deadline 合并、reservation rollback/consume 语义、短/长离线恢复测试。未获授权不改 runtime/tests/workflow。
+- 状态：`DESIGN_RECOMMENDED / NOT_IMPLEMENTED / NOT_CI_VERIFIED / NOT_DEVICE_VERIFIED`。

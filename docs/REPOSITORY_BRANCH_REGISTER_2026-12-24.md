@@ -140,7 +140,7 @@ ZL-03 A/B/D 与 ZL-04 已从待吸收队列移除；ZL-03 C 的 full per-peer pa
 
 | 来源 | 当前证据 | 未决事项 |
 |---|---|---|
-| PR #19 / test/stage0-cross-platform-faults-20261218 @ 4331df0185300fc3ccc3e00cb03c8de0e6f03a29 | Open/Draft；1,407 commits / 173 changed files；base branch 为 integration/device-finder-mainline。当前主线已推进至 4be58cfd9d21664922e1e45403bc350f9ea50192。 | 已吸收：LanNetworkEventFilter + 测试 + 当前 callback 接入（3 files）。待核验：NetworkSnapshotProvider、LanHotspotState、peer discovery/recovery/admission、AP broadcast ingress port、fragment retry/window、listener admission、Outbox eligibility、transmit order 及其他 tests/docs/workflows；这些项目尚未判定缺失或重复。 |
+| PR #19 / test/stage0-cross-platform-faults-20261218 @ 4331df0185300fc3ccc3e00cb03c8de0e6f03a29 | Open/Draft；1,407 commits / 173 changed files；当前目标分支实时 HEAD 为 cacc0a463a1ab1689a2c619b4b1e3f5040c0be9f（旧 4be58cf/31ef81a 为历史快照）。 | 已吸收：LanNetworkEventFilter + 测试 + callback 接入；当前主线已有 NetworkSnapshotProvider 类/测试但 Service 未接入。Outbox eligibility：来源语义接受进入设计、helper 不原样吸收，需 bounded paging；Peer backoff：与主线 single scheduler/reservation 互补设计，不增加第二 timer。其余 PR19 内容继续逐项核验。 |
 
 ### 7.4 防止再次重复工作的强制核对顺序
 
@@ -163,3 +163,14 @@ ZL-03 A/B/D 与 ZL-04 已从待吸收队列移除；ZL-03 C 的 full per-peer pa
 - CI：Build #4539 / Run 51606784692 通过；E4 Gate1 #53 / Run 51606784657 通过。Build #4540 / Run 51606790962 通过；E4 Gate1 #54 / Run 51606790807 通过。Build #4541 / Run 51606804912 最终 Attempt 3 通过（10/10 Jobs）；Attempt 1、2 的 direct UDP topology smoke 均因 Sender AVD 未取得 wlan0 IPv4 失败，Attempt 3 成功；E4 Gate1 #55 / Run 51606804940 通过。
 - 最终 E4 Gate1 证据：Sender/Receiver instrumentation 各 OK (1 test)；两条 2700-character 消息均 bitmap=111111111、targetStatus=acked；Receiver Inbox committed，partialFragments=0。Artifact：Build APKs 17776303382；unit-test reports 17776103819；E4 diagnostics 17776504672。
 - 本批次的流程教训：三个文件分三次 push 造成三组重复 Build/E4 workflows。后续多文件批次必须先组装单个 Git tree/commit，再一次 push；所有已触发运行仍须跟踪到终态。
+
+
+## 8. PR #19 Outbox eligibility 与 Peer discovery 互补评估（2026-12-25）
+
+本节是对 §2、§5、§7.3 历史快照的增量更新；历史记录不删除，但实时状态以本节和 GOVERNANCE_MASTER.md §3.105 为准。
+
+- 当前长期集成主线 HEAD：`cacc0a463a1ab1689a2c619b4b1e3f5040c0be9f`。相对 4be58cfd9d21664922e1e45403bc350f9ea50192 前进 3 commits，changed files 仅 `NetworkSnapshotProvider.java` 与 `NetworkSnapshotProviderTest.java`。Provider 类/测试存在；当前 TrackingService 尚未调用 Provider。
+- PR #19 head 仍为 `4331df0185300fc3ccc3e00cb03c8de0e6f03a29`，Open/Draft，1,407 commits / 173 changed files；不整包合并。
+- **Outbox eligibility — SOURCE_SEMANTICS_ACCEPTED_FOR_DESIGN / NOT_INTEGRATED：** 来源 helper 在 Store 最多 50 条候选内过滤后选 9 条；当前主线 Store 最多 200 条，Service 直接处理 3×3。两者都存在固定候选窗口外饥饿风险。下一步设计 bounded keyset paging + scan budget + continuation；保留 target-level build admission、attempt/ACK最终门禁。
+- **Peer discovery backoff — COMPLEMENT_RECOMMENDED / NOT_INTEGRATED：** 当前主线 60 秒 per-peer reservation + OutboxWakePlanner + single timer；来源 60/300/900 秒 miss backoff + atomic dedupe。保留当前 scheduler/reservation，将递增 miss 状态作为唯一 peer failure policy；不增加第二 scheduler/timer。明确 path invalidation、peer recovery、global scope 和异步 reservation rollback/consume 规则。
+- 本轮没有代码吸收或测试执行；PR #19 仍逐项待审。后续批次必须先完成 P19-OUTBOX-DESIGN 与 P19-PEER-BACKOFF-DESIGN，再单独请求实施授权。

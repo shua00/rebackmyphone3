@@ -29,6 +29,7 @@
 | WS-SELF-AUDIT | 助手/开发者自我审计与独立复核 | P1 | PLANNED | 将开工前、执行中、交付前自检变成每批验收清单 | ENGINEERING_VALIDATION_STANDARD.md |
 | WS-ASSETS | 长期工程资产治理、经验学习与跨项目验证 | P1 | IN_PROGRESS / A1-A2-COMPLETE / A3-COMPLETE | 维护项目专属与通用资产；将缺陷经验转成可执行规则/测试/门禁；跟踪成熟度、复用、跨项目采用与独立验证；执行复审、去重、替代/退役及效果评估 | ENGINEERING_ASSET_REGISTRY.md §15–§21；EXPERIENCE_LEARNING_PREVENTION_STANDARD.md；docs/knowledge/；本文件 §22 |
 | WS-ARCH | LAN P2P 架构与阶段性开发 | P2 | PAUSED / 按门禁恢复 | 遵守 Stage-0 → Design Freeze → Implementation 门禁 | GOVERNANCE_MASTER.md |
+| WS-PR19 | PR #19 INIT-04/Stage-0 选择性吸收与语义复核 | P1 | IN_PROGRESS / SELECTIVE_AUDIT | 已完成 NetworkCallback filter 首批；本轮完成 Outbox eligibility 与 peer backoff 互补评估；下一步先冻结 bounded scan 与单一 scheduler 组合设计 | GOVERNANCE_MASTER.md §3.105；REPOSITORY_BRANCH_REGISTER_2026-12-24.md §8；PR19_OUTBOX_PEER_DISCOVERY_COMPLEMENT_REVIEW_20261225.md |
 
 本表中 WS-STAGE0 已按 2026-12-22 实时 GitHub 证据更新；其余工作线状态仍沿用最近登记快照，不能据此推断其在 2026-12-22 均已重新核验。恢复任何工作线时必须刷新证据。WS-FIELD 的 BLOCKED 表示等待现场原始证据，不表示工作取消。
 
@@ -1045,3 +1046,28 @@ E4 Gate1 #55：Sender/Receiver instrumentation 各 OK (1 test)；两条 2700-cha
 - 只进入长期集成分支；生产 runtime、生产分支、PR 状态均未改变；无真机或 Armbian 验证。
 
 **状态：** BATCH_PR19_NET_EVENT_FILTER_COMPLETE / BUILD_4541_ATTEMPT3_10_OF_10 / E4_GATE1_55_PASSED / NO_PRODUCTION_RUNTIME_CHANGE。
+
+## 60. PR #19 Outbox eligibility 与 Peer discovery 互补评估（2026-12-25）
+
+权威报告：`docs/repair-reviews/PR19_OUTBOX_PEER_DISCOVERY_COMPLEMENT_REVIEW_20261225.md`。
+
+### 60.1 实时基线纠偏
+
+- 当前长期集成主线 HEAD：`cacc0a463a1ab1689a2c619b4b1e3f5040c0be9f`；生产权威分支本次文档提交前 HEAD：`15220f0849e8c235424a29e7a1df49739ff4dd92`。
+- 旧 §58/§59 与分支登记册中的 31ef81a / 4be58cf 均保留为历史快照；当前 HEAD 已前进。PR #19 创建时 base SHA 31ef81a，不可代替当前目标分支 HEAD。
+- 当前主线已新增 NetworkSnapshotProvider 类与测试，但 TrackingService 尚未接入；不得因类/测试存在而宣称 provider integration 完成。
+
+### 60.2 本轮分类
+
+| 功能 | 当前主线 | PR #19 来源 | 分类/决定 |
+|---|---|---|---|
+| Message-level Outbox eligibility | loadPending 最多 200 条后直接处理最多 9 条；已有 target-level build admission | loadPending 最多 50 条后按 peer route/backoff 过滤，最多选 9 条 | 来源语义接受进入设计；helper 不原样吸收，先设计 bounded paging / continuation |
+| Peer discovery backoff | per-peer 60s timestamp + OutboxWakePlanner + single timer + reservation/rollback | 60s/5min/15min miss backoff + atomic miss dedupe + peer/path reset | 互补推荐：保留主线 scheduler/reservation，吸收 progressive miss state 语义；不增加第二 timer |
+| Provider service integration | Provider 类与测试已存在 | 来源 Service 调用 Provider | 当前 Service 接入仍待核验/设计，不因文件存在判定已完成 |
+
+### 60.3 下一步
+
+1. P19-OUTBOX-DESIGN：确定分页 API、稳定 keyset、scan budget、continuation、跨 wake/restart fairness；测试前 200 条离线而后续有可达消息的反例。
+2. P19-PEER-BACKOFF-DESIGN：确定唯一 peer backoff owner、与 single Outbox timer 的 deadline composition、reservation token rollback/consume 规则；覆盖 60/300/900 秒、peer isolation、path invalidation、global scope 和并发 miss。
+3. 设计评审完成后再请求 runtime/tests 实施授权；只在 integration/device-finder-mainline 分批实施，完整 CI 所有 Jobs 到终态。
+4. 本轮为只读源码评估和生产文档更新；无 runtime/test/workflow/schema/build 变化，无 CI/AVD/真机通过声明。

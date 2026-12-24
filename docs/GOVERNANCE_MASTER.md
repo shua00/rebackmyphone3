@@ -2298,3 +2298,14 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - CI 运行治理：三次逐文件 push 触发三组 Build/E4 workflow，造成不必要的并发和重复验收；后续多文件吸收先建单一 tree/commit 再 push。
 
 **状态：** PR19_NETWORK_EVENT_FILTER_SLICE_ABSORBED / BUILD_4541_ATTEMPT3_10_OF_10_PASSED / E4_GATE1_55_PASSED / PR19_REMAINDER_UNCLASSIFIED / PRODUCTION_RUNTIME_UNCHANGED。
+
+## 3.105 PR #19 Outbox eligibility 与 Peer Discovery backoff 互补评估（2026-12-25）
+
+专项报告：`docs/repair-reviews/PR19_OUTBOX_PEER_DISCOVERY_COMPLEMENT_REVIEW_20261225.md`。
+
+- 实时 GitHub 核验：长期集成主线 `integration/device-finder-mainline` HEAD 为 `cacc0a463a1ab1689a2c619b4b1e3f5040c0be9f`，比旧记录 4be58cfd 前进 3 commits；这 3 commits 只新增 NetworkSnapshotProvider.java 与测试。当前 TrackingService 尚未接入 Provider。PR #19 来源 SHA `4331df0185300fc3ccc3e00cb03c8de0e6f03a29`，Open/Draft，未整包合并。
+- Outbox：当前主线 MAX_PENDING_MESSAGES=200，先 loadPending(200)，再进入最多 3×3=9 条发送批次；没有独立 message-level eligibility 过滤。PR #19 来源先 loadPending（Store 内部 cap=50），再 eligibility 过滤后最多选 9 条。来源语义值得采用，但固定 50 条快照仍可能遮挡更后面的可达消息。下一步先设计有界 keyset paging/scan continuation，不原样吸收 helper。
+- Peer discovery：当前主线已有 per-peer 60 秒 probe timestamp、单一 Outbox wake timer、peer/global recovery reset、reservation token 和 executor rejection rollback。来源新增 60/300/900 秒 peer miss backoff、原子 miss dedupe、peer success reset、path invalidation clear。建议采用递增 miss 状态，保留主线单一 scheduler；reservation 与 confirmed miss 分离，不叠加第二 timer。
+- 状态分类：Outbox `SOURCE_SEMANTICS_ACCEPTED_FOR_DESIGN / NOT_INTEGRATED`；Peer backoff `COMPLEMENT_RECOMMENDED / NOT_INTEGRATED`。均非已吸收、非 CI/AVD 通过。
+- 下一步：P19-OUTBOX-DESIGN 与 P19-PEER-BACKOFF-DESIGN，先冻结 bounded scan、state owner、deadline composition、rollback semantics 和测试矩阵，再另行授权 runtime/test 实施。
+- 本轮只更新生产权威 Markdown；未改 runtime/tests/workflows/schema/build；未合并、安装、部署或进行设备验证。
