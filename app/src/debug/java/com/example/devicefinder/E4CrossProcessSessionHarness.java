@@ -289,6 +289,25 @@ final class E4CrossProcessSessionHarness {
                     .append("|").append(target.endpointIp).append(":").append(target.endpointPort);
         }
         result.putString("targets", targetSummary.toString());
+        Cursor targetProgress = store.getReadableDatabase().rawQuery(
+                "SELECT status,attempt_count,last_attempt_endpoint,last_attempt_at,"
+                        + "last_sent_endpoint,last_error,fragment_count,fragment_ack_bitmap "
+                        + "FROM lan_outbox_targets WHERE message_id=? AND peer_id=?",
+                new String[]{messageId, service.e4PeerId()});
+        try {
+            if (targetProgress.moveToFirst()) {
+                result.putString("targetStatus", targetProgress.getString(0));
+                result.putInt("targetAttemptCount", targetProgress.getInt(1));
+                result.putString("lastAttemptEndpoint", targetProgress.getString(2));
+                result.putLong("lastAttemptAtMs", targetProgress.getLong(3));
+                result.putString("lastSentEndpoint", targetProgress.getString(4));
+                result.putString("lastTargetError", targetProgress.getString(5));
+                result.putInt("targetFragmentCount", targetProgress.getInt(6));
+                result.putString("durableAckBitmap", targetProgress.getString(7));
+            }
+        } finally {
+            targetProgress.close();
+        }
         Object routeSnapshot = invoke("resolveLanChatTargetRoutes",
                 new Class<?>[]{String.class, List.class, LanChatStore.class,
                         DatagramSocket.class, long.class},
