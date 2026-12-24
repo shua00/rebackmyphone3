@@ -13,13 +13,15 @@
 | 项目 | 值 |
 |---|---|
 | 长期集成分支 | `integration/device-finder-mainline` |
-| 当前 HEAD | `31ef81a9896ed72b6485607c31e7df300be8baa2` |
+| 当前 HEAD（2026-12-24，B-03 文档提交后） | `543ed92c9ed1e4428b1520fd4417cacd4c27f365` |
 | 起始代码基线 | ZL-04 候选 `dfd5f6a4bde551a13501f26799266277e4870f7a` |
 | 首批吸收来源 | `test/rescue2-fragment-diagnostics-20261222` @ `a9f2658d8d97df2260a9ef65907be15e0d91f212` |
 | 首批最终提交 | `31ef81a9896ed72b6485607c31e7df300be8baa2` |
 | 首批差异 | 12 files，+1,442 / -18 |
-| 最终 CI | Run #4414 / `51417168227`，精确 SHA；7 success、1 skipped（Android build） |
-| Python | 630 tests，1 skipped，全部通过 |
+| 首批 CI | Run #4414 / `51417168227`，精确 SHA；7 success、1 skipped（Android build）；Python 630 tests / 1 skipped |
+| 当前主线后续批次 | B-01、B-02、B-03 TrackingService lifecycle test batches 已进入主线；B-03 docs commit / 当前 HEAD `543ed92c9ed1e4428b1520fd4417cacd4c27f365` |
+| B-03 最终 CI | Build #4538 / Run `51590317522`，10/10 Jobs；93 suites、602 tests、0 failures/errors/skipped；目标类 14/14 |
+| B-03 E4 Gate 1 | Run `51590317479`，双 AVD 真实 UDP 长消息验收通过；2×2700 chars，每条 9/9 fragments ACK，Inbox committed，cleanup 无残留 |
 | 前一轮失败 | Run #4413 / `51416700182`：1 个 mock store 未接受 diagnostic_callback；已修正，失败记录保留 |
 | 生产分支审计基线 | `a52c6a1a98a012947f2b860c43a3a75f640b7b89`（本快照文档提交前） |
 
@@ -63,11 +65,11 @@
 | `fix/primary-snapshot-dispatch-20261210` | `a6bf44e941d8e0b01522dce484bb1927d0a96635` | 专项修复来源/待去重核验 |
 | `fix/rs-ch-minimal-packages-20261213` | `6e5284898c7672e29bb70506da78d030725d33b6` | 专项修复来源/待去重核验 |
 | `fix/source-identity-header-safety-20261213` | `6a927db839ac344a77f39b84e5241a68294ed364` | 专项修复来源/待去重核验 |
-| `integration/device-finder-mainline` | `31ef81a9896ed72b6485607c31e7df300be8baa2` | 长期集成主线 |
+| `integration/device-finder-mainline` | `543ed92c9ed1e4428b1520fd4417cacd4c27f365` | 长期集成主线（B-01/B-02/B-03 已完成） |
 | `integration/ts-lc-listener-ack-20261209` | `ff6fa9406c40a8c64fb422946ed971764e88e605` | 历史集成来源/待关系核验 |
 | `integration/ts-lc-listener-ack-gate-20261209` | `464c0c0846e70a294a3e127058510cdb83aa2642` | 历史集成来源/待关系核验 |
 | `integration/ts-reg-03-unregister-cleanup-20261209` | `220a6e532e6568c6e60821011316500b186c797d` | 历史集成来源/待关系核验 |
-| `integration/zl03-a-d-20261223` | `5cadabf54fd4ae5dcb345bb9dcf2f920298570b1` | 待选择性吸收（PR #17） |
+| `integration/zl03-a-d-20261223` | `5cadabf54fd4ae5dcb345bb9dcf2f920298570b1` | 历史选择性来源：A/B/D 已处理，C full packet cache 不吸收；PR #17 不整包合并 |
 | `main` | `4235cdc258c71cd5f341e1a99ac8e580418ecfba` | 旧默认分支/PR #1 目标 |
 | `test/fragment-build-observability-20261222` | `0acdc263e3cab423dc3a4400c909a5f868e33bf6` | 待资源/诊断审计 |
 | `test/init-b01-b12-fault-injection-20261212` | `d805cc57508b4d216bb98d0e6fc0d38cf638ecd3` | 专项测试来源/待核验 |
@@ -83,7 +85,7 @@
 | `test/r-ack-retry-gate-cleanup-20261210` | `727e6cd84c7d52c7e22f1ee5bbc7fabf9b43d940` | 专项测试来源/待核验 |
 | `test/r-discovery-resource-characterization-20261210` | `9ad1fa201d3cc84f9fd093b0b346d1fe80ee52d7` | 专项测试来源/待核验 |
 | `test/rescue2-fragment-diagnostics-20261222` | `a9f2658d8d97df2260a9ef65907be15e0d91f212` | R1 已吸收来源（证据保留） |
-| `test/stage0-cross-platform-faults-20261218` | `4331df0185300fc3ccc3e00cb03c8de0e6f03a29` | 待选择性吸收（PR #19） |
+| `test/stage0-cross-platform-faults-20261218` | `4331df0185300fc3ccc3e00cb03c8de0e6f03a29` | PR #19 来源；INIT-04/Stage-0 逐项吸收状态待核验，不按整分支待合并 |
 | `test/stage0-three-service-e2e-20261218` | `4ac2c6e5b750335f7d2c6c67927da5df53e23819` | INIT-04/Stage-0 历史来源 |
 | `test/startup-ready-instance-isolation-20261212` | `6ee49c9a822b08027cff8c5cfe0e3c96a08ed456` | 专项测试来源/待核验 |
 | `test/trackingservice-network-snapshot-extraction-20261212` | `522961efe2b96b35705867580c7d5a2a52cbbe13` | 专项测试来源/待核验 |
@@ -91,15 +93,16 @@
 | `test/zl03-batch-b-20261223` | `bacdec84dbf61071a044c6dcdbada4ec2dd6d220` | ZL-03 子批次来源（由集成候选汇总） |
 | `test/zl03-batch-c-20261223` | `115451c1ca5c79b323ce59121bd9ffd14a7ee434` | ZL-03 子批次来源（由集成候选汇总） |
 | `test/zl03-batch-d-20261223` | `41af6b6f623171ed8ae487c341f566802aff999b` | ZL-03 子批次来源（由集成候选汇总） |
-| `test/zl04-target-admission-20261223` | `dfd5f6a4bde551a13501f26799266277e4870f7a` | 主线基线来源（B1–B4/B3.1-C） |
+| `test/zl04-target-admission-20261223` | `dfd5f6a4bde551a13501f26799266277e4870f7a` | 已作为长期集成主线起始代码基线；PR #18 closed/unmerged 不代表内容缺失 |
 | `test/zte-init04-ready-gate-20261216` | `4d0e0a512aff9a8e9eef5051eeaed264c15ad0aa` | INIT-04/Stage-0 历史来源 |
 
-## 5. 下一批吸收队列
+## 5. 当前待核验队列（不是待整包合并队列）
 
-1. **INIT-04 / Stage-0（PR #19）**：审查 Core READY 与 LAN Listener READY 分离、启动状态持久化、secondary AP broadcast ingress、Listener path plan、network snapshot/reconcile、三服务进程和跨平台 fault tests。不能用旧版 `TrackingService.java` 整体覆盖当前主线；逐模块移植并补完整 CI。
-2. **ZL-03 A–D（PR #17）**：与 ZL-04 有 16 个 changed-path 重叠。保留 ZL-04 B3.1 按需 8-fragment window，不叠加 full per-peer packet cache；逐项评估 worst-case authenticated envelope preflight、Service mixed-target builder tests、FileLogger batch I/O 和 scheduler 语义。
-3. **Fragment build observability**：检查 `test/fragment-build-observability-20261222` 的 instrumentation 是否增加常驻线程、定时器、WakeLock 或 idle work；仅保留低资源、可移除、确有诊断价值的部分。
-4. **其他旧分支**：对照当前主线逐一检查 unique commits、changed paths、PR/CI/Artifact 与文档引用；先标记已承接/被替代/仍有价值/待查，不凭分支名删除。
+1. **INIT-04 / Stage-0（PR #19）**：仅作为来源集合逐项核验。PR #19 当前 Open/Draft，head 为 test/stage0-cross-platform-faults-20261218 @ 4331df0185300fc3ccc3e00cb03c8de0e6f03a29；GitHub 当前显示 1,407 commits / 173 changed files。PR 状态和大范围 diff 均不能证明这些内容尚未吸收。先逐项与当前主线 543ed92c9ed1e4428b1520fd4417cacd4c27f365 比较，登记已吸收、被替代、拒绝、仍缺失；不整体合并。
+2. **Fragment build observability**：保留为独立资源/诊断审计来源；不与 INIT-04/Stage-0 混成一个吸收包。
+3. **其他旧分支**：按唯一提交、changed paths、实际文件语义、已登记吸收记录和精确 CI 证据逐项核对。PR Open/Closed、ahead/behind 或文件差异不能单独作为待吸收判据。
+
+ZL-03 A/B/D 与 ZL-04 已从待吸收队列移除；ZL-03 C 的 full per-peer packet cache 明确不引入。详见 §7 吸收台账。
 
 ## 6. 收敛禁令与验收
 
@@ -109,3 +112,42 @@
 - 生产权威分支不日常吸收测试分支；主线不自动晋级。
 - 当前没有任何生产 runtime merge、APK install、device deploy 或 E4/E5 验收。
 - 不删除/归档任何来源分支，直到其唯一价值、引用和证据均完成核验并按生命周期标准处置。
+
+## 7. 分支吸收台账与防重复规则（2026-12-24）
+
+本节是分支是否仍需吸收的当前索引。后续批次必须先查本节，再检查 Git 历史；不得因 PR 仍 Open、来源分支仍存在或 compare 显示文件差异就重新立项。
+
+### 7.1 已吸收 / 已承接
+
+| 来源 | 处置 | 已承接内容与依据 | 当前处理 |
+|---|---|---|---|
+| test/rescue2-fragment-diagnostics-20261222 @ a9f2658d8d97df2260a9ef65907be15e0d91f212（PR #16） | 选择性吸收 | 12 files，+1,442/-18；主线提交 31ef81a9896ed72b6485607c31e7df300be8baa2；Run #4414 / 51417168227：7 success、1 Android build skipped；Python 630 / 1 skipped。 | 已吸收；不重复导入。 |
+| ZL-03 Batch A（PR #17 来源链） | 部分吸收 | target-level build admission / pre-build eligibility 语义已选择性进入主线；A 不是整包照搬，按既有边界接受。 | 不重新执行 A；只审查明确尚未承接的增量。 |
+| ZL-03 Batch B（PR #17 来源链） | 已吸收 | Outbox wake/retry scheduling 语义已在主线；保留 per-target deadline、generation-owned single timer、peer-scoped/low-frequency bounded fallback 设计。 | 不重新吸收 B；若发现回归按缺陷修复处理，不作为重复吸收。 |
+| ZL-03 Batch D（PR #17 来源链） | 选择性吸收 | 集成提交 37a84008b8d75f8acef21c29d57f6a236342e9a8；只吸收 FileLogger.java 与 FileLoggerTest.java。 | 不重复吸收这两个文件的同一批变更。 |
+| ZL-04/ZL-05 B1–B4/B3.1-C 候选 test/zl04-target-admission-20261223 @ dfd5f6a4bde551a13501f26799266277e4870f7a（PR #18） | 已作为主线起始代码基线 | 长期集成分支从该候选 SHA 建立；该 SHA 是主线祖先。PR #18 closed/unmerged 是 PR 处置，不表示候选内容未进入主线。 | 不重复吸收 B1–B4/B3.1-C；后续只处理明确差异/新增风险。 |
+| ZL-03 Batch A–D 聚合来源 integration/zl03-a-d-20261223 @ 5cadabf54fd4ae5dcb345bb9dcf2f920298570b1（PR #17） | 选择性审查，未整包合并 | A/B 已按上列处理；D 仅 FileLogger 两文件；PR #17 未合并，聚合分支其余变化不自动视为主线内容。 | 不以 PR #17 状态重新开启 A/B/D；C 按 §7.2 处理。 |
+
+### 7.2 明确拒绝 / 被替代
+
+| 来源内容 | 决策 | 理由 / 替代 |
+|---|---|---|
+| ZL-03 Batch C LanChatFragmentPacketCache 完整 per-message×peer authenticated packet cache | **不吸收** | 不与 ZL-04 B3 payload cache 叠加；保留 ZL-04 B3.1 按需构建 ACK fragment window，单次最多构建 8 个缺失分片，all-acked 仅构建 completion probe。 |
+| PR #17 中未选入的 workflow filtering、DiagnosticExecutorTest 旁支变化、整包 docs/候选组合 | **不吸收** | 这些内容不属于已批准的选择性吸收范围；PR #17 保持 Open/Draft 仅作为来源审查记录，不整包合并。 |
+
+### 7.3 待核验（不预设缺失）
+
+| 来源 | 当前证据 | 未决事项 |
+|---|---|---|
+| PR #19 / test/stage0-cross-platform-faults-20261218 @ 4331df0185300fc3ccc3e00cb03c8de0e6f03a29 | Open/Draft；1,407 commits / 173 changed files；base branch 为 integration/device-finder-mainline。当前主线已推进至 543ed92c9ed1e4428b1520fd4417cacd4c27f365。 | 逐项核对 INIT-04 READY gate、Listener path admission/plan、network snapshot/reconcile、三服务独立进程与跨平台 fault tests。每项分类为已吸收/被替代/拒绝/仍缺失；审计完成前不宣称 PR #19 已吸收或全部待吸收。 |
+
+### 7.4 防止再次重复工作的强制核对顺序
+
+1. 读取本台账和 GOVERNANCE_MASTER.md 最新治理段落。
+2. 确认来源 PR 的 head SHA、base branch、当前目标分支 HEAD；PR 创建时的 base SHA 只能作为历史锚点。
+3. 先查来源提交是否已成为当前主线祖先；若非祖先，再做 merge-base、唯一提交、changed-path 与文件级语义对照。
+4. 对每个功能/文件记录 absorbed / partial / rejected / superseded / pending / unknown，不得把 unknown 自动转换成 pending。
+5. 记录接受的具体文件/语义、对应主线 commit SHA、CI tested SHA 与 Jobs 终态；失败尝试和修正必须保留。
+6. 更新台账后才可开始下一项吸收；禁止整包 merge、直接覆盖当前 TrackingService.java 或仅凭 PR 状态重复审查。
+
+**本次纠正边界：**只更新生产权威分支 Markdown；不改 runtime/tests/workflows/schema/build，不创建/删除/归档分支，不改变 PR 状态，不 merge/cherry-pick，不安装 APK、不部署或操作设备。生产 runtime 保持不变。
