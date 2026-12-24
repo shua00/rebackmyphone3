@@ -95,3 +95,18 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - **PR 核对：** PR #9 Open / 非 Draft / Unmerged；PR #12 Merged 至隔离测试分支 `test/lan-p2p-recovery-init04-integration-20261217`，merge commit `339951bd1a35fe2a09a335d4d9ba0e95869e338f`，不是生产分支合并。
 - **资产边界：** v4 历史演练仍由 §12 记录；v4.1 报告不改写 v4 历史结论。跨项目采用仍无独立实施证据。
 - **技术优先级与授权：** WS-FIELD #4029 仍 P0，现场根因 UNKNOWN；本批仅 Markdown 文档更新，无 runtime/tests/workflow/schema/build/deployment 修改，无 PR merge、APK 安装、Armbian 操作或真机测试。docs-only 不代表 runtime CI 通过。
+
+## 15. LAN fallback 测试夹具生命周期隔离经验（2026-12-24）
+
+- **资产 ID：** `EXP-ANDROID-TEST-LIFECYCLE-001`。
+- **主记录：** `docs/WORKSTREAM_REGISTER.md` §21（`BATCH-LAN-FALLBACK-FIXTURE-2026-12-24-01`）。
+- **类别：** 项目实施资产 / Android Robolectric 集成测试方法 / CI 实践证据。
+- **来源提交：** 测试修正 `897e064fa2981bd395494c821c923a3812d61b3e`；本次文档登记提交见集成分支历史。
+- **适用问题模式：** 测试创建真实 Android Service 后，立即安装合成网络 Path、Listener 或 Route 夹具；Service 启动线程、NetworkCallback、主 Looper 回调和真实 Listener reconciliation 仍可能异步运行，导致测试夹具被真实生命周期清理/覆盖。
+- **复用方法：** 在安装合成夹具前，建立明确的 startup completion barrier；注销测试 Service 的真实 NetworkCallbacks；drain 主 Looper；停止并 join 真实 Listener workers；清理测试不覆盖的 startup retry callbacks；断言真实 Listener Runtime 已 quiescent。然后再安装合成 Path/Route，并保持真实发送入口与故障注入链不变。
+- **安全不变量：** 该方法只隔离测试夹具，不允许放宽生产 Listener Lease、Generation、RouteBinding 或实际发送最终门禁；不得通过直接调用 fallback helper 替代真实发送入口。
+- **适用边界：** 仅适用于经源码确认存在相同异步 Service startup/真实 Listener 夹具竞争的测试；不能机械复制到所有 Robolectric 测试。宽范围 Handler 清理仅在明确不测试 startup callbacks 且夹具安装前使用时可接受；优先按 callback token/runnable 精确清理。
+- **验证状态：** Device Finder 集成分支两轮 Android unit-test CI（602/602；目标测试类 11/11）及 E4 双 AVD UDP gate 已通过；实体设备/OEM/真实无线网络尚未验证。
+- **跨项目状态：** `CANDIDATE_REUSABLE_PATTERN / NOT_INDEPENDENTLY_VALIDATED`。其他项目采用前须映射其 Service lifecycle、callback 注册、worker 归属和测试 runner 语义，并独立验证；本项目的反射字段名和具体清理顺序不可直接视为跨项目标准。
+- **维护要求：** 后续若 Service startup 或 Listener Runtime 结构变化，复核本方法的线程/回调清理完整性；新增同类测试时先搜索并复用已验证 helper，避免复制出多个互不一致的 quiescence 实现。
+
