@@ -1,0 +1,221 @@
+package com.example.devicefinder;
+
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.ServiceConnection;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Message;
+import android.os.Messenger;
+import android.os.RemoteException;
+import android.util.Log;
+
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+
+import org.junit.Assume;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.Assert.*;
+
+/**
+ * E4 Gate 1: one role per independently booted AVD. All payload, fragment, ACK,
+ * Inbox and final-ACK work is delegated to the production TrackingService path.
+ */
+@RunWith(AndroidJUnit4.class)
+public final class E4DualAvdProductionDeliveryTest {
+    private static final String TAG = "E4Gate1";
+    private static final long REQUEST_TIMEOUT_SECONDS = 60L;
+    private static final long RECEIVER_DEADLINE_SECONDS = 240L;
+
+    @Test public void productionLongMessageDeliveryAcrossIndependentAvds() throws Exception {
+        Bundle args = InstrumentationRegistry.getArguments();
+        String role = args.getString("e4Role", "");
+        String nonce = args.getString("e4Nonce", "");
+        String ownIp = args.getString("e4OwnIp", "");
+        String peerIp = args.getString("e4PeerIp", "");
+        Assume.assumeTrue("Run only from the dedicated dual-AVD Gate 1 workflow",
+                "sender".equals(role) || "receiver".equals(role));
+        assertFalse("e4Nonce required", nonce.isEmpty());
+        assertFalse("e4OwnIp required", ownIp.isEmpty());
+        assertFalse("e4PeerIp required", peerIp.isEmpty());
+
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Class<?> serviceClass = "sender".equals(role)
+                ? E4LocalProcessService.class : E4RemoteProcessService.class;
+        Bound bound = bind(context, serviceClass);
+        try {
+            Bundle configure = new Bundle();
+            configure.putString("e4PeerIp", peerIp);
+            int command = "sender".equals(role)
+                    ? E4CrossProcessSessionHarness.CONFIGURE_SENDER
+                    : E4CrossProcessSessionHarness.CONFIGURE_RECEIVER;
+            Bundle configured = request(bound.messenger(), command, configure);
+            assertTrue(configured.getString("error", ""), configured.getBoolean("ok"));
+            assertEquals(ownIp, configured.getString("localAddress"));
+            assertEquals("sender".equals(role) ? 8887 : 8888,
+                    "sender".equals(role) ? configured.getInt("ackPort")
+                            : configured.getInt("listenerPort"));
+            Log.i(TAG, "ROLE_READY role=" + role + " nonce=" + nonce
+                    + " pid=" + configured.getInt("pid")
+                    + " ownIp=" + ownIp + " peerIp=" + peerIp
+                    + " path=" + configured.getString("pathFingerprint"));
+
+            if ("sender".equals(role)) {
+                runSender(bound.messenger(), nonce);
+            } else {
+                runReceiver(bound.messenger(), nonce);
+            }
+            Log.i(TAG, "ROLE_DONE role=" + role + " nonce=" + nonce);
+        } finally {
+            try { request(bound.messenger(), E4CrossProcessSessionHarness.STOP_SESSION, null); }
+            catch (Exception ignored) { }
+            context.unbindService(bound.connection);
+            context.stopService(new Intent(context, serviceClass));
+        }
+    }
+
+    private static void runSender(Messenger sender, String nonce) throws Exception {
+        for (int index = 0; index < 2; index++) {
+            String suffix = index == 0 ? "a" : "b";
+            char fill = index == 0 ? 'E' : 'R';
+            String messageId = "e4-gate1-" + nonce + "-" + suffix;
+            String body = repeat(fill, 2700);
+            Bundle send = new Bundle();
+            send.putString("messageId", messageId);
+            send.putString("body", body);
+            Bundle admitted = request(sender, E4CrossProcessSessionHarness.SEND_LONG_MESSAGE, send);
+            assertTrue(admitted.getString("error", ""), admitted.getBoolean("ok"));
+            assertEquals("2700 bytes must form nine protocol fragments", 9,
+                    admitted.getInt("fragmentCount"));
+            assertEquals("one frozen receiver only", 1, admitted.getInt("targetCount"));
+
+            Bundle query = new Bundle();
+            query.putString("messageId", messageId);
+            Bundle status = null;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
+            while (System.nanoTime() < deadline) {
+                status = request(sender, E4CrossProcessSessionHarness.SENDER_STATUS, query);
+                assertTrue(status.getString("error", ""), status.getBoolean("ok"));
+                assertEquals("ACK ingress must remain healthy", "",
+                        status.getString("ackReceiverFailure", ""));
+                if (status.getBoolean("allTargetsAcked")
+                        && "111111111".equals(status.getString("ackBitmap"))) break;
+                Thread.sleep(150L);
+            }
+            assertNotNull(status);
+            assertEquals("all fragment ACK bits must be durable", "111111111",
+                    status.getString("ackBitmap"));
+            assertTrue("final authenticated chat.ack must settle the target",
+                    status.getBoolean("targetAcked"));
+            assertTrue("ACK socket lease must remain current", status.getBoolean("sessionSocketCurrent"));
+            assertTrue("dispatch context must remain current",
+                    status.getBoolean("sessionDispatchContextCurrent"));
+            assertTrue("PathVersion must remain current",
+                    status.getBoolean("sessionPathVersionCurrent"));
+            assertTrue("registered route binding must remain current",
+                    status.getBoolean("sessionRouteBindingCurrent"));
+            Log.i(TAG, "SENDER_MESSAGE_STORED messageId=" + messageId
+                    + " bitmap=" + status.getString("ackBitmap")
+                    + " targetStatus=" + status.getString("targetStatus")
+                    + " endpoint=" + status.getString("lastSentEndpoint"));
+        }
+    }
+
+    private static void runReceiver(Messenger receiver, String nonce) throws Exception {
+        long deadline = System.nanoTime()
+                + TimeUnit.SECONDS.toNanos(RECEIVER_DEADLINE_SECONDS);
+        for (int index = 0; index < 2; index++) {
+            String suffix = index == 0 ? "a" : "b";
+            char fill = index == 0 ? 'E' : 'R';
+            String messageId = "e4-gate1-" + nonce + "-" + suffix;
+            String expectedBody = repeat(fill, 2700);
+            Bundle query = new Bundle();
+            query.putString("messageId", messageId);
+            Bundle status = null;
+            while (System.nanoTime() < deadline) {
+                status = request(receiver, E4CrossProcessSessionHarness.RECEIVER_STATUS, query);
+                assertTrue(status.getString("error", ""), status.getBoolean("ok"));
+                if (status.getBoolean("inboxPresent")) break;
+                Thread.sleep(200L);
+            }
+            assertNotNull(status);
+            assertTrue("receiver must commit the complete message to its own SQLite Inbox: "
+                    + messageId + " logs=" + status.getString("receiverRecentLogs"),
+                    status.getBoolean("inboxPresent"));
+            assertEquals("durable Inbox body must match exact sender payload",
+                    expectedBody, status.getString("inboxBody"));
+            assertEquals("fragment cache must be empty after Inbox commit",
+                    0, status.getInt("partialFragmentCount"));
+            assertTrue("production primary listener socket must remain current",
+                    status.getBoolean("receiverSocketCurrent"));
+            assertTrue("production listener dispatch context must remain current",
+                    status.getBoolean("receiverDispatchContextCurrent"));
+            assertTrue("production listener PathVersion must remain current",
+                    status.getBoolean("receiverPathVersionCurrent"));
+            assertTrue("production listener resource owner must remain active",
+                    status.getBoolean("receiverResourceOwnerActive"));
+            Log.i(TAG, "RECEIVER_INBOX_COMMITTED messageId=" + messageId
+                    + " bodyLength=" + expectedBody.length()
+                    + " partialFragments=" + status.getInt("partialFragmentCount"));
+        }
+    }
+
+    private static String repeat(char value, int count) {
+        StringBuilder result = new StringBuilder(count);
+        for (int i = 0; i < count; i++) result.append(value);
+        return result.toString();
+    }
+
+    private static Bound bind(Context context, Class<?> serviceClass) throws Exception {
+        Intent intent = new Intent(context, serviceClass);
+        final CountDownLatch connected = new CountDownLatch(1);
+        final Messenger[] messenger = new Messenger[1];
+        ServiceConnection connection = new ServiceConnection() {
+            @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+                messenger[0] = new Messenger(binder);
+                connected.countDown();
+            }
+            @Override public void onServiceDisconnected(ComponentName name) { messenger[0] = null; }
+        };
+        assertTrue("Debug role Service must bind", context.bindService(intent, connection,
+                Context.BIND_AUTO_CREATE));
+        assertTrue("Debug role Service did not connect",
+                connected.await(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+        return new Bound(connection, messenger[0]);
+    }
+
+    private static Bundle request(Messenger target, int what, Bundle data) throws Exception {
+        CountDownLatch latch = new CountDownLatch(1);
+        final Bundle[] response = new Bundle[1];
+        Messenger reply = new Messenger(new Handler(
+                InstrumentationRegistry.getInstrumentation().getTargetContext().getMainLooper()) {
+            @Override public void handleMessage(Message message) {
+                response[0] = message.getData();
+                latch.countDown();
+            }
+        });
+        Message message = Message.obtain(null, what);
+        message.replyTo = reply;
+        if (data != null) message.setData(data);
+        target.send(message);
+        assertTrue("Debug role Service request timed out",
+                latch.await(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+        return response[0];
+    }
+
+    private static final class Bound {
+        final ServiceConnection connection;
+        final Messenger messenger;
+        Bound(ServiceConnection connection, Messenger messenger) {
+            this.connection = connection;
+            this.messenger = messenger;
+        }
+    }
+}
