@@ -177,8 +177,14 @@ jobs:
               "$ADB" -s "$serial" shell dumpsys connectivity || true
               echo "--- wifi ---"
               "$ADB" -s "$serial" shell dumpsys wifi || true
-              echo "--- iptables output ---"
+              echo "--- iptables INPUT counters ---"
+              "$ADB" -s "$serial" shell iptables -nvL INPUT --line-numbers || true
+              echo "--- iptables OUTPUT counters ---"
+              "$ADB" -s "$serial" shell iptables -nvL OUTPUT --line-numbers || true
+              echo "--- iptables output rules ---"
               "$ADB" -s "$serial" shell iptables -S OUTPUT || true
+              echo "--- UDP kernel counters ---"
+              "$ADB" -s "$serial" shell cat /proc/net/snmp || true
             } > "$output" 2>&1
           }
 
@@ -200,6 +206,14 @@ jobs:
             "$ADB" -s "$serial" shell ip6tables -I OUTPUT 1 -j REJECT
             "$ADB" -s "$serial" shell iptables -S OUTPUT
           done
+
+          # Count only the production protocol's peer-to-peer UDP directions. These
+          # ACCEPT rules preserve the intended guest-only traffic policy while proving
+          # whether datagrams leave each sender and reach the peer guest's kernel.
+          "$ADB" -s emulator-5554 shell iptables -I OUTPUT 1 -p udp -d "$RECEIVER_IP" --dport 8888 -j ACCEPT
+          "$ADB" -s emulator-5554 shell iptables -I INPUT 1 -p udp -s "$RECEIVER_IP" --dport 8887 -j ACCEPT
+          "$ADB" -s emulator-5556 shell iptables -I INPUT 1 -p udp -s "$SENDER_IP" --dport 8888 -j ACCEPT
+          "$ADB" -s emulator-5556 shell iptables -I OUTPUT 1 -p udp -d "$SENDER_IP" --dport 8887 -j ACCEPT
 
           for serial in emulator-5554 emulator-5556; do
             "$ADB" -s "$serial" install -r app/build/outputs/apk/debug/app-debug.apk
