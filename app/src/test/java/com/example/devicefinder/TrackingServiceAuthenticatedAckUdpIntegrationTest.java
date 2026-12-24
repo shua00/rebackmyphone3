@@ -3,6 +3,9 @@ package com.example.devicefinder;
 import static org.junit.Assert.*;
 
 import android.content.Context;
+import android.net.ConnectivityManager;
+import android.os.Handler;
+import android.os.Looper;
 
 import org.junit.After;
 import org.junit.Before;
@@ -11,6 +14,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
 import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
 import org.json.JSONObject;
@@ -24,7 +28,9 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.InterfaceAddress;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Enumeration;
 import java.util.concurrent.TimeUnit;
 
@@ -53,6 +59,7 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         RuntimeEnvironment.getApplication().deleteDatabase(DB_NAME);
         controller = Robolectric.buildService(TrackingService.class).create();
         service = controller.get();
+        awaitStartupAndQuiesceLanListeners();
         store = (LanChatStore) getField(service, "lanChatStore");
         assertNotNull(store);
         localAddress = findSiteLocalAddress();
@@ -214,6 +221,66 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         assertTrue("successful Inbox commit must clear the durable partial fragment session",
                 store.loadIncomingFragments(receiverScope, PEER_ID, incomingMessageId,
                         System.currentTimeMillis()).isEmpty());
+    }
+
+    /**
+     * Wait for real Service startup to finish, then retire its callback and Listener owners
+     * before installing this test's synthetic Path/Lease. This preserves the real UDP ingress
+     * and ACK processing under test while isolating startup reconciliation from the fixture.
+     */
+    private void awaitStartupAndQuiesceLanListeners() throws Exception {
+        Thread startup = (Thread) getField(service, "startupThread");
+        if (startup != null && startup != Thread.currentThread()) {
+            startup.join(15_000L);
+            assertFalse("TrackingService startup worker must finish before synthetic Path installation",
+                    startup.isAlive());
+        }
+
+        ConnectivityManager connectivity = (ConnectivityManager)
+                service.getSystemService(Context.CONNECTIVITY_SERVICE);
+        Method cleanupCallbacks = TrackingService.class.getDeclaredMethod(
+                "cleanupNetworkCallbacks", ConnectivityManager.class);
+        cleanupCallbacks.setAccessible(true);
+        assertTrue("startup NetworkCallbacks must be unregistered before fixture installation",
+                (Boolean) cleanupCallbacks.invoke(service, connectivity));
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        setField(service, "lanChatListenerPathPlan", null);
+        LanChatListenerRuntime listenerRuntime =
+                (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
+        List<Thread> workers = new ArrayList<>();
+        Thread primaryWorker = (Thread) getField(service, "rescueListenerThread");
+        if (primaryWorker != null) workers.add(primaryWorker);
+        for (LanChatListenerInstance instance : listenerRuntime.instanceSnapshot()) {
+            Thread worker = instance == null ? null : instance.thread();
+            if (worker != null && !workers.contains(worker)) workers.add(worker);
+        }
+
+        Method closeIngress = TrackingService.class.getDeclaredMethod("closeLanChatIngressSocket");
+        closeIngress.setAccessible(true);
+        closeIngress.invoke(service);
+        for (Thread worker : workers) {
+            if (worker != Thread.currentThread()) {
+                worker.join(5_000L);
+                assertFalse("real Listener worker must exit before synthetic Path installation: "
+                        + worker.getName(), worker.isAlive());
+            }
+        }
+
+        ((Handler) getField(service, "handler")).removeCallbacksAndMessages(null);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertNull("real primary Listener must be retired before synthetic Path installation",
+                getField(service, "activeLanChatListenerInstance"));
+        assertFalse("real primary Listener running flag must be cleared",
+                (Boolean) getField(service, "isListeningForRescue"));
+        assertTrue("all real startup Listener instances must be retired",
+                listenerRuntime.instanceSnapshot().isEmpty());
+    }
+
+    private static void setField(Object target, String name, Object value) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
     }
 
     private static String repeat(char value, int count) {
