@@ -118,6 +118,8 @@ public final class E4IndependentProcessIsolationTest {
         assertTrue(admitted.getString("error", ""), admitted.getBoolean("ok"));
         assertEquals("message must be fragmented into nine protocol fragments",
                 9, admitted.getInt("fragmentCount"));
+        assertEquals("E4 must freeze only its explicit cross-process receiver",
+                1, admitted.getInt("targetCount"));
 
         Bundle query = new Bundle();
         query.putString("messageId", messageId);
