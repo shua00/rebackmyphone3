@@ -51,6 +51,7 @@ public final class E4DualAvdProductionDeliveryTest {
         assertFalse("e4PeerIp required", peerIp.isEmpty());
 
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        assertAndroidDefaultNetworkSnapshot(context, ownIp);
         Class<?> serviceClass = "sender".equals(role)
                 ? E4LocalProcessService.class : E4RemoteProcessService.class;
         Bound bound = bind(context, serviceClass);
@@ -84,6 +85,36 @@ public final class E4DualAvdProductionDeliveryTest {
             context.unbindService(bound.connection);
             context.stopService(new Intent(context, serviceClass));
         }
+    }
+
+    /**
+     * Exercise the real AndroidNetworkReader adapter on both independently booted AVDs.
+     * The shell topology probe alone cannot prove ConnectivityManager/LinkProperties agree.
+     */
+    private static void assertAndroidDefaultNetworkSnapshot(Context context, String expectedIp)
+            throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        NetworkSnapshotProvider.Snapshot snapshot = null;
+        while (System.nanoTime() < deadline) {
+            snapshot = NetworkSnapshotProvider.capture(context);
+            if (snapshot.isComplete() && expectedIp.equals(snapshot.getLocalIp())) break;
+            Thread.sleep(250L);
+        }
+        assertNotNull("Android default-network snapshot must be captured", snapshot);
+        assertTrue("AndroidNetworkReader must return a complete active-network observation: "
+                + snapshot.getTransport() + "/" + snapshot.getInterfaceName()
+                + "/" + snapshot.getLocalIp(), snapshot.isComplete());
+        assertEquals("AVD Wi-Fi is the expected logical default transport",
+                "WIFI", snapshot.getTransport());
+        assertEquals("LinkProperties IPv4 must match the AVD's wlan0 address",
+                expectedIp, snapshot.getLocalIp());
+        assertEquals("LinkProperties must identify the actual AVD Wi-Fi interface",
+                "wlan0", snapshot.getInterfaceName());
+        Log.i(TAG, "ANDROID_NETWORK_SNAPSHOT transport=" + snapshot.getTransport()
+                + " interface=" + snapshot.getInterfaceName()
+                + " localIp=" + snapshot.getLocalIp()
+                + " gateway=" + snapshot.getGatewayIp()
+                + " validated=" + snapshot.isValidated());
     }
 
     private static void assertRoleProcessIsolation(Context context, String role,
