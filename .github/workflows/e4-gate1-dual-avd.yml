@@ -252,8 +252,23 @@ jobs:
           # receive the same eth0 address. Remove that competing guest interface so
           # production wildcard listener sockets cannot advertise the duplicate .15.
           for serial in emulator-5554 emulator-5556; do
-            timeout --signal=TERM --kill-after=5s 15 "$ADB" -s "$serial" root
-            timeout --signal=TERM --kill-after=5s 60 "$ADB" -s "$serial" wait-for-device
+            # adb root restarts adbd. A cold-boot guest can briefly close the
+            # client channel while the daemon restarts; verify reconnection and
+            # root identity rather than aborting on that transient client error.
+            if ! timeout --signal=TERM --kill-after=5s 15 "$ADB" -s "$serial" root; then
+              echo "WARN: adb root client disconnected during adbd restart for $serial; verifying reconnection."
+            fi
+            if ! timeout --signal=TERM --kill-after=5s 60 "$ADB" -s "$serial" wait-for-device; then
+              echo "FATAL_TOPOLOGY: $serial did not reconnect after bounded adb root restart." >&2
+              "$ADB" devices -l >&2 || true
+              exit 1
+            fi
+            guest_uid="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell id -u | tr -d '\r')"
+            if [[ "$guest_uid" != "0" ]]; then
+              echo "FATAL_TOPOLOGY: $serial adb root did not take effect; guest uid=$guest_uid" >&2
+              "$ADB" -s "$serial" shell getprop ro.build.type >&2 || true
+              exit 1
+            fi
             timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell ip link set dev eth0 down
             if timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell ip link show dev eth0 | grep -q "state UP"; then
               echo "FATAL_TOPOLOGY: $serial eth0 remained UP after Wi-Fi-only isolation" >&2
