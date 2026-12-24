@@ -38,9 +38,8 @@ public class TrackingServiceNetworkCallbackLifecycleTest {
 
     private static void disableStartupForDirectRegistrationTest(TrackingService service)
             throws Exception {
-        Field destroyed = TrackingService.class.getDeclaredField("serviceDestroyed");
-        destroyed.setAccessible(true);
-        destroyed.setBoolean(service, true);
+        // Stop only the asynchronous startup worker. Keep serviceDestroyed=false so the
+        // callback instances installed below execute their real application handlers.
         Thread startup = (Thread) field(service, "startupThread");
         if (startup != null && startup != Thread.currentThread()) {
             startup.interrupt();
@@ -48,6 +47,8 @@ public class TrackingServiceNetworkCallbackLifecycleTest {
             assertFalse("startup worker must stop before direct callback registration",
                     startup.isAlive());
         }
+        assertFalse("service must remain active while callback entry points are exercised",
+                (Boolean) field(service, "serviceDestroyed"));
     }
 
     private void assertCallbacksAreOwnedAndRevoked() throws Exception {
