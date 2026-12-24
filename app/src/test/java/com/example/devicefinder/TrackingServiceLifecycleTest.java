@@ -201,10 +201,10 @@ public class TrackingServiceLifecycleTest {
 
         controller.destroy();
 
-        // Startup cancellation is asynchronous; give the worker a bounded opportunity
-        // to observe serviceDestroyed and unwind before asserting its terminal state.
+        // Startup cancellation is asynchronous; require actual thread termination.
         if (startup != null && startup != Thread.currentThread()) {
-            startup.join(1000L);
+            startup.join(2000L);
+            assertFalse("startup worker must terminate after Service Destroy", startup.isAlive());
         }
 
         assertTrue("service must publish teardown before returning",
@@ -218,8 +218,8 @@ public class TrackingServiceLifecycleTest {
                     startup.isInterrupted() || !startup.isAlive());
         }
         if (listener != null) {
-            assertTrue("listener worker must be interrupted or already terminated",
-                    listener.isInterrupted() || !listener.isAlive());
+            listener.join(2000L);
+            assertFalse("listener worker must terminate after Service Destroy", listener.isAlive());
         }
     }
 
@@ -302,11 +302,7 @@ public class TrackingServiceLifecycleTest {
         Thread worker = null;
         try {
             BlockingSecondaryListenerService service = controller.get();
-            Thread startup = (Thread) field(service, "startupThread");
-            if (startup != null) {
-                startup.interrupt();
-                startup.join(1000L);
-            }
+            stopStartupAndAssertTerminated(service);
 
             LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
             LanChatListenerRuntime runtime =
@@ -439,11 +435,7 @@ public class TrackingServiceLifecycleTest {
         boolean destroyed = false;
         try {
             BlockingPersistSecondaryListenerService service = controller.get();
-            Thread startup = (Thread) field(service, "startupThread");
-            if (startup != null) {
-                startup.interrupt();
-                startup.join(1000L);
-            }
+            stopStartupAndAssertTerminated(service);
 
             LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
             LanChatListenerRuntime runtime =
@@ -577,11 +569,7 @@ public class TrackingServiceLifecycleTest {
         boolean destroyed = false;
         try {
             BlockingPersistSecondaryListenerService service = controller.get();
-            Thread startup = (Thread) field(service, "startupThread");
-            if (startup != null) {
-                startup.interrupt();
-                startup.join(1000L);
-            }
+            stopStartupAndAssertTerminated(service);
 
             LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
             LanChatListenerRuntime runtime = (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
@@ -763,11 +751,7 @@ public class TrackingServiceLifecycleTest {
         boolean destroyed = false;
         try {
             BlockingFragmentAdvanceService service = controller.get();
-            Thread startup = (Thread) field(service, "startupThread");
-            if (startup != null) {
-                startup.interrupt();
-                startup.join(1000L);
-            }
+            stopStartupAndAssertTerminated(service);
 
             LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
             LanChatListenerRuntime runtime = (LanChatListenerRuntime) field(service, "lanChatListenerRuntime");
@@ -915,11 +899,7 @@ public class TrackingServiceLifecycleTest {
         DatagramSocket sender = null;
         try {
             TrackingService service = controller.get();
-            Thread startup = (Thread) field(service, "startupThread");
-            if (startup != null) {
-                startup.interrupt();
-                startup.join(1000L);
-            }
+            stopStartupAndAssertTerminated(service);
 
             LanPathLifecycle lifecycle = (LanPathLifecycle) field(service, "lanPathLifecycle");
             LanChatListenerRuntime runtime =
@@ -1058,6 +1038,17 @@ public class TrackingServiceLifecycleTest {
     }
 
 
+    private static void stopStartupAndAssertTerminated(TrackingService service) throws Exception {
+        Thread startup = (Thread) field(service, "startupThread");
+        if (startup == null) return;
+        if (startup != Thread.currentThread()) {
+            startup.interrupt();
+            startup.join(2000L);
+        }
+        assertFalse("startup worker must terminate before the test installs synthetic listener state",
+                startup.isAlive());
+    }
+
     private static void invokePrivate(Object target, String name) throws Exception {
         Method method = target.getClass().getDeclaredMethod(name);
         method.setAccessible(true);
@@ -1106,6 +1097,8 @@ public class TrackingServiceLifecycleTest {
         assertTrue(booleanField(service, "serviceDestroyed"));
         registration.join(5000);
         release.join(5000);
+        assertFalse("registration critical-section worker must terminate", registration.isAlive());
+        assertFalse("registration release worker must terminate", release.isAlive());
     }
 
     @Test
