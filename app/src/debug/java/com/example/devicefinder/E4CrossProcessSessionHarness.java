@@ -2,6 +2,10 @@ package com.example.devicefinder;
 
 import android.content.Context;
 import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.database.Cursor;
