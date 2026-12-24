@@ -205,9 +205,19 @@ final class E4CrossProcessSessionHarness {
 
         java.util.Map<String, InetSocketAddress> routes = Collections.singletonMap(
                 service.e4PeerId(), new InetSocketAddress(sessionPath.localAddress, RECEIVER_PORT));
-        boolean enqueued = currentStore().enqueueWithRecipientSnapshot(
+        LanChatStore store = currentStore();
+        // This Debug Service may have accumulated incidental LAN peers during Android startup
+        // or a prior instrumentation method. E4 is a one-recipient protocol fixture: remove
+        // those unrelated discovery rows before freezing this message's explicit recipient set.
+        store.getWritableDatabase().delete("lan_peers", null, null);
+        boolean enqueued = store.enqueueWithRecipientSnapshot(
                 messageId, service.e4DeviceId(), body, System.currentTimeMillis(), routes);
         if (!enqueued) throw new IllegalStateException("durable sender Outbox admission failed");
+        List<LanChatStore.Target> frozenTargets = store.loadTargets(messageId);
+        if (frozenTargets.size() != 1 || !service.e4PeerId().equals(frozenTargets.get(0).peerId)) {
+            throw new IllegalStateException("E4 sender Outbox must freeze only its explicit receiver; targets="
+                    + frozenTargets.size());
+        }
 
         Method send = TrackingService.class.getDeclaredMethod(
                 "sendLocalUdpMessage", String.class, String.class);
@@ -217,6 +227,7 @@ final class E4CrossProcessSessionHarness {
         result.putInt("fragmentCount", LanP2pFragments.preflightMessageBody(body).fragmentCount);
         result.putString("senderPeerId", service.e4DeviceId());
         result.putString("targetPeerId", service.e4PeerId());
+        result.putInt("targetCount", frozenTargets.size());
     }
 
     private void senderStatus(Bundle data, Bundle result) throws Exception {
