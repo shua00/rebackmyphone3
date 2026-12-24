@@ -85,6 +85,7 @@ jobs:
 
       - name: Run production UDP delivery between independent AVD guests
         shell: bash
+        timeout-minutes: 25
         run: |
           set -euo pipefail
           export ANDROID_AVD_HOME="$RUNNER_TEMP/e4-gate1-avds"
@@ -96,9 +97,28 @@ jobs:
           NONCE="g1-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           PACKAGE="com.example.devicefinder.test/androidx.test.runner.AndroidJUnitRunner"
           TEST_CLASS="com.example.devicefinder.E4DualAvdProductionDeliveryTest#productionLongMessageDeliveryAcrossIndependentAvds"
+          stop_receiver_instrumentation() {
+            set +e
+            if [[ -n "$RECEIVER_TEST_PID" ]]; then
+              kill "$RECEIVER_TEST_PID" 2>/dev/null
+              wait "$RECEIVER_TEST_PID" 2>/dev/null
+              RECEIVER_TEST_PID=""
+              timeout 8 "$ADB" -s emulator-5556 shell am force-stop com.example.devicefinder.test >/dev/null 2>&1
+              timeout 8 "$ADB" -s emulator-5556 shell am force-stop com.example.devicefinder >/dev/null 2>&1
+            fi
+          }
+          bounded_logcat() {
+            local serial="$1"
+            shift
+            timeout 12 "$ADB" -s "$serial" logcat -d "$@" || {
+              local result=$?
+              echo "DIAGNOSTIC_INCOMPLETE: logcat serial=$serial exit=$result"
+              return 0
+            }
+          }
           cleanup() {
             set +e
-            if [[ -n "$RECEIVER_TEST_PID" ]]; then kill "$RECEIVER_TEST_PID" 2>/dev/null; fi
+            stop_receiver_instrumentation
             if [[ -n "$SENDER_PID" ]]; then "$ADB" -s emulator-5554 emu kill >/dev/null 2>&1; kill "$SENDER_PID" 2>/dev/null; fi
             if [[ -n "$RECEIVER_PID" ]]; then "$ADB" -s emulator-5556 emu kill >/dev/null 2>&1; kill "$RECEIVER_PID" 2>/dev/null; fi
             wait "$SENDER_PID" "$RECEIVER_PID" 2>/dev/null
@@ -221,7 +241,7 @@ jobs:
             "$ADB" -s "$serial" logcat -c
           done
 
-          "$ADB" -s emulator-5556 shell am instrument -w -r \
+          timeout 360 "$ADB" -s emulator-5556 shell am instrument -w -r \
             -e class "$TEST_CLASS" -e e4Role receiver -e e4Nonce "$NONCE" \
             -e e4OwnIp "$RECEIVER_IP" -e e4PeerIp "$SENDER_IP" "$PACKAGE" \
             > "$RUNNER_TEMP/e4-gate1-receiver-instrumentation.log" 2>&1 &
@@ -229,7 +249,7 @@ jobs:
 
           READY=0
           for _ in $(seq 1 120); do
-            if "$ADB" -s emulator-5556 logcat -d -s E4Gate1:I \
+            if bounded_logcat emulator-5556 -s E4Gate1:I \
                 | grep -F "ROLE_READY role=receiver nonce=$NONCE" >/dev/null; then READY=1; break; fi
             if ! kill -0 "$RECEIVER_TEST_PID" 2>/dev/null; then
               cat "$RUNNER_TEMP/e4-gate1-receiver-instrumentation.log"
@@ -240,22 +260,24 @@ jobs:
           if [[ "$READY" != "1" ]]; then
             echo "Receiver did not publish production-listener readiness."
             cat "$RUNNER_TEMP/e4-gate1-receiver-instrumentation.log"
-            "$ADB" -s emulator-5556 logcat -d -s E4Gate1:I
+            bounded_logcat emulator-5556 -s E4Gate1:I
+            stop_receiver_instrumentation
             exit 1
           fi
-          "$ADB" -s emulator-5556 logcat -d -s E4Gate1:I
+          bounded_logcat emulator-5556 -s E4Gate1:I
 
-          if ! "$ADB" -s emulator-5554 shell am instrument -w -r \
+          if ! timeout 300 "$ADB" -s emulator-5554 shell am instrument -w -r \
               -e class "$TEST_CLASS" -e e4Role sender -e e4Nonce "$NONCE" \
               -e e4OwnIp "$SENDER_IP" -e e4PeerIp "$RECEIVER_IP" "$PACKAGE" \
               | tee "$RUNNER_TEMP/e4-gate1-sender-instrumentation.log"; then
-            echo "Sender instrumentation failed; receiver remains active for diagnostics."
-            sleep 5
+            echo "Sender instrumentation failed; stopping remote receiver role before diagnostics."
+            stop_receiver_instrumentation
+            sleep 2
             cat "$RUNNER_TEMP/e4-gate1-receiver-instrumentation.log"
-            "$ADB" -s emulator-5554 logcat -d -s E4Gate1:I
-            "$ADB" -s emulator-5554 logcat -d -s TrackingService:D LanChat*:D
-            "$ADB" -s emulator-5556 logcat -d -s E4Gate1:I
-            "$ADB" -s emulator-5556 logcat -d -s TrackingService:D LanChat*:D
+            bounded_logcat emulator-5554 -s E4Gate1:I
+            bounded_logcat emulator-5554 -s TrackingService:D LanChat*:D
+            bounded_logcat emulator-5556 -s E4Gate1:I
+            bounded_logcat emulator-5556 -s TrackingService:D LanChat*:D
             capture_network_state emulator-5554 "$SENDER_IP" "$RECEIVER_IP" "$RUNNER_TEMP/e4-gate1-sender-network-failure.txt"
             capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-receiver-network-failure.txt"
             exit 1
@@ -265,15 +287,15 @@ jobs:
             RECEIVER_TEST_PID=""
             echo "Receiver instrumentation failed."
             cat "$RUNNER_TEMP/e4-gate1-receiver-instrumentation.log"
-            "$ADB" -s emulator-5556 logcat -d -s E4Gate1:I
-            "$ADB" -s emulator-5556 logcat -d -s TrackingService:D LanChat*:D
+            bounded_logcat emulator-5556 -s E4Gate1:I
+            bounded_logcat emulator-5556 -s TrackingService:D LanChat*:D
             exit 1
           fi
           RECEIVER_TEST_PID=""
           grep -F "OK (1 test)" "$RUNNER_TEMP/e4-gate1-sender-instrumentation.log"
           grep -F "OK (1 test)" "$RUNNER_TEMP/e4-gate1-receiver-instrumentation.log"
-          "$ADB" -s emulator-5554 logcat -d -s E4Gate1:I
-          "$ADB" -s emulator-5556 logcat -d -s E4Gate1:I
+          bounded_logcat emulator-5554 -s E4Gate1:I
+          bounded_logcat emulator-5556 -s E4Gate1:I
 
       - name: Upload Gate 1 diagnostics
         if: always()
