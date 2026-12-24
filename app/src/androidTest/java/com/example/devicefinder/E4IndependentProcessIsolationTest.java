@@ -149,6 +149,12 @@ public final class E4IndependentProcessIsolationTest {
                     + ", sessionSocketCurrent=" + senderStatus.getBoolean("sessionSocketCurrent")
                     + ", sessionDispatchContextCurrent="
                     + senderStatus.getBoolean("sessionDispatchContextCurrent")
+                    + ", sessionPathVersionCurrent="
+                    + senderStatus.getBoolean("sessionPathVersionCurrent")
+                    + ", sessionResourceOwnerActive="
+                    + senderStatus.getBoolean("sessionResourceOwnerActive")
+                    + ", dispatchGateAllowsNoop="
+                    + senderStatus.getBoolean("dispatchGateAllowsNoop")
                     + ", sessionRouteBindingCurrent="
                     + senderStatus.getBoolean("sessionRouteBindingCurrent")
                     + ", runtimeListenerCount=" + senderStatus.getInt("runtimeListenerCount")
