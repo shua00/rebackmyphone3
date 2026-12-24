@@ -311,6 +311,7 @@ final class E4CrossProcessSessionHarness {
         result.putString("senderDeviceId", service.e4DeviceId());
         result.putString("senderActualDeviceId", TrackingService.getUniqueDeviceId(service));
         result.putString("senderRecentLogs", FileLogger.getMemoryLogs().replace("\n", " || "));
+        publishE4NetworkDiagnostics(result, "sender");
         result.putBoolean("ackReceiverRunning", ackReceiverRunning);
         result.putBoolean("usableWifiLanPath",
                 Boolean.TRUE.equals(invoke("hasUsableWifiLanPath", new Class<?>[0])));
@@ -408,6 +409,7 @@ final class E4CrossProcessSessionHarness {
                 scope, service.e4PeerId(), messageId, System.currentTimeMillis());
         result.putInt("partialFragmentCount", fragments.size());
         result.putString("receiverScope", scope);
+        publishE4NetworkDiagnostics(result, "receiver");
         Object receiverSocketValue = field("rescueSocketRef");
         long receiverGeneration = ((java.util.concurrent.atomic.AtomicLong) field("lanSocketGeneration")).get();
         result.putBoolean("receiverListeningFlag", Boolean.TRUE.equals(field("isListeningForRescue")));
@@ -446,6 +448,59 @@ final class E4CrossProcessSessionHarness {
         }
         result.putString("receiverListenerThreadStack", listenerStack.toString());
         result.putString("receiverRecentLogs", FileLogger.getMemoryLogs().replace("\n", " || "));
+    }
+
+    private void publishE4NetworkDiagnostics(Bundle result, String role) throws Exception {
+        Object socketValue = field("rescueSocketRef");
+        if (socketValue instanceof DatagramSocket) {
+            DatagramSocket socket = (DatagramSocket) socketValue;
+            result.putBoolean(role + "ServiceUdpSocketPresent", true);
+            result.putBoolean(role + "ServiceUdpSocketBound", socket.isBound());
+            result.putBoolean(role + "ServiceUdpSocketClosed", socket.isClosed());
+            result.putString(role + "ServiceUdpSocketLocal",
+                    socket.getLocalAddress().getHostAddress() + ":" + socket.getLocalPort());
+        } else {
+            result.putBoolean(role + "ServiceUdpSocketPresent", false);
+        }
+        Object boundPathValue = field("rescueSocketBoundPath");
+        if (boundPathValue instanceof LanNetworkPath) {
+            LanNetworkPath path = (LanNetworkPath) boundPathValue;
+            result.putString(role + "ServiceUdpBoundPath",
+                    path.kind + "|" + path.interfaceName + "|"
+                            + (path.localAddress == null ? "none" : path.localAddress.getHostAddress())
+                            + "/" + path.prefixLength);
+            result.putString(role + "ServiceUdpBoundNetwork",
+                    path.network == null ? "none" : path.network.toString());
+        } else {
+            result.putString(role + "ServiceUdpBoundPath", "none");
+            result.putString(role + "ServiceUdpBoundNetwork", "none");
+        }
+        Object boundNetworkValue = field("lanChatBoundWifiNetwork");
+        result.putString(role + "ServiceUdpWifiNetwork",
+                boundNetworkValue == null ? "none" : boundNetworkValue.toString());
+        ConnectivityManager cm = (ConnectivityManager) service.getSystemService(
+                Context.CONNECTIVITY_SERVICE);
+        if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Network active = cm.getActiveNetwork();
+            result.putString(role + "DefaultNetwork", active == null ? "none" : active.toString());
+            if (active != null) {
+                NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+                LinkProperties links = cm.getLinkProperties(active);
+                result.putString(role + "DefaultNetworkCapabilities",
+                        caps == null ? "none" : caps.toString());
+                result.putString(role + "DefaultNetworkLinkProperties",
+                        links == null ? "none" : links.toString());
+            }
+            StringBuilder networks = new StringBuilder();
+            for (Network network : cm.getAllNetworks()) {
+                if (networks.length() > 0) networks.append(" || ");
+                NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+                LinkProperties links = cm.getLinkProperties(network);
+                networks.append(network).append("|caps=").append(caps)
+                        .append("|links=").append(links);
+            }
+            result.putString(role + "AllAndroidNetworks", networks.toString());
+        }
     }
 
     private void awaitStartupInitialization() throws Exception {
