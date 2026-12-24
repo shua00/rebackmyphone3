@@ -147,6 +147,16 @@ public final class E4IndependentProcessIsolationTest {
                     + ", partialFragments=" + receiverDiagnostic.getInt("partialFragmentCount")
                     + ", usableWifiLanPath=" + senderStatus.getBoolean("usableWifiLanPath")
                     + ", sessionSocketCurrent=" + senderStatus.getBoolean("sessionSocketCurrent")
+                    + ", sessionDispatchContextCurrent="
+                    + senderStatus.getBoolean("sessionDispatchContextCurrent")
+                    + ", sessionRouteBindingCurrent="
+                    + senderStatus.getBoolean("sessionRouteBindingCurrent")
+                    + ", runtimeListenerCount=" + senderStatus.getInt("runtimeListenerCount")
+                    + ", registryListenerCount=" + senderStatus.getInt("registryListenerCount")
+                    + ", activeFragmentAdvanceCount="
+                    + senderStatus.getInt("activeFragmentAdvanceCount")
+                    + ", pendingFragmentAdvanceCount="
+                    + senderStatus.getInt("pendingFragmentAdvanceCount")
                     + ", targetCount=" + senderStatus.getInt("targetCount")
                     + ", targets=" + senderStatus.getString("targets")
                     + ", dispatchRouteCount=" + senderStatus.getInt("dispatchRouteCount")
