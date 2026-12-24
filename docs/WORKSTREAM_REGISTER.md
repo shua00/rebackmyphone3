@@ -1158,3 +1158,12 @@ E4 Gate1 #55：Sender/Receiver instrumentation 各 OK (1 test)；两条 2700-cha
 - **CI：** Build #4545 Run `51644091229`、E4 Gate 1 #59 Run `51644091238` 记录时 in_progress；待全部 Jobs 终态及测试报告核查。
 - **状态：** `IN_PROGRESS / HARNESS_ASSERTIONS_ADDED / CI_PENDING`。
 - **下一步唯一任务：** 核实 #4545/#59 实际 passed/skipped 和新断言；失败则保留、修复、重跑。之后进入已授权 P19-NSP-02。
+
+
+### 70. P19-LEDGER-COMPLETE 与 BATCH-AVD-01 结案
+
+**状态：台账完成 / PR 吸收仍为部分完成 / 未合并。** PR #19 固定源 SHA `4331df0185300fc3ccc3e00cb03c8de0e6f03a29`，173/173 文件已有逐项 disposition；详见 [`PR19_FULL_173_FILE_ABSORPTION_LEDGER_20261225.md`](repair-reviews/PR19_FULL_173_FILE_ABSORPTION_LEDGER_20261225.md)。
+
+BATCH-AVD-01 最终集成 SHA `a5dda4174f0ca779728ca1deaf7e092f70313d0a`：Build #4553 `51685111361` 10/10 Jobs success；E4 Gate 1 #65 `51685111266` success。双 AVD direct UDP、真实长消息 Inbox/ACK、进程/SQLite 隔离和最终 ACK race 单测均有证据。无生产 runtime 修改。
+
+下一批：`P19-NSP-02`（已授权）；随后按台账既有决策推进 Outbox eligibility、Peer Discovery/Recovery、Hotspot registration fence、Stage-0 跨平台测试。未决的路径快照/Listener readiness/广播端口/TransmitOrder 等按小批次核验；诊断包和 Armbian 打包保持 deferred。

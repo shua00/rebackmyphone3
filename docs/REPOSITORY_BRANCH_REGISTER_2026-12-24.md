@@ -138,6 +138,8 @@ ZL-03 A/B/D 与 ZL-04 已从待吸收队列移除；ZL-03 C 的 full per-peer pa
 
 ### 7.3 待核验（不预设缺失）
 
+> **决策已更新：** 本节旧 Outbox keyset paging/固定窗口建议已被后续设计替代。当前权威规则是完整 200 条有界快照，不做 keyset paging；详见 §9.2 与 P19_OUTBOX_ELIGIBILITY_AND_CAPACITY_DESIGN_20261225.md。
+
 | 来源 | 当前证据 | 未决事项 |
 |---|---|---|
 | PR #19 / test/stage0-cross-platform-faults-20261218 @ 4331df0185300fc3ccc3e00cb03c8de0e6f03a29 | Open/Draft；1,407 commits / 173 changed files；当前目标分支实时 HEAD 为 cacc0a463a1ab1689a2c619b4b1e3f5040c0be9f（旧 4be58cf/31ef81a 为历史快照）。 | 已吸收：LanNetworkEventFilter + 测试 + callback 接入；当前主线已有 NetworkSnapshotProvider 类/测试但 Service 未接入。Outbox eligibility：来源语义接受进入设计、helper 不原样吸收，需 bounded paging；Peer backoff：与主线 single scheduler/reservation 互补设计，不增加第二 timer。其余 PR19 内容继续逐项核验。 |
@@ -216,7 +218,18 @@ ZL-03 A/B/D 与 ZL-04 已从待吸收队列移除；ZL-03 C 的 full per-peer pa
 
 ### 9.5 BATCH-AVD-01 覆盖矩阵与 Harness 验收候选
 
+> 历史状态快照：本节 Build #4545 / Gate 1 #59 的 in-progress 状态仅代表当时；最终结论以 §10 和 Build #4553 / Gate 1 #65 证据为准。
+
 - 覆盖矩阵：`docs/AVD_COVERAGE_MATRIX_20261225.md`；执行计划：`docs/AVD_INTEGRATION_ACCEPTANCE_PLAN_20261225.md`。
 - 集成分支 commit `6eacf4d21f1a83b4ce73d6e24fe415033a63fc64` 增加 role PID/process/SQLite path、Listener/Registry count=1、socket 状态硬断言；单 AVD isolation job 增加两项测试的 JUnit XML 核验与 Artifact 上传。
 - Build #4545 Run `51644091229`、E4 Gate 1 #59 Run `51644091238` 记录时 in_progress；本批尚未验收。
 - 本批只改集成分支测试/CI workflow，生产 runtime 未改。
+
+
+## 10. PR #19 全量文件台账与 BATCH-AVD-01 结案（2026-12-25）
+
+- PR #19 固定源 SHA：`4331df0185300fc3ccc3e00cb03c8de0e6f03a29`；173/173 文件逐项登记，PR 仍为 Draft，未合并。
+- 集成审计 SHA：`a5dda4174f0ca779728ca1deaf7e092f70313d0a`；路径/blob 比较为 2 exact、85 different、86 missing；这些数字不是语义吸收结论，逐项处置见 [`PR19_FULL_173_FILE_ABSORPTION_LEDGER_20261225.md`](repair-reviews/PR19_FULL_173_FILE_ABSORPTION_LEDGER_20261225.md)。
+- BATCH-AVD-01 最终 SHA `a5dda4174f0ca779728ca1deaf7e092f70313d0a`：Build #4553 `51685111361` 10/10 Jobs success；E4 Gate 1 #65 `51685111266` success。生产 runtime 未修改。
+- §7.3 旧 keyset paging 建议已明确废止；Outbox 采用完整 200 条有界快照、不做 keyset paging。
+- 下一批按既有授权执行 P19-NSP-02，不重新审查已决策功能域。

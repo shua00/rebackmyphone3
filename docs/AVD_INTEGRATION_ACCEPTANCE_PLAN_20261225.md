@@ -140,3 +140,14 @@ Skill/模板只负责流程和判定；测试代码负责断言；AVD Harness �
 - integration commit `6eacf4d21f1a83b4ce73d6e24fe415033a63fc64` 已加入 PID/process/SQLite path、Listener/Registry count=1、socket bound/open、receiver listener thread active 断言；Build workflow 增加两个 isolation 测试的 JUnit XML 必须通过核验与 Artifact 上传。
 - Build #4545 / Run `51644091229` 与 E4 Gate1 #59 / Run `51644091238` 记录时仍在执行；本批未结案。
 - 下一步：等待所有 Jobs 终态，核对实际测试报告和 Gate1 断言；失败保留并修复重跑。
+
+
+## 9. BATCH-AVD-01 最终验收记录（2026-12-25）
+
+- Tested integration SHA：`a5dda4174f0ca779728ca1deaf7e092f70313d0a`。
+- Build #4553 / Run `51685111361`：10/10 Jobs success；APK build、Python/Windows checks、Android unit tests、E4 process isolation、双 AVD direct UDP topology smoke 全部成功。
+- E4 Gate 1 #65 / Run `51685111266`：success；sender/receiver instrumentation 均为 `OK (1 test)`；artifact `17808619152`。
+- `LanChatStorePersistenceTest`：39 tests、0 failures、0 errors；`finalMessageAckCompletesFragmentBitmapWhenLastFragmentAckRaces` 在最终 SHA 报告中真实执行并通过（artifact `17808811751`）。
+- E4 process/SQLite isolation：`servicesRunInDifferentProcessesWithIndependentSqliteLedgers` 与 `completedInboxSurvivesReceiverProcessDeathAndUsesFreshServiceEpoch` 均在最终 SHA 报告中真实执行并通过（artifact `17809096627`）。
+- Dual-AVD topology smoke：Sender/Receiver 均通过 Wi-Fi NetworkCallback readiness；LinkProperties 同时具有本机地址与对端路由；direct UDP echo passed。修正仅在 androidTest Harness。
+- 证据边界仍为固定 Wi-Fi/API30 双 AVD；VPN/Hotspot/STA+AP/active network switch/production Path-A→B/natural discovery/Listener ACK revoke race 不在本批覆盖范围。

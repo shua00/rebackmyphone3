@@ -53,3 +53,16 @@ VPN 与底层 Wi-Fi/移动网络并存、Hotspot/AP/STA+AP、AP roaming、多接
 ## 6. 下一步
 
 等待 Build #4545 与 E4 Gate 1 #59 所有 Jobs 终态；检查新增断言真实执行、XML 报告与 Artifact。失败保留、修复、重跑。通过后完成 AVD-01 首个 Harness validity 子项，再进入已授权的 P19-NSP-02；NET-SNAP-01/NET-CB-01 adapter 验收同步纳入该批。
+
+
+## 7. BATCH-AVD-01 结案证据与覆盖边界
+
+| Gate | 最终 SHA | 结果 | 证据 |
+|---|---|---|---|
+| Build #4553 | `a5dda4174f0ca779728ca1deaf7e092f70313d0a` | 10/10 Jobs success | Run `51685111361` |
+| E4 Gate 1 #65 | `a5dda4174f0ca779728ca1deaf7e092f70313d0a` | success | Run `51685111266`，artifact `17808619152` |
+| LanChatStorePersistenceTest | `a5dda4174f0ca779728ca1deaf7e092f70313d0a` | 39/39 pass，0 failure/error | artifact `17808811751` |
+| E4 process/SQLite isolation | `a5dda4174f0ca779728ca1deaf7e092f70313d0a` | 两项指定测试真实执行并通过 | artifact `17809096627` |
+| Dual-AVD topology smoke | `a5dda4174f0ca779728ca1deaf7e092f70313d0a` | 两端 Wi-Fi Network/LinkProperties route ready，direct UDP echo pass | Build #4553 topology job |
+
+**覆盖边界：** 固定 Wi-Fi/API30 双 AVD 不证明 VPN、Hotspot/STA+AP、active network switching、生产 Path-A→B、natural discovery end-to-end 或 Listener ACK revoke race。后续按专项 ID 继续，不扩大本批结论。
