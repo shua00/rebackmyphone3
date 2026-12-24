@@ -2333,3 +2333,16 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - **容量数值暂定且未来必须可调**：当前 200 行、8 MiB、7 天仅是现状基线，不是永久架构常量。各池配额与活动预留空间集中配置、范围校验，并始终服从全局硬上限。
 - 不臆定新数值；待负载测量和专项压力测试后再提出默认值。数据模型、迁移兼容、并发 admission、配置来源及池满行为仍待设计。
 - 状态：`POOL_SEPARATION_PRINCIPLE_USER_APPROVED / TUNABLE_CAPACITY_REQUIRED / NO_RUNTIME_CHANGE / NOT_CI_VERIFIED`。
+
+
+## 3.107 P19 Outbox 容量分池数据模型设计草案（2026-12-25）
+
+专项设计：`docs/repair-reviews/P19_CAPACITY_POOL_DATA_MODEL_DESIGN_20261225.md`。
+
+- 将逻辑池优先定义为由现有 Outbox state 派生的分类，不新增重复 `pool_class` 状态列；实现前必须审计全部 state 写入/读取/迁移，未知 state fail closed。
+- 消息行是 row quota 单位，正文 UTF-8 bytes 是 body-byte quota 单位；target 行、索引/SQLite page、日志另行测量，不混入 body-byte 计量。
+- 推荐 per-pool ceiling + global hard cap；各池 ceiling 不可透支，全局行数/正文 bytes 仍为最终边界。各池上限之和是否受限取决于“预留分区”还是“独立 ceiling”语义，本稿推荐独立 ceiling + global cap。
+- ACTIVE 新消息 headroom 的计量字段/释放时机尚未冻结；RECOVERY→ACTIVE 在活动池满载时必须保留恢复资格并有界公平，不能突破配额或丢失事件。
+- 集中不可变配置快照；调低上限不删除现存记录，按 over-limit 状态阻止新增/晋升；调高后后续 admission 生效。
+- 入队、状态迁移和恢复提升的容量核算与写入必须同事务；终态历史清理与非终态池分离。
+- 当前没有新数值，没有 runtime/schema/test/workflow 修改，没有 CI/AVD/设备验证。状态：`CAPACITY_POOL_DATA_MODEL_DESIGN_DRAFT / NOT_IMPLEMENTED / NOT_CI_VERIFIED`。

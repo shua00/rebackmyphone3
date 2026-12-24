@@ -1082,3 +1082,15 @@ E4 Gate1 #55：Sender/Receiver instrumentation 各 OK (1 test)；两条 2700-cha
 - 容量公平性独立设计：waiting_peers 冻结保留、retry_paused 可恢复，二者目前均占容量；推荐分池+硬总容量，不自动淘汰未 ACK；数值待负载证据。
 - ACK fragment ingress 的精确 messageId lookup 风险另立切片。
 - 本轮只读；无代码、测试、workflow、schema、CI、AVD 或实机变更。
+
+
+## §63 P19 Outbox 容量分池数据模型设计草案（2026-12-25）
+
+设计报告：`docs/repair-reviews/P19_CAPACITY_POOL_DATA_MODEL_DESIGN_20261225.md`。
+
+- 逻辑池优先由现有 state 派生，不新增重复 pool 状态列；实施前必须枚举全部 state 并对未知状态 fail closed。
+- 推荐各池独立 ceiling + 全局非终态 row/body-byte 硬上限；容量数值仍不确定。row 按 Outbox message 计，正文按 UTF-8 bytes 计，SQLite/索引开销另测。
+- 配置集中为不可变快照；调低额度不删除现存消息，超限池暂停新 admission/晋升；调高后后续事务生效。
+- 新消息 headroom 的可靠计量与首次 dispatch 释放时机、RECOVERY→ACTIVE 满载公平性仍待源码审计和设计；不得丢失恢复资格。
+- 所有 admission/state transition/recovery promotion 容量核算与写入同事务。终态历史清理独立。
+- 状态：`CAPACITY_POOL_DATA_MODEL_DESIGN_DRAFT / NO_NUMERIC_DEFAULTS / NOT_IMPLEMENTED / NOT_CI_VERIFIED`。

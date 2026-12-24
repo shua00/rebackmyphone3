@@ -261,3 +261,14 @@ INIT-04/Stage-0 由内部 PR #19 继续审查；ZL-03 A–D 由内部 PR #17 继
 - 容量是独立问题：`waiting_peers`、`retry_paused` 都占用 200 行/8 MiB；前者冻结，后者可恢复。设计活动/恢复/保留池和硬总上限，不自动淘汰未 ACK 消息，具体数值待负载测试。
 - ACK fragment ingress 的 messageId lookup 不应遍历 retry candidate list；改为精确 Store lookup 的设计与测试独立跟进。
 - 状态：`DESIGN_RECOMMENDED / CAPACITY_POLICY_OPEN / NOT_IMPLEMENTED / NOT_CI_VERIFIED`。
+
+
+## §20 P19 Outbox 容量分池数据模型设计草案（2026-12-25）
+
+专项设计：`docs/repair-reviews/P19_CAPACITY_POOL_DATA_MODEL_DESIGN_20261225.md`。
+
+- 首选 state-derived logical pools，不引入重复 pool_class；未知 state 必须 fail closed。
+- 采用 per-pool ceilings + global hard cap；row 以 Outbox message 计，body bytes 以 UTF-8 计，DB/index overhead 单独测量。
+- 配置集中、不可变快照；支持调参，降低上限不删除在途记录；容量 admission 与状态迁移必须事务化。
+- 新消息 reserve 的计量/释放、恢复消息提升公平性、配置来源/热更新、终态历史 retention 均为开放设计项；不拍板数值。
+- 当前只完成设计草案，无 runtime/schema/test/workflow 变化，无 CI/AVD/真机验证。
