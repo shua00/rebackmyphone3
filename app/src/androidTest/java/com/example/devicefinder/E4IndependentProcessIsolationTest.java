@@ -14,6 +14,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.junit.Test;
+import org.junit.Ignore;
 import org.junit.runner.RunWith;
 
 import java.util.concurrent.CountDownLatch;
@@ -64,6 +65,7 @@ public final class E4IndependentProcessIsolationTest {
         }
     }
 
+    @Ignore("Deferred: two Service processes in one emulator are not independent UDP hosts; retain #4484 as historical same-emulator evidence until dual-AVD topology exists.")
     @Test public void longMessageDeliveryUsesProductionUdpAndAckGatesAcrossProcesses()
             throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
