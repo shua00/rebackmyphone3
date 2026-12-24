@@ -41,6 +41,20 @@ abstract class E4ProcessProbeService extends TrackingService {
         return scoped == null ? super.getApplicationContext() : scoped;
     }
 
+    /**
+     * E4 roles run TrackingService subclasses in dedicated test processes. Do not let
+     * those debug-only instances register app-wide keepalive jobs/alarms: JobScheduler
+     * would start the default-process TrackingService too, creating a second UDP Listener
+     * on the same port and splitting incoming fragments across processes.
+     */
+    @Override public Object getSystemService(String name) {
+        if (Context.ALARM_SERVICE.equals(name)
+                || Context.JOB_SCHEDULER_SERVICE.equals(name)) {
+            return null;
+        }
+        return super.getSystemService(name);
+    }
+
     @Override public SharedPreferences getSharedPreferences(String name, int mode) {
         if ("device_finder_prefs".equals(name) && identityPreferences != null) {
             return identityPreferences;
