@@ -110,3 +110,20 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - **跨项目状态：** `CANDIDATE_REUSABLE_PATTERN / NOT_INDEPENDENTLY_VALIDATED`。其他项目采用前须映射其 Service lifecycle、callback 注册、worker 归属和测试 runner 语义，并独立验证；本项目的反射字段名和具体清理顺序不可直接视为跨项目标准。
 - **维护要求：** 后续若 Service startup 或 Listener Runtime 结构变化，复核本方法的线程/回调清理完整性；新增同类测试时先搜索并复用已验证 helper，避免复制出多个互不一致的 quiescence 实现。
 
+
+
+## 16. Android Service测试启动隔离与E4多进程保活隔离
+
+- **资产 ID：** `EXP-ANDROID-TEST-LIFECYCLE-002`。
+- **主记录：** `docs/WORKSTREAM_REGISTER.md` §22（`BATCH-ANDROID-STARTUP-ISOLATION-2026-12-24-02`）。
+- **类别：** Android Robolectric测试方法、Debug多进程测试夹具、CI故障诊断与修复证据。
+- **来源提交：** `cc2e04c1b77323cd46a99f15a7caccd2ccb51883`、`fbe4674c87a39fdf9b041d8cdf4e8990df9e9d69`、`0e567537e4589f1617a088c3d87b9563e1d84d93`、`f75972db5e152c2e1691755fbeef9d6008c02568`。
+- **适用问题模式 A — Robolectric Service startup竞争：** 测试创建真实 Service 后立即安装合成 Path/Lease/Route，可能与异步 startup worker、NetworkCallbacks、主 Looper 回调和真实 Listener reconciliation 竞争。
+- **复用方法 A：** 安装合成夹具前，等待 startup worker 到终态；按测试目标注销/清理真实 callbacks；drain主Looper；停止并join真实Listener owner；断言真实Runtime已quiescent。若测试目的是验证 callback handler 本身，不能将 `serviceDestroyed=true` 作为简单的startup关闭手段，因为这可能让真实callback handler提前返回。应仅停止startup worker，并保持Service active；若测试仅验证直接注册/撤销而不覆盖handler执行，才可按对应测试语义决定是否禁用startup。
+- **适用问题模式 B — 多进程测试继承生产Service副作用：** Debug测试服务若继承真实TrackingService并运行在独立进程，生产Service startup注册的AlarmManager/JobScheduler任务可能启动默认进程的另一个TrackingService。多个进程的Listener会竞争相同UDP端口，导致分片被不同进程消费、ACK位图不完整或Inbox无法提交。
+- **复用方法 B：** 对只用于多进程协议/数据库隔离的Debug测试服务，明确禁止不属于该测试角色的包级保活任务/闹钟；优先在Debug测试适配层隔离，不修改生产Listener、ACK或Lease逻辑。测试诊断应记录端口socket owner、进程名/PID、Recv-Q、JobScheduler启动动作和每进程Listener线程状态。
+- **本项目已验证修正：** `E4ProcessProbeService` 在Debug source set中屏蔽AlarmManager与JobScheduler；未改变生产TrackingService默认保活行为。修正前Gate1失败快照发现默认进程与`:e4_remote`同时绑定UDP 8888，且默认进程由`ACTION_JOB_WAKE_UP`启动；修正后Gate1双AVD成功，两条2700字符消息均9/9 fragment ACK并提交Inbox。
+- **安全不变量：** 不得放宽Listener Lease、Path Generation、RouteBinding或ACK最终接收门禁；不以直接调用fallback helper替代真实入口；不将测试夹具缺陷误判为生产运行时缺陷，也不将测试环境修复宣称为真实设备/OEM验证。
+- **验证状态：** Device Finder项目内已验证：最终Build Run #4531（602/602，93 suites，0 failures/errors/skipped）与E4 Gate1 Run #45（双AVD生产UDP交付成功）。实体设备及真实无线环境未验证。
+- **跨项目状态：** `CANDIDATE_REUSABLE_PATTERN / NOT_INDEPENDENTLY_VALIDATED`。其他项目采用前必须映射其Application/Service进程、系统Job/Alarm作用域、socket共享语义和测试runner进程模型，并在目标项目独立验证；本项目具体类名、反射字段和Android进程配置不可直接照搬。
+- **维护要求：** 每次修改TrackingService启动、副作用调度、E4多进程服务或UDP Listener注册时，复核本资产的隔离条件与诊断断言；若测试服务未来需要覆盖保活行为，应单独建立明确的测试场景，不得让所有E4角色默认继承生产保活任务。
