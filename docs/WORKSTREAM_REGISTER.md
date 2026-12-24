@@ -1094,3 +1094,14 @@ E4 Gate1 #55：Sender/Receiver instrumentation 各 OK (1 test)；两条 2700-cha
 - 新消息 headroom 的可靠计量与首次 dispatch 释放时机、RECOVERY→ACTIVE 满载公平性仍待源码审计和设计；不得丢失恢复资格。
 - 所有 admission/state transition/recovery promotion 容量核算与写入同事务。终态历史清理独立。
 - 状态：`CAPACITY_POOL_DATA_MODEL_DESIGN_DRAFT / NO_NUMERIC_DEFAULTS / NOT_IMPLEMENTED / NOT_CI_VERIFIED`。
+
+
+## §64 P19 容量分池设计的集成源码核查（2026-12-25）
+
+报告：`docs/repair-reviews/P19_CAPACITY_POOL_DATA_MODEL_DESIGN_20261225.md` §11。
+
+- 集成主线 HEAD `cacc0a463a1ab1689a2c619b4b1e3f5040c0be9f`；已核实六种 message state 及逻辑池映射：discovery_pending/pending→ACTIVE，retry_paused→RECOVERY，waiting_peers→RETAINED，delivered/expired→TERMINAL。
+- Store 两条 enqueue 入口在同一 SQLite transaction 中做 global row/body-byte admission；TTL 到期转 expired；terminal cleanup 只删除 delivered/expired。
+- recovery promotion 在事务内将 retry_paused 改为 pending，但当前没有 per-pool cap 检查。未来 ACTIVE 满载时不得先消费恢复事件或重置计数；必须保留资格并有界重试。
+- 新消息 headroom 可从现有 attempt/recovery 标记推导的可能性待验证，不先新增 schema 字段。
+- 只读审计，无代码/test/schema/workflow/CI/AVD/设备变化。

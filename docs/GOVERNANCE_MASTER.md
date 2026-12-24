@@ -2346,3 +2346,14 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - 集中不可变配置快照；调低上限不删除现存记录，按 over-limit 状态阻止新增/晋升；调高后后续 admission 生效。
 - 入队、状态迁移和恢复提升的容量核算与写入必须同事务；终态历史清理与非终态池分离。
 - 当前没有新数值，没有 runtime/schema/test/workflow 修改，没有 CI/AVD/设备验证。状态：`CAPACITY_POOL_DATA_MODEL_DESIGN_DRAFT / NOT_IMPLEMENTED / NOT_CI_VERIFIED`。
+
+
+## 3.108 P19 Outbox 容量模型与集成源码核查（2026-12-25）
+
+专项设计：`docs/repair-reviews/P19_CAPACITY_POOL_DATA_MODEL_DESIGN_20261225.md` §11。
+
+- 在集成主线 HEAD `cacc0a463a1ab1689a2c619b4b1e3f5040c0be9f` 核实 `LanChatDeliveryState` 六种状态：`discovery_pending/pending` 属 ACTIVE，`retry_paused` 属 RECOVERY，`waiting_peers` 属 RETAINED，`delivered/expired` 属 TERMINAL。state-derived pool 映射有源码依据，不必新增重复 `pool_class` 列。
+- 两条 enqueue 入口均在 SQLite transaction 内做当前 global row/body-byte 检查；TTL 先转 expired；终态清理只删 delivered/expired。
+- global/peer recovery 会在事务内把 retry_paused 改为 pending，但当前没有 per-pool capacity gate；未来加入 ACTIVE ceiling 时必须原子检查，ACTIVE 满载不能消费恢复资格。
+- headroom 可能从 attempt/recovery 持久字段派生，但尚未覆盖所有旧迁移和状态路径，仍为待验证。
+- 本轮只读源码与文档，无 runtime/test/schema/workflow 修改，无 CI/AVD/设备验证。

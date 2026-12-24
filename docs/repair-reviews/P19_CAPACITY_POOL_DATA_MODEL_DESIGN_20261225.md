@@ -212,3 +212,62 @@ SQLite 写事务串行化可作为并发入队的基础，但必须确认当前 
 7. 各池具体容量数字。
 
 状态：`CAPACITY_POOL_DATA_MODEL_DESIGN_DRAFT / STATE_DERIVED_POOL_RECOMMENDED / CONFIG_TUNABLE_REQUIRED / NO_NUMERIC_DEFAULTS / NOT_IMPLEMENTED / NOT_CI_VERIFIED`。
+
+
+## 11. 集成主线源码核查补充（2026-12-25）
+
+### 11.1 精确基线
+
+只读核查长期集成分支 `integration/device-finder-mainline`，HEAD `cacc0a463a1ab1689a2c619b4b1e3f5040c0be9f`：
+
+- `LanChatStore.java` Blob `5b93b0f160b7e6ef2b5b82beae87f27c738c6c41`。
+- `LanChatRetryPolicy.java` Blob `a910099952ff8faa0ac1057fc44d01776a55ca97`。
+- `LanChatDeliveryState.java` Blob `9ead74ad428eeaa4822d6e60a2298323f8c718e5`。
+- `TrackingService.java` Blob `b3002c4393d20a32ab828d479111643140444d2c`。
+
+### 11.2 当前 message state 已核实为六种
+
+`LanChatDeliveryState` 明确声明六个 message-level state，且 Store 写入/迁移路径与其一致：
+
+| state | 逻辑池 | 源码语义 |
+|---|---|---|
+| `discovery_pending` | ACTIVE | 等待首次 discovery/首轮收件人窗口；不是终态 |
+| `pending` | ACTIVE | 固定目标消息仍有可处理的发送/重试工作 |
+| `retry_paused` | RECOVERY | retry epoch 耗尽后暂停，真实 global/peer recovery 可重新开启 |
+| `waiting_peers` | RETAINED | 首次发现窗口结束且无固定收件人；冻结结果，不接受晚加入设备 |
+| `delivered` | TERMINAL | 所有固定目标完成 ACK |
+| `expired` | TERMINAL | TTL 到期或显式取消的终态账本 |
+
+因此，state-derived 三池方案有直接源码依据；当前不需要新增 `pool_class` 列来表达这三种逻辑池。实现前仍应增加 state allowlist/unknown-state 测试，并审计历史数据库迁移后的实际分布。
+
+### 11.3 容量核算和事务边界已核实
+
+- `LanChatStore.DB_VERSION=15`；当前 `lan_outbox` 没有 `pool_class` 列。
+- `enqueueWithRecipientSnapshot()` 与 `enqueue()` 都先 `beginTransaction()`，再对新 messageId 调用 `hasOutboxCapacity()`，随后在同一事务内插入 Outbox 行；固定 recipient snapshot/target rows 也在同一事务内完成。
+- `hasOutboxCapacity()` 先把 TTL 到期的非终态行转为 `expired`，再统计 `state NOT IN ('delivered','expired')` 的行数和正文 BLOB bytes；当前 200 行与 8 MiB 限制确实包含 `discovery_pending`、`pending`、`retry_paused`、`waiting_peers`。
+- incoming body 使用 Java UTF-8 bytes，存量 body 使用 SQLite `LENGTH(CAST(body AS BLOB))`；两者计量口径相符。
+- `clearTerminalOutboxRecords()` 只删除 `delivered/expired` 及其 target rows；`waiting_peers` 不会被该清理删除，直到 TTL 将其转为 expired 后才进入终态清理范围。
+- 这证明现有 enqueue 的全局容量核算处于事务内；但新增 per-pool ceiling 还必须覆盖所有状态迁移和 recovery promotion，不能只改 `hasOutboxCapacity()`。
+
+### 11.4 RECOVERY → ACTIVE 是实际存在的事务状态迁移
+
+- global recovery 与 peer-scoped recovery 都在 SQLite transaction 内，将符合 scope 的 `retry_paused` 消息改为 `pending`，并重置对应 target 的 retry attempt state。
+- 这些 recovery 更新当前没有容量池检查，因为现状只有统一 global cap。加入 ACTIVE ceiling 后，必须在同一事务内检查目标 ACTIVE pool 容量再提升。
+- 若 ACTIVE 满载，消息必须留在 RECOVERY 并保留“可恢复”资格；不能先重置 attempt counters/消费 recovery event，再发现 ACTIVE 无槽位。promotion 必须做到“容量可用时原子提升”，或设计等价的持久/可重试资格机制。
+- 现有方法本身已有事务边界，后续可在此处加入 gate；但调度公平性和事件重试语义仍需独立设计。
+
+### 11.5 新消息 headroom 的现有标记线索
+
+当前没有显式 `first_dispatch_at` / `ever_dispatched` 列，但存在候选持久证据：
+- 固定 target 首次 `markAttempt()` 会在事务中增加 `attempt_count`、写入 `last_attempt_at`，即使实际 socket send 后续失败也已经记录一次 dispatch reservation。
+- target recovery reset 会把 `attempt_count`、`last_attempt_at` 清零，但保留 `last_recovery_at_ms`。
+- discovery-only 消息使用 `retry_attempt_count`、`last_retry_at_ms`；recovery reopen 会设置 `last_event_retry_at_ms`。
+- 因而可以研究组合这些字段构造稳定的 `ever_attempted` 派生谓词，可能不需要新增 schema 列；但必须覆盖旧版本迁移、恢复重置、部分 ACK、多 target 和 discovery-only 路径。当前不能仅凭这些线索宣称已证明无新增字段需求。
+
+### 11.6 本轮源代码审计结论
+
+- `STATE_DERIVED_POOL_MAPPING_SOURCE_CONFIRMED`：六个 state 到 ACTIVE/RECOVERY/RETAINED/TERMINAL 的映射有源码依据。
+- `ENQUEUE_GLOBAL_CAP_CHECK_TRANSACTIONAL_CONFIRMED`：两条主要 enqueue 入口在事务内执行统一容量检查。
+- `RECOVERY_PROMOTION_REQUIRES_NEW_POOL_GATE`：当前 recovery promotion 没有 per-pool admission gate，是未来实施时必须处理的真实接入点。
+- `HEADROOM_MARKERS_CANDIDATE_ONLY`：已有持久标记可研究，但尚未证明所有旧数据/状态路径均可安全推导。
+- 本轮仅只读源码与文档；没有修改集成分支 runtime/tests/workflow/schema，也没有执行 CI/AVD/设备验收。

@@ -272,3 +272,12 @@ INIT-04/Stage-0 由内部 PR #19 继续审查；ZL-03 A–D 由内部 PR #17 继
 - 配置集中、不可变快照；支持调参，降低上限不删除在途记录；容量 admission 与状态迁移必须事务化。
 - 新消息 reserve 的计量/释放、恢复消息提升公平性、配置来源/热更新、终态历史 retention 均为开放设计项；不拍板数值。
 - 当前只完成设计草案，无 runtime/schema/test/workflow 变化，无 CI/AVD/真机验证。
+
+
+## §21 P19 容量分池设计的集成源码核查（2026-12-25）
+
+- 六种现有 message state 已核实，可派生 ACTIVE/RECOVERY/RETAINED/TERMINAL，不需重复 pool_class。
+- enqueue 的统一 global cap 检查已经在 SQLite transaction 内；per-pool cap 还必须接入状态迁移和 recovery promotion。
+- ACTIVE 满载时 recovery 必须保留资格；新消息 headroom 的现有持久标记可行性仍待完整迁移审计。
+- 详细证据见 `docs/repair-reviews/P19_CAPACITY_POOL_DATA_MODEL_DESIGN_20261225.md` §11。
+- 只读源码审计；无 runtime/schema/tests/workflow 修改，无 CI/AVD/设备验收。
