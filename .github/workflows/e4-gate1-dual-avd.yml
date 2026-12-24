@@ -375,6 +375,38 @@ jobs:
             fi
           done
 
+          # Establish a clean app-process baseline after Gate0. Gate0 uses only
+          # the instrumentation package; it must not leave an app TrackingService
+          # alive before the production receiver role starts in :e4_remote.
+          snapshot_e4_processes() {
+            local serial="$1" label="$2"
+            local output="$RUNNER_TEMP/e4-gate1-${label}-process-baseline.txt"
+            {
+              echo "===== $label $serial utc=$(date -u +%Y-%m-%dT%H:%M:%SZ) ====="
+              echo "--- app and instrumentation processes ---"
+              timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell ps -A | grep -E 'com\\.example\\.devicefinder|PID' || true
+              echo "--- declared/running services ---"
+              timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell dumpsys activity services com.example.devicefinder || true
+              echo "--- UDP 8887/8888 sockets ---"
+              timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell su 0 sh -c 'ss -u -a -n -p 2>/dev/null | grep -E ":(8887|8888)\\b" || true; cat /proc/net/udp /proc/net/udp6 2>/dev/null | grep -i ":22B[78] " || true' || true
+            } > "$output" 2>&1
+            cat "$output"
+          }
+          for serial in emulator-5554 emulator-5556; do
+            snapshot_e4_processes "$serial" "${serial}-before-cleanup"
+            # Force-stop both packages to kill every process from the previous
+            # Gate0 instrumentation/app lifecycle, then let Gate1 create its role.
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell am force-stop "$PACKAGE"
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell am force-stop com.example.devicefinder
+            sleep 2
+            snapshot_e4_processes "$serial" "${serial}-after-cleanup"
+            remaining="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell ps -A | grep 'com.example.devicefinder' || true)"
+            if [[ -n "$remaining" ]]; then
+              echo "FATAL_PROCESS_BASELINE: app process survived force-stop on $serial: $remaining" >&2
+              exit 1
+            fi
+          done
+
           setsid timeout --signal=TERM --kill-after=5s 360 "$ADB" -s emulator-5556 shell am instrument -w -r \
             -e class "$TEST_CLASS" -e e4Role receiver -e e4Nonce "$NONCE" \
             -e e4OwnIp "$RECEIVER_IP" -e e4PeerIp "$SENDER_IP" "$PACKAGE" \
