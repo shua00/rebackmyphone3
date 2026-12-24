@@ -138,10 +138,15 @@ final class E4CrossProcessSessionHarness {
 
         DatagramSocket socket = new DatagramSocket(null);
         try {
-            if (path.kind == LanNetworkPath.Kind.ANDROID_NETWORK) {
-                if (path.network == null) throw new IllegalStateException("Android path has no Network");
-                path.network.bindSocket(socket);
+            if (path.kind == LanNetworkPath.Kind.ANDROID_NETWORK && path.network == null) {
+                throw new IllegalStateException("Android path has no Network");
             }
+            // This is a test-owned reverse-ACK ingress socket, not the production Listener
+            // socket. Keep the real local source address but leave OS route selection unbound:
+            // a single emulator sending to its own interface address through Network.bindSocket
+            // can route the packet out of the guest instead of back to its local UDP listener.
+            // The captured PathVersion, Listener Lease, RouteBinding and production Dispatch
+            // Gate still authorize every production send made through this socket.
             socket.bind(new InetSocketAddress(path.localAddress, SENDER_ACK_PORT));
             socket.setSoTimeout(500);
             LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
