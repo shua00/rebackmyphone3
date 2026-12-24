@@ -37,7 +37,7 @@ public final class E4DualAvdUdpTopologySmokeTest {
         assertTrue("e4Nonce is required", !nonce.isEmpty());
 
         if ("receiver".equals(role)) {
-            runReceiver(nonce);
+            runReceiver(nonce, args.getString("e4OwnIp", ""));
         } else {
             String receiverIp = args.getString("e4ReceiverIp", "");
             assertNotNull("e4ReceiverIp is required for sender role", receiverIp);
@@ -45,7 +45,7 @@ public final class E4DualAvdUdpTopologySmokeTest {
         }
     }
 
-    private static void runReceiver(String nonce) throws Exception {
+    private static void runReceiver(String nonce, String ownIp) throws Exception {
         byte[] expected = ("E4-AVD-UDP-SMOKE:" + nonce).getBytes(StandardCharsets.UTF_8);
         try (DatagramSocket socket = new DatagramSocket(RECEIVER_PORT)) {
             socket.setSoTimeout(RECEIVE_TIMEOUT_MS);
@@ -56,8 +56,9 @@ public final class E4DualAvdUdpTopologySmokeTest {
             String payload = new String(incoming.getData(), incoming.getOffset(),
                     incoming.getLength(), StandardCharsets.UTF_8);
             assertEquals("receiver got unexpected UDP payload", new String(expected, StandardCharsets.UTF_8), payload);
+            assertTrue("e4OwnIp is required for receiver role", !ownIp.isEmpty());
             assertTrue("sender and receiver must have different guest addresses",
-                    !incoming.getAddress().isAnyLocalAddress());
+                    !ownIp.equals(incoming.getAddress().getHostAddress()));
             byte[] response = ("E4-AVD-UDP-ECHO:" + nonce).getBytes(StandardCharsets.UTF_8);
             DatagramPacket outgoing = new DatagramPacket(response, response.length,
                     incoming.getAddress(), incoming.getPort());
