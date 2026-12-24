@@ -320,6 +320,9 @@ INIT-04/Stage-0 由内部 PR #19 继续审查；ZL-03 A–D 由内部 PR #17 继
 ## 24.2 PR #19 全量台账闭环后的执行顺序
 
 - `P19-LEDGER-COMPLETE` 已完成：173/173 文件 disposition 登记；PR #19 仍 Draft，禁止把台账完成表述为 PR 全量吸收。
-- BATCH-AVD-01 在 integration SHA `a5dda4174f0ca779728ca1deaf7e092f70313d0a` 通过：Build #4553 10/10、E4 Gate 1 #65 success。双 AVD 固定 Wi-Fi/API30 证据边界按 AVD Coverage Matrix 执行。
+- BATCH-AVD-01 在 integration SHA `a5dda4174f0ca779728ca1deaf7e092f70313d0a` 通过：Build #4552 10/10、E4 Gate 1 #65 success。双 AVD 固定 Wi-Fi/API30 证据边界按 AVD Coverage Matrix 执行。
 - 下一步先执行已授权 `P19-NSP-02`；之后依次推进 Outbox eligibility、Peer Discovery/Recovery、Hotspot state/registration fence、Stage-0 cross-platform process tests。
 - 路径快照/实例 token/fresh route、广播端口、fragment retry、transmit order、INIT-04、build identity 等未决项按台账拆分小批次；DiagnosticBundleExporter、Rescue2 ADB 扩展和 Armbian package/preflight 暂缓。
+
+
+**编号勘误（2026-12-25）：** 本节原写 Build #4553，正确编号为 **#4552**（Run ID `51685111361`）；该 run 10/10 Jobs success。

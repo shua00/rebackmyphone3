@@ -2412,7 +2412,10 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 
 - `P19-LEDGER-COMPLETE` 已完成：PR #19 源 SHA `4331df0185300fc3ccc3e00cb03c8de0e6f03a29` 的 173 个 changed files 已逐项登记 disposition、当前 integration blob 和后续动作；详见 [`PR19_FULL_173_FILE_ABSORPTION_LEDGER_20261225.md`](repair-reviews/PR19_FULL_173_FILE_ABSORPTION_LEDGER_20261225.md)。
 - 账本完成不等于 PR 全量吸收：PR 仍 Draft/未合并；2 exact、85 divergent、86 missing 是路径/blob 比较，语义吸收按台账逐项判定。
-- BATCH-AVD-01 在 integration SHA `a5dda4174f0ca779728ca1deaf7e092f70313d0a` 结案：Build #4553 `51685111361` 10/10 Jobs success；E4 Gate 1 #65 `51685111266` success；39 项 LanChatStorePersistenceTest 失败 0；两项进程/SQLite 隔离测试真实执行并通过；双 AVD UDP topology smoke 通过。
+- BATCH-AVD-01 在 integration SHA `a5dda4174f0ca779728ca1deaf7e092f70313d0a` 结案：Build #4552 `51685111361` 10/10 Jobs success；E4 Gate 1 #65 `51685111266` success；39 项 LanChatStorePersistenceTest 失败 0；两项进程/SQLite 隔离测试真实执行并通过；双 AVD UDP topology smoke 通过。
 - 不扩大结论：固定 Wi-Fi/API30 双 AVD 不代表 VPN、Hotspot/STA+AP、网络切换、生产 Path-A→B、自然发现或 ACK revoke race 已验收。
 - 旧 `§3.105` 的 keyset paging 建议由 `§3.106` 与 P19 Outbox 设计决策替代；权威规则为完整 200 条有界快照，不做 keyset paging。Outbox 容量分池/公平调度仍 DEFERRED。
 - 下一批按已授权顺序执行 `P19-NSP-02`；其后仅按已定方案推进 Outbox eligibility、Peer Discovery/Recovery、Hotspot registration fence 和 Stage-0 跨平台测试，不重开已完成比选。
+
+
+**Actions 编号勘误（2026-12-25）：** 原 §3.112 所称 Build #4553 应为 **Build #4552**（Run ID `51685111361`）；GitHub 实际记录为 10/10 Jobs success。E4 Gate 1 #65（Run ID `51685111266`）success。原编号属于文档误记，不是另一轮运行。

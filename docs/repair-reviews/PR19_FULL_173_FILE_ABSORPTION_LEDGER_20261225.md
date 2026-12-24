@@ -129,8 +129,10 @@ Important: tree comparison is only a path/blob inventory. A different or missing
 
 ## 6. AVD batch evidence on the audited integration SHA
 
+> **Numbering correction (2026-12-25):** Run ID `51685111361` is GitHub Build **#4552**, not #4553. The previous #4553 label in this ledger was a documentation error. The run completed successfully with all 10 jobs successful. The matching E4 Gate 1 run `51685111266` is workflow run #65 and also completed successfully.
+
 - Final tested integration SHA: `a5dda4174f0ca779728ca1deaf7e092f70313d0a`.
-- Build #4553 / Run `51685111361`: 10/10 Jobs success.
+- Build #4552 / Run `51685111361`: 10/10 Jobs success.
 - E4 Gate 1 #65 / Run `51685111266`: success; sender and receiver instrumentation each report `OK (1 test)` for `productionLongMessageDeliveryAcrossIndependentAvds`; diagnostic artifact `17808619152`.
 - Unit-test artifact `17808811751`: `LanChatStorePersistenceTest` 39/39, failures=0, errors=0; final-fragment ACK race test is present and passed.
 - Process-isolation artifact `17809096627`: both `servicesRunInDifferentProcessesWithIndependentSqliteLedgers` and `completedInboxSurvivesReceiverProcessDeathAndUsesFreshServiceEpoch` are present and passed.
