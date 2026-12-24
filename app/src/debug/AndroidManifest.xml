@@ -4,13 +4,11 @@
             android:name=".E4LocalProcessService"
             android:enabled="true"
             android:exported="false"
-            android:process=":e4_local"
             android:foregroundServiceType="location|dataSync" />
         <service
             android:name=".E4RemoteProcessService"
             android:enabled="true"
             android:exported="false"
-            android:process=":e4_remote"
             android:foregroundServiceType="location|dataSync" />
     </application>
 </manifest>
