@@ -1,7 +1,10 @@
 package com.example.devicefinder;
 
 import android.content.Context;
+import android.net.ConnectivityManager;
 import android.net.Network;
+import android.os.Handler;
+import android.os.Looper;
 
 import org.json.JSONObject;
 
@@ -11,6 +14,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
@@ -57,6 +61,10 @@ public class TrackingServiceLanFallbackIntegrationTest {
         RuntimeEnvironment.getApplication().deleteDatabase("lan_p2p_delivery.db");
         controller = Robolectric.buildService(TrackingService.class).create();
         service = controller.get();
+        // TrackingService starts a real asynchronous startup worker in onCreate(). Do not
+        // publish synthetic Path A/B resources until that worker and its Listener owners are
+        // fully quiescent; otherwise startup reconciliation can retire the test's Path A.
+        awaitStartupAndQuiesceLanListeners();
         store = (LanChatStore) getField(service, "lanChatStore");
         assertNotNull("TrackingService must initialize its durable Outbox", store);
         Context context = service.getApplicationContext();
@@ -74,6 +82,65 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 Collections.singletonMap(PEER_ID, primaryEndpoint)));
         LanChatPathLifecycleAccess.install(service, primarySocket, fallbackSocket,
                 primaryPeerAddress, 8887);
+    }
+
+    /**
+     * Establish a deterministic boundary between real Service startup and synthetic LAN
+     * path installation. This is test-fixture isolation only; production send/fallback and
+     * Listener lifecycle code remain untouched.
+     */
+    private void awaitStartupAndQuiesceLanListeners() throws Exception {
+        Thread startup = (Thread) getField(service, "startupThread");
+        if (startup != null && startup != Thread.currentThread()) {
+            startup.join(15_000L);
+            assertFalse("TrackingService startup worker must finish before Path A/B injection",
+                    startup.isAlive());
+        }
+
+        ConnectivityManager connectivity = (ConnectivityManager)
+                service.getSystemService(Context.CONNECTIVITY_SERVICE);
+        Method cleanupCallbacks = TrackingService.class.getDeclaredMethod(
+                "cleanupNetworkCallbacks", ConnectivityManager.class);
+        cleanupCallbacks.setAccessible(true);
+        assertTrue("startup NetworkCallbacks must be unregistered before fixture installation",
+                (Boolean) cleanupCallbacks.invoke(service, connectivity));
+        // Deliver any callback already queued before unregister completed.
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        // The real Listener's finally block reconciles against this plan. Publish an empty
+        // desired set before closing it so the old worker cannot recreate a secondary owner.
+        setField(service, "lanChatListenerPathPlan", null);
+        LanChatListenerRuntime runtime =
+                (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
+        List<Thread> workers = new ArrayList<>();
+        Thread primaryWorker = (Thread) getField(service, "rescueListenerThread");
+        if (primaryWorker != null) workers.add(primaryWorker);
+        for (LanChatListenerInstance instance : runtime.instanceSnapshot()) {
+            Thread worker = instance == null ? null : instance.thread();
+            if (worker != null && !workers.contains(worker)) workers.add(worker);
+        }
+
+        Method closeIngress = TrackingService.class.getDeclaredMethod("closeLanChatIngressSocket");
+        closeIngress.setAccessible(true);
+        closeIngress.invoke(service);
+        for (Thread worker : workers) {
+            if (worker != Thread.currentThread()) {
+                worker.join(5_000L);
+                assertFalse("startup Listener worker must exit before synthetic path installation: "
+                        + worker.getName(), worker.isAlive());
+            }
+        }
+
+        // Remove startup-only delayed retry callbacks. These tests exercise the real send
+        // dispatch and fallback path, not Service startup retry scheduling.
+        ((Handler) getField(service, "handler")).removeCallbacksAndMessages(null);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertNull("real primary Listener must be retired before installing synthetic Path A",
+                getField(service, "activeLanChatListenerInstance"));
+        assertFalse("real primary Listener running flag must be cleared",
+                (Boolean) getField(service, "isListeningForRescue"));
+        assertTrue("all real startup Listener instances must be retired",
+                runtime.instanceSnapshot().isEmpty());
     }
 
     @After
