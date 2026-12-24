@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.junit.Test;
+import org.junit.Assume;
 import org.junit.runner.RunWith;
 
 import java.net.DatagramPacket;
@@ -33,7 +34,8 @@ public final class E4DualAvdUdpTopologySmokeTest {
         android.os.Bundle args = InstrumentationRegistry.getArguments();
         String role = args.getString("e4Role", "");
         String nonce = args.getString("e4Nonce", "");
-        assertTrue("e4Role must be receiver or sender", role.equals("receiver") || role.equals("sender"));
+        Assume.assumeTrue("This test is driven only by the dedicated dual-AVD workflow",
+                role.equals("receiver") || role.equals("sender"));
         assertTrue("e4Nonce is required", !nonce.isEmpty());
 
         if ("receiver".equals(role)) {
