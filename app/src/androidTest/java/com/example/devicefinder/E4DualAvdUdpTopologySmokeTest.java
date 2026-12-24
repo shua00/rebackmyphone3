@@ -3,8 +3,11 @@ package com.example.devicefinder;
 import android.util.Log;
 import android.content.Context;
 import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.RouteInfo;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.os.SystemClock;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -55,19 +58,56 @@ public final class E4DualAvdUdpTopologySmokeTest {
     }
 
 
-    private static Network requireWifiNetwork() {
+    private static Network requireWifiNetwork(String ownIp, String peerIp) throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         ConnectivityManager manager = (ConnectivityManager)
                 context.getSystemService(Context.CONNECTIVITY_SERVICE);
         assertNotNull("ConnectivityManager must be available", manager);
-        for (Network network : manager.getAllNetworks()) {
-            NetworkCapabilities capabilities = manager.getNetworkCapabilities(network);
-            if (capabilities != null
-                    && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-                return network;
+        InetAddress ownAddress = InetAddress.getByName(ownIp);
+        InetAddress peerAddress = InetAddress.getByName(peerIp);
+        long deadline = SystemClock.elapsedRealtime() + 15000L;
+        String lastCandidate = "no WIFI transport candidate";
+        do {
+            for (Network network : manager.getAllNetworks()) {
+                NetworkCapabilities capabilities = manager.getNetworkCapabilities(network);
+                if (capabilities == null
+                        || !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    continue;
+                }
+                LinkProperties properties = manager.getLinkProperties(network);
+                if (properties == null) {
+                    lastCandidate = "network=" + network + " has no LinkProperties";
+                    continue;
+                }
+                boolean ownsLocalAddress = false;
+                for (android.net.LinkAddress address : properties.getLinkAddresses()) {
+                    if (ownAddress.equals(address.getAddress())) {
+                        ownsLocalAddress = true;
+                        break;
+                    }
+                }
+                boolean hasPeerRoute = false;
+                for (RouteInfo route : properties.getRoutes()) {
+                    if (route.matches(peerAddress)) {
+                        hasPeerRoute = true;
+                        break;
+                    }
+                }
+                lastCandidate = "network=" + network
+                        + " ownsLocalAddress=" + ownsLocalAddress
+                        + " hasPeerRoute=" + hasPeerRoute
+                        + " linkProperties=" + properties;
+                if (ownsLocalAddress && hasPeerRoute) {
+                    Log.i(TAG, "WIFI_NETWORK_READY own=" + ownIp + " peer=" + peerIp
+                            + " network=" + network + " routes=" + properties.getRoutes());
+                    return network;
+                }
             }
-        }
-        throw new AssertionError("No connected Android Network with TRANSPORT_WIFI");
+            SystemClock.sleep(250L);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError("No WIFI Network with local address " + ownIp
+                + " and route to peer " + peerIp + " after bounded wait; lastCandidate="
+                + lastCandidate);
     }
 
     private static void runReceiver(String nonce, String ownIp, String expectedPeerIp) throws Exception {
@@ -76,7 +116,7 @@ public final class E4DualAvdUdpTopologySmokeTest {
         assertTrue("e4OwnIp is required for receiver role", !ownIp.isEmpty());
         assertTrue("e4ExpectedPeerIp is required for receiver role", !expectedPeerIp.isEmpty());
         try (DatagramSocket socket = new DatagramSocket(null)) {
-            Network wifi = requireWifiNetwork();
+            Network wifi = requireWifiNetwork(ownIp, expectedPeerIp);
             wifi.bindSocket(socket);
             socket.bind(new InetSocketAddress(InetAddress.getByName(ownIp), RECEIVER_PORT));
             Log.i(TAG, "WIFI_NETWORK_BOUND role=receiver network=" + wifi);
@@ -112,7 +152,7 @@ public final class E4DualAvdUdpTopologySmokeTest {
         byte[] done = ("E4-AVD-UDP-DONE:" + nonce).getBytes(StandardCharsets.UTF_8);
         assertTrue("e4OwnIp is required for sender role", !senderIp.isEmpty());
         try (DatagramSocket socket = new DatagramSocket(null)) {
-            Network wifi = requireWifiNetwork();
+            Network wifi = requireWifiNetwork(senderIp, receiverIp);
             wifi.bindSocket(socket);
             socket.bind(new InetSocketAddress(InetAddress.getByName(senderIp), 0));
             Log.i(TAG, "WIFI_NETWORK_BOUND role=sender network=" + wifi);
