@@ -14,6 +14,7 @@ import android.os.Process;
 import android.os.RemoteException;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 
 /**
  * Debug-only probe surface. It exposes process and ledger facts to instrumentation;
