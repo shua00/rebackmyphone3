@@ -243,7 +243,7 @@ jobs:
               adb_diagnostic "$serial" "socket allocation summary" shell cat /proc/net/sockstat
               adb_diagnostic "$serial" "connectivity" shell dumpsys connectivity
               adb_diagnostic "$serial" "wifi" shell dumpsys wifi
-              app_pids="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell pidof com.example.devicefinder 2>/dev/null | tr -d '\\r' || true)"
+              app_pids="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell pidof com.example.devicefinder 2>/dev/null | tr -d '\r' || true)"
               for app_pid in $app_pids; do
                 echo "--- $serial app process=$app_pid socket file descriptors ---"
                 adb_diagnostic "$serial" "app fd symlinks pid=$app_pid" shell ls -l "/proc/$app_pid/fd"
