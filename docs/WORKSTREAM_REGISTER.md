@@ -381,3 +381,59 @@
 - **下一批建议：** Batch B 只读复核 `TrackingServicePrimaryListenerUdpLoopIntegrationTest`、`TrackingServiceTwoInstanceUdpSessionIntegrationTest` 与 `TrackingServiceLifecycleTest`，重点区分 Listener 已出现与 startup thread/Listener owner 已稳定退出；先审计，不机械复制 helper，不自动修改生产逻辑。
 
 > **权威性说明：** 本节是 `integration/device-finder-mainline` 的测试隔离、E4 harness 与CI证据记录；不改变生产权威分支的当前状态或现场验收门槛。
+
+## 23. PrimaryListener UDP Loop测试startup隔离与销毁终态断言（BATCH-ANDROID-STARTUP-ISOLATION-2026-12-24-03）
+
+### 23.1 审计发现与修正范围
+
+- **审计对象：** `TrackingServicePrimaryListenerUdpLoopIntegrationTest`（Batch B-01）。
+- **原问题：** 原 `awaitStartupListenerSettled()` 只观察 `rescueSocketRef` 或 `isListeningForRescue`，既不等待 `TrackingService-Startup` 线程终止，也不在 5 秒超时后失败；因此“看到 Listener/Socket 状态”被误当成“startup 已完成”。原测试还先发布合成 Path/Plan，再观察真实 startup Listener，可能与 startup 的 NetworkCallback、Path Plan refresh 和 Listener reconciliation 竞争。
+- **清理缺口：** 原 `@After` 仅调用 `controller.destroy()`，没有验证主 Listener worker、UDP Socket 和 Runtime Instance 的最终状态。
+- **根因边界：** 这是测试夹具时序和销毁验收不充分的风险；没有证据证明生产 Listener 生命周期存在缺陷。本批不修改生产代码，也不改变 ACK、Lease、Generation 或真实 UDP 接收路径。
+
+### 23.2 修正内容
+
+- **提交：**
+  - `ae4f919bcdf99696b5d2f5e72356af53566606e5` — `test(lan): isolate primary listener startup fixture`。
+  - `54a4f15776cd7c70b80461f16b04c51616dcd919` — `test(lan): initialize runtime before startup quiescence`。
+  - `3fde8c01d0a5442df39aeaa5ade1374f73d8234e` — `test(lan): fix listener teardown local naming`。
+- **分支：** `integration/device-finder-mainline`；最终验证 HEAD 为 `3fde8c01d0a5442df39aeaa5ade1374f73d8234e`。
+- **变更文件：** 仅 `app/src/test/java/com/example/devicefinder/TrackingServicePrimaryListenerUdpLoopIntegrationTest.java`。
+- **隔离顺序：**
+  1. 创建真实 Robolectric Service，先取得真实 `LanChatListenerRuntime`。
+  2. 等待 startup thread 最多 15 秒，并断言 `!startup.isAlive()`。
+  3. 注销该 Service 的 NetworkCallbacks 并断言成功；drain 主 Looper。
+  4. 清空 Listener Path Plan，收集 primary/Runtime 中真实 Listener workers。
+  5. 通过生产 `closeLanChatIngressSocket()` 关闭真实 ingress，并逐个 join worker、断言退出。
+  6. 清除 startup Handler callbacks/messages，drain 主 Looper；断言 active primary Listener 为空、running flag 为 false、Runtime instance snapshot 为空。
+  7. 隔离完成后才发布合成 Path，并通过生产 `triggerRescueListener()` 启动被测 Listener。测试仍由真实 UDP/8888 receive loop 收包，并通过生产 ACK/Lease 逻辑处理。
+- **销毁终态：** `@After` 在 Service destroy 前捕获主 Socket 和 Listener workers；destroy 后等待 worker 最多 5 秒并断言线程已退出、主 Socket 已关闭、Runtime instance snapshot 为空。
+- **重要修正：** 首轮代码的 `tearDown()` 出现局部变量 `worker` 重名，Build #4532/#4533 的 Java 编译均失败。最终提交将 primary worker 临时变量改名；未通过跳过测试或放宽断言规避错误。
+
+### 23.3 完整CI证据（保留失败与复验）
+
+| 轮次 | Build APK | E4 Gate 1 | 结论 |
+|---|---|---|---|
+| #4532 / commit `ae4f919b` | Run ID `51580009836`，Build Job `159420040987` failed：`tearDown()` 局部变量 `worker` 重名 | Run #46 / Run ID `51580009855`，Job `159419460564` failed：`final authenticated chat.ack must settle the target` | 编译错误和一次 E4 最终 ACK 未结算均保留；不能据此认定是生产协议根因 |
+| #4533 / commit `54a4f157` | Run ID `51580030961`，Build Job `159420170430` failed：同一局部变量重名 | Run #47 / Run ID `51580030925`，Job `159419528875` success | E4 Gate 1成功，但Build仍被编译错误阻断 |
+| #4534 / commit `3fde8c01` | Run ID `51580456249`，Build Job `159421623325` success，10/10 Jobs success | Run #48 / Run ID `51580456211`，Job `159420965948` success | 最终提交全量Build与E4 Gate 1均通过 |
+
+- **最终 Android 单元测试：** Artifact `17766242442` 解包后核对 93 suites、602 tests、0 failures、0 errors、0 skipped；`TrackingServicePrimaryListenerUdpLoopIntegrationTest` 为 2/2，0 failures/errors/skipped。
+- **APK artifact：** `17765579549`（diagnostic 与 slim APK）；Build 日志确认 `testDebugUnitTest assembleDebug` 与 `assembleRelease -PincludeDiagnostics=false` 均 BUILD SUCCESSFUL。
+- **其他 Build Jobs：** Python、Windows Socket Binding、Rescue2 reference model（Ubuntu/Windows）、three-node simulator（Ubuntu/Windows）、Android E4 dual-AVD direct UDP topology smoke、Android E4 Debug process/SQLite isolation、change detection 均成功；最终 Run #4534 的 10 个 Jobs 全部到达 success 终态。
+- **双 AVD topology smoke：** Run #4534 Job `159420966545` success；日志中 sender/receiver instrumentation 均输出 `OK (1 test)`。
+- **Debug 多进程隔离：** Run #4534 Job `159420966153` success。
+- **最终 E4 Gate 1：** Run #48 Job `159420965948` success。日志显示两条 2700 字符消息各自 `bitmap=111111111`、`targetStatus=acked`；接收端两条消息均 `RECEIVER_INBOX_COMMITTED`，`partialFragments=0`。
+- **失败保留原则：** #4532/#4533 的 Build 编译失败由最终变量重命名修正；#46 的 E4 最终 ACK 未结算在 #47/#48 后续成功中未复现。没有证据支持把 #46 归因为此次测试夹具改动，也不应把后续成功写成从未发生失败。
+
+### 23.4 评价、边界与状态
+
+- **测试质量提升：** startup thread 终止、NetworkCallback 注销、真实 Listener worker 退出、Socket 关闭、Runtime Instance 清空现在分别有独立屏障/断言；不再以某个瞬时 Socket/boolean 状态替代 startup 完成状态。
+- **被测行为保留：** 真实 primary UDP receive loop、生产 ACK ingress、Lease/Generation 有效性和迟到 ACK拒绝路径均保留；没有将生产入口替换为测试专用 dispatch seam。
+- **生产影响：** 仅测试 source 变更；`TrackingService.java`、生产 source set、Listener Lease、Path Generation、ACK协议、数据库 schema、workflow 逻辑均未修改。
+- **验证边界：** Robolectric 602/602、目标类 2/2、双 AVD topology smoke、Debug 多进程隔离、E4 Gate 1均通过；尚未进行 ZTE/Note8/Redmi 真机、OEM电源管理、真实 RF、多接口/STA+AP/VPN现场验证。
+- **状态：** `BATCH_B01_COMPLETE / BUILD_10_OF_10_PASSED / UNIT_TESTS_602_OF_602_PASSED / E4_GATE1_PASSED_ON_FINAL_COMMIT / DEVICE_NOT_VERIFIED / PRODUCTION_RUNTIME_UNCHANGED`。
+- **下一步：** 继续 Batch B-02，单独处理 `TrackingServiceTwoInstanceUdpSessionIntegrationTest` 的 startup/teardown隔离和 Store 关闭完成屏障；不要把 B-01 的 helper 机械复制到该类，先核实它的两个 Service 实例和资源所有权。
+
+> **权威性说明：** 本节记录集成分支测试修正和验证证据，不修改 `feature/lan-p2p-v2-only` 的生产权威状态，不构成实体设备或现场网络验收。
+
