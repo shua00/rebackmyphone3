@@ -237,8 +237,17 @@ jobs:
               adb_diagnostic "$serial" "route get peer from own" shell ip route get "$peer_ip" from "$own_ip"
               adb_diagnostic "$serial" "neighbour" shell ip neigh show
               adb_diagnostic "$serial" "socket summary" shell ss -u -a -n
+              adb_diagnostic "$serial" "socket summary with process" shell ss -u -a -n -p
+              adb_diagnostic "$serial" "IPv4 UDP socket table" shell cat /proc/net/udp
+              adb_diagnostic "$serial" "IPv6 UDP socket table" shell cat /proc/net/udp6
+              adb_diagnostic "$serial" "socket allocation summary" shell cat /proc/net/sockstat
               adb_diagnostic "$serial" "connectivity" shell dumpsys connectivity
               adb_diagnostic "$serial" "wifi" shell dumpsys wifi
+              app_pids="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell pidof com.example.devicefinder 2>/dev/null | tr -d '\\r' || true)"
+              for app_pid in $app_pids; do
+                echo "--- $serial app process=$app_pid socket file descriptors ---"
+                adb_diagnostic "$serial" "app fd symlinks pid=$app_pid" shell ls -l "/proc/$app_pid/fd"
+              done
               adb_diagnostic "$serial" "iptables INPUT counters" shell iptables -nvL INPUT --line-numbers
               adb_diagnostic "$serial" "iptables OUTPUT counters" shell iptables -nvL OUTPUT --line-numbers
               adb_diagnostic "$serial" "iptables output rules" shell iptables -S OUTPUT
@@ -487,7 +496,9 @@ jobs:
           stop_traffic_counter_poll
 
           if ! wait "$RECEIVER_TEST_PID"; then
-            echo "Receiver instrumentation failed; ensuring remote test process is stopped."
+            echo "Receiver instrumentation failed; capturing live socket ownership before remote teardown."
+            capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-receiver-network-failure.txt"
+            capture_network_state emulator-5554 "$SENDER_IP" "$RECEIVER_IP" "$RUNNER_TEMP/e4-gate1-sender-network-failure.txt"
             stop_receiver_instrumentation
             cat "$RUNNER_TEMP/e4-gate1-receiver-instrumentation.log"
             bounded_logcat emulator-5556 -s E4Gate1:I
