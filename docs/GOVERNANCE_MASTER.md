@@ -2269,3 +2269,18 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - 当前分支目录快照：42 branches、8 open PRs；完整 HEAD/PR 映射见 `docs/REPOSITORY_BRANCH_REGISTER_2026-12-24.md`。
 - 权威文档只在生产权威分支维护；集成分支只领先代码和测试。任何生产阶段性晋级都需独立评审及用户明确授权。
 - 当前没有生产 runtime merge、APK install、device deploy 或 E4/E5 完成声明。
+
+## 3.103 分支吸收台账纠偏：排除已处理的 ZL-03 / ZL-04，建立防重复核对闭环（2026-12-24）
+
+权威明细：docs/REPOSITORY_BRANCH_REGISTER_2026-12-24.md §7。该台账优先于本文件中较早的分支快照；旧快照保留为历史，不再作为当前待吸收队列。
+
+- **长期集成主线当前 HEAD：** integration/device-finder-mainline @ 543ed92c9ed1e4428b1520fd4417cacd4c27f365。B-01/B-02/B-03 TrackingService lifecycle test batches 已完成；B-03 Build #4538 / Run 51590317522 为 10/10 Jobs，93 suites / 602 tests，0 failures/errors/skipped；E4 Gate 1 Run 51590317479 双 AVD UDP 长消息验收通过。该进展不改变生产分支。
+- **ZL-03 A：** target-level build admission / pre-build eligibility 已选择性进入主线，属部分吸收；不重新启动 A 批次。
+- **ZL-03 B：** Outbox wake/retry scheduling 已进入主线；保留 per-target deadline、generation-owned single timer 与 peer-scoped / bounded fallback；不重复吸收。
+- **ZL-03 C：** 不吸收完整 LanChatFragmentPacketCache per-message×peer authenticated packet cache；保留 ZL-04 B3.1 按需 ACK fragment window，单次最多构建 8 个缺失分片。不能把“C 有内容未吸收”误写成“C 整批待吸收”。
+- **ZL-03 D：** 仅 FileLogger.java 与 FileLoggerTest.java 已选择性吸收，主线提交 37a84008b8d75f8acef21c29d57f6a236342e9a8；workflow filtering、DiagnosticExecutorTest 旁支变化和整包 docs 不吸收。
+- **ZL-04/ZL-05：** 候选 SHA dfd5f6a4bde551a13501f26799266277e4870f7a 已是长期集成主线起始代码基线/祖先。PR #18 closed/unmerged 不等于候选代码缺失；B1–B4/B3.1-C 不重新列入待吸收。
+- **PR #17：** Open/Draft、未合并；仅为 ZL-03 选择性来源审查记录。A/B/D 已按上述范围处理，C 的完整 packet cache 明确拒绝，不整包合并。
+- **PR #19：** Open/Draft，Stage-0 / INIT-04 来源；GitHub 当前显示 1,407 commits / 173 changed files。只列为逐项待核验，不宣称整包未吸收或已吸收。必须与当前主线 HEAD 对照后逐功能/文件分类。
+- **本次纠偏原因：** 既有分支登记册主要记录了来源分支和 PR 状态，却没有持续维护“已吸收 / 部分吸收 / 明确拒绝 / 被替代 / 待核验”的逐项台账；随后恢复工作又把 Open PR 和历史差异误当作待吸收证据，造成重复工作风险。此后必须先查 §7 台账，再检查 ancestry、unique commits、changed paths 和文件语义；unknown 不得自动升级为 pending。
+- **边界：** 本次只更新生产权威 Markdown；生产 runtime/tests/workflows/schema/build 未修改；未合并/cherry-pick、未改变 PR 状态、未创建/删除/归档分支、未安装 APK、未部署或操作设备。文档提交不代表 runtime CI 通过。
