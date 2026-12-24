@@ -157,7 +157,7 @@ public final class E4IndependentProcessIsolationTest {
                         && senderStatus.getBoolean("targetAcked")) break;
                 Thread.sleep(100L);
             }
-            stage = "verify receiver Inbox before death";
+            stage = "verify sender final ACK";
             assertNotNull(senderStatus);
             assertTrue("sender must durably settle the message before receiver death",
                     senderStatus.getBoolean("allTargetsAcked")
@@ -184,7 +184,6 @@ public final class E4IndependentProcessIsolationTest {
             stage = "bind recreated receiver process";
             restartedReceiver = bind(context, E4RemoteProcessService.class);
             stage = "probe recreated receiver";
-            stage = "probe recreated receiver";
             Bundle restartedProbe = request(restartedReceiver.messenger, 1, null);
             assertTrue(restartedProbe.getString("error", ""), restartedProbe.getBoolean("ok"));
             assertNotEquals("receiver must be recreated in a new Linux process",
@@ -193,7 +192,6 @@ public final class E4IndependentProcessIsolationTest {
                     oldDatabasePath, restartedProbe.getString("databasePath"));
 
             stage = "configure recreated Listener";
-            stage = "configure recreated Listener";
             Bundle restartedListener = request(restartedReceiver.messenger,
                     E4CrossProcessSessionHarness.CONFIGURE_RECEIVER, null);
             assertTrue(restartedListener.getString("error", ""), restartedListener.getBoolean("ok"));
@@ -201,7 +199,6 @@ public final class E4IndependentProcessIsolationTest {
                     oldServiceEpoch, restartedListener.getString("serviceEpoch"));
             assertEquals(8888, restartedListener.getInt("listenerPort"));
 
-            stage = "verify durable Inbox after restart";
             stage = "verify durable Inbox after restart";
             Bundle afterRestart = request(restartedReceiver.messenger,
                     E4CrossProcessSessionHarness.RECEIVER_STATUS, query);
