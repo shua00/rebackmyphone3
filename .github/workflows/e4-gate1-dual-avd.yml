@@ -269,9 +269,14 @@ jobs:
               "$ADB" -s "$serial" shell getprop ro.build.type >&2 || true
               exit 1
             fi
+            # Disable the emulated cellular data agent before taking eth0 down.
+            # Android may recreate/re-enable it after connectivity callbacks.
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell svc data disable || true
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell settings put global mobile_data 0 || true
             timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell ip link set dev eth0 down
-            if timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell ip link show dev eth0 | grep -q "state UP"; then
-              echo "FATAL_TOPOLOGY: $serial eth0 remained UP after Wi-Fi-only isolation" >&2
+            link_state="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell ip -o link show dev eth0 | tr -d '\r')"
+            if grep -Eq '<[^>]*UP[,>]|state UP' <<< "$link_state"; then
+              echo "FATAL_TOPOLOGY: $serial eth0 remained UP after Wi-Fi-only isolation: $link_state" >&2
               exit 1
             fi
           done
@@ -348,6 +353,19 @@ jobs:
           fi
           TOPOLOGY_RECEIVER_PID=""
 
+          # Gate0 may cause Android's connectivity stack to recreate the cellular
+          # NetworkAgent. Reassert Wi-Fi-only topology before production roles start.
+          for serial in emulator-5554 emulator-5556; do
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell svc data disable || true
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell settings put global mobile_data 0 || true
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell ip link set dev eth0 down
+            link_state="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell ip -o link show dev eth0 | tr -d '\r')"
+            if grep -Eq '<[^>]*UP[,>]|state UP' <<< "$link_state"; then
+              echo "FATAL_TOPOLOGY: $serial cellular eth0 reappeared after Gate0: $link_state" >&2
+              exit 1
+            fi
+          done
+
           setsid timeout --signal=TERM --kill-after=5s 360 "$ADB" -s emulator-5556 shell am instrument -w -r \
             -e class "$TEST_CLASS" -e e4Role receiver -e e4Nonce "$NONCE" \
             -e e4OwnIp "$RECEIVER_IP" -e e4PeerIp "$SENDER_IP" "$PACKAGE" \
@@ -373,7 +391,20 @@ jobs:
           fi
           bounded_logcat emulator-5556 -s E4Gate1:I
 
-                    # Four independent RETURN-only observers separate forward data delivery
+          # The production Service must not silently bring the duplicate cellular
+          # interface back while acquiring its Wi-Fi listener lease.
+          for serial in emulator-5554 emulator-5556; do
+            link_state="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell ip -o link show dev eth0 | tr -d '\r')"
+            if grep -Eq '<[^>]*UP[,>]|state UP' <<< "$link_state"; then
+              echo "FATAL_TOPOLOGY: $serial eth0 became UP during production role startup: $link_state" >&2
+              capture_network_state emulator-5554 "$SENDER_IP" "$RECEIVER_IP" "$RUNNER_TEMP/e4-gate1-sender-network-failure.txt"
+              capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-receiver-network-failure.txt"
+              stop_receiver_instrumentation
+              exit 1
+            fi
+          done
+
+          # Four independent RETURN-only observers separate forward data delivery
           # from reverse ACK delivery. Each counter is attached to one exact guest
           # direction; RETURN preserves the existing Android firewall traversal.
           for spec in "emulator-5554 E4_G1_S_OUT" "emulator-5556 E4_G1_R_IN" "emulator-5556 E4_G1_R_OUT" "emulator-5554 E4_G1_S_IN"; do
@@ -382,10 +413,14 @@ jobs:
             timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell iptables -F "$chain"
             timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell iptables -A "$chain" -j RETURN
           done
-          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5554 shell iptables -I OUTPUT 1 -o wlan0 -p udp -s "$SENDER_IP" --sport 8887 -d "$RECEIVER_IP" --dport 8888 -j E4_G1_S_OUT
-          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell iptables -I INPUT 1 -i wlan0 -p udp -s "$SENDER_IP" --sport 8887 -d "$RECEIVER_IP" --dport 8888 -j E4_G1_R_IN
-          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell iptables -I OUTPUT 1 -o wlan0 -p udp -s "$RECEIVER_IP" --sport 8888 -d "$SENDER_IP" --dport 8887 -j E4_G1_R_OUT
-          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5554 shell iptables -I INPUT 1 -i wlan0 -p udp -s "$RECEIVER_IP" --sport 8888 -d "$SENDER_IP" --dport 8887 -j E4_G1_S_IN
+          # RouteBinding may select either the primary 8888 socket or ACK ingress 8887.
+          # Count both source ports so control traffic cannot masquerade as fragment delivery.
+          for source_port in 8888 8887; do
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5554 shell iptables -I OUTPUT 1 -o wlan0 -p udp -s "$SENDER_IP" --sport "$source_port" -d "$RECEIVER_IP" --dport 8888 -j E4_G1_S_OUT
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell iptables -I INPUT 1 -i wlan0 -p udp -s "$SENDER_IP" --sport "$source_port" -d "$RECEIVER_IP" --dport 8888 -j E4_G1_R_IN
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell iptables -I OUTPUT 1 -o wlan0 -p udp -s "$RECEIVER_IP" --sport "$source_port" -d "$SENDER_IP" --dport 8887 -j E4_G1_R_OUT
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5554 shell iptables -I INPUT 1 -i wlan0 -p udp -s "$RECEIVER_IP" --sport "$source_port" -d "$SENDER_IP" --dport 8887 -j E4_G1_S_IN
+          done
 
           dump_traffic_counters() {
             local serial="$1" chain="$2"
