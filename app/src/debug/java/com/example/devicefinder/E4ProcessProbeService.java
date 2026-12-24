@@ -89,6 +89,7 @@ abstract class E4ProcessProbeService extends TrackingService {
             }
             result.putInt("pid", Process.myPid());
             result.putString("databasePath", currentStore().getWritableDatabase().getPath());
+            result.putString("serviceEpoch", currentServiceEpoch());
         } catch (Throwable failure) {
             result.putBoolean("ok", false);
             result.putString("error", failure.toString());
@@ -107,6 +108,17 @@ abstract class E4ProcessProbeService extends TrackingService {
             catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
         }
         super.onDestroy();
+    }
+
+    private String currentServiceEpoch() throws Exception {
+        Field field = TrackingService.class.getDeclaredField("lanPathLifecycle");
+        field.setAccessible(true);
+        Object lifecycle = field.get(this);
+        if (lifecycle == null) return "";
+        Method method = lifecycle.getClass().getDeclaredMethod("serviceEpoch");
+        method.setAccessible(true);
+        Object value = method.invoke(lifecycle);
+        return value == null ? "" : value.toString();
     }
 
     private LanChatStore currentStore() throws Exception {
