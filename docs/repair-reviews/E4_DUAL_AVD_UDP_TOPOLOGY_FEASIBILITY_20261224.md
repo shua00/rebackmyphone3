@@ -54,7 +54,7 @@ The instrumentation contracts should be role-specific so each AVD runs only its 
 - Boot both AVDs simultaneously.
 - Record emulator version, AVD serials, `wlan0` addresses, routes, and interface capabilities.
 - Verify distinct IP addresses and direct bidirectional UDP echo between the two Android guests.
-- Verify UDP port 8888 can be bound on the receiver and that sender packets arrive with the expected source address.
+- Verify the dedicated test UDP/18888 receiver socket binds to the receiver's wlan0 address and receives packets from the sender's wlan0 address.
 - Fail closed if the runner falls back to isolated per-emulator NAT or the two guest IPs are not distinct.
 
 This gate validates the test network only; it is not E4 message-delivery acceptance.
@@ -82,6 +82,8 @@ Keep the current single-AVD process/SQLite and process-restart tests as a separa
 - Do not change production runtime code merely to accommodate the CI emulator topology.
 - Do not re-enable the ignored same-emulator UDP test as a substitute.
 
-## 7. Next implementation batch
+## 7. Gate 0 result and next implementation batch
 
-Implement only Gate 0 first: a Debug-only dual-AVD network smoke job with bounded startup, distinct-IP checks, bidirectional UDP echo, and reliable cleanup. Do not yet port the long-message E2E test. Once Gate 0 is stable and repeatable, implement the role-specific sender/receiver instrumentation orchestration for Gate 1.
+Gate 0 was accepted on 2026-12-24 by Run #4508. See `E4_DUAL_AVD_GATE0_ACCEPTANCE_REVIEW_20261224.md` for the complete evidence and limits. The direct UDP smoke explicitly binds sockets to Android's `TRANSPORT_WIFI` Network and their wlan0 local addresses; this avoids ambiguous duplicate eth0/wlan0 subnet routes without root route mutation.
+
+Next implement Gate 1: role-specific sender/receiver instrumentation across the two AVDs, using the actual Device Finder Outbox, UDP/8888 production listener, fragment ACK ingress, Inbox commit, and authenticated final `chat.ack`. Keep Gate 1 separate from this Gate 0 topology acceptance and do not change production runtime classes merely to accommodate CI.
