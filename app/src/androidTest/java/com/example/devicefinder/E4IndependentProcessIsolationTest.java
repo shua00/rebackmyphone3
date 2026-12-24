@@ -145,6 +145,22 @@ public final class E4IndependentProcessIsolationTest {
                     + ", targetAcked=" + senderStatus.getBoolean("targetAcked")
                     + ", receiverInbox=" + receiverDiagnostic.getBoolean("inboxPresent")
                     + ", partialFragments=" + receiverDiagnostic.getInt("partialFragmentCount")
+                    + ", receiverListeningFlag="
+                    + receiverDiagnostic.getBoolean("receiverListeningFlag")
+                    + ", receiverSocketCurrent="
+                    + receiverDiagnostic.getBoolean("receiverSocketCurrent")
+                    + ", receiverDispatchContextCurrent="
+                    + receiverDiagnostic.getBoolean("receiverDispatchContextCurrent")
+                    + ", receiverResourceOwnerActive="
+                    + receiverDiagnostic.getBoolean("receiverResourceOwnerActive")
+                    + ", receiverRuntimeListenerCount="
+                    + receiverDiagnostic.getInt("receiverRuntimeListenerCount")
+                    + ", receiverRegistryListenerCount="
+                    + receiverDiagnostic.getInt("receiverRegistryListenerCount")
+                    + ", receiverSocketFingerprint="
+                    + receiverDiagnostic.getString("receiverSocketFingerprint")
+                    + ", receiverExpectedFingerprint="
+                    + receiverDiagnostic.getString("receiverExpectedFingerprint")
                     + ", usableWifiLanPath=" + senderStatus.getBoolean("usableWifiLanPath")
                     + ", sessionSocketCurrent=" + senderStatus.getBoolean("sessionSocketCurrent")
                     + ", sessionDispatchContextCurrent="
