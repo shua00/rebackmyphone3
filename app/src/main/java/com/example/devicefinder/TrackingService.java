@@ -8436,6 +8436,9 @@ public class TrackingService extends Service implements LocationListener {
                 FileLogger.log(this, "CHAT", "E4_DIAG fragment dispatch message=" + messageId
                         + " peer=" + peerId + " index=" + fragmentIndex
                         + " completionProbe=" + completionProbe + " accepted=" + dispatched
+                        + " localSocket=" + (context == null || context.socket == null ? "none"
+                                : context.socket.getLocalAddress().getHostAddress() + ":" + context.socket.getLocalPort())
+                        + " role=" + (context == null ? "none" : context.role)
                         + " endpoint=" + (packet.getAddress() == null ? "" : packet.getAddress().getHostAddress())
                         + ":" + packet.getPort() + " bytes=" + packet.getLength()
                         + " path=" + (context == null ? "none" : context.pathFingerprint)
