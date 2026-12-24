@@ -84,6 +84,6 @@ Keep the current single-AVD process/SQLite and process-restart tests as a separa
 
 ## 7. Gate 0 result and next implementation batch
 
-Gate 0 was accepted on 2026-12-24 by Run #4508. See `E4_DUAL_AVD_GATE0_ACCEPTANCE_REVIEW_20261224.md` for the complete evidence and limits. The direct UDP smoke explicitly binds sockets to Android's `TRANSPORT_WIFI` Network and their wlan0 local addresses; this avoids ambiguous duplicate eth0/wlan0 subnet routes without root route mutation.
+Gate 0 was accepted on 2026-12-24 by Run #4509 (final workflow attempt 3, 10/10 jobs successful); Run #4508 is an earlier corroborating pass. See `E4_DUAL_AVD_GATE0_ACCEPTANCE_REVIEW_20261224.md` for the complete evidence and limits. The direct UDP smoke explicitly binds sockets to Android's `TRANSPORT_WIFI` Network and their wlan0 local addresses; this avoids ambiguous duplicate eth0/wlan0 subnet routes without root route mutation.
 
 Next implement Gate 1: role-specific sender/receiver instrumentation across the two AVDs, using the actual Device Finder Outbox, UDP/8888 production listener, fragment ACK ingress, Inbox commit, and authenticated final `chat.ack`. Keep Gate 1 separate from this Gate 0 topology acceptance and do not change production runtime classes merely to accommodate CI.
