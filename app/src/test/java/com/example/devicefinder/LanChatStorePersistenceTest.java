@@ -168,6 +168,38 @@ public class LanChatStorePersistenceTest {
     }
 
     @Test
+    public void finalMessageAckCompletesFragmentBitmapWhenLastFragmentAckRaces() {
+        Map<String, InetSocketAddress> routes = Collections.singletonMap(
+                "android-fragment-race", new InetSocketAddress("192.0.2.44", 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "android-final-ack-fragment-race", "desktop-peer",
+                "fragment race body", 1234L, routes));
+        assertTrue(store.initializeTargetFragmentProgress(
+                "android-final-ack-fragment-race", "android-fragment-race", 9));
+        for (int index = 0; index < 8; index++) {
+            assertTrue(store.acknowledgeTargetFragment(
+                    "android-final-ack-fragment-race", "android-fragment-race", index));
+        }
+        assertEquals("111111110", store.loadTargetFragmentAckBitmap(
+                "android-final-ack-fragment-race", "android-fragment-race"));
+
+        // The authenticated final chat.ack proves all nine fragments were assembled
+        // and committed to Inbox, even if the last selective ACK is still queued/lost.
+        assertTrue(store.acknowledge(
+                "android-final-ack-fragment-race", "android-fragment-race"));
+        assertEquals("111111111", store.loadTargetFragmentAckBitmap(
+                "android-final-ack-fragment-race", "android-fragment-race"));
+        assertTrue(store.isTargetAcked(
+                "android-final-ack-fragment-race", "android-fragment-race"));
+
+        // A delayed duplicate selective ACK remains an idempotent success after final ACK.
+        assertTrue(store.acknowledgeTargetFragment(
+                "android-final-ack-fragment-race", "android-fragment-race", 8));
+        assertEquals("111111111", store.loadTargetFragmentAckBitmap(
+                "android-final-ack-fragment-race", "android-fragment-race"));
+    }
+
+    @Test
     public void perTargetRetryBudgetAllowsExactlyEightReservationsAndRejectsNinth() {
         Map<String, InetSocketAddress> routes = Collections.singletonMap(
                 "android-budget-peer", new InetSocketAddress("192.0.2.40", 8888));
