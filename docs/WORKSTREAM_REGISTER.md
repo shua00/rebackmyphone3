@@ -486,3 +486,49 @@
 - **后续：** 继续按批次审计剩余 Android lifecycle测试；先确认真实 Service startup、callback handler目标、Listener worker/Lease/Store资源归属，再决定是否需要夹具修正。不得将本批测试专属清理方法机械复制到无相同拓扑的测试。
 
 > **权威性说明：** 本节是 `integration/device-finder-mainline` 的集成测试证据和经验记录；不修改 `feature/lan-p2p-v2-only` 的生产权威状态，不构成实体设备或现场网络验收。
+
+
+## 25. TrackingServiceLifecycleTest启动线程与销毁Worker终态断言（2026-12-24）
+
+### 25.1 审计发现与范围
+
+- **Batch：** `BATCH-ANDROID-STARTUP-ISOLATION-2026-12-24-05`（B-03）。
+- **审计对象：** `app/src/test/java/com/example/devicefinder/TrackingServiceLifecycleTest.java`。
+- **基线：** 目标测试文件初始 SHA `0d45b1ed33ff2624b8ab4bb7b01f6770c2fdf9a3`；集成分支生产 `TrackingService.java` SHA `ef394797d05536afa08516b129fb68a2e88fb6c6`。
+- **Startup缺口：** 五处测试在 interrupt + join(1000ms) 后没有断言 startup thread 已终止，可能在 startup worker仍存活时继续安装合成Path或启动二级Listener。
+- **Teardown缺口：** 销毁测试只验证 Listener worker 被中断或已经结束，没有强制证明 worker退出；注册临界区测试 join registration/release线程后也缺少 `!isAlive()` 终态断言。
+- **审计边界：** 该轮未发现可证实的生产运行时缺陷。已有测试已覆盖认证消息/分片持久化排空、Executor关闭、二级Listener Lease/Instance/Path Owner/Socket/Worker以及迟到认证包不再发送ACK；本轮不重写这些行为。
+
+### 25.2 最小修正
+
+- **提交：** `31006b1cae7e12c5fe3cfdd9808324a223c3d8b8` — `test(lifecycle): assert startup and teardown worker termination`。
+- **变更文件：** 仅 `TrackingServiceLifecycleTest.java`。
+- **Startup屏障：** 新增 `stopStartupAndAssertTerminated(TrackingService)`，对非空 startup thread 执行 interrupt、join(2000ms)，并断言 `!isAlive()`；五处原有不完整等待统一改用该helper。
+- **销毁屏障：** Service destroy后等待 startup thread 和 Listener worker，分别断言线程终止；注册临界区测试对 registration/release 两个线程 join后分别断言终止。
+- **未改变：** 未修改生产 `TrackingService`、Listener Runtime、Lease/Generation、UDP/ACK协议、数据库schema或workflow；未放宽生产断言，未绕过真实入口。
+- **范围说明：** 本批只补充已批准的 startup终止屏障与销毁Worker终态断言；没有无证据扩展为通用callback/Looper/Listener Plan重构。
+
+### 25.3 CI与制品证据
+
+| 验收项 | Run / Artifact | 结果 |
+|---|---|---|
+| Build APK #4538 | Run `51590317522` | 10/10 Jobs completed/success；无失败Job、无重试 |
+| Android unit-test reports | Artifact `17768364873` | 93 suites、602 tests、0 failures、0 errors、0 skipped |
+| 目标测试类 | 同上 | `TrackingServiceLifecycleTest` 14/14，0 failures/errors/skipped |
+| APK | Artifact `17768269982` | diagnostic Debug APK 与 slim unsigned Release APK 均生成并上传；Debug/Release构建成功 |
+| E4 Gate 1 #52 | Run `51590317479`，Job `159453763237` | 独立双AVD生产UDP交付成功 |
+| E4 diagnostics | Artifact `17770980263` | sender/receiver instrumentation均 `OK (1 test)`；双向Guest UDP topology smoke均 `OK (1 test)` |
+
+- **生产长消息证据：** 两条 2700 字符消息分别记录 `bitmap=111111111`、`targetStatus=acked`；Receiver分别记录 `RECEIVER_INBOX_COMMITTED`，且 `partialFragments=0`。
+- **清理证据：** 两台AVD清理后均无应用/Instrumentation进程、运行中Service或UDP 8887/8888 Socket残留。
+- **CI完整性：** Build Run #4538 的10个Jobs与E4 Gate1 #52的1个Job均已到终态并成功；本批未发生失败Job或重跑，不存在以重试成功覆盖失败的情况。
+
+### 25.4 评价、边界与状态
+
+- **质量提升：** 测试不再把 interrupt/join调用本身当作线程终止证明；Startup worker、销毁Listener worker和注册临界区线程均有明确的终态断言。
+- **生产影响：** 仅测试 source 修改；生产运行时保持不变。
+- **验证边界：** Build 10/10、602/602、目标类14/14、双AVD Gate1及UDP topology smoke通过；未进行ZTE/Note8/Redmi真机、OEM电源管理、真实RF、多接口/STA+AP/VPN现场验证。
+- **状态：** `BATCH_B03_COMPLETE / BUILD_10_OF_10_PASSED / UNIT_TESTS_602_OF_602_PASSED / TARGET_CLASS_14_OF_14_PASSED / E4_GATE1_PASSED / NO_RETRIES / DEVICE_NOT_VERIFIED / PRODUCTION_RUNTIME_UNCHANGED`。
+- **下一步：** 按批次继续审计下一项Android lifecycle测试；先核实该测试自身的Service、callback、Listener和资源所有权，再决定是否需要修正，避免机械复制本类helper。
+
+> **权威性说明：** 本节是 `integration/device-finder-mainline` 的集成测试证据；生产权威分支 `feature/lan-p2p-v2-only` HEAD仍为 `dff559b8f63446e6ab8a90b5058cf5771dd0d120`，未合并本批提交；本节不构成实体设备或现场网络验收。
