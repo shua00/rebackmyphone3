@@ -250,7 +250,7 @@ final class E4CrossProcessSessionHarness {
         result.putString("ackReceiverFailure", ackReceiverFailure);
         result.putString("senderDeviceId", service.e4DeviceId());
         result.putString("senderActualDeviceId", TrackingService.getUniqueDeviceId(service));
-        result.putString("senderRecentLogs", FileLogger.getMemoryLogs().replace("\\n", " || "));
+        result.putString("senderRecentLogs", FileLogger.getMemoryLogs().replace("\n", " || "));
         result.putBoolean("ackReceiverRunning", ackReceiverRunning);
         result.putBoolean("usableWifiLanPath",
                 Boolean.TRUE.equals(invoke("hasUsableWifiLanPath", new Class<?>[0])));
@@ -385,7 +385,7 @@ final class E4CrossProcessSessionHarness {
             }
         }
         result.putString("receiverListenerThreadStack", listenerStack.toString());
-        result.putString("receiverRecentLogs", FileLogger.getMemoryLogs().replace("\\n", " || "));
+        result.putString("receiverRecentLogs", FileLogger.getMemoryLogs().replace("\n", " || "));
     }
 
     private void awaitStartupInitialization() throws Exception {
