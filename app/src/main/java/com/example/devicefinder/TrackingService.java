@@ -4935,6 +4935,7 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    // TS 2026-12-25: Provider-backed capture; only the latest complete observation publishes Generation.
     private JSONObject buildNetworkSnapshot() {
         return buildNetworkSnapshot(null);
     }
