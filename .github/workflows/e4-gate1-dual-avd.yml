@@ -100,17 +100,20 @@ jobs:
           stop_receiver_instrumentation() {
             set +e
             if [[ -n "$RECEIVER_TEST_PID" ]]; then
-              kill "$RECEIVER_TEST_PID" 2>/dev/null
+              # Stop the remote instrumentation before waiting for its local ADB
+              # client. A timed-out ADB client can otherwise keep the step alive.
+              timeout --signal=TERM --kill-after=5s 8 "$ADB" -s emulator-5556 shell am force-stop com.example.devicefinder.test >/dev/null 2>&1
+              timeout --signal=TERM --kill-after=5s 8 "$ADB" -s emulator-5556 shell am force-stop com.example.devicefinder >/dev/null 2>&1
+              kill -TERM "$RECEIVER_TEST_PID" 2>/dev/null
+              # The timeout wrapper itself has a hard kill-after for its ADB child.
               wait "$RECEIVER_TEST_PID" 2>/dev/null
               RECEIVER_TEST_PID=""
-              timeout 8 "$ADB" -s emulator-5556 shell am force-stop com.example.devicefinder.test >/dev/null 2>&1
-              timeout 8 "$ADB" -s emulator-5556 shell am force-stop com.example.devicefinder >/dev/null 2>&1
             fi
           }
           bounded_logcat() {
             local serial="$1"
             shift
-            timeout 12 "$ADB" -s "$serial" logcat -d "$@" || {
+            timeout --signal=TERM --kill-after=5s 12 "$ADB" -s "$serial" logcat -d "$@" || {
               local result=$?
               echo "DIAGNOSTIC_INCOMPLETE: logcat serial=$serial exit=$result"
               return 0
@@ -134,8 +137,8 @@ jobs:
             -cores 2 -memory 1536 > "$RUNNER_TEMP/e4-gate1-receiver-emulator.log" 2>&1 &
           RECEIVER_PID=$!
 
-          timeout 300 "$ADB" -s emulator-5554 wait-for-device
-          timeout 300 "$ADB" -s emulator-5556 wait-for-device
+          timeout --signal=TERM --kill-after=5s 300 "$ADB" -s emulator-5554 wait-for-device
+          timeout --signal=TERM --kill-after=5s 300 "$ADB" -s emulator-5556 wait-for-device
           wait_boot() {
             local serial="$1" deadline=$((SECONDS + 300))
             while (( SECONDS < deadline )); do
@@ -179,7 +182,7 @@ jobs:
             local serial="$1" label="$2"
             shift 2
             echo "--- $label (bounded ADB, 12s) ---"
-            if timeout 12 "$ADB" -s "$serial" "$@"; then
+            if timeout --signal=TERM --kill-after=5s 12 "$ADB" -s "$serial" "$@"; then
               echo "DIAGNOSTIC_OK: $label"
             else
               local result=$?
@@ -220,7 +223,7 @@ jobs:
           # HTTP commands (for example restart_udp) from revoking the test ACK lease.
           for serial in emulator-5554 emulator-5556; do
             "$ADB" -s "$serial" root
-            timeout 60 "$ADB" -s "$serial" wait-for-device
+            timeout --signal=TERM --kill-after=5s 60 "$ADB" -s "$serial" wait-for-device
             "$ADB" -s "$serial" shell iptables -I OUTPUT 1 -d "$SENDER_SUBNET" -j ACCEPT
             "$ADB" -s "$serial" shell iptables -I OUTPUT 2 -j REJECT
             "$ADB" -s "$serial" shell ip6tables -I OUTPUT 1 -j REJECT
@@ -241,7 +244,7 @@ jobs:
             "$ADB" -s "$serial" logcat -c
           done
 
-          timeout 360 "$ADB" -s emulator-5556 shell am instrument -w -r \
+          timeout --signal=TERM --kill-after=5s 360 "$ADB" -s emulator-5556 shell am instrument -w -r \
             -e class "$TEST_CLASS" -e e4Role receiver -e e4Nonce "$NONCE" \
             -e e4OwnIp "$RECEIVER_IP" -e e4PeerIp "$SENDER_IP" "$PACKAGE" \
             > "$RUNNER_TEMP/e4-gate1-receiver-instrumentation.log" 2>&1 &
@@ -266,7 +269,7 @@ jobs:
           fi
           bounded_logcat emulator-5556 -s E4Gate1:I
 
-          if ! timeout 300 "$ADB" -s emulator-5554 shell am instrument -w -r \
+          if ! timeout --signal=TERM --kill-after=5s 300 "$ADB" -s emulator-5554 shell am instrument -w -r \
               -e class "$TEST_CLASS" -e e4Role sender -e e4Nonce "$NONCE" \
               -e e4OwnIp "$SENDER_IP" -e e4PeerIp "$RECEIVER_IP" "$PACKAGE" \
               | tee "$RUNNER_TEMP/e4-gate1-sender-instrumentation.log"; then
