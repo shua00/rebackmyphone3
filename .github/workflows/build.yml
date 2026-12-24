@@ -198,6 +198,7 @@ jobs:
   android-e4-dual-avd-network-smoke:
     name: Android E4 dual-AVD direct UDP topology smoke
     runs-on: ubuntu-22.04
+    timeout-minutes: 25
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -281,8 +282,8 @@ jobs:
             -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect \
             -cores 2 -memory 1536 > "$RUNNER_TEMP/e4-receiver-emulator.log" 2>&1 &
           RECEIVER_PID=$!
-          "$ADB" -s emulator-5554 wait-for-device
-          "$ADB" -s emulator-5556 wait-for-device
+          timeout 300 "$ADB" -s emulator-5554 wait-for-device
+          timeout 300 "$ADB" -s emulator-5556 wait-for-device
           wait_boot() {
             local serial="$1"
             local deadline=$((SECONDS + 300))
