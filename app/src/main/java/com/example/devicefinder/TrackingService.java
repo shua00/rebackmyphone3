@@ -8433,7 +8433,7 @@ public class TrackingService extends Service implements LocationListener {
                     messageId, peerId, fragmentIndex, completionProbe,
                     () -> sendLanUdpPacket(context, packet, kind));
             if (BuildConfig.DEBUG && kind != null && kind.startsWith("CHAT_FRAGMENT")) {
-                FileLogger.logD("CHAT", "E4_DIAG fragment dispatch message=" + messageId
+                FileLogger.log(this, "CHAT", "E4_DIAG fragment dispatch message=" + messageId
                         + " peer=" + peerId + " index=" + fragmentIndex
                         + " completionProbe=" + completionProbe + " accepted=" + dispatched
                         + " endpoint=" + (packet.getAddress() == null ? "" : packet.getAddress().getHostAddress())
@@ -10360,7 +10360,7 @@ public class TrackingService extends Service implements LocationListener {
                     // Debug-only boundary trace: prove that a datagram actually returned from
                     // the production primary UDP/8888 socket. Never log payload or auth material.
                     if (BuildConfig.DEBUG) {
-                        FileLogger.logD("CHAT", "E4_DIAG primary UDP receive source="
+                        FileLogger.log(this, "CHAT", "E4_DIAG primary UDP receive source="
                                 + packet.getAddress().getHostAddress() + ":" + packet.getPort()
                                 + " bytes=" + packet.getLength()
                                 + " path=" + (listenerPathFingerprint == null ? "legacy" : listenerPathFingerprint)
