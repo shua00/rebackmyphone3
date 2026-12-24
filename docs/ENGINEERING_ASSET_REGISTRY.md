@@ -355,3 +355,16 @@ WS-ASSETS 当前覆盖：
 - 集成证据：`integration/zl03-a-d-20261223` HEAD `5cadabf...`，CI #4299 8/8；23 files，+2,340/-250。
 - 状态：PROJECT_VALIDATED（CI集成）；跨项目GENERALIZED待其他项目独立采用验证。
 - 限制：CI不证明真机E4/E5、真实磁盘syscall、CPU/能耗或现场可靠性。
+
+## 28. Android NetworkCallback 语义去重与稳定事件风暴验证资产（2026-12-24）
+
+- **资产 ID：** EXP-ANDROID-NETWORK-CALLBACK-DEDUP-001。
+- **问题模式：** 系统重复发送 onAvailable/onCapabilitiesChanged/onLinkPropertiesChanged；即使底层 LAN Path Set 未变化，仍可能反复枚举 Network/LinkProperties、重算 Path Plan、刷新 Listener/Transfer 资源。
+- **设计模式：** 在 callback 入队前维护 bounded per-Network membership 与 path-relevant LinkProperties signature；只对 membership、IPv4 address/route 或 Network identity 的真实变化触发昂贵 reconcile。队列级 coalescing 仍保留，作为第二层保护。
+- **边界：** 当前 Device Finder 只用 IPv4 socket path；IPv6-only、DNS、validation、signal-strength 等无关变化不触发 IPv4 LAN path enumeration。VPN 从/到 Wi-Fi LAN membership 的切换必须触发；新 Network 即使同 interface/IP 也视为新 epoch；旧 Network late loss 不得清除新 Network 状态。
+- **有界性：** 每类缓存最多 32 个 Network；无 timer、worker、socket 或持久状态。
+- **回归模板：** 10,000 次稳定 capabilities/link callbacks 只能产生一次有效 refresh decision；另覆盖 gateway-only route change、IPv6-only change、VPN membership、STA overlap、same-tuple Network replacement、late loss、cache bound。
+- **项目验证：** integration/device-finder-mainline @ 4be58cfd9d21664922e1e45403bc350f9ea50192；Build #4541 Attempt 3 10/10 Jobs；E4 Gate1 #55 通过。此前 Attempt 1/2 的 topology smoke 无 wlan0 IPv4 失败保留在事件记录中；Attempt 3 通过。跨项目 GENERALIZED 候选，尚无其他项目独立采用证据。
+- **迁移限制：** 只有在目标项目确认 path-relevant fields、transport model、IPv4/IPv6 socket scope 和 callback lifecycle 后才可复用；不能机械复制本项目 IPv4-only signature。
+
+**状态：** PROJECT_VALIDATED / GENERALIZED_CANDIDATE / CROSS_PROJECT_ADOPTION_UNVERIFIED。

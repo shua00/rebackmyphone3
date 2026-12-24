@@ -2284,3 +2284,17 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - **PR #19：** Open/Draft，Stage-0 / INIT-04 来源；GitHub 当前显示 1,407 commits / 173 changed files。只列为逐项待核验，不宣称整包未吸收或已吸收。必须与当前主线 HEAD 对照后逐功能/文件分类。
 - **本次纠偏原因：** 既有分支登记册主要记录了来源分支和 PR 状态，却没有持续维护“已吸收 / 部分吸收 / 明确拒绝 / 被替代 / 待核验”的逐项台账；随后恢复工作又把 Open PR 和历史差异误当作待吸收证据，造成重复工作风险。此后必须先查 §7 台账，再检查 ancestry、unique commits、changed paths 和文件语义；unknown 不得自动升级为 pending。
 - **边界：** 本次只更新生产权威 Markdown；生产 runtime/tests/workflows/schema/build 未修改；未合并/cherry-pick、未改变 PR 状态、未创建/删除/归档分支、未安装 APK、未部署或操作设备。文档提交不代表 runtime CI 通过。
+
+## 3.104 PR #19 首批网络事件过滤切片进入长期集成主线（2026-12-24）
+
+权威吸收明细：docs/REPOSITORY_BRANCH_REGISTER_2026-12-24.md §7.5。本批仅选择性吸收 PR #19 的 Network callback semantic filter，不合并 PR #19 整体。
+
+- 集成主线：integration/device-finder-mainline HEAD 4be58cfd9d21664922e1e45403bc350f9ea50192。
+- 接收 3 个文件：LanNetworkEventFilter.java（源 SHA f132f0df2dea768a0aa42f71d107a78d5dd9319a）；LanNetworkEventFilterTest.java（源 SHA 04a80dae46d84757a4b7d5cde7c903a0ac9ea27c）；TrackingService.java 的 WifiLanNetworkCallback 接入。
+- 过滤器在 callback 入队前抑制无语义变化的 capabilities / IPv4 LinkProperties 事件；保留真实 membership、IPv4 address/route、VPN transition、new Network identity 事件。复用当前主线的 executeMaintenance 和 coalesced maintenance，不引入 PR19 旧的 requestLanPathReconcile 接口。
+- Build #4539 / #4540 / #4541 最终结果均成功；#4541 Attempt 1/2 的 direct UDP topology smoke 因 Sender AVD 无 wlan0 IPv4 失败，Attempt 3 通过。E4 Gate1 #53/#54/#55 全部成功。
+- Build #4541 Attempt 3 为 10/10 Jobs；testDebugUnitTest 与 assembleDebug 成功。E4 Gate1 #55 两条 2700-character 消息各 9/9 fragments ACK，Inbox committed，partialFragments=0。
+- 本批只更新 integration/device-finder-mainline；生产 runtime 未变。PR #19 仍是逐项待核验来源；NetworkSnapshotProvider、hotspot state、peer recovery/admission、broadcast ingress、fragment retry、listener admission、Outbox eligibility、transmit ordering 等尚未完成语义核对。
+- CI 运行治理：三次逐文件 push 触发三组 Build/E4 workflow，造成不必要的并发和重复验收；后续多文件吸收先建单一 tree/commit 再 push。
+
+**状态：** PR19_NETWORK_EVENT_FILTER_SLICE_ABSORBED / BUILD_4541_ATTEMPT3_10_OF_10_PASSED / E4_GATE1_55_PASSED / PR19_REMAINDER_UNCLASSIFIED / PRODUCTION_RUNTIME_UNCHANGED。

@@ -1010,3 +1010,38 @@ PR #17 与 PR #18 均不得因未合并/已关闭而重新列为待吸收。PR #
 每次继续吸收前先读取最新吸收台账；确认当前主线 HEAD；检查 source SHA ancestry；再核对 unique commits、changed paths、文件语义和既有吸收提交；记录精确接受/拒绝范围、主线 commit、CI tested SHA、所有 Jobs 终态及失败重试。不得整包 merge 或直接覆盖 TrackingService.java。
 
 **状态：** ZL03_A_B_D_RECONCILED / ZL03_C_REJECTED / ZL04_BASELINE_PRESENT / PR19_ITEMIZED_REVIEW_PENDING / PRODUCTION_RUNTIME_UNCHANGED。
+
+## 59. PR #19 首批 Wi-Fi NetworkCallback 语义过滤吸收（2026-12-24）
+
+### 59.1 目标与范围
+
+- 在 Wi-Fi NetworkCallback 入队前过滤语义无变化的通知，减少稳定网络下重复执行完整 LAN Path Set / Transfer refresh。
+- 仅吸收 3 个文件：新增 LanNetworkEventFilter.java、新增 LanNetworkEventFilterTest.java、修改 TrackingService.java 的 WifiLanNetworkCallback。
+- 不移植 PR19 的 requestLanPathReconcile 接口；复用当前主线 executeMaintenance("wifi-lan-refresh") / executeCoalescedMaintenance。
+- 不改 Path Lifecycle、Path Generation、Listener Lease、socket ownership 或 Path Write Gate。
+
+### 59.2 过滤语义与测试
+
+- membership：onAvailable/onLost 和 Wi-Fi/VPN capabilities membership 变化才触发；重复事件去重。
+- LinkProperties：按 interface + IPv4 LinkAddress + IPv4 Route 构造稳定 key；route-only/gateway 变化保留；IPv6-only/DNS/validation 等无关变化不触发 IPv4 LAN path enumeration。
+- Network identity：STA 替换即使 interface/IP tuple 相同也开启新 epoch；旧 STA late loss 不清除新 STA 状态。
+- 内存边界：membership/link snapshot 每类最多 32 个 Network。
+- Robolectric 测试包括 10,000 次稳定事件 burst、VPN transitions、IPv6-only、gateway changes、STA overlap/late loss、same-tuple replacement。
+
+### 59.3 CI 与 AVD 证据
+
+| Commit / Run | 结果 |
+|---|---|
+| d3ffb621550094308eb8edc43facea2a9dd78c92 / Build #4539 Run 51606784692 | Build 全部 Jobs success；E4 Gate1 #53 Run 51606784657 success。 |
+| ec79edb0f6ddddfe83efdca5ad7074f5266263f2 / Build #4540 Run 51606790962 | Build 全部 Jobs success；E4 Gate1 #54 Run 51606790807 success。 |
+| 4be58cfd9d21664922e1e45403bc350f9ea50192 / Build #4541 Run 51606804912 | Attempt 1/2 的 direct UDP topology smoke 因 Sender AVD 无 wlan0 IPv4 失败；Attempt 3 全部 10/10 Jobs success。E4 Gate1 #55 Run 51606804940 success。 |
+
+E4 Gate1 #55：Sender/Receiver instrumentation 各 OK (1 test)；两条 2700-character 消息各 9/9 fragments ACK，targetStatus=acked，Receiver Inbox committed，partialFragments=0。Artifact IDs：APK 17776303382、unit-test reports 17776103819、E4 diagnostics 17776504672。
+
+### 59.4 过程复盘与边界
+
+- 本次按文件分别 push 三次，触发三组 Build + 三组 E4 Gate1；虽然均已跟踪至终态，但产生不必要的并发验收。后续多文件改动必须原子化为单次 commit 后 push。
+- AVD topology smoke 的两次失败均为 Sender AVD 未出现 wlan0 IPv4 的环境前置条件；第三次 retry 通过，独立 E4 Gate1 #55 也通过。失败与重试均保留，不将第一次失败覆盖。
+- 只进入长期集成分支；生产 runtime、生产分支、PR 状态均未改变；无真机或 Armbian 验证。
+
+**状态：** BATCH_PR19_NET_EVENT_FILTER_COMPLETE / BUILD_4541_ATTEMPT3_10_OF_10 / E4_GATE1_55_PASSED / NO_PRODUCTION_RUNTIME_CHANGE。

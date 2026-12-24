@@ -13,13 +13,13 @@
 | 项目 | 值 |
 |---|---|
 | 长期集成分支 | `integration/device-finder-mainline` |
-| 当前 HEAD（2026-12-24，B-03 文档提交后） | `543ed92c9ed1e4428b1520fd4417cacd4c27f365` |
+| 当前 HEAD（2026-12-24，PR #19 首批网络事件过滤吸收后） | `4be58cfd9d21664922e1e45403bc350f9ea50192` |
 | 起始代码基线 | ZL-04 候选 `dfd5f6a4bde551a13501f26799266277e4870f7a` |
 | 首批吸收来源 | `test/rescue2-fragment-diagnostics-20261222` @ `a9f2658d8d97df2260a9ef65907be15e0d91f212` |
 | 首批最终提交 | `31ef81a9896ed72b6485607c31e7df300be8baa2` |
 | 首批差异 | 12 files，+1,442 / -18 |
 | 首批 CI | Run #4414 / `51417168227`，精确 SHA；7 success、1 skipped（Android build）；Python 630 tests / 1 skipped |
-| 当前主线后续批次 | B-01、B-02、B-03 TrackingService lifecycle test batches 已进入主线；B-03 docs commit / 当前 HEAD `543ed92c9ed1e4428b1520fd4417cacd4c27f365` |
+| 当前主线后续批次 | B-01/B-02/B-03 lifecycle batches 已完成；PR #19 首批只选择性吸收 LanNetworkEventFilter + 测试 + TrackingService callback 接入，当前 HEAD `4be58cfd9d21664922e1e45403bc350f9ea50192` |
 | B-03 最终 CI | Build #4538 / Run `51590317522`，10/10 Jobs；93 suites、602 tests、0 failures/errors/skipped；目标类 14/14 |
 | B-03 E4 Gate 1 | Run `51590317479`，双 AVD 真实 UDP 长消息验收通过；2×2700 chars，每条 9/9 fragments ACK，Inbox committed，cleanup 无残留 |
 | 前一轮失败 | Run #4413 / `51416700182`：1 个 mock store 未接受 diagnostic_callback；已修正，失败记录保留 |
@@ -55,7 +55,7 @@
 |---|---|---|
 | `archive/rescue2-diagnostics-2026-11-27` | `f610cdbb9767fcce65657cbf178d79ff90b07d0b` | 历史归档 |
 | `audit/lan-p2p-third-party-package-20261217` | `068261cc057d0b38012531e5df53e87a7f907a23` | 独立审计 |
-| `feature/lan-p2p-v2-only` | `a52c6a1a98a012947f2b860c43a3a75f640b7b89` | 生产权威 |
+| `feature/lan-p2p-v2-only` | `583f886de212100c5084f73f92ae95fef403dbf4` | 生产权威（本次文档更新前 HEAD；仅文档提交） |
 | `feature/lan-p2p-v2-only2` | `481dc2cf6f9ee31afacbb7760adaeca91b30b939` | 历史功能分支/待核验 |
 | `fix/ci-test-lifecycle-races-20261203` | `1244ed339ad1868095702db9e7dffc6b8c4408f6` | 专项修复来源/待去重核验 |
 | `fix/dialer-recovery-selfcheck-20261212` | `8d0cc92f41dedbae019b04809571218b535dc84c` | 专项修复来源/待去重核验 |
@@ -65,7 +65,7 @@
 | `fix/primary-snapshot-dispatch-20261210` | `a6bf44e941d8e0b01522dce484bb1927d0a96635` | 专项修复来源/待去重核验 |
 | `fix/rs-ch-minimal-packages-20261213` | `6e5284898c7672e29bb70506da78d030725d33b6` | 专项修复来源/待去重核验 |
 | `fix/source-identity-header-safety-20261213` | `6a927db839ac344a77f39b84e5241a68294ed364` | 专项修复来源/待去重核验 |
-| `integration/device-finder-mainline` | `543ed92c9ed1e4428b1520fd4417cacd4c27f365` | 长期集成主线（B-01/B-02/B-03 已完成） |
+| `integration/device-finder-mainline` | `4be58cfd9d21664922e1e45403bc350f9ea50192` | 长期集成主线（B-01/B-02/B-03 + PR19 网络事件过滤首批已完成） |
 | `integration/ts-lc-listener-ack-20261209` | `ff6fa9406c40a8c64fb422946ed971764e88e605` | 历史集成来源/待关系核验 |
 | `integration/ts-lc-listener-ack-gate-20261209` | `464c0c0846e70a294a3e127058510cdb83aa2642` | 历史集成来源/待关系核验 |
 | `integration/ts-reg-03-unregister-cleanup-20261209` | `220a6e532e6568c6e60821011316500b186c797d` | 历史集成来源/待关系核验 |
@@ -98,7 +98,7 @@
 
 ## 5. 当前待核验队列（不是待整包合并队列）
 
-1. **INIT-04 / Stage-0（PR #19）**：仅作为来源集合逐项核验。PR #19 当前 Open/Draft，head 为 test/stage0-cross-platform-faults-20261218 @ 4331df0185300fc3ccc3e00cb03c8de0e6f03a29；GitHub 当前显示 1,407 commits / 173 changed files。PR 状态和大范围 diff 均不能证明这些内容尚未吸收。先逐项与当前主线 543ed92c9ed1e4428b1520fd4417cacd4c27f365 比较，登记已吸收、被替代、拒绝、仍缺失；不整体合并。
+1. **INIT-04 / Stage-0（PR #19）**：仍按来源集合逐项核验。首批已选择性吸收 LanNetworkEventFilter（源类 SHA f132f0df2dea768a0aa42f71d107a78d5dd9319a）及其 10k callback storm / VPN / STA replacement 测试（源测试 SHA 04a80dae46d84757a4b7d5cde7c903a0ac9ea27c），并适配当前 TrackingService callback。当前主线 4be58cfd9d21664922e1e45403bc350f9ea50192。PR #19 仍 Open/Draft、1,407 commits / 173 changed files；其余 Stage-0 变更继续逐项分类，不整体合并。
 2. **Fragment build observability**：保留为独立资源/诊断审计来源；不与 INIT-04/Stage-0 混成一个吸收包。
 3. **其他旧分支**：按唯一提交、changed paths、实际文件语义、已登记吸收记录和精确 CI 证据逐项核对。PR Open/Closed、ahead/behind 或文件差异不能单独作为待吸收判据。
 
@@ -122,6 +122,7 @@ ZL-03 A/B/D 与 ZL-04 已从待吸收队列移除；ZL-03 C 的 full per-peer pa
 | 来源 | 处置 | 已承接内容与依据 | 当前处理 |
 |---|---|---|---|
 | test/rescue2-fragment-diagnostics-20261222 @ a9f2658d8d97df2260a9ef65907be15e0d91f212（PR #16） | 选择性吸收 | 12 files，+1,442/-18；主线提交 31ef81a9896ed72b6485607c31e7df300be8baa2；Run #4414 / 51417168227：7 success、1 Android build skipped；Python 630 / 1 skipped。 | 已吸收；不重复导入。 |
+| PR #19 首批网络事件过滤切片 | SELECTIVELY ABSORBED | 源 LanNetworkEventFilter.java @ f132f0df2dea768a0aa42f71d107a78d5dd9319a；源 LanNetworkEventFilterTest.java @ 04a80dae46d84757a4b7d5cde7c903a0ac9ea27c；当前主线提交 d3ffb621550094308eb8edc43facea2a9dd78c92（类）、ec79edb0f6ddddfe83efdca5ad7074f5266263f2（测试）、4be58cfd9d21664922e1e45403bc350f9ea50192（TrackingService 接入）。只改 3 个文件。 | 已完成；不代表 PR #19 整体已吸收。 |
 | ZL-03 Batch A（PR #17 来源链） | 部分吸收 | target-level build admission / pre-build eligibility 语义已选择性进入主线；A 不是整包照搬，按既有边界接受。 | 不重新执行 A；只审查明确尚未承接的增量。 |
 | ZL-03 Batch B（PR #17 来源链） | 已吸收 | Outbox wake/retry scheduling 语义已在主线；保留 per-target deadline、generation-owned single timer、peer-scoped/low-frequency bounded fallback 设计。 | 不重新吸收 B；若发现回归按缺陷修复处理，不作为重复吸收。 |
 | ZL-03 Batch D（PR #17 来源链） | 选择性吸收 | 集成提交 37a84008b8d75f8acef21c29d57f6a236342e9a8；只吸收 FileLogger.java 与 FileLoggerTest.java。 | 不重复吸收这两个文件的同一批变更。 |
@@ -139,7 +140,7 @@ ZL-03 A/B/D 与 ZL-04 已从待吸收队列移除；ZL-03 C 的 full per-peer pa
 
 | 来源 | 当前证据 | 未决事项 |
 |---|---|---|
-| PR #19 / test/stage0-cross-platform-faults-20261218 @ 4331df0185300fc3ccc3e00cb03c8de0e6f03a29 | Open/Draft；1,407 commits / 173 changed files；base branch 为 integration/device-finder-mainline。当前主线已推进至 543ed92c9ed1e4428b1520fd4417cacd4c27f365。 | 逐项核对 INIT-04 READY gate、Listener path admission/plan、network snapshot/reconcile、三服务独立进程与跨平台 fault tests。每项分类为已吸收/被替代/拒绝/仍缺失；审计完成前不宣称 PR #19 已吸收或全部待吸收。 |
+| PR #19 / test/stage0-cross-platform-faults-20261218 @ 4331df0185300fc3ccc3e00cb03c8de0e6f03a29 | Open/Draft；1,407 commits / 173 changed files；base branch 为 integration/device-finder-mainline。当前主线已推进至 4be58cfd9d21664922e1e45403bc350f9ea50192。 | 已吸收：LanNetworkEventFilter + 测试 + 当前 callback 接入（3 files）。待核验：NetworkSnapshotProvider、LanHotspotState、peer discovery/recovery/admission、AP broadcast ingress port、fragment retry/window、listener admission、Outbox eligibility、transmit order 及其他 tests/docs/workflows；这些项目尚未判定缺失或重复。 |
 
 ### 7.4 防止再次重复工作的强制核对顺序
 
@@ -150,4 +151,15 @@ ZL-03 A/B/D 与 ZL-04 已从待吸收队列移除；ZL-03 C 的 full per-peer pa
 5. 记录接受的具体文件/语义、对应主线 commit SHA、CI tested SHA 与 Jobs 终态；失败尝试和修正必须保留。
 6. 更新台账后才可开始下一项吸收；禁止整包 merge、直接覆盖当前 TrackingService.java 或仅凭 PR 状态重复审查。
 
-**本次纠正边界：**只更新生产权威分支 Markdown；不改 runtime/tests/workflows/schema/build，不创建/删除/归档分支，不改变 PR 状态，不 merge/cherry-pick，不安装 APK、不部署或操作设备。生产 runtime 保持不变。
+**本次纠正边界：**本轮代码只进入长期集成分支；生产权威分支仅更新 Markdown。未改生产 runtime/tests/workflows/schema/build；未 merge/cherry-pick、未改变 PR 状态、未创建/删除/归档分支、未安装 APK、不部署或操作设备。
+
+### 7.5 PR #19 首批网络事件过滤吸收记录（2026-12-24）
+
+- 来源分支：test/stage0-cross-platform-faults-20261218 @ 4331df0185300fc3ccc3e00cb03c8de0e6f03a29。
+- 接收分支：integration/device-finder-mainline @ 4be58cfd9d21664922e1e45403bc350f9ea50192。
+- 变更文件仅 3 个：新增 LanNetworkEventFilter.java（139 lines）；新增 LanNetworkEventFilterTest.java（309 lines）；TrackingService.java（+16/-4，给 WifiLanNetworkCallback 增加语义过滤）。
+- 接入保留当前主线 executeMaintenance("wifi-lan-refresh") 和 executeCoalescedMaintenance，不移植 PR19 的 requestLanPathReconcile 旧接入形态。
+- 测试覆盖稳定事件 10,000 次、VPN membership 变化、IPv6-only 忽略、IPv4 gateway/route 变化、同 tuple 新 Network、STA overlap/late loss、缓存上限 32。
+- CI：Build #4539 / Run 51606784692 通过；E4 Gate1 #53 / Run 51606784657 通过。Build #4540 / Run 51606790962 通过；E4 Gate1 #54 / Run 51606790807 通过。Build #4541 / Run 51606804912 最终 Attempt 3 通过（10/10 Jobs）；Attempt 1、2 的 direct UDP topology smoke 均因 Sender AVD 未取得 wlan0 IPv4 失败，Attempt 3 成功；E4 Gate1 #55 / Run 51606804940 通过。
+- 最终 E4 Gate1 证据：Sender/Receiver instrumentation 各 OK (1 test)；两条 2700-character 消息均 bitmap=111111111、targetStatus=acked；Receiver Inbox committed，partialFragments=0。Artifact：Build APKs 17776303382；unit-test reports 17776103819；E4 diagnostics 17776504672。
+- 本批次的流程教训：三个文件分三次 push 造成三组重复 Build/E4 workflows。后续多文件批次必须先组装单个 Git tree/commit，再一次 push；所有已触发运行仍须跟踪到终态。
