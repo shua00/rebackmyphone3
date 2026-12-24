@@ -288,3 +288,13 @@ INIT-04/Stage-0 由内部 PR #19 继续审查；ZL-03 A–D 由内部 PR #17 继
 - 现有测试只覆盖统一 200 行、waiting_peers 占用、delivered 释放、UTF-8 bytes 和恢复 cooldown。
 - 新增分池后必须覆盖 RECOVERY/RETAINED 独立 ceiling、global cap、headroom、recovery promotion 满载公平性、并发入队、动态配置、旧迁移与未知状态。
 - 详细见 `docs/repair-reviews/P19_CAPACITY_POOL_DATA_MODEL_DESIGN_20261225.md` §12；本轮无测试/代码/CI/AVD 变化。
+
+
+## §23 P19 Outbox retention 与容量公平性补充设计（2026-12-25）
+
+- 7 天 TTL 必须可调；当前实现仍为编译期常量，入队时固化 deadline。配置变化是否追溯既有消息待定，建议默认只影响新消息。
+- 自动终态历史清理目前缺失；手动“清理已结束记录”已经存在，应复用。TTL expiry、自动终态保留期、手动清理必须分离。
+- 自动清理需要可靠终态时间戳，并复用现有 Outbox maintenance scheduler；不得新增重复 worker/timer。
+- Headroom 首次 dispatch reservation 标记可从现有持久字段推导，但需迁移/部分 ACK/恢复 reset 测试。
+- Recovery grant 与 ACTIVE promotion 分离；满载时持久保留资格，容量释放后经现有单一 Outbox scheduler 公平晋升；补 ACK/TTL 容量释放后的 re-plan 触发。
+- 详见 Outbox 专项报告 §13–§14。只读审计与文档更新，无 runtime/schema/test/workflow/CI/AVD/设备验收。
