@@ -317,6 +317,22 @@ final class E4CrossProcessSessionHarness {
                 scope, service.e4PeerId(), messageId, System.currentTimeMillis());
         result.putInt("partialFragmentCount", fragments.size());
         result.putString("receiverScope", scope);
+        Object receiverSocketValue = field("rescueSocketRef");
+        long receiverGeneration = ((java.util.concurrent.atomic.AtomicLong) field("lanSocketGeneration")).get();
+        result.putBoolean("receiverListeningFlag", Boolean.TRUE.equals(field("isListeningForRescue")));
+        result.putBoolean("receiverSocketCurrent", receiverSocketValue instanceof DatagramSocket
+                && !((DatagramSocket) receiverSocketValue).isClosed()
+                && Boolean.TRUE.equals(invoke("isCurrentLanChatSocket",
+                        new Class<?>[]{DatagramSocket.class, long.class},
+                        (DatagramSocket) receiverSocketValue, receiverGeneration)));
+        result.putBoolean("receiverDispatchContextCurrent", sessionLease != null
+                && sessionLease.socket == receiverSocketValue && listenerRuntime().isCurrent(sessionLease));
+        result.putBoolean("receiverResourceOwnerActive", sessionLease != null
+                && sessionLease.resourceOwner != null && sessionLease.resourceOwner.isActive());
+        result.putInt("receiverRuntimeListenerCount", listenerRuntime().unicastListenerCount());
+        result.putInt("receiverRegistryListenerCount", pathRegistry().unicastListenerCount());
+        result.putString("receiverSocketFingerprint", (String) field("rescueSocketPathFingerprint"));
+        result.putString("receiverExpectedFingerprint", sessionPathFingerprint);
     }
 
     private void awaitStartupInitialization() throws Exception {
