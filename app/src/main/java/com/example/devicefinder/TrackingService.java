@@ -619,6 +619,9 @@ public class TrackingService extends Service implements LocationListener {
             new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
     // 网络快照状态仅用于标识本机网络路径代数；不作为 UDP 可达性的证明。
     private static final Object NETWORK_STATE_LOCK = new Object();
+    // A newer capture supersedes any older in-flight capture before it may publish.
+    private static final java.util.concurrent.atomic.AtomicLong NETWORK_SNAPSHOT_CAPTURE_SEQUENCE =
+            new java.util.concurrent.atomic.AtomicLong(0L);
     private static volatile String lastNetworkSignature = "";
     private static volatile long lastNetworkChangedAt = 0L;
     private static volatile long networkGeneration = 0L;
@@ -4882,6 +4885,11 @@ public class TrackingService extends Service implements LocationListener {
         try {
             long previousChangedAt = lastNetworkChangedAt;
             JSONObject snapshot = buildNetworkSnapshot();
+            if (!NetworkSnapshotProvider.isNetworkSnapshotComplete(snapshot)) {
+                FileLogger.log(TrackingService.this, "NETWORK",
+                        "⏸ 网络快照不完整，本轮不触发网络切换副作用");
+                return;
+            }
             boolean changed = snapshot.optLong("changed_at", 0L) != previousChangedAt;
             String state = snapshot.optString("transport", "UNKNOWN");
             String ip = snapshot.optString("local_ip", "");
@@ -4928,97 +4936,55 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     private JSONObject buildNetworkSnapshot() {
+        return buildNetworkSnapshot(null);
+    }
+
+    // Package-private reader seam keeps the real Service publication path testable.
+    JSONObject buildNetworkSnapshot(NetworkSnapshotProvider.NetworkReader reader) {
+        final long captureSequence = NETWORK_SNAPSHOT_CAPTURE_SEQUENCE.incrementAndGet();
         JSONObject out = new JSONObject();
         try {
-            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            Network active = null;
-            NetworkCapabilities caps = null;
-            LinkProperties links = null;
-            if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                active = cm.getActiveNetwork();
-                if (active != null) {
-                    caps = cm.getNetworkCapabilities(active);
-                    links = cm.getLinkProperties(active);
-                }
-            }
-            String transport = "OFFLINE";
-            if (caps != null) {
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) transport = "WIFI";
-                else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) transport = "MOBILE";
-                else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) transport = "ETHERNET";
-                else transport = "OTHER";
-            } else if (cm != null) {
-                NetworkInfo ni = cm.getActiveNetworkInfo();
-                if (ni != null && ni.isConnected()) {
-                    if (ni.getType() == ConnectivityManager.TYPE_WIFI) transport = "WIFI";
-                    else if (ni.getType() == ConnectivityManager.TYPE_MOBILE) transport = "MOBILE";
-                    else transport = "OTHER";
-                }
-            }
-            String localIp = "";
-            String subnetPrefix = "";
-            String interfaceName = "";
-            String gatewayIp = "";
-            if (links != null) {
-                interfaceName = links.getInterfaceName() != null ? links.getInterfaceName() : "";
-                try {
-                    List<RouteInfo> routes = links.getRoutes();
-                    if (routes != null) {
-                        for (RouteInfo route : routes) {
-                            if (route != null && route.isDefaultRoute() && route.getGateway() instanceof Inet4Address) {
-                                gatewayIp = route.getGateway().getHostAddress();
-                                if (gatewayIp != null && !gatewayIp.isEmpty()) break;
-                            }
-                        }
-                    }
-                } catch (Exception ignored) {}
-                List<LinkAddress> addresses = links.getLinkAddresses();
-                if (addresses != null) {
-                    for (LinkAddress la : addresses) {
-                        if (la == null || !(la.getAddress() instanceof Inet4Address)) continue;
-                        String candidate = la.getAddress().getHostAddress();
-                        if (candidate == null || candidate.startsWith("127.") || candidate.startsWith("169.254.")) continue;
-                        localIp = candidate;
-                        subnetPrefix = candidate + "/" + la.getPrefixLength();
-                        break;
-                    }
-                }
-            }
-            if (localIp.isEmpty()) {
-                String fallbackIp = DeviceInfoUtils.getLocalIpAddress();
-                if (fallbackIp != null && !fallbackIp.isEmpty()) localIp = fallbackIp;
-            }
-            boolean hasInternet = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
-            boolean validated = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && caps != null
-                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
-            out.put("transport", transport);
-            out.put("network_type", transport);
-            out.put("local_ip", localIp);
-            out.put("subnet_prefix", subnetPrefix);
-            out.put("interface_name", interfaceName);
-            if (!gatewayIp.isEmpty()) out.put("gateway_ip", gatewayIp);
-            out.put("has_internet", hasInternet ? 1 : 0);
-            out.put("validated", validated ? 1 : 0);
-            out.put("network_subtype", "MOBILE".equals(transport) ? "cellular" : transport.toLowerCase(java.util.Locale.US));
-            String networkIdentity = active != null ? active.toString() : "";
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M && "WIFI".equals(transport)) {
-                String legacyWifiIdentity = buildLegacyWifiRouteIdentity();
-                if (!legacyWifiIdentity.isEmpty()) networkIdentity = legacyWifiIdentity;
-            }
-            String signature = networkIdentity + "|" + transport + "|" + localIp + "|" + subnetPrefix + "|" + interfaceName
-                    + "|" + gatewayIp + "|" + hasInternet + "|" + validated;
+            NetworkSnapshotProvider.Snapshot snapshot = reader == null
+                    ? NetworkSnapshotProvider.capture(this)
+                    : NetworkSnapshotProvider.capture(this, reader);
+            out.put("transport", snapshot.getTransport());
+            out.put("network_type", snapshot.getTransport());
+            out.put("local_ip", snapshot.getLocalIp());
+            out.put("subnet_prefix", snapshot.getSubnetPrefix());
+            out.put("interface_name", snapshot.getInterfaceName());
+            if (!snapshot.getGatewayIp().isEmpty()) out.put("gateway_ip", snapshot.getGatewayIp());
+            out.put("has_internet", snapshot.hasInternet() ? 1 : 0);
+            out.put("validated", snapshot.isValidated() ? 1 : 0);
+            out.put("network_subtype", snapshot.getNetworkSubtype());
+            out.put("snapshot_complete", snapshot.isComplete() ? 1 : 0);
+
             synchronized (NETWORK_STATE_LOCK) {
-                if (!signature.equals(lastNetworkSignature)) {
-                    lastNetworkSignature = signature;
-                    lastNetworkChangedAt = System.currentTimeMillis();
-                    networkGeneration++;
-                    if (networkGeneration <= 0L) networkGeneration = 1L;
+                long latestSequence = NETWORK_SNAPSHOT_CAPTURE_SEQUENCE.get();
+                if (NetworkSnapshotProvider.shouldPublishNetworkSnapshot(
+                        captureSequence, latestSequence, snapshot.isComplete())) {
+                    String signature = snapshot.getSignature();
+                    if (!signature.equals(lastNetworkSignature)) {
+                        lastNetworkSignature = signature;
+                        lastNetworkChangedAt = System.currentTimeMillis();
+                        networkGeneration++;
+                        if (networkGeneration <= 0L) networkGeneration = 1L;
+                    }
                 }
+                // Incomplete or superseded captures may be returned for diagnostics, but
+                // they never advance the shared generation or replace its signature.
                 out.put("changed_at", lastNetworkChangedAt);
                 out.put("network_generation", networkGeneration);
             }
         } catch (Exception e) {
-            try { out.put("transport", "UNKNOWN"); out.put("network_type", "UNKNOWN"); } catch (Exception ignored) {}
+            try {
+                out.put("transport", "UNKNOWN");
+                out.put("network_type", "UNKNOWN");
+                out.put("snapshot_complete", 0);
+                synchronized (NETWORK_STATE_LOCK) {
+                    out.put("changed_at", lastNetworkChangedAt);
+                    out.put("network_generation", networkGeneration);
+                }
+            } catch (Exception ignored) {}
             FileLogger.log(this, "NETWORK", "⚠️ 构建网络快照失败: " + e.getMessage());
         }
         return out;
@@ -5415,8 +5381,7 @@ public class TrackingService extends Service implements LocationListener {
                     netObj.put("ap_bssid", wifi[1]);
                 try { netObj.put("wifi_rssi", Integer.parseInt(wifi[2])); }
                 catch (Exception ignored) { netObj.put("wifi_rssi", -127); }
-                if (ip != null && !ip.isEmpty() && netObj.optString("local_ip", "").isEmpty())
-                    netObj.put("local_ip", ip);
+                // Do not backfill an empty per-network address with a process-wide interface scan.
                 json.put("network", netObj);
 
                 JSONObject locObj = new JSONObject();
