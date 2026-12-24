@@ -308,3 +308,10 @@ INIT-04/Stage-0 由内部 PR #19 继续审查；ZL-03 A–D 由内部 PR #17 继
 - 后续按既有决策依次推进 Outbox eligibility、Peer backoff；每批实现与专项测试同步，不重开已完成的比选，不扩张容量模型。
 - 最终每批须绑定精确代码/测试 SHA、所有必需 CI Jobs 终态、专项 AVD 证据、未覆盖风险与授权状态。生产同步仍需单独明确授权。
 - 专项执行主记录：`docs/AVD_INTEGRATION_ACCEPTANCE_PLAN_20261225.md`。
+
+
+### §24.1 BATCH-AVD-01 初始覆盖盘点与 Harness 修复
+
+- 已建立 `AVD_COVERAGE_MATRIX_20261225.md`，明确 Unit/Service/单 AVD/E4 Gate0/E4 Gate1/实机覆盖与未覆盖边界。
+- 集成候选 `6eacf4d21f1a83b4ce73d6e24fe415033a63fc64` 增加进程/SQLite 身份、唯一 Listener/Registry 与 Socket 硬断言，并要求两个关键 isolation 测试在 JUnit XML 中真实通过。
+- Build #4545 / Run `51644091229` 与 E4 Gate1 #59 / Run `51644091238` 尚待终态；批次仍 IN_PROGRESS。

@@ -2394,3 +2394,15 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - **Harness 缺口：** 当前 Gate 1 已采集 PID、Listener count、Socket 和网络诊断，但 Listener count 尚未形成唯一 owner 的明确硬断言；单 AVD isolation job 的日志存在 skipped 测试，必须确认每个进程/SQLite/进程死亡用例的实际执行与结果，不能仅以 Job success 结案。
 - **当前唯一下一步：** BATCH-AVD-01 覆盖矩阵与 Harness 有效性审计；完成后执行已授权的 P19-NSP-02。
 - **授权边界：** 当前文档记录不授权生产同步、PR #19 整包合并、APK 安装、部署或真实设备操作。
+
+
+## 3.111 BATCH-AVD-01 覆盖矩阵与 Harness 有效性审计进展（2026-12-25）
+
+专题矩阵：`docs/AVD_COVERAGE_MATRIX_20261225.md`；执行计划：`docs/AVD_INTEGRATION_ACCEPTANCE_PLAN_20261225.md`。
+
+- 已完成 Unit、Service Integration、单 AVD 多进程、E4 Gate 0/1 双 AVD和历史真实设备资产的初始覆盖盘点；各场景边界见矩阵。
+- E4 Gate 1 #58（Run `51616720024`）在 integration SHA `cacc0a463a1ab1689a2c619b4b1e3f5040c0be9f` 通过：两条 2700 字符消息各 9/9 ACK，Inbox committed，partialFragments=0。
+- 发现旧 Gate 1 Listener runtime/registry count 仅诊断采集，缺少恰好一个 Listener 的硬断言；单 AVD isolation job 缺少逐项测试结果留档。
+- integration SHA `6eacf4d21f1a83b4ce73d6e24fe415033a63fc64` 已增加 PID/进程/SQLite 路径、Listener/Registry 数量与 Socket 状态硬断言，以及 JUnit XML 核验和 Artifact 上传。
+- Build #4545 Run `51644091229`、E4 Gate 1 #59 Run `51644091238` 记录时仍在执行；本批未完成。
+- 当前唯一下一步：收束 #4545/#59，修复失败或确认通过；随后执行已授权 P19-NSP-02。生产 runtime 未修改。

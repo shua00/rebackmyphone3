@@ -212,3 +212,11 @@ ZL-03 A/B/D 与 ZL-04 已从待吸收队列移除；ZL-03 C 的 full per-peer pa
 - 首先执行 `BATCH-AVD-01` 覆盖矩阵与 Harness 有效性审计。
 - 随后执行已授权 `P19-NSP-02`；然后按既有决策推进 Outbox eligibility、Peer backoff。
 - 详细计划与通过标准见 `docs/AVD_INTEGRATION_ACCEPTANCE_PLAN_20261225.md`。
+
+
+### 9.5 BATCH-AVD-01 覆盖矩阵与 Harness 验收候选
+
+- 覆盖矩阵：`docs/AVD_COVERAGE_MATRIX_20261225.md`；执行计划：`docs/AVD_INTEGRATION_ACCEPTANCE_PLAN_20261225.md`。
+- 集成分支 commit `6eacf4d21f1a83b4ce73d6e24fe415033a63fc64` 增加 role PID/process/SQLite path、Listener/Registry count=1、socket 状态硬断言；单 AVD isolation job 增加两项测试的 JUnit XML 核验与 Artifact 上传。
+- Build #4545 Run `51644091229`、E4 Gate 1 #59 Run `51644091238` 记录时 in_progress；本批尚未验收。
+- 本批只改集成分支测试/CI workflow，生产 runtime 未改。

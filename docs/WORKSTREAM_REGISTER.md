@@ -1149,3 +1149,12 @@ E4 Gate1 #55：Sender/Receiver instrumentation 各 OK (1 test)；两条 2700-cha
 - **Peer backoff：** DESIGN_ACCEPTED / NOT_INTEGRATED；递增 miss state 与现有唯一 Outbox scheduler/reservation 组合，不增加第二 timer；不重新方案比选。
 - **容量模型：** 暂缓扩展；仅保留已确认的 TTL 可配置、expiry 只标记 expired、自动终态历史清理复用维护调度、复用现有手动清理入口、不删除仍可恢复未 ACK 消息等最低要求。
 - **顺序：** BATCH-AVD-01 → P19-NSP-02 → Outbox eligibility → Peer backoff → P19 剩余明确待核验项逐批处理。每批代码与专项测试同步，CI 所有必需 Jobs 到终态，再进入下一批。
+
+
+## 69. BATCH-AVD-01 初始覆盖矩阵与 Harness 修复验证
+
+- **矩阵主记录：** `AVD_COVERAGE_MATRIX_20261225.md`。
+- **集成候选：** `6eacf4d21f1a83b4ce73d6e24fe415033a63fc64`；新增 role PID/process/SQLite path、Listener/Registry count=1、socket bound/open、receiver listener thread active 断言；新增 isolation JUnit XML 核验和 Artifact 上传。
+- **CI：** Build #4545 Run `51644091229`、E4 Gate 1 #59 Run `51644091238` 记录时 in_progress；待全部 Jobs 终态及测试报告核查。
+- **状态：** `IN_PROGRESS / HARNESS_ASSERTIONS_ADDED / CI_PENDING`。
+- **下一步唯一任务：** 核实 #4545/#59 实际 passed/skipped 和新断言；失败则保留、修复、重跑。之后进入已授权 P19-NSP-02。

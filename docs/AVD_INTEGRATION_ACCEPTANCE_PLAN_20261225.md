@@ -129,3 +129,14 @@ Skill/模板只负责流程和判定；测试代码负责断言；AVD Harness �
 ## 7. 当前唯一下一步
 
 完成 BATCH-AVD-01 的覆盖矩阵和 Gate 1 Harness 有效性审计；优先核实“单 Listener/Socket owner 硬断言”和单 AVD isolation 测试的真实执行结果。完成后再进入 P19-NSP-02，不并行启动多个功能批次。
+
+
+## 8. BATCH-AVD-01 覆盖矩阵与 Harness 修复进度
+
+详细矩阵：`docs/AVD_COVERAGE_MATRIX_20261225.md`。
+
+- 已完成 Unit、Service Integration、单 AVD 多进程、E4 Gate0/1、历史实机覆盖初始盘点。
+- 发现 Gate1 Listener count 只诊断、缺唯一 owner 硬断言；单 AVD isolation job 缺少逐项测试报告。
+- integration commit `6eacf4d21f1a83b4ce73d6e24fe415033a63fc64` 已加入 PID/process/SQLite path、Listener/Registry count=1、socket bound/open、receiver listener thread active 断言；Build workflow 增加两个 isolation 测试的 JUnit XML 必须通过核验与 Artifact 上传。
+- Build #4545 / Run `51644091229` 与 E4 Gate1 #59 / Run `51644091238` 记录时仍在执行；本批未结案。
+- 下一步：等待所有 Jobs 终态，核对实际测试报告和 Gate1 断言；失败保留并修复重跑。
