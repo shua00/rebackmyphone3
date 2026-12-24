@@ -154,6 +154,36 @@ jobs:
           SENDER_SUBNET="$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]+"/24").network)' "$SENDER_IP")"
           RECEIVER_SUBNET="$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]+"/24").network)' "$RECEIVER_IP")"
           test "$SENDER_SUBNET" = "$RECEIVER_SUBNET"
+
+          capture_network_state() {
+            local serial="$1" own_ip="$2" peer_ip="$3" output="$4"
+            {
+              echo "=== serial=$serial own_wlan=$own_ip peer_wlan=$peer_ip ==="
+              echo "--- ip -4 addr ---"
+              "$ADB" -s "$serial" shell ip -4 addr || true
+              echo "--- ip route ---"
+              "$ADB" -s "$serial" shell ip route || true
+              echo "--- ip route show table all ---"
+              "$ADB" -s "$serial" shell ip route show table all || true
+              echo "--- ip rule ---"
+              "$ADB" -s "$serial" shell ip rule show || true
+              echo "--- route get peer from own ---"
+              "$ADB" -s "$serial" shell ip route get "$peer_ip" from "$own_ip" || true
+              echo "--- neighbour ---"
+              "$ADB" -s "$serial" shell ip neigh show || true
+              echo "--- socket summary ---"
+              "$ADB" -s "$serial" shell ss -u -a -n || true
+              echo "--- connectivity ---"
+              "$ADB" -s "$serial" shell dumpsys connectivity || true
+              echo "--- wifi ---"
+              "$ADB" -s "$serial" shell dumpsys wifi || true
+              echo "--- iptables output ---"
+              "$ADB" -s "$serial" shell iptables -S OUTPUT || true
+            } > "$output" 2>&1
+          }
+
+          capture_network_state emulator-5554 "$SENDER_IP" "$RECEIVER_IP" "$RUNNER_TEMP/e4-gate1-sender-network.txt"
+          capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-receiver-network.txt"
           "$ADB" -s emulator-5554 shell ip route
           "$ADB" -s emulator-5556 shell ip route
           "$ADB" -s emulator-5554 shell cmd wifi status || true
@@ -212,6 +242,8 @@ jobs:
             "$ADB" -s emulator-5554 logcat -d -s TrackingService:D LanChat*:D
             "$ADB" -s emulator-5556 logcat -d -s E4Gate1:I
             "$ADB" -s emulator-5556 logcat -d -s TrackingService:D LanChat*:D
+            capture_network_state emulator-5554 "$SENDER_IP" "$RECEIVER_IP" "$RUNNER_TEMP/e4-gate1-sender-network-failure.txt"
+            capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-receiver-network-failure.txt"
             exit 1
           fi
 
@@ -238,3 +270,4 @@ jobs:
           path: |
             ${{ runner.temp }}/e4-gate1-*-emulator.log
             ${{ runner.temp }}/e4-gate1-*-instrumentation.log
+            ${{ runner.temp }}/e4-gate1-*-network.txt
