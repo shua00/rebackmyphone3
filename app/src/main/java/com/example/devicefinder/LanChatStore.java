@@ -1556,7 +1556,10 @@ public final class LanChatStore extends SQLiteOpenHelper {
         }
     }
 
-    /** Persist one authenticated fragment ACK; duplicate ACKs are idempotent. */
+    /**
+     * Persist one authenticated fragment ACK; duplicates remain idempotent even after
+     * the whole-message final ACK has already made the target terminal.
+     */
     public boolean acknowledgeTargetFragment(String messageId, String peerId, int fragmentIndex) {
         if (messageId == null || messageId.isEmpty() || peerId == null || peerId.isEmpty()
                 || fragmentIndex < 0 || fragmentIndex >= 1024) return false;
