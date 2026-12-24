@@ -43,6 +43,7 @@ final class E4CrossProcessSessionHarness {
     private final E4ProcessProbeService service;
     private LanNetworkPath sessionPath;
     private String sessionPathFingerprint;
+    private InetAddress sessionPeerAddress;
     private DatagramSocket sessionSocket;
     private LanChatListenerRuntime.Lease sessionLease;
     private LanChatListenerRuntime.Lease receiverLease;
@@ -59,10 +60,10 @@ final class E4CrossProcessSessionHarness {
     void handle(int what, Bundle data, Bundle result) throws Exception {
         switch (what) {
             case CONFIGURE_RECEIVER:
-                configureReceiver(result);
+                configureReceiver(data, result);
                 break;
             case CONFIGURE_SENDER:
-                configureSender(result);
+                configureSender(data, result);
                 break;
             case SEND_LONG_MESSAGE:
                 sendLongMessage(data, result);
@@ -86,7 +87,10 @@ final class E4CrossProcessSessionHarness {
         result.putBoolean("ok", true);
     }
 
-    private void configureReceiver(Bundle result) throws Exception {
+    private void configureReceiver(Bundle data, Bundle result) throws Exception {
+        String peerIp = data == null ? null : data.getString("e4PeerIp");
+        if (peerIp == null || peerIp.isEmpty()) throw new IllegalArgumentException("e4PeerIp required for receiver role");
+        sessionPeerAddress = InetAddress.getByName(peerIp);
         requireRole(false, "receiver");
         awaitStartupInitialization();
         LanChatListenerPathPlan plan = ensureCurrentPathPlan();
@@ -108,7 +112,7 @@ final class E4CrossProcessSessionHarness {
         if (fingerprint == null || fingerprint.isEmpty()) fingerprint = expectedFingerprint;
         long now = SystemClock.elapsedRealtime();
         if (registry.recordVerifiedPeer(service.e4PeerId(), fingerprint,
-                new InetSocketAddress(path.localAddress, SENDER_ACK_PORT), now,
+                new InetSocketAddress(sessionPeerAddress, SENDER_ACK_PORT), now,
                 now + ROUTE_TTL_MS, socket, lease.generation) == null) {
             throw new IllegalStateException("receiver could not publish the sender route binding");
         }
@@ -127,7 +131,10 @@ final class E4CrossProcessSessionHarness {
         result.putLong("resourceLeaseId", lease.resourceLeaseId);
     }
 
-    private void configureSender(Bundle result) throws Exception {
+    private void configureSender(Bundle data, Bundle result) throws Exception {
+        String peerIp = data == null ? null : data.getString("e4PeerIp");
+        if (peerIp == null || peerIp.isEmpty()) throw new IllegalArgumentException("e4PeerIp required for sender role");
+        sessionPeerAddress = InetAddress.getByName(peerIp);
         requireRole(true, "sender");
         awaitStartupInitialization();
         LanChatListenerPathPlan plan = ensureCurrentPathPlan();
@@ -179,7 +186,7 @@ final class E4CrossProcessSessionHarness {
 
             long now = SystemClock.elapsedRealtime();
             if (pathRegistry().recordVerifiedPeer(service.e4PeerId(), fingerprint,
-                    new InetSocketAddress(path.localAddress, RECEIVER_PORT), now,
+                    new InetSocketAddress(sessionPeerAddress, RECEIVER_PORT), now,
                     now + ROUTE_TTL_MS, socket, lease.generation) == null) {
                 throw new IllegalStateException("sender could not publish the receiver route binding");
             }
@@ -217,7 +224,7 @@ final class E4CrossProcessSessionHarness {
         }
 
         java.util.Map<String, InetSocketAddress> routes = Collections.singletonMap(
-                service.e4PeerId(), new InetSocketAddress(sessionPath.localAddress, RECEIVER_PORT));
+                service.e4PeerId(), new InetSocketAddress(sessionPeerAddress, RECEIVER_PORT));
         LanChatStore store = currentStore();
         // This Debug Service may have accumulated incidental LAN peers during Android startup
         // or a prior instrumentation method. E4 is a one-recipient protocol fixture: remove
@@ -333,7 +340,7 @@ final class E4CrossProcessSessionHarness {
         if (sessionPath != null && sessionSocket != null) {
             routeBindingCurrent = pathRegistry().findCurrentPeerRouteBinding(
                     service.e4PeerId(), sessionPathFingerprint, sessionSocket, generation,
-                    new InetSocketAddress(sessionPath.localAddress, RECEIVER_PORT),
+                    new InetSocketAddress(sessionPeerAddress, service.e4IsSender() ? RECEIVER_PORT : SENDER_ACK_PORT),
                     SystemClock.elapsedRealtime()) != null;
         }
         result.putBoolean("sessionRouteBindingCurrent", routeBindingCurrent);
