@@ -250,6 +250,18 @@ final class E4CrossProcessSessionHarness {
                         new Class<?>[]{DatagramSocket.class, long.class}, sessionSocket, generation)));
         result.putBoolean("sessionDispatchContextCurrent",
                 sessionContext != null && sessionContext.isCurrent());
+        result.putBoolean("sessionPathVersionCurrent", sessionContext != null
+                && sessionContext.pathVersion != null
+                && pathLifecycle().isCurrent(sessionContext.pathVersion));
+        result.putBoolean("sessionResourceOwnerActive", sessionContext != null
+                && sessionContext.resourceOwner != null
+                && sessionContext.resourceOwner.isActive());
+        boolean dispatchGateAllowsNoop = false;
+        if (sessionContext != null) {
+            dispatchGateAllowsNoop = sessionContext.dispatch(
+                    (LanDispatchGate) field("lanDispatchGate"), pathLifecycle(), () -> { });
+        }
+        result.putBoolean("dispatchGateAllowsNoop", dispatchGateAllowsNoop);
         result.putInt("runtimeListenerCount", listenerRuntime().unicastListenerCount());
         result.putInt("registryListenerCount", pathRegistry().unicastListenerCount());
         boolean routeBindingCurrent = false;
