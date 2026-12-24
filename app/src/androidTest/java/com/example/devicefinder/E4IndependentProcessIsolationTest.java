@@ -116,7 +116,7 @@ public final class E4IndependentProcessIsolationTest {
         String stage = "initial bind";
         final String messageId = "e4-process-restart-inbox-20261224";
         final String body = "E4 durable Inbox survives receiver process death and recreation";
-        final String senderId = "e4-c-restart-sender";
+        final String senderId = "e4_sender";
         try {
             Bundle beforeDeath = request(receiver.currentMessenger(), 1, null);
             assertTrue(beforeDeath.getString("error", ""), beforeDeath.getBoolean("ok"));
