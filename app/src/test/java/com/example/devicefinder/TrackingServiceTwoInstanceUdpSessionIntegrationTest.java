@@ -4,6 +4,9 @@ import static org.junit.Assert.*;
 
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.net.ConnectivityManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.database.DatabaseErrorHandler;
@@ -16,6 +19,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
@@ -30,7 +34,9 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Enumeration;
 import java.util.concurrent.TimeUnit;
 
@@ -90,6 +96,7 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
         receiverRuntime = (LanChatListenerRuntime) getField(receiver, "lanChatListenerRuntime");
         receiverRegistry = (LanChatPathRegistry) getField(receiver, "lanChatPathRegistry");
         receiverLifecycle = (LanPathLifecycle) getField(receiver, "lanPathLifecycle");
+        awaitStartupAndQuiesceService(receiver, receiverRuntime);
         publishPrimaryReceiverPathAndStart();
 
         // The second Service is a distinct service instance. Its normal 8888 listener
@@ -101,7 +108,7 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
         senderRuntime = (LanChatListenerRuntime) getField(sender, "lanChatListenerRuntime");
         senderRegistry = (LanChatPathRegistry) getField(sender, "lanChatPathRegistry");
         senderLifecycle = (LanPathLifecycle) getField(sender, "lanPathLifecycle");
-        awaitSenderStartupListenerAttempt();
+        awaitStartupAndQuiesceService(sender, senderRuntime);
 
         senderSocket = new DatagramSocket(new InetSocketAddress(localAddress, 8887));
         senderSocket.setSoTimeout(5000);
@@ -134,16 +141,54 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
                 (LanDispatchGate) getField(receiver, "lanDispatchGate"), receiverLifecycle);
     }
 
-    @After public void tearDown() {
-        if (senderLease != null && senderRuntime != null) senderRuntime.remove(senderLease);
-        if (senderSocket != null) senderSocket.close();
+    @After public void tearDown() throws Exception {
+        List<Thread> senderWorkers = collectListenerWorkers(sender, senderRuntime);
+        List<Thread> receiverWorkers = collectListenerWorkers(receiver, receiverRuntime);
+        Thread senderStartup = sender == null ? null : (Thread) getField(sender, "startupThread");
+        Thread receiverStartup = receiver == null ? null : (Thread) getField(receiver, "startupThread");
+        List<DatagramSocket> serviceSockets = new ArrayList<>();
+        collectServiceSockets(sender, senderRuntime, serviceSockets);
+        collectServiceSockets(receiver, receiverRuntime, serviceSockets);
+
+        // This fixture owns the synthetic sender Lease; revoke its authorization before
+        // Service teardown, but leave physical socket closure to the Service/fixture owner.
+        if (senderLease != null && senderRuntime != null) {
+            if (senderLease.resourceOwner != null) senderLease.resourceOwner.revoke();
+            senderRuntime.remove(senderLease);
+        }
         if (senderController != null) senderController.destroy();
         if (receiverController != null) receiverController.destroy();
-        if (senderStore != null) senderStore.close();
-        if (receiverStore != null) receiverStore.close();
+
+        joinWorker(senderStartup, "sender startup");
+        joinWorker(receiverStartup, "receiver startup");
+        for (Thread worker : senderWorkers) joinWorker(worker, "sender listener");
+        for (Thread worker : receiverWorkers) joinWorker(worker, "receiver listener");
+
+        // The sender's 8887 socket is test-owned in the short-message topology and is
+        // attached to the Service Instance only in the long-message topology.
+        if (senderSocket != null && !senderSocket.isClosed()) senderSocket.close();
+        for (DatagramSocket socket : serviceSockets) {
+            assertTrue("both Service instances must close every captured ingress socket",
+                    socket.isClosed());
+        }
+        if (senderRuntime != null) {
+            assertTrue("sender Runtime must contain no Listener instances after destroy",
+                    senderRuntime.instanceSnapshot().isEmpty());
+            assertNull("sender test Lease must be removed", senderRuntime.get(pathFingerprint));
+        }
+        if (receiverRuntime != null) {
+            assertTrue("receiver Runtime must contain no Listener instances after destroy",
+                    receiverRuntime.instanceSnapshot().isEmpty());
+            assertNull("receiver primary Lease must be removed", receiverRuntime.get(pathFingerprint));
+        }
+
+        awaitStoreClosed(senderStore, "sender");
+        awaitStoreClosed(receiverStore, "receiver");
         Context app = RuntimeEnvironment.getApplication();
-        app.deleteDatabase("df_two_sender_lan_p2p_delivery.db");
-        app.deleteDatabase("df_two_receiver_lan_p2p_delivery.db");
+        assertTrue("sender database deletion must happen after Store close",
+                app.deleteDatabase("df_two_sender_lan_p2p_delivery.db"));
+        assertTrue("receiver database deletion must happen after Store close",
+                app.deleteDatabase("df_two_receiver_lan_p2p_delivery.db"));
     }
 
     @Test public void twoIndependentServicesCompleteBidirectionalDurableUdpAndAckSession()
@@ -328,40 +373,10 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
         setField(receiver, "lanChatListenerPathPlan", LanChatListenerPathPlan.from(pathSet));
         receiverLifecycle.reconcileCompletePlan(Collections.singletonList(path));
 
-        awaitStartupListenerSettled(receiver);
-        Object startupSocket = getField(receiver, "rescueSocketRef");
-        if (startupSocket instanceof DatagramSocket && !((DatagramSocket) startupSocket).isClosed()) {
-            invoke(receiver, "requestRescueListenerRestart",
-                    new Class<?>[]{String.class}, "two-service-integration-test");
-        } else {
-            invoke(receiver, "triggerRescueListener");
-        }
+        // Startup and its initial Listener were fully retired before the synthetic Path
+        // snapshot was published. Start exactly one fresh production primary receive loop.
+        invoke(receiver, "triggerRescueListener");
         awaitListenerReady(receiver, receiverRuntime, pathFingerprint);
-    }
-
-    private void awaitSenderStartupListenerAttempt() throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (System.nanoTime() < deadline) {
-            Object listening = getField(sender, "isListeningForRescue");
-            Object socketValue = getField(sender, "rescueSocketRef");
-            if (socketValue instanceof DatagramSocket) {
-                DatagramSocket socket = (DatagramSocket) socketValue;
-                if (!socket.isClosed()) {
-                    Thread worker = (Thread) getField(sender, "rescueListenerThread");
-                    LanChatListenerInstance instance =
-                            (LanChatListenerInstance) getField(sender, "activeLanChatListenerInstance");
-                    assertNotNull("second Service must expose the exact startup listener owner", instance);
-                    invoke(sender, "revokeLanChatListenerResource",
-                            new Class<?>[]{LanChatListenerInstance.class}, instance);
-                    socket.close();
-                    awaitThreadStopped(worker);
-                }
-                return;
-            }
-            if (Boolean.FALSE.equals(listening)) return;
-            Thread.sleep(10L);
-        }
-        fail("second Service did not settle its initial UDP/8888 listener attempt");
     }
 
     private static void awaitThreadStopped(Thread thread) throws Exception {
@@ -458,13 +473,123 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
                 store.allTargetsAcked(messageId));
     }
 
-    private static void awaitStartupListenerSettled(TrackingService service) throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    /**
+     * Retire real asynchronous startup independently for each Service before publishing
+     * the synthetic two-node Path topology. The Service remains active: callbacks are
+     * unregistered explicitly rather than using serviceDestroyed as a test shortcut.
+     */
+    private static void awaitStartupAndQuiesceService(TrackingService service,
+            LanChatListenerRuntime runtime) throws Exception {
+        Thread startup = (Thread) getField(service, "startupThread");
+        if (startup != null && startup != Thread.currentThread()) {
+            startup.join(15_000L);
+            assertFalse("each Service startup worker must finish before fixture setup",
+                    startup.isAlive());
+        }
+
+        ConnectivityManager connectivity = (ConnectivityManager)
+                service.getSystemService(Context.CONNECTIVITY_SERVICE);
+        Method cleanupCallbacks = TrackingService.class.getDeclaredMethod(
+                "cleanupNetworkCallbacks", ConnectivityManager.class);
+        cleanupCallbacks.setAccessible(true);
+        assertTrue("each Service must unregister startup NetworkCallbacks",
+                (Boolean) cleanupCallbacks.invoke(service, connectivity));
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        setField(service, "lanChatListenerPathPlan", null);
+        List<Thread> workers = collectListenerWorkers(service, runtime);
+        List<DatagramSocket> sockets = new ArrayList<>();
+        collectServiceSockets(service, runtime, sockets);
+        Method closeIngress = TrackingService.class.getDeclaredMethod("closeLanChatIngressSocket");
+        closeIngress.setAccessible(true);
+        closeIngress.invoke(service);
+        for (Thread worker : workers) joinWorker(worker, "startup listener");
+        for (DatagramSocket socket : sockets) {
+            assertTrue("startup ingress socket must be closed before synthetic Path setup",
+                    socket.isClosed());
+        }
+
+        ((Handler) getField(service, "handler")).removeCallbacksAndMessages(null);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertNull("startup Listener Instance must be retired", getField(service,
+                "activeLanChatListenerInstance"));
+        assertFalse("startup Listener running flag must be false",
+                (Boolean) getField(service, "isListeningForRescue"));
+        assertTrue("startup Runtime must contain no Listener instances",
+                runtime.instanceSnapshot().isEmpty());
+        assertFalse("quiescing test setup must not destroy the Service",
+                (Boolean) getField(service, "serviceDestroyed"));
+    }
+
+    private static List<Thread> collectListenerWorkers(TrackingService service,
+            LanChatListenerRuntime runtime) throws Exception {
+        List<Thread> workers = new ArrayList<>();
+        if (service == null) return workers;
+        Object primary = getField(service, "rescueListenerThread");
+        if (primary instanceof Thread && !workers.contains(primary)) workers.add((Thread) primary);
+        Object active = getField(service, "activeLanChatListenerInstance");
+        if (active instanceof LanChatListenerInstance) {
+            Thread worker = ((LanChatListenerInstance) active).thread();
+            if (worker != null && !workers.contains(worker)) workers.add(worker);
+        }
+        if (runtime != null) {
+            for (LanChatListenerInstance instance : runtime.instanceSnapshot()) {
+                Thread worker = instance == null ? null : instance.thread();
+                if (worker != null && !workers.contains(worker)) workers.add(worker);
+            }
+        }
+        return workers;
+    }
+
+    private static void collectServiceSockets(TrackingService service,
+            LanChatListenerRuntime runtime, List<DatagramSocket> sockets) throws Exception {
+        if (service == null) return;
+        Object primary = getField(service, "rescueSocketRef");
+        if (primary instanceof DatagramSocket && !sockets.contains(primary)) {
+            sockets.add((DatagramSocket) primary);
+        }
+        Object active = getField(service, "activeLanChatListenerInstance");
+        if (active instanceof LanChatListenerInstance) {
+            DatagramSocket socket = ((LanChatListenerInstance) active).socket();
+            if (socket != null && !sockets.contains(socket)) sockets.add(socket);
+        }
+        if (runtime != null) {
+            for (LanChatListenerInstance instance : runtime.instanceSnapshot()) {
+                DatagramSocket socket = instance == null ? null : instance.socket();
+                if (socket != null && !sockets.contains(socket)) sockets.add(socket);
+            }
+        }
+    }
+
+    private static void joinWorker(Thread worker, String role) throws Exception {
+        if (worker == null || worker == Thread.currentThread()) return;
+        worker.join(5_000L);
+        assertFalse(role + " worker must terminate: " + worker.getName(), worker.isAlive());
+    }
+
+    private static void awaitStoreClosed(LanChatStore store, String role) throws Exception {
+        if (store == null) return;
+        Field databaseField = getDeclaredField(store, "mDatabase");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         while (System.nanoTime() < deadline) {
-            Object socket = getField(service, "rescueSocketRef");
-            Object listening = getField(service, "isListeningForRescue");
-            if (socket instanceof DatagramSocket || Boolean.FALSE.equals(listening)) return;
+            SQLiteDatabase database = (SQLiteDatabase) databaseField.get(store);
+            boolean databaseClosed = database == null || !database.isOpen();
+            boolean closerAlive = false;
+            for (Thread thread : Thread.getAllStackTraces().keySet()) {
+                if (("LanChat-Store-Close".equals(thread.getName())) && thread.isAlive()) {
+                    closerAlive = true;
+                    break;
+                }
+            }
+            if (databaseClosed && !closerAlive) return;
             Thread.sleep(10L);
+        }
+        SQLiteDatabase database = (SQLiteDatabase) databaseField.get(store);
+        assertTrue(role + " Store closer must finish and SQLite handle must be closed",
+                database == null || !database.isOpen());
+        for (Thread thread : Thread.getAllStackTraces().keySet()) {
+            assertFalse(role + " Store close worker must terminate",
+                    "LanChat-Store-Close".equals(thread.getName()) && thread.isAlive());
         }
     }
 
