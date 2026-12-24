@@ -1,0 +1,90 @@
+package com.example.devicefinder;
+
+import android.util.Log;
+
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * Gate-0 only: proves direct UDP reachability between two independently booted AVD guests.
+ * Run the receiver role on one AVD and the sender role on the other; never run both roles
+ * inside one emulator or route packets through the host.
+ */
+@RunWith(AndroidJUnit4.class)
+public final class E4DualAvdUdpTopologySmokeTest {
+    private static final String TAG = "E4DualAvdUdpSmoke";
+    private static final int RECEIVER_PORT = 18888;
+    private static final int RECEIVE_TIMEOUT_MS = 45000;
+
+    @Test
+    public void directGuestToGuestUdpEcho() throws Exception {
+        android.os.Bundle args = InstrumentationRegistry.getArguments();
+        String role = args.getString("e4Role", "");
+        String nonce = args.getString("e4Nonce", "");
+        assertTrue("e4Role must be receiver or sender", role.equals("receiver") || role.equals("sender"));
+        assertTrue("e4Nonce is required", !nonce.isEmpty());
+
+        if ("receiver".equals(role)) {
+            runReceiver(nonce);
+        } else {
+            String receiverIp = args.getString("e4ReceiverIp", "");
+            assertNotNull("e4ReceiverIp is required for sender role", receiverIp);
+            runSender(receiverIp, nonce);
+        }
+    }
+
+    private static void runReceiver(String nonce) throws Exception {
+        byte[] expected = ("E4-AVD-UDP-SMOKE:" + nonce).getBytes(StandardCharsets.UTF_8);
+        try (DatagramSocket socket = new DatagramSocket(RECEIVER_PORT)) {
+            socket.setSoTimeout(RECEIVE_TIMEOUT_MS);
+            Log.i(TAG, "READY nonce=" + nonce + " port=" + RECEIVER_PORT);
+            byte[] buffer = new byte[512];
+            DatagramPacket incoming = new DatagramPacket(buffer, buffer.length);
+            socket.receive(incoming);
+            String payload = new String(incoming.getData(), incoming.getOffset(),
+                    incoming.getLength(), StandardCharsets.UTF_8);
+            assertEquals("receiver got unexpected UDP payload", new String(expected, StandardCharsets.UTF_8), payload);
+            assertTrue("sender and receiver must have different guest addresses",
+                    !incoming.getAddress().isAnyLocalAddress());
+            byte[] response = ("E4-AVD-UDP-ECHO:" + nonce).getBytes(StandardCharsets.UTF_8);
+            DatagramPacket outgoing = new DatagramPacket(response, response.length,
+                    incoming.getAddress(), incoming.getPort());
+            socket.send(outgoing);
+            Log.i(TAG, "RECEIVED_AND_ECHOED nonce=" + nonce
+                    + " sender=" + incoming.getAddress().getHostAddress()
+                    + " senderPort=" + incoming.getPort());
+        }
+    }
+
+    private static void runSender(String receiverIp, String nonce) throws Exception {
+        InetAddress receiver = InetAddress.getByName(receiverIp);
+        byte[] payload = ("E4-AVD-UDP-SMOKE:" + nonce).getBytes(StandardCharsets.UTF_8);
+        try (DatagramSocket socket = new DatagramSocket()) {
+            socket.setSoTimeout(10000);
+            socket.send(new DatagramPacket(payload, payload.length, receiver, RECEIVER_PORT));
+            byte[] buffer = new byte[512];
+            DatagramPacket response = new DatagramPacket(buffer, buffer.length);
+            socket.receive(response);
+            String actual = new String(response.getData(), response.getOffset(),
+                    response.getLength(), StandardCharsets.UTF_8);
+            assertEquals("receiver echo payload mismatch", "E4-AVD-UDP-ECHO:" + nonce, actual);
+            assertEquals("UDP echo must come from the receiver guest IP",
+                    receiver.getHostAddress(), response.getAddress().getHostAddress());
+            Log.i(TAG, "SENDER_ECHO_OK nonce=" + nonce
+                    + " receiver=" + response.getAddress().getHostAddress()
+                    + " receiverPort=" + response.getPort());
+        }
+    }
+}
