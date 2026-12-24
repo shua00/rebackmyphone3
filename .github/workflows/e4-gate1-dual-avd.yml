@@ -284,8 +284,8 @@ jobs:
           fi
 
           if ! wait "$RECEIVER_TEST_PID"; then
-            RECEIVER_TEST_PID=""
-            echo "Receiver instrumentation failed."
+            echo "Receiver instrumentation failed; ensuring remote test process is stopped."
+            stop_receiver_instrumentation
             cat "$RUNNER_TEMP/e4-gate1-receiver-instrumentation.log"
             bounded_logcat emulator-5556 -s E4Gate1:I
             bounded_logcat emulator-5556 -s TrackingService:D LanChat*:D
