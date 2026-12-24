@@ -60,11 +60,11 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
         RuntimeEnvironment.getApplication().deleteDatabase(DB_NAME);
         controller = Robolectric.buildService(TrackingService.class).create();
         service = controller.get();
+        runtime = (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
         // Finish real startup and retire its listeners before publishing the deterministic
         // Path snapshot. The receive loop under test is started afresh through production code.
         awaitStartupAndQuiesceLanListeners();
         store = (LanChatStore) getField(service, "lanChatStore");
-        runtime = (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
         registry = (LanChatPathRegistry) getField(service, "lanChatPathRegistry");
         lifecycle = (LanPathLifecycle) getField(service, "lanPathLifecycle");
 
