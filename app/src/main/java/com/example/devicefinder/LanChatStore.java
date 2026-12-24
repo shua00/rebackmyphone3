@@ -1564,7 +1564,7 @@ public final class LanChatStore extends SQLiteOpenHelper {
         db.beginTransaction();
         try {
             Cursor c = db.rawQuery("SELECT fragment_count,fragment_ack_bitmap FROM lan_outbox_targets " +
-                    "WHERE message_id=? AND peer_id=? AND status!='acked'",
+                    "WHERE message_id=? AND peer_id=?",
                     new String[]{messageId, peerId});
             int count;
             String bitmap;
@@ -1585,7 +1585,7 @@ public final class LanChatStore extends SQLiteOpenHelper {
             ContentValues values = new ContentValues();
             values.put("fragment_ack_bitmap", updatedBitmap);
             if (db.update("lan_outbox_targets", values,
-                    "message_id=? AND peer_id=? AND status!='acked'",
+                    "message_id=? AND peer_id=?",
                     new String[]{messageId, peerId}) != 1) return false;
             db.setTransactionSuccessful();
             return true;
@@ -1680,6 +1680,12 @@ public final class LanChatStore extends SQLiteOpenHelper {
         return new String(values);
     }
 
+    private static String repeatOnes(int count) {
+        char[] values = new char[count];
+        java.util.Arrays.fill(values, '1');
+        return new String(values);
+    }
+
     public boolean acknowledge(String messageId, String peerId) {
         // Empty identities must never become synthetic recipients during discovery ACK admission.
         if (messageId == null || messageId.length() == 0
@@ -1701,9 +1707,24 @@ public final class LanChatStore extends SQLiteOpenHelper {
             } finally { outbox.close(); }
             if (state.isEmpty()) return false;
 
+            // A verified whole-message chat.ack is stronger evidence than selective
+            // fragment ACKs: the receiver has assembled and committed every fragment.
+            // Complete the durable bitmap here so a fast final ACK cannot race the last
+            // chat.fragment.ack worker and leave a terminal target with a partial bitmap.
+            int fragmentCount = 0;
+            Cursor fragmentProgress = db.rawQuery(
+                    "SELECT fragment_count FROM lan_outbox_targets WHERE message_id=? AND peer_id=?",
+                    new String[]{messageId, peerId});
+            try {
+                if (fragmentProgress.moveToFirst()) fragmentCount = fragmentProgress.getInt(0);
+            } finally { fragmentProgress.close(); }
+
             ContentValues ackValues = new ContentValues();
             ackValues.put("status", LanChatDeliveryState.TARGET_ACKED);
             ackValues.put("last_ack_at", now);
+            if (fragmentCount >= 1 && fragmentCount <= 1024) {
+                ackValues.put("fragment_ack_bitmap", repeatOnes(fragmentCount));
+            }
             int changed = db.update("lan_outbox_targets", ackValues,
                     "message_id=? AND peer_id=?", new String[]{messageId, peerId});
             if (changed == 0) {
