@@ -159,6 +159,18 @@ jobs:
           "$ADB" -s emulator-5554 shell cmd wifi status || true
           "$ADB" -s emulator-5556 shell cmd wifi status || true
 
+          # Keep the real TrackingService test roles off the remote control plane.
+          # Only same-subnet guest traffic is allowed; this prevents unrelated queued
+          # HTTP commands (for example restart_udp) from revoking the test ACK lease.
+          for serial in emulator-5554 emulator-5556; do
+            "$ADB" -s "$serial" root
+            timeout 60 "$ADB" -s "$serial" wait-for-device
+            "$ADB" -s "$serial" shell iptables -I OUTPUT 1 -d "$SENDER_SUBNET" -j ACCEPT
+            "$ADB" -s "$serial" shell iptables -I OUTPUT 2 -j REJECT
+            "$ADB" -s "$serial" shell ip6tables -I OUTPUT 1 -j REJECT
+            "$ADB" -s "$serial" shell iptables -S OUTPUT
+          done
+
           for serial in emulator-5554 emulator-5556; do
             "$ADB" -s "$serial" install -r app/build/outputs/apk/debug/app-debug.apk
             "$ADB" -s "$serial" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
