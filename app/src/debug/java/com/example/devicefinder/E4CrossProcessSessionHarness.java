@@ -407,12 +407,12 @@ final class E4CrossProcessSessionHarness {
         throw new IllegalStateException("sender's startup listener did not settle before ACK socket setup");
     }
 
-    private void startAckReceiver() {
+    private void startAckReceiver() throws Exception {
         ackReceiverRunning = true;
         ackReceiverFailure = "";
         final DatagramSocket socket = sessionSocket;
         final LanChatDispatchContext context = sessionContext;
-        ackReceiverThread = new Thread(() -> {
+        Thread thread = new Thread(() -> {
             while (ackReceiverRunning && socket != null && !socket.isClosed()) {
                 byte[] buffer = new byte[4096];
                 DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
@@ -431,8 +431,17 @@ final class E4CrossProcessSessionHarness {
             }
             ackReceiverRunning = false;
         }, "E4-Production-ACK-Ingress");
-        ackReceiverThread.setDaemon(true);
-        ackReceiverThread.start();
+        thread.setDaemon(true);
+        if (sessionInstance == null || !sessionInstance.attachThread(thread)) {
+            throw new IllegalStateException("E4 ACK ingress thread could not attach to its Listener owner");
+        }
+        ackReceiverThread = thread;
+        // Keep the Service's single-listener ownership flags consistent with the test-owned
+        // ACK ingress Lease. Otherwise the startup listener's delayed retry callback can
+        // race this Listener and claim the same Service/path slot.
+        setField("rescueListenerThread", thread);
+        setField("isListeningForRescue", true);
+        thread.start();
     }
 
     private String listenerPathFingerprint(LanNetworkPath path) throws Exception {
@@ -515,6 +524,23 @@ final class E4CrossProcessSessionHarness {
                 Thread.currentThread().interrupt();
             }
         }
+        try {
+            if (instance != null) listenerRuntime().removeInstance(instance);
+            Object lock = field("rescueLock");
+            synchronized (lock) {
+                if (field("activeLanChatListenerInstance") == instance) {
+                    setField("activeLanChatListenerInstance", null);
+                    setField("rescueListenerThread", null);
+                    setField("isListeningForRescue", false);
+                    if (field("rescueSocketRef") == socket) {
+                        setField("rescueSocketRef", null);
+                        setField("rescueSocketPathFingerprint", null);
+                        setField("rescueSocketBoundPath", null);
+                        setField("lanChatBoundWifiNetwork", null);
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
         sessionSocket = null;
         sessionLease = null;
         sessionInstance = null;
