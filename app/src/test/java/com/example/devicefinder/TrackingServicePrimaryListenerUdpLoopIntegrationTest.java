@@ -114,8 +114,10 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
         if (service != null) {
             Object socket = getField(service, "rescueSocketRef");
             if (socket instanceof DatagramSocket) primarySocket = (DatagramSocket) socket;
-            Object worker = getField(service, "rescueListenerThread");
-            if (worker instanceof Thread) listenerWorkers.add((Thread) worker);
+            Object primaryWorkerObject = getField(service, "rescueListenerThread");
+            if (primaryWorkerObject instanceof Thread) {
+                listenerWorkers.add((Thread) primaryWorkerObject);
+            }
             Object current = getField(service, "activeLanChatListenerInstance");
             if (current instanceof LanChatListenerInstance) {
                 Thread activeWorker = ((LanChatListenerInstance) current).thread();
