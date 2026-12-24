@@ -32,8 +32,8 @@ public final class E4IndependentProcessIsolationTest {
         BoundService local = bind(context, E4LocalProcessService.class);
         BoundService remote = bind(context, E4RemoteProcessService.class);
         try {
-            Bundle localInfo = request(local.messenger, 1, null);
-            Bundle remoteInfo = request(remote.messenger, 1, null);
+            Bundle localInfo = request(local.currentMessenger(), 1, null);
+            Bundle remoteInfo = request(remote.currentMessenger(), 1, null);
             assertTrue(localInfo.getString("error", ""), localInfo.getBoolean("ok"));
             assertTrue(remoteInfo.getString("error", ""), remoteInfo.getBoolean("ok"));
             assertNotEquals("Debug services must have different Linux PIDs",
@@ -44,14 +44,14 @@ public final class E4IndependentProcessIsolationTest {
             Bundle write = new Bundle();
             write.putString("key", "e4-process-isolation-marker");
             write.putString("value", "local-only");
-            assertTrue(request(local.messenger, 2, write).getBoolean("ok"));
+            assertTrue(request(local.currentMessenger(), 2, write).getBoolean("ok"));
 
-            Bundle remoteRead = request(remote.messenger, 3, write);
+            Bundle remoteRead = request(remote.currentMessenger(), 3, write);
             assertTrue(remoteRead.getBoolean("ok"));
             assertFalse("a write in the local process must not appear in remote SQLite",
                     remoteRead.getBoolean("present"));
 
-            Bundle localRead = request(local.messenger, 3, write);
+            Bundle localRead = request(local.currentMessenger(), 3, write);
             assertTrue(localRead.getBoolean("ok"));
             assertTrue("the local ledger must retain its own committed marker",
                     localRead.getBoolean("present"));
@@ -70,10 +70,10 @@ public final class E4IndependentProcessIsolationTest {
         BoundService sender = bind(context, E4LocalProcessService.class);
         BoundService receiver = bind(context, E4RemoteProcessService.class);
         try {
-            Bundle receiverInfo = request(receiver.messenger,
+            Bundle receiverInfo = request(receiver.currentMessenger(),
                     E4CrossProcessSessionHarness.CONFIGURE_RECEIVER, null);
             assertTrue(receiverInfo.getString("error", ""), receiverInfo.getBoolean("ok"));
-            Bundle senderInfo = request(sender.messenger,
+            Bundle senderInfo = request(sender.currentMessenger(),
                     E4CrossProcessSessionHarness.CONFIGURE_SENDER, null);
             assertTrue(senderInfo.getString("error", ""), senderInfo.getBoolean("ok"));
 
@@ -92,14 +92,14 @@ public final class E4IndependentProcessIsolationTest {
             // Run two independent durable messages over the same process pair and path.
             // This catches a first-window/continuation race that a single successful send
             // could otherwise miss.
-            assertLongMessageRoundTrip(sender.messenger, receiver.messenger,
+            assertLongMessageRoundTrip(sender.currentMessenger(), receiver.currentMessenger(),
                     "e4-cross-process-long-20261224-a", 'E');
-            assertLongMessageRoundTrip(sender.messenger, receiver.messenger,
+            assertLongMessageRoundTrip(sender.currentMessenger(), receiver.currentMessenger(),
                     "e4-cross-process-long-20261224-b", 'R');
         } finally {
-            try { request(sender.messenger, E4CrossProcessSessionHarness.STOP_SESSION, null); }
+            try { request(sender.currentMessenger(), E4CrossProcessSessionHarness.STOP_SESSION, null); }
             catch (Exception ignored) { }
-            try { request(receiver.messenger, E4CrossProcessSessionHarness.STOP_SESSION, null); }
+            try { request(receiver.currentMessenger(), E4CrossProcessSessionHarness.STOP_SESSION, null); }
             catch (Exception ignored) { }
             context.unbindService(sender.connection);
             context.unbindService(receiver.connection);
@@ -118,11 +118,11 @@ public final class E4IndependentProcessIsolationTest {
         final String messageId = "e4-process-restart-inbox-20261224";
         final String body = "E4 durable Inbox survives receiver process death and recreation";
         try {
-            Bundle receiverInfo = request(receiver.messenger,
+            Bundle receiverInfo = request(receiver.currentMessenger(),
                     E4CrossProcessSessionHarness.CONFIGURE_RECEIVER, null);
             assertTrue(receiverInfo.getString("error", ""), receiverInfo.getBoolean("ok"));
             stage = "configure sender";
-            Bundle senderInfo = request(sender.messenger,
+            Bundle senderInfo = request(sender.currentMessenger(),
                     E4CrossProcessSessionHarness.CONFIGURE_SENDER, null);
             assertTrue(senderInfo.getString("error", ""), senderInfo.getBoolean("ok"));
             stage = "send durable message";
@@ -134,7 +134,7 @@ public final class E4IndependentProcessIsolationTest {
             Bundle send = new Bundle();
             send.putString("messageId", messageId);
             send.putString("body", body);
-            Bundle admitted = request(sender.messenger,
+            Bundle admitted = request(sender.currentMessenger(),
                     E4CrossProcessSessionHarness.SEND_LONG_MESSAGE, send);
             assertTrue(admitted.getString("error", ""), admitted.getBoolean("ok"));
             assertEquals("short restart fixture must use one authenticated datagram",
@@ -147,7 +147,7 @@ public final class E4IndependentProcessIsolationTest {
             Bundle senderStatus = null;
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
             while (System.nanoTime() < deadline) {
-                senderStatus = request(sender.messenger,
+                senderStatus = request(sender.currentMessenger(),
                         E4CrossProcessSessionHarness.SENDER_STATUS, query);
                 assertTrue(senderStatus.getString("error", ""), senderStatus.getBoolean("ok"));
                 assertTrue("sender ACK ingress failed: "
@@ -164,7 +164,7 @@ public final class E4IndependentProcessIsolationTest {
                             && senderStatus.getBoolean("targetAcked"));
 
             stage = "verify receiver Inbox before death";
-            Bundle beforeDeath = request(receiver.messenger,
+            Bundle beforeDeath = request(receiver.currentMessenger(),
                     E4CrossProcessSessionHarness.RECEIVER_STATUS, query);
             assertTrue(beforeDeath.getBoolean("inboxPresent"));
             assertEquals(body, beforeDeath.getString("inboxBody"));
@@ -181,10 +181,21 @@ public final class E4IndependentProcessIsolationTest {
             // is allowed to masquerade as process-death recovery.
             stage = "kill receiver Linux process";
             android.os.Process.killProcess(oldPid);
-            stage = "bind recreated receiver process";
-            restartedReceiver = bind(context, E4RemoteProcessService.class);
+            assertTrue("ServiceConnection must observe the receiver process death",
+                    receiver.awaitDisconnected(15L, TimeUnit.SECONDS));
+            stage = "wait for automatic bound-Service recreation";
+            if (!receiver.awaitReconnected(10L, TimeUnit.SECONDS)) {
+                // If Android does not auto-rebind a bound-only Service on this build, a
+                // fresh BIND_AUTO_CREATE connection explicitly requests recreation.
+                restartedReceiver = bind(context, E4RemoteProcessService.class);
+            }
             stage = "probe recreated receiver";
-            Bundle restartedProbe = request(restartedReceiver.messenger, 1, null);
+            Messenger restartedMessenger = receiver.currentMessenger();
+            if (restartedMessenger == null && restartedReceiver != null) {
+                restartedMessenger = restartedReceiver.currentMessenger();
+            }
+            assertNotNull("recreated Service must expose a fresh Binder", restartedMessenger);
+            Bundle restartedProbe = request(restartedMessenger, 1, null);
             assertTrue(restartedProbe.getString("error", ""), restartedProbe.getBoolean("ok"));
             assertNotEquals("receiver must be recreated in a new Linux process",
                     oldPid, restartedProbe.getInt("pid"));
@@ -192,7 +203,7 @@ public final class E4IndependentProcessIsolationTest {
                     oldDatabasePath, restartedProbe.getString("databasePath"));
 
             stage = "configure recreated Listener";
-            Bundle restartedListener = request(restartedReceiver.messenger,
+            Bundle restartedListener = request(restartedMessenger,
                     E4CrossProcessSessionHarness.CONFIGURE_RECEIVER, null);
             assertTrue(restartedListener.getString("error", ""), restartedListener.getBoolean("ok"));
             assertNotEquals("a new Service Epoch must invalidate all old process-local PathVersions",
@@ -200,7 +211,7 @@ public final class E4IndependentProcessIsolationTest {
             assertEquals(8888, restartedListener.getInt("listenerPort"));
 
             stage = "verify durable Inbox after restart";
-            Bundle afterRestart = request(restartedReceiver.messenger,
+            Bundle afterRestart = request(restartedMessenger,
                     E4CrossProcessSessionHarness.RECEIVER_STATUS, query);
             assertTrue("the durable Inbox row must survive receiver process death",
                     afterRestart.getBoolean("inboxPresent"));
@@ -216,9 +227,10 @@ public final class E4IndependentProcessIsolationTest {
             assertTrue("recreated resource owner must be active",
                     afterRestart.getBoolean("receiverResourceOwnerActive"));
         } catch (Throwable failure) {
-            throw new AssertionError("E4-C process-restart evidence failed at stage=" + stage, failure);
+            throw new AssertionError("E4-C process-restart evidence failed at stage=" + stage
+                    + ", cause=" + failure, failure);
         } finally {
-            try { request(sender.messenger, E4CrossProcessSessionHarness.STOP_SESSION, null); }
+            try { request(sender.currentMessenger(), E4CrossProcessSessionHarness.STOP_SESSION, null); }
             catch (Exception ignored) { }
             context.unbindService(sender.connection);
             context.unbindService(receiver.connection);
@@ -354,20 +366,20 @@ public final class E4IndependentProcessIsolationTest {
 
     private static BoundService bind(Context context, Class<?> serviceClass) throws Exception {
         Intent intent = new Intent(context, serviceClass);
-        CountDownLatch connected = new CountDownLatch(1);
-        final Messenger[] messenger = new Messenger[1];
+        ConnectionState state = new ConnectionState();
         ServiceConnection connection = new ServiceConnection() {
             @Override public void onServiceConnected(ComponentName name, IBinder binder) {
-                messenger[0] = new Messenger(binder);
-                connected.countDown();
+                state.onConnected(binder);
             }
-            @Override public void onServiceDisconnected(ComponentName name) { }
+            @Override public void onServiceDisconnected(ComponentName name) {
+                state.onDisconnected();
+            }
         };
         assertTrue("Debug test Service must bind", context.bindService(intent, connection,
                 Context.BIND_AUTO_CREATE));
-        assertTrue("Debug test Service did not connect", connected.await(TIMEOUT_SECONDS,
-                TimeUnit.SECONDS));
-        return new BoundService(connection, messenger[0]);
+        assertTrue("Debug test Service did not connect",
+                state.connected.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+        return new BoundService(connection, state);
     }
 
     private static Bundle request(Messenger target, int what, Bundle data) throws Exception {
@@ -389,12 +401,39 @@ public final class E4IndependentProcessIsolationTest {
         return response[0];
     }
 
+    private static final class ConnectionState {
+        final CountDownLatch connected = new CountDownLatch(1);
+        final CountDownLatch disconnected = new CountDownLatch(1);
+        final CountDownLatch reconnected = new CountDownLatch(1);
+        volatile Messenger messenger;
+        private int connectionCount;
+
+        synchronized void onConnected(IBinder binder) {
+            messenger = new Messenger(binder);
+            connectionCount++;
+            if (connectionCount == 1) connected.countDown();
+            else reconnected.countDown();
+        }
+
+        void onDisconnected() {
+            messenger = null;
+            disconnected.countDown();
+        }
+    }
+
     private static final class BoundService {
         final ServiceConnection connection;
-        final Messenger messenger;
-        BoundService(ServiceConnection connection, Messenger messenger) {
+        final ConnectionState state;
+        BoundService(ServiceConnection connection, ConnectionState state) {
             this.connection = connection;
-            this.messenger = messenger;
+            this.state = state;
+        }
+        Messenger currentMessenger() { return state.messenger; }
+        boolean awaitDisconnected(long timeout, TimeUnit unit) throws InterruptedException {
+            return state.disconnected.await(timeout, unit);
+        }
+        boolean awaitReconnected(long timeout, TimeUnit unit) throws InterruptedException {
+            return state.reconnected.await(timeout, unit);
         }
     }
 }
