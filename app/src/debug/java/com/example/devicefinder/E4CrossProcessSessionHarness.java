@@ -119,6 +119,8 @@ final class E4CrossProcessSessionHarness {
         result.putString("pathFingerprint", fingerprint);
         result.putInt("listenerPort", socket.getLocalPort());
         result.putLong("listenerGeneration", lease.generation);
+        result.putString("serviceEpoch", lease.pathVersion == null ? "" : lease.pathVersion.serviceEpoch);
+        result.putLong("resourceLeaseId", lease.resourceLeaseId);
     }
 
     private void configureSender(Bundle result) throws Exception {
