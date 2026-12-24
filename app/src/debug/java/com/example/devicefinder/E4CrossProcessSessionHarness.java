@@ -248,6 +248,24 @@ final class E4CrossProcessSessionHarness {
                 && sessionSocket != null && !sessionSocket.isClosed()
                 && Boolean.TRUE.equals(invoke("isCurrentLanChatSocket",
                         new Class<?>[]{DatagramSocket.class, long.class}, sessionSocket, generation)));
+        result.putBoolean("sessionDispatchContextCurrent",
+                sessionContext != null && sessionContext.isCurrent());
+        result.putInt("runtimeListenerCount", listenerRuntime().unicastListenerCount());
+        result.putInt("registryListenerCount", pathRegistry().unicastListenerCount());
+        boolean routeBindingCurrent = false;
+        if (sessionPath != null && sessionSocket != null) {
+            routeBindingCurrent = pathRegistry().findCurrentPeerRouteBinding(
+                    service.e4PeerId(), sessionPathFingerprint, sessionSocket, generation,
+                    new InetSocketAddress(sessionPath.localAddress, RECEIVER_PORT),
+                    SystemClock.elapsedRealtime()) != null;
+        }
+        result.putBoolean("sessionRouteBindingCurrent", routeBindingCurrent);
+        Object activeAdvances = field("activeLanChatFragmentAdvances");
+        Object pendingAdvances = field("pendingLanChatFragmentAdvances");
+        result.putInt("activeFragmentAdvanceCount",
+                activeAdvances instanceof java.util.Set ? ((java.util.Set<?>) activeAdvances).size() : -1);
+        result.putInt("pendingFragmentAdvanceCount",
+                pendingAdvances instanceof java.util.Set ? ((java.util.Set<?>) pendingAdvances).size() : -1);
         List<LanChatStore.Target> targets = store.loadTargets(messageId);
         result.putInt("targetCount", targets.size());
         StringBuilder targetSummary = new StringBuilder();
