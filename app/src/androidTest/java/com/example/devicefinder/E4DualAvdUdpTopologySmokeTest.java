@@ -12,6 +12,7 @@ import org.junit.runner.RunWith;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 
 import static org.junit.Assert.assertEquals;
@@ -39,17 +40,21 @@ public final class E4DualAvdUdpTopologySmokeTest {
         assertTrue("e4Nonce is required", !nonce.isEmpty());
 
         if ("receiver".equals(role)) {
-            runReceiver(nonce, args.getString("e4OwnIp", ""));
+            runReceiver(nonce, args.getString("e4OwnIp", ""),
+                    args.getString("e4ExpectedPeerIp", ""));
         } else {
             String receiverIp = args.getString("e4ReceiverIp", "");
             assertNotNull("e4ReceiverIp is required for sender role", receiverIp);
-            runSender(receiverIp, nonce);
+            runSender(receiverIp, args.getString("e4OwnIp", ""), nonce);
         }
     }
 
-    private static void runReceiver(String nonce, String ownIp) throws Exception {
+    private static void runReceiver(String nonce, String ownIp, String expectedPeerIp) throws Exception {
         byte[] expected = ("E4-AVD-UDP-SMOKE:" + nonce).getBytes(StandardCharsets.UTF_8);
-        try (DatagramSocket socket = new DatagramSocket(RECEIVER_PORT)) {
+        assertTrue("e4OwnIp is required for receiver role", !ownIp.isEmpty());
+        assertTrue("e4ExpectedPeerIp is required for receiver role", !expectedPeerIp.isEmpty());
+        try (DatagramSocket socket = new DatagramSocket(null)) {
+            socket.bind(new InetSocketAddress(InetAddress.getByName(ownIp), RECEIVER_PORT));
             socket.setSoTimeout(RECEIVE_TIMEOUT_MS);
             Log.i(TAG, "READY nonce=" + nonce + " port=" + RECEIVER_PORT);
             byte[] buffer = new byte[512];
@@ -58,9 +63,8 @@ public final class E4DualAvdUdpTopologySmokeTest {
             String payload = new String(incoming.getData(), incoming.getOffset(),
                     incoming.getLength(), StandardCharsets.UTF_8);
             assertEquals("receiver got unexpected UDP payload", new String(expected, StandardCharsets.UTF_8), payload);
-            assertTrue("e4OwnIp is required for receiver role", !ownIp.isEmpty());
-            assertTrue("sender and receiver must have different guest addresses",
-                    !ownIp.equals(incoming.getAddress().getHostAddress()));
+            assertEquals("packet must arrive from the sender wlan0 address", expectedPeerIp,
+                    incoming.getAddress().getHostAddress());
             byte[] response = ("E4-AVD-UDP-ECHO:" + nonce).getBytes(StandardCharsets.UTF_8);
             DatagramPacket outgoing = new DatagramPacket(response, response.length,
                     incoming.getAddress(), incoming.getPort());
@@ -71,10 +75,12 @@ public final class E4DualAvdUdpTopologySmokeTest {
         }
     }
 
-    private static void runSender(String receiverIp, String nonce) throws Exception {
+    private static void runSender(String receiverIp, String senderIp, String nonce) throws Exception {
         InetAddress receiver = InetAddress.getByName(receiverIp);
         byte[] payload = ("E4-AVD-UDP-SMOKE:" + nonce).getBytes(StandardCharsets.UTF_8);
-        try (DatagramSocket socket = new DatagramSocket()) {
+        assertTrue("e4OwnIp is required for sender role", !senderIp.isEmpty());
+        try (DatagramSocket socket = new DatagramSocket(null)) {
+            socket.bind(new InetSocketAddress(InetAddress.getByName(senderIp), 0));
             socket.setSoTimeout(10000);
             socket.send(new DatagramPacket(payload, payload.length, receiver, RECEIVER_PORT));
             byte[] buffer = new byte[512];
@@ -85,7 +91,10 @@ public final class E4DualAvdUdpTopologySmokeTest {
             assertEquals("receiver echo payload mismatch", "E4-AVD-UDP-ECHO:" + nonce, actual);
             assertEquals("UDP echo must come from the receiver guest IP",
                     receiver.getHostAddress(), response.getAddress().getHostAddress());
+            assertEquals("sender socket must use its wlan0 address", senderIp,
+                    socket.getLocalAddress().getHostAddress());
             Log.i(TAG, "SENDER_ECHO_OK nonce=" + nonce
+                    + " sender=" + socket.getLocalAddress().getHostAddress()
                     + " receiver=" + response.getAddress().getHostAddress()
                     + " receiverPort=" + response.getPort());
         }
