@@ -19,6 +19,8 @@ import org.junit.Assume;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import java.io.BufferedReader;
+import java.io.FileReader;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -192,6 +194,9 @@ public final class E4DualAvdProductionDeliveryTest {
                 Thread.sleep(200L);
             }
             assertNotNull(status);
+            String liveUdpSocketTables = status.getBoolean("inboxPresent") ? ""
+                    : " liveUdpSockets={" + readUdpSocketRows("/proc/net/udp")
+                    + " | " + readUdpSocketRows("/proc/net/udp6") + "}";
             assertTrue("receiver must commit the complete message to its own SQLite Inbox: "
                     + messageId
                     + " serviceSocketPresent=" + status.getBoolean("receiverServiceUdpSocketPresent")
@@ -219,6 +224,7 @@ public final class E4DualAvdProductionDeliveryTest {
                     + " serviceWifiNetwork=" + status.getString("receiverServiceUdpWifiNetwork", "")
                     + " defaultNetwork=" + status.getString("receiverDefaultNetwork", "")
                     + " allNetworks=" + status.getString("receiverAllAndroidNetworks", "")
+                    + liveUdpSocketTables
                     + " logs=" + status.getString("receiverRecentLogs"),
                     status.getBoolean("inboxPresent"));
             assertEquals("durable Inbox body must match exact sender payload",
@@ -237,6 +243,28 @@ public final class E4DualAvdProductionDeliveryTest {
                     + " bodyLength=" + expectedBody.length()
                     + " partialFragments=" + status.getInt("partialFragmentCount"));
         }
+    }
+
+    /** Snapshot the live kernel UDP bind table before test teardown closes production sockets. */
+    private static String readUdpSocketRows(String path) {
+        StringBuilder result = new StringBuilder(path).append(":");
+        try (BufferedReader reader = new BufferedReader(new FileReader(path))) {
+            String line;
+            boolean header = true;
+            while ((line = reader.readLine()) != null) {
+                if (header) {
+                    result.append(line);
+                    header = false;
+                } else if (line.matches(".*:[0-9A-Fa-f]{4} .*")
+                        && line.matches(".*:22[Bb]8\\s+.*")) {
+                    result.append(" || ").append(line.trim());
+                }
+            }
+        } catch (Exception error) {
+            result.append(" unavailable=").append(error.getClass().getSimpleName())
+                    .append(":").append(error.getMessage());
+        }
+        return result.toString();
     }
 
     private static String repeat(char value, int count) {
