@@ -113,6 +113,7 @@ final class E4CrossProcessSessionHarness {
         sessionPathFingerprint = fingerprint;
         receiverLease = lease;
         result.putInt("pid", android.os.Process.myPid());
+        result.putString("actualDeviceId", TrackingService.getUniqueDeviceId(service));
         result.putString("databasePath", currentStore().getWritableDatabase().getPath());
         result.putString("localAddress", path.localAddress.getHostAddress());
         result.putString("pathFingerprint", fingerprint);
@@ -183,6 +184,7 @@ final class E4CrossProcessSessionHarness {
             startAckReceiver();
 
             result.putInt("pid", android.os.Process.myPid());
+            result.putString("actualDeviceId", TrackingService.getUniqueDeviceId(service));
             result.putString("databasePath", currentStore().getWritableDatabase().getPath());
             result.putString("localAddress", path.localAddress.getHostAddress());
             result.putString("pathFingerprint", fingerprint);
@@ -242,7 +244,8 @@ final class E4CrossProcessSessionHarness {
         result.putBoolean("allTargetsAcked", store.allTargetsAcked(messageId));
         result.putString("ackReceiverFailure", ackReceiverFailure);
         result.putString("senderDeviceId", service.e4DeviceId());
-        result.putString("senderRecentLogs", FileLogger.getMemoryLogs());
+        result.putString("senderActualDeviceId", TrackingService.getUniqueDeviceId(service));
+        result.putString("senderRecentLogs", FileLogger.getMemoryLogs().replace("\\n", " || "));
         result.putBoolean("ackReceiverRunning", ackReceiverRunning);
         result.putBoolean("usableWifiLanPath",
                 Boolean.TRUE.equals(invoke("hasUsableWifiLanPath", new Class<?>[0])));
@@ -365,7 +368,19 @@ final class E4CrossProcessSessionHarness {
         result.putString("receiverListenerThreadName",
                 receiverThreadValue instanceof Thread ? ((Thread) receiverThreadValue).getName() : "none");
         result.putString("receiverDeviceId", service.e4DeviceId());
-        result.putString("receiverRecentLogs", FileLogger.getMemoryLogs());
+        result.putString("receiverActualDeviceId", TrackingService.getUniqueDeviceId(service));
+        result.putString("receiverListenerThreadState",
+                receiverThreadValue instanceof Thread ? ((Thread) receiverThreadValue).getState().name() : "none");
+        StringBuilder listenerStack = new StringBuilder();
+        if (receiverThreadValue instanceof Thread) {
+            for (StackTraceElement element : ((Thread) receiverThreadValue).getStackTrace()) {
+                if (listenerStack.length() > 0) listenerStack.append(" <- ");
+                listenerStack.append(element.getClassName()).append(".").append(element.getMethodName())
+                        .append(":").append(element.getLineNumber());
+            }
+        }
+        result.putString("receiverListenerThreadStack", listenerStack.toString());
+        result.putString("receiverRecentLogs", FileLogger.getMemoryLogs().replace("\\n", " || "));
     }
 
     private void awaitStartupInitialization() throws Exception {
