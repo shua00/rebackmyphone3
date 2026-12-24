@@ -2380,3 +2380,17 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - Headroom 可从现有 attempt/recovery 时间戳推导的候选已识别；首次 dispatch reservation 成功提交即释放新消息 headroom，不以 UDP 成功/ACK 为准，仍需迁移与并发测试。
 - Recovery promotion 必须先持久授予资格、容量可用时再事务性晋升；当前方法会立即将 retry_paused 改 pending 且无 ACTIVE cap。ACK/TTL 释放 ACTIVE 槽后的 re-plan wake seam 也需补齐。
 - 只读源码审计与文档更新；无 runtime/schema/test/workflow 变更，无 CI/AVD/真机/Armbian 通过声明。
+
+
+## 3.110 用户确认的推进顺序与 AVD 验收优先批次（2026-12-25）
+
+权威计划：`docs/AVD_INTEGRATION_ACCEPTANCE_PLAN_20261225.md`；治理事件：`GOV-2026-12-25-01`；决策 ID：`DEC-20261225-001`。
+
+- **用户确认的执行顺序：** 先恢复权威状态；随后优先推进 AVD/验收能力建设；再按既有决定推进 P19 未完成功能，并让专项测试与实现同步；最后逐批完成 CI、AVD、风险和证据收敛。
+- **实时基线（本次文档提交前）：** 生产 HEAD `4421afe55f409160504298d37adbad1e1921a890`；长期集成 HEAD `cacc0a463a1ab1689a2c619b4b1e3f5040c0be9f`。本次仅生产权威 Markdown 更新，不改 runtime/tests/workflows/schema/build。
+- **NSP-01：** 已完成；Provider 专项测试 6/6、Android 单测 619 项通过；Build Run `51616719900` 10/10 Jobs success；E4 Gate 1 Run `51616720024` success，均绑定集成 SHA `cacc0a463a1ab1689a2c619b4b1e3f5040c0be9f`。
+- **NSP-02：** 用户已授权仅在长期集成分支选择性接入 Provider；当前尚未接入 TrackingService。禁止整文件替换 TrackingService，不改生产分支，不吸收 PR #19 其他功能。
+- **E4 Gate 1 #58：** 两条 2700 字符长消息均 9/9 fragment ACK，Outbox target acked、Receiver Inbox committed、partialFragments=0。它证明固定 Wi-Fi 双 AVD 生产链路，不证明 VPN/热点/STA+AP/Path A→B/自然发现/ACK 撤销竞态/OEM。
+- **Harness 缺口：** 当前 Gate 1 已采集 PID、Listener count、Socket 和网络诊断，但 Listener count 尚未形成唯一 owner 的明确硬断言；单 AVD isolation job 的日志存在 skipped 测试，必须确认每个进程/SQLite/进程死亡用例的实际执行与结果，不能仅以 Job success 结案。
+- **当前唯一下一步：** BATCH-AVD-01 覆盖矩阵与 Harness 有效性审计；完成后执行已授权的 P19-NSP-02。
+- **授权边界：** 当前文档记录不授权生产同步、PR #19 整包合并、APK 安装、部署或真实设备操作。

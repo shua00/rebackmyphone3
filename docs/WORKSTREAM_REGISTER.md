@@ -23,13 +23,13 @@
 | WS-FIELD | #4029 手机现场问题调查 | P0 | IN_PROGRESS / CANDIDATE_IMPLEMENTATION | ZL-01–04完成；ZL-05A已补齐候选目标重试快照和advisory策略，但尚未接入发送构建循环；ZL-05B待完成统一路由准入及短/长消息构建计数测试 | PHONE_FIELD_TEST_LEDGER.md；[ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md](ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md) §7–§10；本文件 §20–§22 |
 | WS-AUDIT | 第三方审计成果复核与 PAUSE-007 收尾 | P1 | PAUSED | 保留 U-01..U-38 成果；核实材料完整性并逐项映射当前生产代码 | PAUSED_WORK_RESUME_REGISTER.md §6/§8 |
 | WS-STAGE0 | 三服务异构独立进程 E2E | P1 | IN_PROGRESS / PARTIALLY_VERIFIED / NOT EXIT | 已有三服务独立 OS process harness；不再从零搭建。因WS-FIELD P0日志增长专项优先，Stage-0 M1暂缓 | GOVERNANCE_MASTER.md §3.64–§3.66；本文件 §17–§19；PR #14/#15/#16 |
-| WS-VALIDATION | 仿真、故障注入与测试逃逸改进 | P1 | PLANNED | 设计网络、ACK/fragment、进程编排、Android lifecycle harness | ENGINEERING_VALIDATION_STANDARD.md |
+| WS-VALIDATION | 仿真、故障注入与测试逃逸改进 | P1 | IN_PROGRESS / AVD-01 | 先完成现有 Unit/Service/E4/设备覆盖矩阵与 Harness 有效性审计；首项核实 Gate 1 单 Listener/Socket owner 硬断言及单 AVD isolation 测试执行结果 | AVD_INTEGRATION_ACCEPTANCE_PLAN_20261225.md；ENGINEERING_VALIDATION_STANDARD.md |
 | WS-SOURCE-AUDIT | 全源码及跨模块审计方法 | P2 | PLANNED | 固定源码 manifest，建立文件/行为双维覆盖与跨模块复核 | SOURCE_AUDIT_COVERAGE_STANDARD.md |
 | WS-THIRD-PARTY | 第三方审计制度与供应方能力矩阵 | P2 | IN_PROGRESS（制度文档阶段性完成） | 建立审计者筛选、小范围试审和成本收益评估 | THIRD_PARTY_AUDIT_STANDARD.md |
 | WS-SELF-AUDIT | 助手/开发者自我审计与独立复核 | P1 | PLANNED | 将开工前、执行中、交付前自检变成每批验收清单 | ENGINEERING_VALIDATION_STANDARD.md |
 | WS-ASSETS | 长期工程资产治理、经验学习与跨项目验证 | P1 | IN_PROGRESS / A1-A2-COMPLETE / A3-COMPLETE | 维护项目专属与通用资产；将缺陷经验转成可执行规则/测试/门禁；跟踪成熟度、复用、跨项目采用与独立验证；执行复审、去重、替代/退役及效果评估 | ENGINEERING_ASSET_REGISTRY.md §15–§21；EXPERIENCE_LEARNING_PREVENTION_STANDARD.md；docs/knowledge/；本文件 §22 |
 | WS-ARCH | LAN P2P 架构与阶段性开发 | P2 | PAUSED / 按门禁恢复 | 遵守 Stage-0 → Design Freeze → Implementation 门禁 | GOVERNANCE_MASTER.md |
-| WS-PR19 | PR #19 INIT-04/Stage-0 选择性吸收与语义复核 | P1 | IN_PROGRESS / SELECTIVE_AUDIT | 已完成 NetworkCallback filter 首批；本轮完成 Outbox eligibility 与 peer backoff 互补评估；下一步先冻结 bounded scan 与单一 scheduler 组合设计 | GOVERNANCE_MASTER.md §3.105；REPOSITORY_BRANCH_REGISTER_2026-12-24.md §8；PR19_OUTBOX_PEER_DISCOVERY_COMPLEMENT_REVIEW_20261225.md |
+| WS-PR19 | PR #19 INIT-04/Stage-0 选择性吸收与语义复核 | P1 | IN_PROGRESS / SELECTIVE_IMPLEMENTATION | NetworkCallback filter 已吸收；NSP-01 已完成；先完成 AVD-01，再执行已授权的 NSP-02；Outbox eligibility 与 peer backoff 沿用既有决定，分批实现并同步专项测试 | GOVERNANCE_MASTER.md §3.105、§3.110；REPOSITORY_BRANCH_REGISTER_2026-12-24.md §8–§9；AVD_INTEGRATION_ACCEPTANCE_PLAN_20261225.md |
 
 本表中 WS-STAGE0 已按 2026-12-22 实时 GitHub 证据更新；其余工作线状态仍沿用最近登记快照，不能据此推断其在 2026-12-22 均已重新核验。恢复任何工作线时必须刷新证据。WS-FIELD 的 BLOCKED 表示等待现场原始证据，不表示工作取消。
 
@@ -1127,3 +1127,25 @@ E4 Gate1 #55：Sender/Receiver instrumentation 各 OK (1 test)；两条 2700-cha
 - Headroom 可从 target attempt/recovery 与 discovery attempt 时间戳推导；首次 dispatch reservation 成功提交即视为已尝试，仍需跨迁移/部分 ACK/reset 测试。
 - Recovery 事件授权与 ACTIVE promotion 分离；满载时资格持久保留，容量释放后经现有单一 Outbox wake planner 公平晋升。当前 ACK/TTL 释放容量后缺少直接 re-plan seam。
 - 状态：`RETENTION_AUDIT_COMPLETE / MANUAL_CLEANUP_EXISTS / AUTO_CLEANUP_MISSING / HEADROOM_CANDIDATE / RECOVERY_FAIRNESS_OPEN / READ_ONLY`。无 runtime/schema/test/workflow/CI/AVD 变化。
+
+
+## 67. AVD 验收能力优先建设（DEC-20261225-001）
+
+- **用户确认顺序：** 权威状态恢复 → AVD 验收能力建设 → P19 功能实现与专项测试同步 → 批次收敛。
+- **当前批次：** `BATCH-AVD-01`，`IN_PROGRESS`。
+- **基线：** integration/device-finder-mainline @ `cacc0a463a1ab1689a2c619b4b1e3f5040c0be9f`；Build #4544 / Run `51616719900` 10/10 success；E4 Gate 1 #58 / Run `51616720024` success。
+- **已确认边界：** Gate 1 两条 2700 字符消息各 9/9 ACK、Inbox committed；只证明固定 Wi-Fi 双 AVD 生产链路。Listener count 当前是诊断数据，尚未看到唯一 Listener/Socket owner 的硬断言。单 AVD isolation job 有 skipped 测试，必须核实实际执行结果。
+- **本批交付：** Unit/Service/E4/设备覆盖矩阵；每项场景的测试有效性与证据等级；进程 PID、SQLite path、Socket owner、Listener count、Service Epoch 的强断言与可观测性缺口清单。
+- **通过条件：** 关键进程/DB/Socket 不匹配必须使测试失败；passed/skipped/ignored 数量和测试名可审计；精确 SHA 与 artifacts 对应；未覆盖风险清楚。
+- **完成后唯一下一项：** P19-NSP-02，按已授权范围将 Provider 选择性接入 TrackingService；不得整文件替换。
+- **授权：** 测试/验收基础设施与集成分支范围内的必要测试改动；不修改生产 runtime，不生产同步，不合并 PR #19，不安装 APK、不部署、不启动真机测试。
+- **专题主记录：** `AVD_INTEGRATION_ACCEPTANCE_PLAN_20261225.md`。
+
+## 68. P19 已授权与待实施批次恢复
+
+- **NSP-01：** CLOSED_WITH_EVIDENCE；Provider 独立 capture/assembly 测试 6/6，Android 单测 619 项；Build Run `51616719900`、E4 Gate 1 Run `51616720024` 均绑定 integration SHA `cacc0a463a1ab1689a2c619b4b1e3f5040c0be9f`。
+- **NSP-02：** AUTHORIZED / NOT_IMPLEMENTED；仅 integration/device-finder-mainline；保留现有锁、Generation 单一写入点、完整快照门槛和消费者；不整文件替换 TrackingService，不改生产分支或 PR #19 状态。
+- **Outbox eligibility：** DESIGN_ACCEPTED / NOT_INTEGRATED；在完整最多 200 条快照做 message-level/per-target eligibility，再选最多 9 条；检查 endpoint retry cooldown；不引入当前阶段不必要的 keyset paging。
+- **Peer backoff：** DESIGN_ACCEPTED / NOT_INTEGRATED；递增 miss state 与现有唯一 Outbox scheduler/reservation 组合，不增加第二 timer；不重新方案比选。
+- **容量模型：** 暂缓扩展；仅保留已确认的 TTL 可配置、expiry 只标记 expired、自动终态历史清理复用维护调度、复用现有手动清理入口、不删除仍可恢复未 ACK 消息等最低要求。
+- **顺序：** BATCH-AVD-01 → P19-NSP-02 → Outbox eligibility → Peer backoff → P19 剩余明确待核验项逐批处理。每批代码与专项测试同步，CI 所有必需 Jobs 到终态，再进入下一批。

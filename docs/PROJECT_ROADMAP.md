@@ -298,3 +298,13 @@ INIT-04/Stage-0 由内部 PR #19 继续审查；ZL-03 A–D 由内部 PR #17 继
 - Headroom 首次 dispatch reservation 标记可从现有持久字段推导，但需迁移/部分 ACK/恢复 reset 测试。
 - Recovery grant 与 ACTIVE promotion 分离；满载时持久保留资格，容量释放后经现有单一 Outbox scheduler 公平晋升；补 ACK/TTL 容量释放后的 re-plan 触发。
 - 详见 Outbox 专项报告 §13–§14。只读审计与文档更新，无 runtime/schema/test/workflow/CI/AVD/设备验收。
+
+
+## §24 2026-12-25 执行顺序校准：AVD 能力先行、P19 分批同步验收
+
+- 用户确认：先恢复权威状态；优先推进 AVD/验收能力建设；随后按既有决定实施 P19 未完成项并同步专项测试；最后逐批收敛证据。
+- 首批 `BATCH-AVD-01`：盘点 Unit、Service Integration、E4 Gate 0/1、真实设备覆盖；核实测试是否真实执行、skipped/ignored、PID/SQLite/Socket/Listener owner 和 artifact/tested SHA。不得重建已有 Harness。
+- AVD-01 完成后，执行已授权的 `P19-NSP-02`，仅在 `integration/device-finder-mainline` 选择性接入 NetworkSnapshotProvider；保留 Service 锁、Generation 和消费者，不整文件替换 TrackingService。
+- 后续按既有决策依次推进 Outbox eligibility、Peer backoff；每批实现与专项测试同步，不重开已完成的比选，不扩张容量模型。
+- 最终每批须绑定精确代码/测试 SHA、所有必需 CI Jobs 终态、专项 AVD 证据、未覆盖风险与授权状态。生产同步仍需单独明确授权。
+- 专项执行主记录：`docs/AVD_INTEGRATION_ACCEPTANCE_PLAN_20261225.md`。

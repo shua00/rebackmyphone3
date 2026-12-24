@@ -185,3 +185,30 @@ ZL-03 A/B/D 与 ZL-04 已从待吸收队列移除；ZL-03 C 的 full per-peer pa
 - 容量分池待设计：waiting_peers 冻结、retry_paused 可恢复，两者均占 200 行/8 MiB；不自动淘汰未 ACK；新消息 admission headroom 与 retained hard cap 的数值待负载测量。
 - ACK fragment handler 以全局 loadPending 候选列表查 messageId，可能错过被筛掉但仍存在的记录；精确 ID lookup 独立跟进。
 - PR #19 仍逐项审查；本节不是 runtime 吸收或 CI/AVD 通过声明。
+
+
+## 9. 2026-12-25 实时校准与后续批次
+
+### 9.1 实时分支与 PR 状态
+- 生产权威分支 `feature/lan-p2p-v2-only`：本次文档写入前 HEAD `4421afe55f409160504298d37adbad1e1921a890`。
+- 长期集成分支 `integration/device-finder-mainline`：实时 HEAD `cacc0a463a1ab1689a2c619b4b1e3f5040c0be9f`。
+- PR #19：仍 Open/Draft/Unmerged；source `4331df0185300fc3ccc3e00cb03c8de0e6f03a29`；不整包合并。
+- 本节是 2026-12-25 增量快照；前文 2026-12-24 HEAD/PR 记录保留为历史，不覆盖实时事实。
+
+### 9.2 PR #19 进度更新
+- NetworkCallback filter：已选择性吸收，既有 Build/E4 证据保持有效；不重新审查。
+- NSP-01：已完成。Provider class/tests 在 integration HEAD；Provider 专项测试 6/6、Android 单测 619 项；Build Run `51616719900` 10/10 Jobs success，E4 Gate 1 Run `51616720024` success。
+- NSP-02：用户已授权仅在 integration branch 选择性接入 TrackingService；当前仍未接入。不得整文件替换 TrackingService，也不得借此吸收 PR #19 其他内容。
+- Outbox eligibility：沿用完整 200 条有界快照、message/per-target eligibility、最多 9 条、endpoint retry cooldown 的既定方向；不引入不必要 keyset paging。
+- Peer backoff：沿用单一 Outbox scheduler/reservation 与递增 peer miss state 的既定组合；不增加第二 timer，不重新比选。
+
+### 9.3 AVD / E4 当前证据与缺口
+- Build #4544 Run `51616719900`，tested SHA = integration HEAD `cacc0a463a1ab1689a2c619b4b1e3f5040c0be9f`，10/10 Jobs success。
+- E4 Gate 1 #58 Run `51616720024`，同一 SHA，success；两条 2700-char 消息均 9/9 ACK，Inbox committed，partialFragments=0。
+- 该证据只覆盖固定 Wi-Fi 双 AVD 生产交付。Listener runtime/registry count 已采集，但需增加唯一 owner 硬断言；单 AVD process/SQLite job 的实际测试列表和 skipped 情况需更清晰留档。
+- 历史 E4 Gate 1 #38 Run `51561587190` failure 保留，不因后续 #58 通过而删除。
+
+### 9.4 下一步
+- 首先执行 `BATCH-AVD-01` 覆盖矩阵与 Harness 有效性审计。
+- 随后执行已授权 `P19-NSP-02`；然后按既有决策推进 Outbox eligibility、Peer backoff。
+- 详细计划与通过标准见 `docs/AVD_INTEGRATION_ACCEPTANCE_PLAN_20261225.md`。
