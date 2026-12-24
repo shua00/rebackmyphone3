@@ -130,8 +130,20 @@ public final class E4DualAvdProductionDeliveryTest {
                 Thread.sleep(150L);
             }
             assertNotNull(status);
-            assertEquals("all fragment ACK bits must be durable", "111111111",
-                    status.getString("ackBitmap"));
+            assertEquals("all fragment ACK bits must be durable; targetStatus="
+                            + status.getString("targetStatus")
+                            + " attempts=" + status.getInt("targetAttemptCount")
+                            + " lastAttempt=" + status.getString("lastAttemptEndpoint")
+                            + " lastSent=" + status.getString("lastSentEndpoint")
+                            + " targetError=" + status.getString("lastTargetError")
+                            + " routes=" + status.getString("dispatchRoutes")
+                            + " ackFailure=" + status.getString("ackReceiverFailure")
+                            + " socketCurrent=" + status.getBoolean("sessionSocketCurrent")
+                            + " pathCurrent=" + status.getBoolean("sessionPathVersionCurrent")
+                            + " resourceOwnerActive=" + status.getBoolean("sessionResourceOwnerActive")
+                            + " routeBindingCurrent=" + status.getBoolean("sessionRouteBindingCurrent")
+                            + " senderLogs=" + status.getString("senderRecentLogs", ""),
+                    "111111111", status.getString("ackBitmap"));
             assertTrue("final authenticated chat.ack must settle the target",
                     status.getBoolean("targetAcked"));
             assertTrue("ACK socket lease must remain current", status.getBoolean("sessionSocketCurrent"));
