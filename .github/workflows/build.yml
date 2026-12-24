@@ -194,6 +194,63 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -cores 2 -memory 2048
           disable-animations: true
           script: gradle connectedDebugAndroidTest --stacktrace
+      - name: Verify E4 process and SQLite isolation tests executed
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          root = Path("app/build/outputs/androidTest-results/connected")
+          reports = list(root.rglob("*.xml")) if root.exists() else []
+          if not reports:
+              raise SystemExit(f"No connected Android test XML reports found under {root}")
+
+          expected = {
+              "servicesRunInDifferentProcessesWithIndependentSqliteLedgers",
+              "completedInboxSurvivesReceiverProcessDeathAndUsesFreshServiceEpoch",
+          }
+          found = {}
+          for report in reports:
+              try:
+                  document = ET.parse(report).getroot()
+              except ET.ParseError as error:
+                  raise SystemExit(f"Invalid Android test report {report}: {error}")
+              for case in document.iter("testcase"):
+                  class_name = case.attrib.get("classname", "")
+                  name = case.attrib.get("name", "").split("[", 1)[0]
+                  if class_name.endswith(".E4IndependentProcessIsolationTest") and name in expected:
+                      found[name] = (case, report)
+
+          missing = expected - set(found)
+          if missing:
+              raise SystemExit("Required E4 process/SQLite test cases missing from reports: "
+                               + ", ".join(sorted(missing)))
+
+          for name, (case, report) in found.items():
+              if case.find("skipped") is not None or case.find("failure") is not None or case.find("error") is not None:
+                  raise SystemExit(f"Required E4 test did not pass: {name} ({report})")
+              print(f"E4_PROCESS_ISOLATION_TEST_PASSED name={name} report={report}")
+
+          summary = (
+              "### E4 process/SQLite isolation\n"
+              + "".join(f"- PASS: {name}\n" for name in sorted(found))
+          )
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
+              output.write(summary)
+          PY
+      - name: Upload E4 process isolation test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-e4-process-isolation-reports
+          if-no-files-found: warn
+          path: |
+            app/build/outputs/androidTest-results/connected/**
+            app/build/reports/androidTests/connected/**
 
   android-e4-dual-avd-network-smoke:
     name: Android E4 dual-AVD direct UDP topology smoke

@@ -1,5 +1,6 @@
 package com.example.devicefinder;
 
+import android.app.ActivityManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -21,6 +22,7 @@ import org.junit.runner.RunWith;
 
 import java.io.BufferedReader;
 import java.io.FileReader;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -64,6 +66,7 @@ public final class E4DualAvdProductionDeliveryTest {
             assertEquals("sender".equals(role) ? 8887 : 8888,
                     "sender".equals(role) ? configured.getInt("ackPort")
                             : configured.getInt("listenerPort"));
+            assertRoleProcessIsolation(context, role, serviceClass, configured);
             Log.i(TAG, "ROLE_READY role=" + role + " nonce=" + nonce
                     + " pid=" + configured.getInt("pid")
                     + " ownIp=" + ownIp + " peerIp=" + peerIp
@@ -81,6 +84,63 @@ public final class E4DualAvdProductionDeliveryTest {
             context.unbindService(bound.connection);
             context.stopService(new Intent(context, serviceClass));
         }
+    }
+
+    private static void assertRoleProcessIsolation(Context context, String role,
+            Class<?> serviceClass, Bundle configured) {
+        String packageName = context.getPackageName();
+        String expectedProcess = packageName
+                + ("sender".equals(role) ? ":e4_local" : ":e4_remote");
+        String databasePath = configured.getString("databasePath", "");
+        assertFalse("Debug role must report its own SQLite database path", databasePath.isEmpty());
+        assertTrue("Debug role database must use its isolated prefix: " + databasePath,
+                databasePath.contains("sender".equals(role) ? "e4_local_" : "e4_remote_"));
+
+        int servicePid = configured.getInt("pid");
+        assertTrue("Debug TrackingService PID must be valid", servicePid > 0);
+        assertNotEquals("Debug TrackingService must not run in instrumentation PID",
+                android.os.Process.myPid(), servicePid);
+
+        ActivityManager activityManager =
+                (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+        assertNotNull("ActivityManager is required for process ownership assertions", activityManager);
+        List<ActivityManager.RunningAppProcessInfo> processes =
+                activityManager.getRunningAppProcesses();
+        assertNotNull("Running app process snapshot is required", processes);
+        boolean expectedProcessFound = false;
+        for (ActivityManager.RunningAppProcessInfo process : processes) {
+            if (process.pid == servicePid) {
+                assertEquals("Service PID must belong to its declared isolated process",
+                        expectedProcess, process.processName);
+                expectedProcessFound = true;
+            }
+            assertNotEquals("Default app process must not start a second TrackingService Listener",
+                    packageName, process.processName);
+        }
+        assertTrue("Expected isolated process was not visible: " + expectedProcess
+                + " pid=" + servicePid, expectedProcessFound);
+
+        List<ActivityManager.RunningServiceInfo> runningServices =
+                activityManager.getRunningServices(100);
+        assertNotNull("Running Service snapshot is required", runningServices);
+        int roleServiceCount = 0;
+        for (ActivityManager.RunningServiceInfo running : runningServices) {
+            if (running.service == null
+                    || !packageName.equals(running.service.getPackageName())) continue;
+            if (serviceClass.getName().equals(running.service.getClassName())) {
+                roleServiceCount++;
+                assertEquals("E4 role Service must run in its declared process",
+                        expectedProcess, running.process);
+            }
+            if ((packageName + ".TrackingService").equals(running.service.getClassName())) {
+                assertNotEquals("Default TrackingService process must not own a duplicate Listener",
+                        packageName, running.process);
+            }
+        }
+        assertEquals("Exactly one E4 role Service must be running", 1, roleServiceCount);
+        Log.i(TAG, "PROCESS_ISOLATION role=" + role + " pid=" + servicePid
+                + " process=" + expectedProcess + " databasePath=" + databasePath
+                + " roleServiceCount=" + roleServiceCount);
     }
 
     private static void runSender(Messenger sender, String nonce) throws Exception {
@@ -169,6 +229,15 @@ public final class E4DualAvdProductionDeliveryTest {
                     status.getBoolean("sessionPathVersionCurrent"));
             assertTrue("registered route binding must remain current",
                     status.getBoolean("sessionRouteBindingCurrent"));
+            assertEquals("sender must own exactly one current unicast Listener",
+                    1, status.getInt("runtimeListenerCount"));
+            assertEquals("sender Listener registry must contain exactly one current entry",
+                    1, status.getInt("registryListenerCount"));
+            assertTrue("sender ACK socket must exist and be bound",
+                    status.getBoolean("senderServiceUdpSocketPresent")
+                            && status.getBoolean("senderServiceUdpSocketBound"));
+            assertFalse("sender ACK socket must remain open",
+                    status.getBoolean("senderServiceUdpSocketClosed"));
             Log.i(TAG, "SENDER_MESSAGE_STORED messageId=" + messageId
                     + " bitmap=" + status.getString("ackBitmap")
                     + " targetStatus=" + status.getString("targetStatus")
@@ -239,6 +308,19 @@ public final class E4DualAvdProductionDeliveryTest {
                     status.getBoolean("receiverPathVersionCurrent"));
             assertTrue("production listener resource owner must remain active",
                     status.getBoolean("receiverResourceOwnerActive"));
+            assertTrue("receiver primary listener flag must remain active",
+                    status.getBoolean("receiverListeningFlag"));
+            assertTrue("receiver primary listener thread must remain alive",
+                    status.getBoolean("receiverListenerThreadAlive"));
+            assertEquals("receiver must own exactly one current unicast Listener",
+                    1, status.getInt("receiverRuntimeListenerCount"));
+            assertEquals("receiver Listener registry must contain exactly one current entry",
+                    1, status.getInt("receiverRegistryListenerCount"));
+            assertTrue("receiver production UDP socket must exist and be bound",
+                    status.getBoolean("receiverServiceUdpSocketPresent")
+                            && status.getBoolean("receiverServiceUdpSocketBound"));
+            assertFalse("receiver production UDP socket must remain open",
+                    status.getBoolean("receiverServiceUdpSocketClosed"));
             Log.i(TAG, "RECEIVER_INBOX_COMMITTED messageId=" + messageId
                     + " bodyLength=" + expectedBody.length()
                     + " partialFragments=" + status.getInt("partialFragmentCount"));
