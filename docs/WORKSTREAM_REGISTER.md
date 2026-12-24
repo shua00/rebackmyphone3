@@ -334,3 +334,50 @@
 
 > **权威性说明：** 本节是 `integration/device-finder-mainline` 的集成测试经验与证据记录。它不修改 `feature/lan-p2p-v2-only` 的生产权威状态，也不替代生产分支的 `GOVERNANCE_MASTER.md` 或 Stage-0/现场验收门槛。
 
+
+
+## 22. TrackingService Robolectric startup隔离与E4多进程保活副作用修正（BATCH-ANDROID-STARTUP-ISOLATION-2026-12-24-02）
+
+### 22.1 Batch A：Robolectric测试夹具生命周期隔离
+
+- **工作范围：** 针对 `TrackingServiceAuthenticatedAckUdpIntegrationTest` 与 `TrackingServiceNetworkCallbackLifecycleTest` 两个直接创建真实 `TrackingService`、随后注入合成状态/直接注册回调的测试类，补充最小测试隔离。
+- **提交：**
+  - `cc2e04c1b77323cd46a99f15a7caccd2ccb51883` — `test(lan): quiesce service startup before ACK ingress fixtures`。
+  - `fbe4674c87a39fdf9b041d8cdf4e8990df9e9d69` — `test(network): isolate direct callback registration from startup`。
+  - `0e567537e4589f1617a088c3d87b9563e1d84d93` — `test(network): keep callback handlers active in lifecycle test`。
+- **变更文件：**
+  1. `app/src/test/java/com/example/devicefinder/TrackingServiceAuthenticatedAckUdpIntegrationTest.java`：在合成 Path/Lease 安装前等待 startup thread 完成；注销真实 NetworkCallbacks；drain 主 Looper；清空 Listener Path Plan；关闭真实 ingress socket 并 join Listener workers；移除 startup-only Handler callbacks；断言真实 Listener Runtime 已退出。其后仍使用真实 UDP ingress、生产 ACK 处理入口和 Lease/Generation 校验。
+  2. `app/src/test/java/com/example/devicefinder/TrackingServiceNetworkCallbackLifecycleTest.java`：直接注册测试先 interrupt/join startup thread，清理启动阶段可能注册的 callback pair，再调用直接注册入口；保持 Service 未销毁，保证回调对象执行真实应用处理器。
+- **重要自我复核：** 最初的 `fbe4674c` helper 曾将 `serviceDestroyed=true`，这会使生产 callback handler 提前返回，虽调用回调方法却没有执行真实应用处理逻辑。复核后由 `0e567537` 修正为只 interrupt/join startup，并断言 `serviceDestroyed=false`。今后 callback lifecycle 测试不能为了消除启动竞争而把被测 callback handler 一并禁用。
+- **未修改：** 生产 `TrackingService`、Listener Lease、Path Generation、RouteBinding、ACK 协议、实际发送/回退链、数据库 schema、workflow 逻辑均未修改。
+
+### 22.2 E4 Gate 1失败根因与Debug测试夹具修正
+
+- **失败证据：** E4 Gate 1 Run #44（Run ID `51575779603`，Job ID `159405313578`）失败。发送端报告 `targetStatus=sent`、`attempts=6`、`targetFragmentCount=9`、`durableAckBitmap=000000000`；接收端没有完成 Inbox 提交。
+- **直接诊断证据：** receiver network snapshot 在同一 AVD 上发现两个进程同时绑定 UDP `8888`：默认进程 PID 5290 的 socket Recv-Q 为 0，`:e4_remote` 进程 PID 5313 的 socket Recv-Q 为 1280；两个 PID 均出现 `DF_CHAT` primary UDP receive 日志。系统服务快照同时显示默认进程的 `TrackingService` 由 `ACTION_JOB_WAKE_UP` 启动。
+- **根因链：** E4 的 `E4ProcessProbeService` 是运行于独立进程的真实 `TrackingService` 子类。真实 Service startup 会注册应用级 `KeepAliveJobService`；JobScheduler 的 job/component 是包级而非 E4 子进程私有，执行时启动默认进程的 `TrackingService`。于是 E4 remote role 与默认进程同时持有 UDP Listener，两个 socket 争用同一端口，UDP 分片可能分流到不同进程，破坏单一 Inbox/ACK 状态完整性。此问题由 E4 多进程测试夹具继承真实 Service 的保活副作用引入；现有证据不支持将其归因于正常单进程生产部署中的 Listener 实现。
+- **Debug-only修正：** 提交 `f75972db5e152c2e1691755fbeef9d6008c02568`，message `test(e4): isolate debug roles from app-wide keepalive jobs`。仅修改 `app/src/debug/java/com/example/devicefinder/E4ProcessProbeService.java`：E4 debug role 的 `getSystemService(String)` 对 `ALARM_SERVICE` 与 `JOB_SCHEDULER_SERVICE` 返回 null，阻止专用测试进程注册包级保活 Alarm/Job；其他系统服务照常委托。该改动不进入生产 source set，不修改生产 runtime 默认保活行为。
+- **修正后E4证据：** Run #45（Run ID `51577377701`，Job ID `159410638910`）成功。日志显示两条 2700 字符消息分别达到 `bitmap=111111111`、`targetStatus=acked`；接收端分别记录 `RECEIVER_INBOX_COMMITTED`，`partialFragments=0`；两端角色均正常结束。最终日志未出现 `ACTION_JOB_WAKE_UP` 启动默认进程的信号。
+
+### 22.3 CI完整记录与非确定性失败保留
+
+| 轮次 | Build APK | E4 Gate 1 | 结论 |
+|---|---|---|---|
+| #4528 / commit `cc2e04c1` | Run `51573049150`：10/10 Jobs success | Run `51573049209` 首次失败；失败 Job 单独复跑（Job `159404630618`）success | 首次失败为最终 chat.ack 未结算；复跑通过，未修改协议代码 |
+| #4529 / commit `fbe4674c` | Run `51573054768` 首次出现 1 项测试失败；Build Job 复跑后 success，602/602 | Run `51573054783` success | 单次失败为长消息测试期待 `chat.fragment.ack`、实际收到 `chat.ack`；复跑及后续轮次未复现，根因未进一步证实 |
+| #4530 / commit `0e567537` | Run `51575779649`：10/10 Jobs success，602/602 | Run `51575779603` failed | 发现 E4 debug 子进程注册 app-wide KeepAlive Job，造成默认进程重复 Listener |
+| #4531 / commit `f75972db` | Run `51577377708`：10/10 Jobs success，602/602 | Run `51577377701` success | Debug-only保活隔离后双 AVD production UDP delivery 成功 |
+
+- **最终 Build artifact：** `17765510083`。XML核对：93 suites、602 tests、0 failures、0 errors、0 skipped；`TrackingServiceAuthenticatedAckUdpIntegrationTest` 8/8，`TrackingServiceNetworkCallbackLifecycleTest` 3/3。
+- **其他Build门禁：** Python、Windows socket binding、Rescue2 reference model（Ubuntu/Windows）、three-node simulator（Ubuntu/Windows）、Android E4 dual-AVD direct UDP topology smoke、Android E4 Debug process/SQLite isolation、change detection 均成功；最终 Build Run #4531 的 10 个 Job 全部到达 success 终态。
+- **E4最终门禁：** Run #45 的唯一 Job completed/success；两条长消息的分片ACK bitmap完整、发送端target acked、接收端Inbox提交且无残留partial fragments。
+- **失败证据不得删除：** #4528首次Gate失败、#4529单测一次性ACK类型不匹配、#4530 E4重复Listener失败均保留在本节。复跑/后续成功不能改写为从未失败；其中 #4530 已有明确测试夹具根因与Debug-only修正，#4529单测单次ACK类型不匹配的更细根因仍未证实。
+
+### 22.4 影响、边界与状态
+
+- **生产边界：** 本批所有修正均为 Robolectric test source 或 Debug-only E4 harness；未修改生产 source set/runtime，也未修改生产权威分支 `feature/lan-p2p-v2-only`。
+- **验证边界：** 已验证 Robolectric 602项全量单测、双AVD direct UDP topology smoke、Debug process/SQLite isolation 和 E4双AVD生产UDP交付；尚未在 ZTE/Note8/Redmi 等实体设备、OEM省电策略、真实无线丢包、多接口/STA+AP/VPN环境验证。
+- **状态：** `BATCH_A_COMPLETE / FINAL_BUILD_10_OF_10_PASSED / UNIT_TESTS_602_OF_602_PASSED / E4_GATE1_PASSED_AFTER_DEBUG_HARNESS_FIX / DEVICE_NOT_VERIFIED / PRODUCTION_RUNTIME_UNCHANGED`。
+- **下一批建议：** Batch B 只读复核 `TrackingServicePrimaryListenerUdpLoopIntegrationTest`、`TrackingServiceTwoInstanceUdpSessionIntegrationTest` 与 `TrackingServiceLifecycleTest`，重点区分 Listener 已出现与 startup thread/Listener owner 已稳定退出；先审计，不机械复制 helper，不自动修改生产逻辑。
+
+> **权威性说明：** 本节是 `integration/device-finder-mainline` 的测试隔离、E4 harness 与CI证据记录；不改变生产权威分支的当前状态或现场验收门槛。
