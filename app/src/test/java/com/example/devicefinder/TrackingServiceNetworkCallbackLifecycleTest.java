@@ -36,16 +36,36 @@ public class TrackingServiceNetworkCallbackLifecycleTest {
         return field.get(target);
     }
 
+    private static void disableStartupForDirectRegistrationTest(TrackingService service)
+            throws Exception {
+        Field destroyed = TrackingService.class.getDeclaredField("serviceDestroyed");
+        destroyed.setAccessible(true);
+        destroyed.setBoolean(service, true);
+        Thread startup = (Thread) field(service, "startupThread");
+        if (startup != null && startup != Thread.currentThread()) {
+            startup.interrupt();
+            startup.join(5_000L);
+            assertFalse("startup worker must stop before direct callback registration",
+                    startup.isAlive());
+        }
+    }
+
     private void assertCallbacksAreOwnedAndRevoked() throws Exception {
         ServiceController<TrackingService> controller =
                 Robolectric.buildService(TrackingService.class).create();
         TrackingService service = controller.get();
+        disableStartupForDirectRegistrationTest(service);
         ConnectivityManager cm = service.getSystemService(ConnectivityManager.class);
         ShadowConnectivityManager shadow = Shadows.shadowOf(cm);
         try {
-            // Startup performs location work before callback registration on a worker thread.
-            // Invoke the registration seam directly so this test is deterministic and scoped
-            // to registration ownership rather than startup scheduling.
+            // This test targets the direct registration seam, not startup scheduling.
+            // Stop/join startup first, then remove any observer pair it may have published.
+            Method cleanup = TrackingService.class.getDeclaredMethod(
+                    "cleanupNetworkCallbacks", ConnectivityManager.class);
+            cleanup.setAccessible(true);
+            assertTrue("startup callback pair must be cleared before direct registration",
+                    (Boolean) cleanup.invoke(service, cm));
+            assertEquals("no startup callbacks may remain", 0, shadow.getNetworkCallbacks().size());
             Method register = TrackingService.class.getDeclaredMethod("registerNetworkCallback");
             register.setAccessible(true);
             register.invoke(service);
