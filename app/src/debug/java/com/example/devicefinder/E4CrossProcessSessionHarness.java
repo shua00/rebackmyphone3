@@ -44,6 +44,7 @@ final class E4CrossProcessSessionHarness {
     private String sessionPathFingerprint;
     private DatagramSocket sessionSocket;
     private LanChatListenerRuntime.Lease sessionLease;
+    private LanChatListenerRuntime.Lease receiverLease;
     private LanChatListenerInstance sessionInstance;
     private LanChatDispatchContext sessionContext;
     private volatile boolean ackReceiverRunning;
@@ -110,6 +111,7 @@ final class E4CrossProcessSessionHarness {
 
         sessionPath = path;
         sessionPathFingerprint = fingerprint;
+        receiverLease = lease;
         result.putInt("pid", android.os.Process.myPid());
         result.putString("databasePath", currentStore().getWritableDatabase().getPath());
         result.putString("localAddress", path.localAddress.getHostAddress());
@@ -325,10 +327,13 @@ final class E4CrossProcessSessionHarness {
                 && Boolean.TRUE.equals(invoke("isCurrentLanChatSocket",
                         new Class<?>[]{DatagramSocket.class, long.class},
                         (DatagramSocket) receiverSocketValue, receiverGeneration)));
-        result.putBoolean("receiverDispatchContextCurrent", sessionLease != null
-                && sessionLease.socket == receiverSocketValue && listenerRuntime().isCurrent(sessionLease));
-        result.putBoolean("receiverResourceOwnerActive", sessionLease != null
-                && sessionLease.resourceOwner != null && sessionLease.resourceOwner.isActive());
+        result.putBoolean("receiverDispatchContextCurrent", receiverLease != null
+                && receiverLease.socket == receiverSocketValue && listenerRuntime().isCurrent(receiverLease));
+        result.putBoolean("receiverResourceOwnerActive", receiverLease != null
+                && receiverLease.resourceOwner != null && receiverLease.resourceOwner.isActive());
+        result.putBoolean("receiverPathVersionCurrent", receiverLease != null
+                && receiverLease.pathVersion != null
+                && pathLifecycle().isCurrent(receiverLease.pathVersion));
         result.putInt("receiverRuntimeListenerCount", listenerRuntime().unicastListenerCount());
         result.putInt("receiverRegistryListenerCount", pathRegistry().unicastListenerCount());
         result.putString("receiverSocketFingerprint", (String) field("rescueSocketPathFingerprint"));
