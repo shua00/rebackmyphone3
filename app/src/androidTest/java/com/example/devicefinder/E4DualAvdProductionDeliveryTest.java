@@ -114,8 +114,9 @@ public final class E4DualAvdProductionDeliveryTest {
                         expectedProcess, process.processName);
                 expectedProcessFound = true;
             }
-            assertNotEquals("Default app process must not start a second TrackingService Listener",
-                    packageName, process.processName);
+            // The instrumentation runner may itself appear under the target package process name.
+            // Listener ownership is asserted against RunningServiceInfo below, not inferred
+            // from the mere presence of a process with this package name.
         }
         assertTrue("Expected isolated process was not visible: " + expectedProcess
                 + " pid=" + servicePid, expectedProcessFound);
