@@ -195,6 +195,163 @@ jobs:
           disable-animations: true
           script: gradle connectedDebugAndroidTest --stacktrace
 
+  android-e4-dual-avd-network-smoke:
+    name: Android E4 dual-AVD direct UDP topology smoke
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Enable KVM group permissions
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.4
+      - name: Install Emulator 36.5+ and API 30 image
+        shell: bash
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platform-tools" "platforms;android-30" "emulator" \
+            "system-images;android-30;google_apis;x86_64"
+          version="$("$ANDROID_HOME/emulator/emulator" -version | head -n 1 | sed -E 's/.*version ([0-9]+\.[0-9]+).*/\1/')"
+          python3 - "$version" <<'PY'
+          import sys
+          from packaging.version import Version
+          version = Version(sys.argv[1])
+          if version < Version("36.5"):
+              raise SystemExit(f"Android Emulator >=36.5 required for shared virtual Wi-Fi; got {version}")
+          print(f"Android Emulator version accepted: {version}")
+          PY
+      - name: Build Debug app and instrumentation APKs
+        run: gradle assembleDebug assembleDebugAndroidTest --stacktrace
+      - name: Create two independent cold-boot AVDs
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/e4-avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          AVDMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          IMAGE="system-images;android-30;google_apis;x86_64"
+          printf 'no\n' | "$AVDMANAGER" create avd --name e4_sender --package "$IMAGE" --device pixel_2 --force
+          printf 'no\n' | "$AVDMANAGER" create avd --name e4_receiver --package "$IMAGE" --device pixel_2 --force
+          test -f "$ANDROID_AVD_HOME/e4_sender.avd/config.ini"
+          test -f "$ANDROID_AVD_HOME/e4_receiver.avd/config.ini"
+      - name: Boot both AVDs and prove direct bidirectional UDP
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/e4-avds"
+          EMULATOR="$ANDROID_HOME/emulator/emulator"
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          RECEIVER_PID=""
+          SENDER_PID=""
+          RECEIVER_TEST_PID=""
+          cleanup() {
+            set +e
+            if [[ -n "$RECEIVER_TEST_PID" ]]; then kill "$RECEIVER_TEST_PID" 2>/dev/null; fi
+            if [[ -n "$SENDER_PID" ]]; then kill "$SENDER_PID" 2>/dev/null; fi
+            if [[ -n "$RECEIVER_PID" ]]; then kill "$RECEIVER_PID" 2>/dev/null; fi
+            "$ADB" -s emulator-5554 emu kill >/dev/null 2>&1
+            "$ADB" -s emulator-5556 emu kill >/dev/null 2>&1
+            wait "$SENDER_PID" "$RECEIVER_PID" 2>/dev/null
+          }
+          trap cleanup EXIT
+          "$EMULATOR" -avd e4_sender -port 5554 -no-window -no-audio -no-boot-anim \
+            -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect \
+            -cores 2 -memory 1536 > "$RUNNER_TEMP/e4-sender-emulator.log" 2>&1 &
+          SENDER_PID=$!
+          "$EMULATOR" -avd e4_receiver -port 5556 -no-window -no-audio -no-boot-anim \
+            -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect \
+            -cores 2 -memory 1536 > "$RUNNER_TEMP/e4-receiver-emulator.log" 2>&1 &
+          RECEIVER_PID=$!
+          "$ADB" -s emulator-5554 wait-for-device
+          "$ADB" -s emulator-5556 wait-for-device
+          wait_boot() {
+            local serial="$1"
+            local deadline=$((SECONDS + 300))
+            while (( SECONDS < deadline )); do
+              if [[ "$("$ADB" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; then
+                "$ADB" -s "$serial" shell svc wifi enable
+                return 0
+              fi
+              sleep 2
+            done
+            echo "Timed out waiting for $serial boot" >&2
+            return 1
+          }
+          wait_boot emulator-5554
+          wait_boot emulator-5556
+          get_wlan_ip() {
+            "$ADB" -s "$1" shell ip -4 addr show dev wlan0 2>/dev/null \
+              | sed -nE 's/.*inet ([0-9.]+)\/.*/\1/p' | head -n 1 | tr -d '\r'
+          }
+          wait_wlan_ip() {
+            local serial="$1"
+            local deadline=$((SECONDS + 120))
+            local ip=""
+            while (( SECONDS < deadline )); do
+              ip="$(get_wlan_ip "$serial")"
+              if [[ -n "$ip" ]]; then printf '%s' "$ip"; return 0; fi
+              sleep 2
+            done
+            echo "No wlan0 IPv4 address on $serial" >&2
+            "$ADB" -s "$serial" shell ip addr
+            "$ADB" -s "$serial" shell cmd wifi status || true
+            return 1
+          }
+          SENDER_IP="$(wait_wlan_ip emulator-5554)"
+          RECEIVER_IP="$(wait_wlan_ip emulator-5556)"
+          echo "Sender AVD: serial=emulator-5554 wlan0=$SENDER_IP"
+          echo "Receiver AVD: serial=emulator-5556 wlan0=$RECEIVER_IP"
+          test "$SENDER_IP" != "$RECEIVER_IP"
+          SENDER_SUBNET="$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]+"/24").network)' "$SENDER_IP")"
+          RECEIVER_SUBNET="$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]+"/24").network)' "$RECEIVER_IP")"
+          test "$SENDER_SUBNET" = "$RECEIVER_SUBNET"
+          "$ADB" -s emulator-5554 shell ip route
+          "$ADB" -s emulator-5556 shell ip route
+          "$ADB" -s emulator-5554 install -r app/build/outputs/apk/debug/app-debug.apk
+          "$ADB" -s emulator-5554 install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          "$ADB" -s emulator-5556 install -r app/build/outputs/apk/debug/app-debug.apk
+          "$ADB" -s emulator-5556 install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          PACKAGE="com.example.devicefinder.test/androidx.test.runner.AndroidJUnitRunner"
+          TEST_CLASS="com.example.devicefinder.E4DualAvdUdpTopologySmokeTest#directGuestToGuestUdpEcho"
+          NONCE="e4-gate0-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          "$ADB" -s emulator-5556 logcat -c
+          "$ADB" -s emulator-5556 shell am instrument -w -r \
+            -e class "$TEST_CLASS" -e e4Role receiver -e e4Nonce "$NONCE" \
+            -e e4OwnIp "$RECEIVER_IP" "$PACKAGE" \
+            > "$RUNNER_TEMP/e4-receiver-instrumentation.log" 2>&1 &
+          RECEIVER_TEST_PID=$!
+          READY=0
+          for _ in $(seq 1 90); do
+            if "$ADB" -s emulator-5556 logcat -d -s E4DualAvdUdpSmoke:I \
+                | grep -F "READY nonce=$NONCE" >/dev/null; then READY=1; break; fi
+            if ! kill -0 "$RECEIVER_TEST_PID" 2>/dev/null; then
+              cat "$RUNNER_TEMP/e4-receiver-instrumentation.log"
+              exit 1
+            fi
+            sleep 1
+          done
+          test "$READY" = "1"
+          "$ADB" -s emulator-5554 shell am instrument -w -r \
+            -e class "$TEST_CLASS" -e e4Role sender -e e4Nonce "$NONCE" \
+            -e e4ReceiverIp "$RECEIVER_IP" "$PACKAGE" \
+            | tee "$RUNNER_TEMP/e4-sender-instrumentation.log"
+          wait "$RECEIVER_TEST_PID"
+          RECEIVER_TEST_PID=""
+          grep -F "OK (1 test)" "$RUNNER_TEMP/e4-sender-instrumentation.log"
+          grep -F "OK (1 test)" "$RUNNER_TEMP/e4-receiver-instrumentation.log"
+          "$ADB" -s emulator-5554 logcat -d -s E4DualAvdUdpSmoke:I
+          "$ADB" -s emulator-5556 logcat -d -s E4DualAvdUdpSmoke:I
   build:
     needs: [detect-android-changes, validate-python, validate-windows-socket-binding, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
     if: needs.detect-android-changes.outputs.build_apk == 'true'
