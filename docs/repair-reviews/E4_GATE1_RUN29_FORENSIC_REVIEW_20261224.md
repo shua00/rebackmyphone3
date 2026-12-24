@@ -37,6 +37,14 @@ For message `e4-gate1-g1-51543211805-1-a`:
 - No 846-byte fragment packet was observed by the production receiver listener.
 - No complete message was committed to receiver SQLite Inbox; final partial-fragment count was 0; no authenticated stored ACK was returned.
 
+## Directional kernel-counter evidence
+
+At the final live sample, the two forward observers had identical cumulative counters:
+- Sender OUTPUT `E4_G1_S_OUT`: 49 packets / 41,085 bytes.
+- Receiver INPUT `E4_G1_R_IN`: 49 packets / 41,085 bytes.
+
+The observer rules match UDP from sender IP `:8887` or `:8888` to receiver IP `:8888` on `wlan0`; the counters are RETURN-only and do not alter firewall verdicts. The matching values show that the same aggregate forward UDP traffic crossed the sender OUTPUT and receiver INPUT hooks. However, because the rule does not classify by packet length, it cannot tell how many of those packets were the 846-byte fragments versus control traffic. It also does not prove socket-queue delivery.
+
 ## Interpretation
 
 The test-harness route-query blocker is fixed. Gate0 confirms direct guest UDP reachability. In Gate1, production fragment dispatch reaches the sender's bound Wi-Fi socket and `send()` returns, but the receiver's production listener sees only smaller control-plane datagrams and no fragment-sized datagrams. This narrows the missing boundary to **after the sender's application send call and before the receiver's primary UDP receive loop**.
