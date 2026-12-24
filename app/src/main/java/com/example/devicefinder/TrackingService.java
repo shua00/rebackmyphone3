@@ -8428,9 +8428,28 @@ public class TrackingService extends Service implements LocationListener {
             LanChatStore store, LanChatDispatchContext context, DatagramPacket packet,
             String kind, int fragmentIndex, boolean completionProbe) throws Exception {
         if (store == null || store != lanChatStore) return false;
-        return lanChatTargetDatagramDispatcher.dispatchIfPending(
-                messageId, peerId, fragmentIndex, completionProbe,
-                () -> sendLanUdpPacket(context, packet, kind));
+        try {
+            boolean dispatched = lanChatTargetDatagramDispatcher.dispatchIfPending(
+                    messageId, peerId, fragmentIndex, completionProbe,
+                    () -> sendLanUdpPacket(context, packet, kind));
+            if (BuildConfig.DEBUG && kind != null && kind.startsWith("CHAT_FRAGMENT")) {
+                FileLogger.logD("CHAT", "E4_DIAG fragment dispatch message=" + messageId
+                        + " peer=" + peerId + " index=" + fragmentIndex
+                        + " completionProbe=" + completionProbe + " accepted=" + dispatched
+                        + " endpoint=" + (packet.getAddress() == null ? "" : packet.getAddress().getHostAddress())
+                        + ":" + packet.getPort() + " bytes=" + packet.getLength()
+                        + " path=" + (context == null ? "none" : context.pathFingerprint)
+                        + " generation=" + (context == null ? -1L : context.listenerGeneration));
+            }
+            return dispatched;
+        } catch (Exception failure) {
+            if (BuildConfig.DEBUG && kind != null && kind.startsWith("CHAT_FRAGMENT")) {
+                FileLogger.log(this, "CHAT", "E4_DIAG fragment dispatch failed message=" + messageId
+                        + " peer=" + peerId + " index=" + fragmentIndex
+                        + " error=" + failure.getClass().getSimpleName());
+            }
+            throw failure;
+        }
     }
 
     /**
@@ -10338,6 +10357,15 @@ public class TrackingService extends Service implements LocationListener {
                             || lanPathLifecycle.isCurrent(listenerPathVersion))) {
                     packet.setLength(buffer.length);
                     rescueSocket.receive(packet);
+                    // Debug-only boundary trace: prove that a datagram actually returned from
+                    // the production primary UDP/8888 socket. Never log payload or auth material.
+                    if (BuildConfig.DEBUG) {
+                        FileLogger.logD("CHAT", "E4_DIAG primary UDP receive source="
+                                + packet.getAddress().getHostAddress() + ":" + packet.getPort()
+                                + " bytes=" + packet.getLength()
+                                + " path=" + (listenerPathFingerprint == null ? "legacy" : listenerPathFingerprint)
+                                + " generation=" + listenerIngressGeneration);
+                    }
                     // A datagram may complete concurrently with onDestroy closing the
                     // ingress socket. Do not dispatch work from a packet received after
                     // teardown has begun; the sender will retry without a false ACK.
