@@ -21,7 +21,7 @@ jobs:
       - name: Checkout integration branch
         uses: actions/checkout@v4
         with:
-          ref: integration/device-finder-mainline
+          ref: ${{ github.sha }}
 
       - name: Enable KVM group permissions
         run: |
@@ -173,7 +173,24 @@ jobs:
           RECEIVER_IP="$(wait_wlan_ip emulator-5556)"
           echo "Gate1 sender: emulator-5554 wlan0=$SENDER_IP"
           echo "Gate1 receiver: emulator-5556 wlan0=$RECEIVER_IP"
-          test "$SENDER_IP" != "$RECEIVER_IP"
+          if [[ "$SENDER_IP" == "$RECEIVER_IP" ]]; then
+            echo "FATAL_TOPOLOGY: both AVD guests expose the same wlan0 IPv4 address: $SENDER_IP"
+            for serial in emulator-5554 emulator-5556; do
+              {
+                echo "=== $serial ip -4 addr ==="
+                timeout --signal=TERM --kill-after=5s 12 "$ADB" -s "$serial" shell ip -4 addr || true
+                echo "=== $serial ip route ==="
+                timeout --signal=TERM --kill-after=5s 12 "$ADB" -s "$serial" shell ip route || true
+                echo "=== $serial wifi status ==="
+                timeout --signal=TERM --kill-after=5s 12 "$ADB" -s "$serial" shell cmd wifi status || true
+                echo "=== $serial connectivity ==="
+                timeout --signal=TERM --kill-after=5s 12 "$ADB" -s "$serial" shell dumpsys connectivity || true
+              } > "$RUNNER_TEMP/e4-gate1-$serial-network.txt" 2>&1
+            done
+            cat "$RUNNER_TEMP/e4-gate1-emulator-5554-network.txt"
+            cat "$RUNNER_TEMP/e4-gate1-emulator-5556-network.txt"
+            exit 1
+          fi
           SENDER_SUBNET="$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]+"/24").network)' "$SENDER_IP")"
           RECEIVER_SUBNET="$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]+"/24").network)' "$RECEIVER_IP")"
           test "$SENDER_SUBNET" = "$RECEIVER_SUBNET"
