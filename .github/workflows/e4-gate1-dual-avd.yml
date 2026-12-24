@@ -155,37 +155,37 @@ jobs:
           RECEIVER_SUBNET="$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]+"/24").network)' "$RECEIVER_IP")"
           test "$SENDER_SUBNET" = "$RECEIVER_SUBNET"
 
+          adb_diagnostic() {
+            local serial="$1" label="$2"
+            shift 2
+            echo "--- $label (bounded ADB, 12s) ---"
+            if timeout 12 "$ADB" -s "$serial" "$@"; then
+              echo "DIAGNOSTIC_OK: $label"
+            else
+              local result=$?
+              echo "DIAGNOSTIC_INCOMPLETE: $label exit=$result"
+            fi
+          }
           capture_network_state() {
             local serial="$1" own_ip="$2" peer_ip="$3" output="$4"
+            echo "Starting bounded network diagnostics: $serial -> $output"
             {
               echo "=== serial=$serial own_wlan=$own_ip peer_wlan=$peer_ip ==="
-              echo "--- ip -4 addr ---"
-              "$ADB" -s "$serial" shell ip -4 addr || true
-              echo "--- ip route ---"
-              "$ADB" -s "$serial" shell ip route || true
-              echo "--- ip route show table all ---"
-              "$ADB" -s "$serial" shell ip route show table all || true
-              echo "--- ip rule ---"
-              "$ADB" -s "$serial" shell ip rule show || true
-              echo "--- route get peer from own ---"
-              "$ADB" -s "$serial" shell ip route get "$peer_ip" from "$own_ip" || true
-              echo "--- neighbour ---"
-              "$ADB" -s "$serial" shell ip neigh show || true
-              echo "--- socket summary ---"
-              "$ADB" -s "$serial" shell ss -u -a -n || true
-              echo "--- connectivity ---"
-              "$ADB" -s "$serial" shell dumpsys connectivity || true
-              echo "--- wifi ---"
-              "$ADB" -s "$serial" shell dumpsys wifi || true
-              echo "--- iptables INPUT counters ---"
-              "$ADB" -s "$serial" shell iptables -nvL INPUT --line-numbers || true
-              echo "--- iptables OUTPUT counters ---"
-              "$ADB" -s "$serial" shell iptables -nvL OUTPUT --line-numbers || true
-              echo "--- iptables output rules ---"
-              "$ADB" -s "$serial" shell iptables -S OUTPUT || true
-              echo "--- UDP kernel counters ---"
-              "$ADB" -s "$serial" shell cat /proc/net/snmp || true
+              adb_diagnostic "$serial" "ip -4 addr" shell ip -4 addr
+              adb_diagnostic "$serial" "ip route" shell ip route
+              adb_diagnostic "$serial" "ip route show table all" shell ip route show table all
+              adb_diagnostic "$serial" "ip rule" shell ip rule show
+              adb_diagnostic "$serial" "route get peer from own" shell ip route get "$peer_ip" from "$own_ip"
+              adb_diagnostic "$serial" "neighbour" shell ip neigh show
+              adb_diagnostic "$serial" "socket summary" shell ss -u -a -n
+              adb_diagnostic "$serial" "connectivity" shell dumpsys connectivity
+              adb_diagnostic "$serial" "wifi" shell dumpsys wifi
+              adb_diagnostic "$serial" "iptables INPUT counters" shell iptables -nvL INPUT --line-numbers
+              adb_diagnostic "$serial" "iptables OUTPUT counters" shell iptables -nvL OUTPUT --line-numbers
+              adb_diagnostic "$serial" "iptables output rules" shell iptables -S OUTPUT
+              adb_diagnostic "$serial" "UDP kernel counters" shell cat /proc/net/snmp
             } > "$output" 2>&1
+            echo "Completed bounded network diagnostics: $serial -> $output"
           }
 
           capture_network_state emulator-5554 "$SENDER_IP" "$RECEIVER_IP" "$RUNNER_TEMP/e4-gate1-sender-network.txt"
