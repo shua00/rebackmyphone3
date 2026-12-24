@@ -243,6 +243,10 @@ jobs:
               adb_diagnostic "$serial" "socket allocation summary" shell cat /proc/net/sockstat
               adb_diagnostic "$serial" "connectivity" shell dumpsys connectivity
               adb_diagnostic "$serial" "wifi" shell dumpsys wifi
+              adb_diagnostic "$serial" "all processes" shell ps -A
+              adb_diagnostic "$serial" "running app services" shell dumpsys activity services com.example.devicefinder
+              adb_diagnostic "$serial" "crash buffer" shell logcat -b crash -d -v threadtime
+              adb_diagnostic "$serial" "AndroidRuntime and process lifecycle" shell logcat -d -v threadtime -s AndroidRuntime:E ActivityManager:I
               app_pids="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell pidof com.example.devicefinder 2>/dev/null | tr -d '\r' || true)"
               for app_pid in $app_pids; do
                 echo "--- $serial app process=$app_pid socket file descriptors ---"
