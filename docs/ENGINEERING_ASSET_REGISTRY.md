@@ -127,3 +127,18 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - **验证状态：** Device Finder项目内已验证：最终Build Run #4531（602/602，93 suites，0 failures/errors/skipped）与E4 Gate1 Run #45（双AVD生产UDP交付成功）。实体设备及真实无线环境未验证。
 - **跨项目状态：** `CANDIDATE_REUSABLE_PATTERN / NOT_INDEPENDENTLY_VALIDATED`。其他项目采用前必须映射其Application/Service进程、系统Job/Alarm作用域、socket共享语义和测试runner进程模型，并在目标项目独立验证；本项目具体类名、反射字段和Android进程配置不可直接照搬。
 - **维护要求：** 每次修改TrackingService启动、副作用调度、E4多进程服务或UDP Listener注册时，复核本资产的隔离条件与诊断断言；若测试服务未来需要覆盖保活行为，应单独建立明确的测试场景，不得让所有E4角色默认继承生产保活任务。
+
+## 17. Primary Listener UDP Loop测试的startup quiescence与销毁屏障（2026-12-24）
+
+- **资产 ID：** `EXP-ANDROID-TEST-LIFECYCLE-003`。
+- **主记录：** `docs/WORKSTREAM_REGISTER.md` §23（`BATCH-ANDROID-STARTUP-ISOLATION-2026-12-24-03`）。
+- **类别：** Android Robolectric集成测试方法、Service/Listener生命周期验收、CI回归证据。
+- **来源提交：** `ae4f919bcdf99696b5d2f5e72356af53566606e5`、`54a4f15776cd7c70b80461f16b04c51616dcd919`、`3fde8c01d0a5442df39aeaa5ade1374f73d8234e`。
+- **适用问题模式：** 测试通过观察 Socket 非空或 running flag 变化，推断 Service startup 已完成；但 startup thread、NetworkCallback、Looper callback 和 Listener reconciliation 仍可能并行执行。测试销毁时若只调用 ServiceController.destroy()，没有检查 worker、Socket 和 Runtime instance 的最终状态，也不能证明资源已真正退出。
+- **复用方法：** 在合成 Path/Lease 安装前，明确等待 startup thread 终止并断言不存活；按测试语义注销真实 NetworkCallbacks；drain主Looper；清除会重建Listener的Plan；关闭真实 ingress Socket并join所有归属worker；清理startup Handler callbacks后断言Runtime quiescent。测试再通过生产入口建立被测Listener。teardown应在destroy前捕获资源引用，并在destroy后分别验证worker终止、Socket关闭和Runtime instance清空。
+- **安全不变量：** 不以 Listener“出现”替代 startup“终止”；不以 Socket close 替代 worker join；不以 Service destroy 返回替代资源终态检查。真实 UDP receive loop、ACK入口、Lease/Generation 校验应继续作为被测路径，不通过测试专用入口绕过。
+- **回调测试特别约束：** 如果测试目标是验证 callback handler，不得用 `serviceDestroyed=true` 简化startup隔离，因为它可能使真实handler提前返回。应停止startup worker但保持Service active，并验证callback handler仍执行。
+- **本项目验证状态：** 最终 Build Run #4534（10/10 Jobs success；93 suites、602 tests、0 failures/errors/skipped；目标类2/2）和 E4 Gate 1 Run #48（双AVD生产UDP交付成功）通过。中间Build #4532/#4533 的变量重名编译失败及 E4 #46 最终ACK未结算均在主记录保留；#47/#48 后续E4成功不覆盖首次失败。
+- **跨项目状态：** `CANDIDATE_REUSABLE_PATTERN / NOT_INDEPENDENTLY_VALIDATED`。其他项目采用前必须映射 Service startup语义、callback所有权、Listener worker资源归属、Looper任务和 teardown生命周期；本项目具体字段名、反射方式和清理方法不可直接照搬。
+- **维护要求：** Service启动顺序、NetworkCallback注册方式、Listener Runtime所有权或销毁顺序变化时，重新验证 startup barrier 与 teardown assertions。新建同类测试前先搜索并复用经验证的helper，避免复制多个不一致的清理流程。
+
