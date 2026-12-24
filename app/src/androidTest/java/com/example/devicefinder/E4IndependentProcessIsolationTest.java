@@ -151,6 +151,8 @@ public final class E4IndependentProcessIsolationTest {
                     + receiverDiagnostic.getBoolean("receiverSocketCurrent")
                     + ", receiverDispatchContextCurrent="
                     + receiverDiagnostic.getBoolean("receiverDispatchContextCurrent")
+                    + ", receiverPathVersionCurrent="
+                    + receiverDiagnostic.getBoolean("receiverPathVersionCurrent")
                     + ", receiverResourceOwnerActive="
                     + receiverDiagnostic.getBoolean("receiverResourceOwnerActive")
                     + ", receiverRuntimeListenerCount="
