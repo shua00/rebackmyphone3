@@ -28,7 +28,7 @@ public class NetworkSnapshotProviderTest {
         int sdk = 34;
         boolean cm = true;
         Network active = NETWORK;
-        NetworkCapabilities caps = capabilities(true, true, false, false);
+        NetworkCapabilities caps = NetworkSnapshotProviderTest.capabilities(true, true, false, false);
         LinkProperties links = links("wlan0", "192.168.1.42", "192.168.1.1");
         boolean connected = true;
         int type = ConnectivityManager.TYPE_WIFI;
@@ -47,7 +47,7 @@ public class NetworkSnapshotProviderTest {
 
     @Test public void vpnIsLogicalTransportAndUsesOnlyActiveNetworkLinkProperties() throws Exception {
         FakeReader r = new FakeReader();
-        r.caps = capabilities(true, true, false, true);
+        r.caps = NetworkSnapshotProviderTest.capabilities(true, true, false, true);
         r.links = links("tun0", "10.8.0.2", "10.8.0.1");
         NetworkSnapshotProvider.Snapshot s =
                 NetworkSnapshotProvider.capture(RuntimeEnvironment.getApplication(), r);
@@ -74,7 +74,7 @@ public class NetworkSnapshotProviderTest {
         FakeReader r = new FakeReader();
         r.caps = null;
         assertFalse(NetworkSnapshotProvider.capture(RuntimeEnvironment.getApplication(), r).isComplete());
-        r.caps = capabilities(true, false, false, false);
+        r.caps = NetworkSnapshotProviderTest.capabilities(true, false, false, false);
         r.links = null;
         assertFalse(NetworkSnapshotProvider.capture(RuntimeEnvironment.getApplication(), r).isComplete());
     }
@@ -121,11 +121,11 @@ public class NetworkSnapshotProviderTest {
     private static NetworkCapabilities capabilities(boolean wifi, boolean cellular,
             boolean ethernet, boolean vpn) {
         NetworkCapabilities c = new NetworkCapabilities();
-        if (wifi) c.addTransportType(NetworkCapabilities.TRANSPORT_WIFI);
-        if (cellular) c.addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR);
-        if (ethernet) c.addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET);
-        if (vpn) c.addTransportType(NetworkCapabilities.TRANSPORT_VPN);
-        c.addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        if (wifi) ReflectionHelpers.callInstanceMethod(c, "addTransportType", ReflectionHelpers.ClassParameter.from(int.class, NetworkCapabilities.TRANSPORT_WIFI));
+        if (cellular) ReflectionHelpers.callInstanceMethod(c, "addTransportType", ReflectionHelpers.ClassParameter.from(int.class, NetworkCapabilities.TRANSPORT_CELLULAR));
+        if (ethernet) ReflectionHelpers.callInstanceMethod(c, "addTransportType", ReflectionHelpers.ClassParameter.from(int.class, NetworkCapabilities.TRANSPORT_ETHERNET));
+        if (vpn) ReflectionHelpers.callInstanceMethod(c, "addTransportType", ReflectionHelpers.ClassParameter.from(int.class, NetworkCapabilities.TRANSPORT_VPN));
+        ReflectionHelpers.callInstanceMethod(c, "addCapability", ReflectionHelpers.ClassParameter.from(int.class, NetworkCapabilities.NET_CAPABILITY_INTERNET));
         return c;
     }
 
