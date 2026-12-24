@@ -1,6 +1,10 @@
 package com.example.devicefinder;
 
 import android.util.Log;
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -49,12 +53,31 @@ public final class E4DualAvdUdpTopologySmokeTest {
         }
     }
 
+
+    private static Network requireWifiNetwork() {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        ConnectivityManager manager = (ConnectivityManager)
+                context.getSystemService(Context.CONNECTIVITY_SERVICE);
+        assertNotNull("ConnectivityManager must be available", manager);
+        for (Network network : manager.getAllNetworks()) {
+            NetworkCapabilities capabilities = manager.getNetworkCapabilities(network);
+            if (capabilities != null
+                    && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                return network;
+            }
+        }
+        throw new AssertionError("No connected Android Network with TRANSPORT_WIFI");
+    }
+
     private static void runReceiver(String nonce, String ownIp, String expectedPeerIp) throws Exception {
         byte[] expected = ("E4-AVD-UDP-SMOKE:" + nonce).getBytes(StandardCharsets.UTF_8);
         assertTrue("e4OwnIp is required for receiver role", !ownIp.isEmpty());
         assertTrue("e4ExpectedPeerIp is required for receiver role", !expectedPeerIp.isEmpty());
         try (DatagramSocket socket = new DatagramSocket(null)) {
+            Network wifi = requireWifiNetwork();
+            wifi.bindSocket(socket);
             socket.bind(new InetSocketAddress(InetAddress.getByName(ownIp), RECEIVER_PORT));
+            Log.i(TAG, "WIFI_NETWORK_BOUND role=receiver network=" + wifi);
             socket.setSoTimeout(RECEIVE_TIMEOUT_MS);
             Log.i(TAG, "READY nonce=" + nonce + " port=" + RECEIVER_PORT);
             byte[] buffer = new byte[512];
@@ -80,7 +103,10 @@ public final class E4DualAvdUdpTopologySmokeTest {
         byte[] payload = ("E4-AVD-UDP-SMOKE:" + nonce).getBytes(StandardCharsets.UTF_8);
         assertTrue("e4OwnIp is required for sender role", !senderIp.isEmpty());
         try (DatagramSocket socket = new DatagramSocket(null)) {
+            Network wifi = requireWifiNetwork();
+            wifi.bindSocket(socket);
             socket.bind(new InetSocketAddress(InetAddress.getByName(senderIp), 0));
+            Log.i(TAG, "WIFI_NETWORK_BOUND role=sender network=" + wifi);
             socket.setSoTimeout(10000);
             socket.send(new DatagramPacket(payload, payload.length, receiver, RECEIVER_PORT));
             byte[] buffer = new byte[512];
