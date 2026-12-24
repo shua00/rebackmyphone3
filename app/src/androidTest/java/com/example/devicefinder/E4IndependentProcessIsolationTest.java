@@ -168,8 +168,14 @@ public final class E4IndependentProcessIsolationTest {
                     + ", receiverListenerThreadName="
                     + receiverDiagnostic.getString("receiverListenerThreadName")
                     + ", receiverDeviceId=" + receiverDiagnostic.getString("receiverDeviceId")
+                    + ", receiverActualDeviceId=" + receiverDiagnostic.getString("receiverActualDeviceId")
+                    + ", receiverListenerThreadState="
+                    + receiverDiagnostic.getString("receiverListenerThreadState")
+                    + ", receiverListenerThreadStack="
+                    + receiverDiagnostic.getString("receiverListenerThreadStack")
                     + ", receiverRecentLogs=" + receiverDiagnostic.getString("receiverRecentLogs")
                     + ", senderDeviceId=" + senderStatus.getString("senderDeviceId")
+                    + ", senderActualDeviceId=" + senderStatus.getString("senderActualDeviceId")
                     + ", senderRecentLogs=" + senderStatus.getString("senderRecentLogs")
                     + ", usableWifiLanPath=" + senderStatus.getBoolean("usableWifiLanPath")
                     + ", sessionSocketCurrent=" + senderStatus.getBoolean("sessionSocketCurrent")
