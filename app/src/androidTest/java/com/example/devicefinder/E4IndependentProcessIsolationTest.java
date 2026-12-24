@@ -163,6 +163,14 @@ public final class E4IndependentProcessIsolationTest {
                     + receiverDiagnostic.getString("receiverSocketFingerprint")
                     + ", receiverExpectedFingerprint="
                     + receiverDiagnostic.getString("receiverExpectedFingerprint")
+                    + ", receiverListenerThreadAlive="
+                    + receiverDiagnostic.getBoolean("receiverListenerThreadAlive")
+                    + ", receiverListenerThreadName="
+                    + receiverDiagnostic.getString("receiverListenerThreadName")
+                    + ", receiverDeviceId=" + receiverDiagnostic.getString("receiverDeviceId")
+                    + ", receiverRecentLogs=" + receiverDiagnostic.getString("receiverRecentLogs")
+                    + ", senderDeviceId=" + senderStatus.getString("senderDeviceId")
+                    + ", senderRecentLogs=" + senderStatus.getString("senderRecentLogs")
                     + ", usableWifiLanPath=" + senderStatus.getBoolean("usableWifiLanPath")
                     + ", sessionSocketCurrent=" + senderStatus.getBoolean("sessionSocketCurrent")
                     + ", sessionDispatchContextCurrent="
