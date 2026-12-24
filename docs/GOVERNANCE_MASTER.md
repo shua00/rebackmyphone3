@@ -2322,3 +2322,14 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - 推荐继续设计活动池/恢复池/保留结果池与硬总容量的分离；不自动淘汰未 ACK 消息，数值待负载数据，当前不调整 200/8 MiB/7 天。
 - ACK fragment ingress 以 `loadPending(200)` 全局候选扫描查找 messageId；被候选查询排除但仍存在的记录可能无法命中。应设计按 messageId 精确读取，作为独立修复/测试切片。
 - 状态：`ELIGIBILITY_DESIGN_RECOMMENDED / CAPACITY_POOL_POLICY_OPEN / ACK_DIRECT_LOOKUP_RISK_IDENTIFIED / NOT_IMPLEMENTED`。本轮只读与文档更新，无 CI/AVD/真机通过声明。
+
+
+## §20 P19 Outbox 容量分池原则获用户确认（2026-12-25）
+
+专项补充：`docs/repair-reviews/P19_CAPACITY_POOL_POLICY_ADDENDUM_20261225.md`。
+
+- 用户同意 `waiting_peers` 从活动发送/重试池额度分离，作为冻结保留结果继续保存；仍受独立保留池与全局存储硬限制约束。
+- `retry_paused` 独立作为可恢复积压；活动池为新消息保留 admission headroom；不自动淘汰仍未 ACK、仍可恢复的固定目标消息。
+- **容量数值暂定且未来必须可调**：当前 200 行、8 MiB、7 天仅是现状基线，不是永久架构常量。各池配额与活动预留空间集中配置、范围校验，并始终服从全局硬上限。
+- 不臆定新数值；待负载测量和专项压力测试后再提出默认值。数据模型、迁移兼容、并发 admission、配置来源及池满行为仍待设计。
+- 状态：`POOL_SEPARATION_PRINCIPLE_USER_APPROVED / TUNABLE_CAPACITY_REQUIRED / NO_RUNTIME_CHANGE / NOT_CI_VERIFIED`。
