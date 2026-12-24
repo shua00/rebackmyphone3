@@ -3,6 +3,9 @@ package com.example.devicefinder;
 import static org.junit.Assert.*;
 
 import android.content.Context;
+import android.net.ConnectivityManager;
+import android.os.Handler;
+import android.os.Looper;
 
 import org.json.JSONObject;
 import org.junit.After;
@@ -11,6 +14,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
@@ -24,7 +28,9 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Enumeration;
 import java.util.concurrent.TimeUnit;
 
@@ -54,6 +60,9 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
         RuntimeEnvironment.getApplication().deleteDatabase(DB_NAME);
         controller = Robolectric.buildService(TrackingService.class).create();
         service = controller.get();
+        // Finish real startup and retire its listeners before publishing the deterministic
+        // Path snapshot. The receive loop under test is started afresh through production code.
+        awaitStartupAndQuiesceLanListeners();
         store = (LanChatStore) getField(service, "lanChatStore");
         runtime = (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
         registry = (LanChatPathRegistry) getField(service, "lanChatPathRegistry");
@@ -76,17 +85,9 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
         assertNotNull(pathVersion);
         setField(service, "lanChatListenerPathPlan", plan);
 
-        // TrackingService startup may already have created its compatibility listener
-        // before this test publishes its deterministic path snapshot. Retire that exact
-        // listener through the production restart path so the new worker owns this PathVersion.
-        awaitStartupListenerSettled();
-        Object startupSocket = getField(service, "rescueSocketRef");
-        if (startupSocket instanceof DatagramSocket && !((DatagramSocket) startupSocket).isClosed()) {
-            invoke(service, "requestRescueListenerRestart",
-                    new Class<?>[]{String.class}, "primary-listener-integration-test");
-        } else {
-            invoke(service, "triggerRescueListener");
-        }
+        // The startup listener was fully retired before this deterministic Path was published.
+        // Start a fresh production listener so its Lease belongs to this exact PathVersion.
+        invoke(service, "triggerRescueListener");
         // The new worker binds UDP/8888, publishes its Runtime/Registry Lease, and runs
         // the production receive loop; no test-side receive/dispatch seam is used here.
         awaitListenerReady();
@@ -106,9 +107,44 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
                         new InetSocketAddress(localAddress, peerSocket.getLocalPort()))));
     }
 
-    @After public void tearDown() {
+    @After public void tearDown() throws Exception {
         if (peerSocket != null) peerSocket.close();
+        List<Thread> listenerWorkers = new ArrayList<>();
+        DatagramSocket primarySocket = null;
+        if (service != null) {
+            Object socket = getField(service, "rescueSocketRef");
+            if (socket instanceof DatagramSocket) primarySocket = (DatagramSocket) socket;
+            Object worker = getField(service, "rescueListenerThread");
+            if (worker instanceof Thread) listenerWorkers.add((Thread) worker);
+            Object current = getField(service, "activeLanChatListenerInstance");
+            if (current instanceof LanChatListenerInstance) {
+                Thread activeWorker = ((LanChatListenerInstance) current).thread();
+                if (activeWorker != null && !listenerWorkers.contains(activeWorker)) {
+                    listenerWorkers.add(activeWorker);
+                }
+            }
+            for (LanChatListenerInstance instance : runtime == null
+                    ? Collections.<LanChatListenerInstance>emptyList() : runtime.instanceSnapshot()) {
+                Thread worker = instance == null ? null : instance.thread();
+                if (worker != null && !listenerWorkers.contains(worker)) listenerWorkers.add(worker);
+            }
+        }
         if (controller != null) controller.destroy();
+        for (Thread worker : listenerWorkers) {
+            if (worker != Thread.currentThread()) {
+                worker.join(5_000L);
+                assertFalse("Service destroy must terminate primary Listener worker: "
+                        + worker.getName(), worker.isAlive());
+            }
+        }
+        if (primarySocket != null) {
+            assertTrue("Service destroy must close the primary UDP ingress socket",
+                    primarySocket.isClosed());
+        }
+        if (runtime != null) {
+            assertTrue("Service destroy must retire all primary Listener instances",
+                    runtime.instanceSnapshot().isEmpty());
+        }
         RuntimeEnvironment.getApplication().deleteDatabase(DB_NAME);
     }
 
@@ -184,14 +220,55 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
         peerSocket.send(new DatagramPacket(bytes, bytes.length, localAddress, 8888));
     }
 
-    private void awaitStartupListenerSettled() throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (System.nanoTime() < deadline) {
-            Object socket = getField(service, "rescueSocketRef");
-            Object listening = getField(service, "isListeningForRescue");
-            if (socket instanceof DatagramSocket || Boolean.FALSE.equals(listening)) return;
-            Thread.sleep(10L);
+    /**
+     * Finish real Service startup and retire its callback/Listener owners before installing
+     * the synthetic Path. This keeps the production UDP receive loop under test while
+     * preventing startup reconciliation from racing the deterministic Path snapshot.
+     */
+    private void awaitStartupAndQuiesceLanListeners() throws Exception {
+        Thread startup = (Thread) getField(service, "startupThread");
+        if (startup != null && startup != Thread.currentThread()) {
+            startup.join(15_000L);
+            assertFalse("TrackingService startup worker must finish before synthetic Path installation",
+                    startup.isAlive());
         }
+
+        ConnectivityManager connectivity = (ConnectivityManager)
+                service.getSystemService(Context.CONNECTIVITY_SERVICE);
+        Method cleanupCallbacks = TrackingService.class.getDeclaredMethod(
+                "cleanupNetworkCallbacks", ConnectivityManager.class);
+        cleanupCallbacks.setAccessible(true);
+        assertTrue("startup NetworkCallbacks must be unregistered before fixture installation",
+                (Boolean) cleanupCallbacks.invoke(service, connectivity));
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        setField(service, "lanChatListenerPathPlan", null);
+        List<Thread> workers = new ArrayList<>();
+        Thread primaryWorker = (Thread) getField(service, "rescueListenerThread");
+        if (primaryWorker != null) workers.add(primaryWorker);
+        for (LanChatListenerInstance instance : runtime.instanceSnapshot()) {
+            Thread worker = instance == null ? null : instance.thread();
+            if (worker != null && !workers.contains(worker)) workers.add(worker);
+        }
+
+        Method closeIngress = TrackingService.class.getDeclaredMethod("closeLanChatIngressSocket");
+        closeIngress.setAccessible(true);
+        closeIngress.invoke(service);
+        for (Thread worker : workers) {
+            if (worker != Thread.currentThread()) {
+                worker.join(5_000L);
+                assertFalse("startup Listener worker must exit before synthetic Path installation: "
+                        + worker.getName(), worker.isAlive());
+            }
+        }
+
+        ((Handler) getField(service, "handler")).removeCallbacksAndMessages(null);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertNull("startup primary Listener must be retired before synthetic Path installation",
+                getField(service, "activeLanChatListenerInstance"));
+        assertFalse("startup primary Listener running flag must be cleared",
+                (Boolean) getField(service, "isListeningForRescue"));
+        assertTrue("all startup Listener instances must be retired", runtime.instanceSnapshot().isEmpty());
     }
 
     private void awaitListenerReady() throws Exception {
