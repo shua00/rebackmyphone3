@@ -34,6 +34,7 @@ final class E4CrossProcessSessionHarness {
     static final int SENDER_STATUS = 7;
     static final int RECEIVER_STATUS = 8;
     static final int STOP_SESSION = 9;
+    static final int COMMIT_RESTART_FIXTURE = 10;
 
     private static final int RECEIVER_PORT = 8888;
     private static final int SENDER_ACK_PORT = 8887;
@@ -75,6 +76,9 @@ final class E4CrossProcessSessionHarness {
             case STOP_SESSION:
                 close();
                 result.putBoolean("stopped", true);
+                break;
+            case COMMIT_RESTART_FIXTURE:
+                commitRestartFixture(data, result);
                 break;
             default:
                 throw new IllegalArgumentException("Unknown E4 session command " + what);
@@ -237,6 +241,55 @@ final class E4CrossProcessSessionHarness {
         result.putString("senderPeerId", service.e4DeviceId());
         result.putString("targetPeerId", service.e4PeerId());
         result.putInt("targetCount", frozenTargets.size());
+    }
+
+    /**
+     * E4-C fixture: drive the production fragment coordinator and durable Inbox committer
+     * without claiming to exercise UDP/authenticated ingress. This isolates process-death
+     * persistence from the single-emulator network topology.
+     */
+    private void commitRestartFixture(Bundle data, Bundle result) throws Exception {
+        requireRole(false, "receiver");
+        String messageId = data == null ? null : data.getString("messageId");
+        String body = data == null ? null : data.getString("body");
+        String senderId = data == null ? null : data.getString("senderId");
+        if (messageId == null || messageId.isEmpty() || body == null || body.isEmpty()
+                || senderId == null || senderId.isEmpty()) {
+            throw new IllegalArgumentException("messageId, body and senderId are required");
+        }
+        LanP2pFragments.PreparedMessage prepared = LanP2pFragments.prepare(body);
+        if (prepared.fragmentCount != 1) {
+            throw new IllegalArgumentException("E4-C restart fixture requires one fragment");
+        }
+        LanP2pFragments.Fragment fragment = prepared.fragments.get(0);
+        final java.util.Set<String> receiveKeys = java.util.Collections.newSetFromMap(
+                new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+        LanChatFragmentReceiveCoordinator.Result received =
+                LanChatFragmentReceiveCoordinator.receive(currentStore(),
+                        "android:" + TrackingService.getUniqueDeviceId(service), senderId,
+                        messageId, fragment.index, fragment.count, fragment.totalBytes,
+                        fragment.sha256, System.currentTimeMillis(), fragment.base64Data,
+                        "E4-C sender", System.currentTimeMillis(), () -> true,
+                        new LanChatFragmentReceiveCoordinator.AckSender() {
+                            @Override public boolean sendFragmentAck() { return true; }
+                            @Override public boolean sendFinalAck() { return true; }
+                        },
+                        (assembledBody, displayName) -> service.persistIncomingLongLanChat(
+                                senderId, messageId, assembledBody, displayName,
+                                System.currentTimeMillis()),
+                        new LanChatFragmentReceiveCoordinator.ReceiveGate() {
+                            @Override public boolean tryAcquire(String key) { return receiveKeys.add(key); }
+                            @Override public void release(String key) { receiveKeys.remove(key); }
+                        });
+        result.putString("receiveStatus", received.status.name());
+        result.putBoolean("inboxCommitted", received.inboxCommitted());
+        result.putBoolean("fragmentCacheCleared", received.cacheCleared);
+        result.putBoolean("fragmentAckAcceptedByFixture", received.fragmentAckSent);
+        result.putBoolean("finalAckAcceptedByFixture", received.finalAckSent);
+        if (!received.inboxCommitted()) {
+            throw new IllegalStateException("production fragment coordinator did not commit Inbox: "
+                    + received.status + "/" + received.failureType);
+        }
     }
 
     private void senderStatus(Bundle data, Bundle result) throws Exception {
