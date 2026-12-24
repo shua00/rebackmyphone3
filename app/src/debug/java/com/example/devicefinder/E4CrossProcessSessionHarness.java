@@ -51,6 +51,8 @@ final class E4CrossProcessSessionHarness {
     private DatagramSocket sessionSocket;
     private LanChatListenerRuntime.Lease sessionLease;
     private LanChatListenerRuntime.Lease receiverLease;
+    private final Bundle senderNetworkDiagnostics = new Bundle();
+    private final Bundle receiverNetworkDiagnostics = new Bundle();
     private LanChatListenerInstance sessionInstance;
     private LanChatDispatchContext sessionContext;
     private volatile boolean ackReceiverRunning;
@@ -124,6 +126,8 @@ final class E4CrossProcessSessionHarness {
         sessionPath = path;
         sessionPathFingerprint = fingerprint;
         receiverLease = lease;
+        publishE4NetworkDiagnostics(receiverNetworkDiagnostics, "receiver");
+        result.putAll(receiverNetworkDiagnostics);
         result.putInt("pid", android.os.Process.myPid());
         result.putString("actualDeviceId", TrackingService.getUniqueDeviceId(service));
         result.putString("databasePath", currentStore().getWritableDatabase().getPath());
@@ -202,6 +206,8 @@ final class E4CrossProcessSessionHarness {
             sessionInstance = instance;
             sessionContext = context;
             startAckReceiver();
+            publishE4NetworkDiagnostics(senderNetworkDiagnostics, "sender");
+            result.putAll(senderNetworkDiagnostics);
 
             result.putInt("pid", android.os.Process.myPid());
             result.putString("actualDeviceId", TrackingService.getUniqueDeviceId(service));
@@ -315,7 +321,7 @@ final class E4CrossProcessSessionHarness {
         result.putString("senderDeviceId", service.e4DeviceId());
         result.putString("senderActualDeviceId", TrackingService.getUniqueDeviceId(service));
         result.putString("senderRecentLogs", FileLogger.getMemoryLogs().replace("\n", " || "));
-        publishE4NetworkDiagnostics(result, "sender");
+        result.putAll(senderNetworkDiagnostics);
         result.putBoolean("ackReceiverRunning", ackReceiverRunning);
         result.putBoolean("usableWifiLanPath",
                 Boolean.TRUE.equals(invoke("hasUsableWifiLanPath", new Class<?>[0])));
@@ -413,7 +419,7 @@ final class E4CrossProcessSessionHarness {
                 scope, service.e4PeerId(), messageId, System.currentTimeMillis());
         result.putInt("partialFragmentCount", fragments.size());
         result.putString("receiverScope", scope);
-        publishE4NetworkDiagnostics(result, "receiver");
+        result.putAll(receiverNetworkDiagnostics);
         Object receiverSocketValue = field("rescueSocketRef");
         long receiverGeneration = ((java.util.concurrent.atomic.AtomicLong) field("lanSocketGeneration")).get();
         result.putBoolean("receiverListeningFlag", Boolean.TRUE.equals(field("isListeningForRescue")));
