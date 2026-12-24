@@ -571,7 +571,12 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("existingCount != fragmentCount", initialize)
         self.assertIn("fragmentIndex >= count", acknowledge)
         self.assertIn("db.setTransactionSuccessful()", acknowledge)
-        self.assertIn("status!='acked'", acknowledge)
+        # Final authenticated chat.ack is stronger evidence than selective fragment ACKs.
+        # A late fragment ACK must remain idempotent after the target becomes terminal.
+        self.assertNotIn("status!='acked'", acknowledge)
+        final_ack = extract_java_method(source, "public boolean acknowledge(")
+        self.assertIn("repeatOnes(fragmentCount)", final_ack)
+        self.assertIn('ackValues.put("fragment_ack_bitmap"', final_ack)
 
     def test_rescue2_legacy_log_pull_is_preserved_as_compatibility_path(self):
         repo_root = Path(__file__).resolve().parents[1]
