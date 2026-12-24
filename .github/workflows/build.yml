@@ -355,11 +355,41 @@ jobs:
             sleep 1
           done
           test "$READY" = "1"
-          "$ADB" -s emulator-5554 shell am instrument -w -r \
-            -e class "$TEST_CLASS" -e e4Role sender -e e4Nonce "$NONCE" \
-            -e e4ReceiverIp "$RECEIVER_IP" -e e4OwnIp "$SENDER_IP" "$PACKAGE" \
-            | tee "$RUNNER_TEMP/e4-sender-instrumentation.log"
-          wait "$RECEIVER_TEST_PID"
+          echo "Receiver ready; instrumentation log:"
+          "$ADB" -s emulator-5556 logcat -d -s E4DualAvdUdpSmoke:I
+          if "$ADB" -s emulator-5554 shell am instrument -w -r \
+              -e class "$TEST_CLASS" -e e4Role sender -e e4Nonce "$NONCE" \
+              -e e4ReceiverIp "$RECEIVER_IP" -e e4OwnIp "$SENDER_IP" "$PACKAGE" \
+              | tee "$RUNNER_TEMP/e4-sender-instrumentation.log"; then
+            SENDER_STATUS=0
+          else
+            SENDER_STATUS=$?
+          fi
+          if [[ "$SENDER_STATUS" -ne 0 ]]; then
+            echo "Sender failed; allow receiver timeout to finish and capture both sides."
+            sleep 40
+            wait "$RECEIVER_TEST_PID" || true
+            RECEIVER_TEST_PID=""
+            echo "Receiver instrumentation output:"
+            cat "$RUNNER_TEMP/e4-receiver-instrumentation.log"
+            echo "Receiver UDP diagnostics:"
+            "$ADB" -s emulator-5556 logcat -d -s E4DualAvdUdpSmoke:I
+            "$ADB" -s emulator-5556 shell ip route get "$SENDER_IP" from "$RECEIVER_IP" || true
+            "$ADB" -s emulator-5556 shell ip neigh show "$SENDER_IP" || true
+            "$ADB" -s emulator-5556 shell ping -c 1 -W 5 -I wlan0 "$SENDER_IP" || true
+            echo "Sender UDP diagnostics:"
+            "$ADB" -s emulator-5554 logcat -d -s E4DualAvdUdpSmoke:I
+            "$ADB" -s emulator-5554 shell ip route get "$RECEIVER_IP" from "$SENDER_IP" || true
+            "$ADB" -s emulator-5554 shell ip neigh show "$RECEIVER_IP" || true
+            "$ADB" -s emulator-5554 shell ping -c 1 -W 5 -I wlan0 "$RECEIVER_IP" || true
+            exit "$SENDER_STATUS"
+          fi
+          if ! wait "$RECEIVER_TEST_PID"; then
+            echo "Receiver instrumentation failed after sender echo."
+            cat "$RUNNER_TEMP/e4-receiver-instrumentation.log"
+            "$ADB" -s emulator-5556 logcat -d -s E4DualAvdUdpSmoke:I
+            exit 1
+          fi
           RECEIVER_TEST_PID=""
           grep -F "OK (1 test)" "$RUNNER_TEMP/e4-sender-instrumentation.log"
           grep -F "OK (1 test)" "$RUNNER_TEMP/e4-receiver-instrumentation.log"
