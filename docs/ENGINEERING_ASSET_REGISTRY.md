@@ -157,3 +157,19 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - **本项目验证状态：** Build Run #4537 10/10 Jobs success、93 suites/602 tests全通过、目标类2/2；E4 Gate1 Run #51 Attempt 2双AVD生产UDP交付成功（两条2700字符消息完整9/9 ACK并提交Receiver Inbox）。E4 Attempt 1失败、#4535/#4536中间失败和Maven Central HTTP 429均保留于主记录。真机/OEM/真实无线网络未验证。
 - **跨项目状态：** `CANDIDATE_REUSABLE_PATTERN / NOT_INDEPENDENTLY_VALIDATED`。其他项目采用前必须映射其Service destroy/Store关闭模型、Socket/Lease/Instance owner、测试runner线程和真实生产入口；本项目反射字段与具体端口/类名不可直接照搬。
 - **维护要求：** Store close实现、Listener Runtime owner模型、测试拓扑或Service teardown顺序变化时，重新验证等待屏障与精确资源撤销条件；新增多实例fixture前先复核已有资产，避免重复实现互不一致的关闭流程。
+
+
+## 19. Android Lifecycle测试的线程终态断言与最小化修正（EXP-ANDROID-TEST-LIFECYCLE-005）
+
+- **资产 ID：** `EXP-ANDROID-TEST-LIFECYCLE-005`。
+- **主记录：** `docs/WORKSTREAM_REGISTER.md` §25（B-03）。
+- **类别：** Android Robolectric Service生命周期测试、线程终态断言、CI验收证据。
+- **来源提交：** `31006b1cae7e12c5fe3cfdd9808324a223c3d8b8`。
+- **适用问题模式：** 测试调用 `interrupt()` 和有限时长 `join()` 后，没有断言线程已不存活；后续测试步骤可能在 startup worker仍运行时安装合成Path/Listener。类似地，Service destroy后仅观察worker的中断状态，或join注册线程但不检查 `isAlive()`，不能证明异步生命周期动作真正结束。
+- **复用方法：** 对测试拥有的startup thread执行interrupt + 有界join + `assertFalse(isAlive())`；对destroy后应退出的Listener worker及临界区registration/release线程分别执行有界join和终态断言。helper只封装已经确认的线程所有权与终止语义，不替代callback注销、Looper drain、Socket关闭或Runtime snapshot断言。
+- **设计原则：** 中断请求不等于线程终止；join返回也必须结合明确的终态断言。测试不能将瞬时flag、Socket状态或线程中断标志替代worker完成屏障。
+- **适用边界：** 本项目B-03只修正 `TrackingServiceLifecycleTest` 已识别的startup与teardown断言缺口。该helper不是所有Android测试的通用清理模板；其他测试须先确认线程字段、资源owner、startup行为和测试拓扑。
+- **安全不变量：** 不放宽生产Listener Lease、Path Generation、RouteBinding或ACK接收门禁；不修改生产运行时代码来满足测试；不通过跳过测试、缩短断言或直接调用内部helper掩盖生命周期问题。
+- **本项目验证状态：** Build Run #4538 10/10 Jobs success；93 suites、602 tests、0 failures/errors/skipped；目标类14/14。E4 Gate1 #52 双AVD生产UDP交付通过，两条2700字符消息均9/9 fragment ACK并提交Receiver Inbox，`partialFragments=0`；AVD清理后无应用/Service/8887/8888 Socket残留。无重试、无本批CI失败。
+- **跨项目状态：** `CANDIDATE_REUSABLE_PATTERN / NOT_INDEPENDENTLY_VALIDATED`。其他项目采用前必须映射其线程取消语义、join边界、Service teardown和资源所有权；本项目反射字段、类名与helper不可直接照搬。
+- **维护要求：** 若Service startup/teardown线程模型变化，重新验证join超时和终态断言；新建测试前搜索既有helper，但只在生命周期语义一致时复用。
