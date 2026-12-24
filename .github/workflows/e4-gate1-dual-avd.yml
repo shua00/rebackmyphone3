@@ -574,3 +574,4 @@ jobs:
             ${{ runner.temp }}/e4-gate1-*-emulator.log
             ${{ runner.temp }}/e4-gate1-*-instrumentation.log
             ${{ runner.temp }}/e4-gate1-*-network*.txt
+            ${{ runner.temp }}/e4-gate1-*-process-baseline.txt
