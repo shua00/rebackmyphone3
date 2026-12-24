@@ -142,3 +142,18 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - **跨项目状态：** `CANDIDATE_REUSABLE_PATTERN / NOT_INDEPENDENTLY_VALIDATED`。其他项目采用前必须映射 Service startup语义、callback所有权、Listener worker资源归属、Looper任务和 teardown生命周期；本项目具体字段名、反射方式和清理方法不可直接照搬。
 - **维护要求：** Service启动顺序、NetworkCallback注册方式、Listener Runtime所有权或销毁顺序变化时，重新验证 startup barrier 与 teardown assertions。新建同类测试前先搜索并复用经验证的helper，避免复制多个不一致的清理流程。
 
+
+
+## 18. 双实例 UDP 会话测试的资源所有权与异步关闭屏障
+
+- **资产 ID：** `EXP-ANDROID-TEST-LIFECYCLE-004`。
+- **主记录：** `docs/WORKSTREAM_REGISTER.md` §24（`BATCH-ANDROID-STARTUP-ISOLATION-2026-12-24-04`）。
+- **类别：** Android Robolectric多Service集成测试、UDP/ACK资源所有权、异步Store关闭与CI验收证据。
+- **来源提交：** `d43f10dd6d7603cc6fe1ee50a107912dbb309046`、`cc56f8d01b87e2b01cec25c54c17a82e453af1e4`、`dc761d842e189fc78c7870832ae7741229571eda`。
+- **适用问题模式：** 多个真实 Service fixture异步启动时，只观察 Socket/running flag不足以证明 startup thread 已终止；Service destroy若异步关闭 Store，测试又直接关闭同一 Store/删除数据库，会造成关闭竞争。测试合成 Lease/Instance若没有生产 receive worker，也不能假设 worker-finally会替它撤销 Runtime注册。
+- **复用方法：** 每个 Service独立等待 startup thread终止；按目标注销真实 callbacks、drain Looper、停止并join真实 Listener workers、清理startup callbacks，再安装测试夹具。teardown先让生产 Service destroy看到原始资源关系，等待异步 Store close完成，再处理没有生产worker负责回收的测试自有资源；Lease/Instance撤销必须与fixture持有对象精确匹配，并分别断言Runtime snapshot、Lease、Socket和数据库终态。
+- **拓扑审计要求：** 不因测试名含“two instance”就声称两个完整独立生产 Listener。必须逐一记录真实生产 Listener、测试自有ACK Socket、合成primary、端口和资源owner。本项目 B-02 中 Receiver为真实生产UDP/8888 Listener；Sender ACK由测试自有UDP/8887 Socket接收；长消息路径把测试Socket合成安装为Service primary。
+- **安全不变量：** 不提前撤销仍应由生产destroy路径处理的Lease；不宽泛删除其他owner资源；不以直接调用Store.close与生产异步关闭线程竞争；不放宽Lease/Generation/ACK断言，不绕过生产认证入口。
+- **本项目验证状态：** Build Run #4537 10/10 Jobs success、93 suites/602 tests全通过、目标类2/2；E4 Gate1 Run #51 Attempt 2双AVD生产UDP交付成功（两条2700字符消息完整9/9 ACK并提交Receiver Inbox）。E4 Attempt 1失败、#4535/#4536中间失败和Maven Central HTTP 429均保留于主记录。真机/OEM/真实无线网络未验证。
+- **跨项目状态：** `CANDIDATE_REUSABLE_PATTERN / NOT_INDEPENDENTLY_VALIDATED`。其他项目采用前必须映射其Service destroy/Store关闭模型、Socket/Lease/Instance owner、测试runner线程和真实生产入口；本项目反射字段与具体端口/类名不可直接照搬。
+- **维护要求：** Store close实现、Listener Runtime owner模型、测试拓扑或Service teardown顺序变化时，重新验证等待屏障与精确资源撤销条件；新增多实例fixture前先复核已有资产，避免重复实现互不一致的关闭流程。
