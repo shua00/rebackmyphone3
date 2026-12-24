@@ -73,11 +73,9 @@ public final class E4IndependentProcessIsolationTest {
             Bundle receiverInfo = request(receiver.messenger,
                     E4CrossProcessSessionHarness.CONFIGURE_RECEIVER, null);
             assertTrue(receiverInfo.getString("error", ""), receiverInfo.getBoolean("ok"));
-            stage = "configure sender";
             Bundle senderInfo = request(sender.messenger,
                     E4CrossProcessSessionHarness.CONFIGURE_SENDER, null);
             assertTrue(senderInfo.getString("error", ""), senderInfo.getBoolean("ok"));
-            stage = "send durable message";
 
             assertNotEquals("sender and receiver must be separate Linux processes",
                     senderInfo.getInt("pid"), receiverInfo.getInt("pid"));
@@ -98,8 +96,6 @@ public final class E4IndependentProcessIsolationTest {
                     "e4-cross-process-long-20261224-a", 'E');
             assertLongMessageRoundTrip(sender.messenger, receiver.messenger,
                     "e4-cross-process-long-20261224-b", 'R');
-        } catch (Throwable failure) {
-            throw new AssertionError("E4-C process-restart evidence failed at stage=" + stage, failure);
         } finally {
             try { request(sender.messenger, E4CrossProcessSessionHarness.STOP_SESSION, null); }
             catch (Exception ignored) { }
@@ -125,9 +121,11 @@ public final class E4IndependentProcessIsolationTest {
             Bundle receiverInfo = request(receiver.messenger,
                     E4CrossProcessSessionHarness.CONFIGURE_RECEIVER, null);
             assertTrue(receiverInfo.getString("error", ""), receiverInfo.getBoolean("ok"));
+            stage = "configure sender";
             Bundle senderInfo = request(sender.messenger,
                     E4CrossProcessSessionHarness.CONFIGURE_SENDER, null);
             assertTrue(senderInfo.getString("error", ""), senderInfo.getBoolean("ok"));
+            stage = "send durable message";
             assertNotEquals("sender and receiver must be separate Linux processes",
                     senderInfo.getInt("pid"), receiverInfo.getInt("pid"));
             assertEquals("sender and receiver must share the selected emulator LAN path",
@@ -142,6 +140,7 @@ public final class E4IndependentProcessIsolationTest {
             assertEquals("short restart fixture must use one authenticated datagram",
                     1, admitted.getInt("fragmentCount"));
             assertEquals(1, admitted.getInt("targetCount"));
+            stage = "await final authenticated ACK";
 
             Bundle query = new Bundle();
             query.putString("messageId", messageId);
@@ -164,6 +163,7 @@ public final class E4IndependentProcessIsolationTest {
                     senderStatus.getBoolean("allTargetsAcked")
                             && senderStatus.getBoolean("targetAcked"));
 
+            stage = "verify receiver Inbox before death";
             Bundle beforeDeath = request(receiver.messenger,
                     E4CrossProcessSessionHarness.RECEIVER_STATUS, query);
             assertTrue(beforeDeath.getBoolean("inboxPresent"));
@@ -184,6 +184,7 @@ public final class E4IndependentProcessIsolationTest {
             stage = "bind recreated receiver process";
             restartedReceiver = bind(context, E4RemoteProcessService.class);
             stage = "probe recreated receiver";
+            stage = "probe recreated receiver";
             Bundle restartedProbe = request(restartedReceiver.messenger, 1, null);
             assertTrue(restartedProbe.getString("error", ""), restartedProbe.getBoolean("ok"));
             assertNotEquals("receiver must be recreated in a new Linux process",
@@ -192,6 +193,7 @@ public final class E4IndependentProcessIsolationTest {
                     oldDatabasePath, restartedProbe.getString("databasePath"));
 
             stage = "configure recreated Listener";
+            stage = "configure recreated Listener";
             Bundle restartedListener = request(restartedReceiver.messenger,
                     E4CrossProcessSessionHarness.CONFIGURE_RECEIVER, null);
             assertTrue(restartedListener.getString("error", ""), restartedListener.getBoolean("ok"));
@@ -199,6 +201,7 @@ public final class E4IndependentProcessIsolationTest {
                     oldServiceEpoch, restartedListener.getString("serviceEpoch"));
             assertEquals(8888, restartedListener.getInt("listenerPort"));
 
+            stage = "verify durable Inbox after restart";
             stage = "verify durable Inbox after restart";
             Bundle afterRestart = request(restartedReceiver.messenger,
                     E4CrossProcessSessionHarness.RECEIVER_STATUS, query);
@@ -215,6 +218,8 @@ public final class E4IndependentProcessIsolationTest {
                     afterRestart.getBoolean("receiverPathVersionCurrent"));
             assertTrue("recreated resource owner must be active",
                     afterRestart.getBoolean("receiverResourceOwnerActive"));
+        } catch (Throwable failure) {
+            throw new AssertionError("E4-C process-restart evidence failed at stage=" + stage, failure);
         } finally {
             try { request(sender.messenger, E4CrossProcessSessionHarness.STOP_SESSION, null); }
             catch (Exception ignored) { }
