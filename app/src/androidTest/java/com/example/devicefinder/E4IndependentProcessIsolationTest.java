@@ -89,65 +89,13 @@ public final class E4IndependentProcessIsolationTest {
                     receiverInfo.getString("pathFingerprint"),
                     senderInfo.getString("pathFingerprint"));
 
-            final String messageId = "e4-cross-process-long-20261224";
-            final String body = repeat('E', 2700); // 9 fragments; exercises the 8-fragment window.
-            Bundle send = new Bundle();
-            send.putString("messageId", messageId);
-            send.putString("body", body);
-            Bundle admitted = request(sender.messenger,
-                    E4CrossProcessSessionHarness.SEND_LONG_MESSAGE, send);
-            assertTrue(admitted.getString("error", ""), admitted.getBoolean("ok"));
-            assertEquals("message must be fragmented into nine protocol fragments",
-                    9, admitted.getInt("fragmentCount"));
-
-            Bundle query = new Bundle();
-            query.putString("messageId", messageId);
-            Bundle senderStatus = null;
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(45);
-            while (System.nanoTime() < deadline) {
-                senderStatus = request(sender.messenger,
-                        E4CrossProcessSessionHarness.SENDER_STATUS, query);
-                assertTrue(senderStatus.getString("error", ""), senderStatus.getBoolean("ok"));
-                String ingressFailure = senderStatus.getString("ackReceiverFailure", "");
-                assertTrue("sender production ACK ingress failed: " + ingressFailure,
-                        ingressFailure.isEmpty());
-                if (senderStatus.getBoolean("allTargetsAcked")
-                        && "111111111".equals(senderStatus.getString("ackBitmap"))) break;
-                Thread.sleep(100L);
-            }
-            assertNotNull(senderStatus);
-            if (!senderStatus.getBoolean("allTargetsAcked")) {
-                Bundle receiverDiagnostic = request(receiver.messenger,
-                        E4CrossProcessSessionHarness.RECEIVER_STATUS, query);
-                fail("cross-process long-message delivery did not reach final authenticated ACK; "
-                        + "bitmap=" + senderStatus.getString("ackBitmap")
-                        + ", targetAcked=" + senderStatus.getBoolean("targetAcked")
-                        + ", receiverInbox=" + receiverDiagnostic.getBoolean("inboxPresent")
-                        + ", partialFragments=" + receiverDiagnostic.getInt("partialFragmentCount")
-                        + ", usableWifiLanPath=" + senderStatus.getBoolean("usableWifiLanPath")
-                        + ", sessionSocketCurrent=" + senderStatus.getBoolean("sessionSocketCurrent")
-                        + ", targetCount=" + senderStatus.getInt("targetCount")
-                        + ", targets=" + senderStatus.getString("targets")
-                        + ", dispatchRouteCount=" + senderStatus.getInt("dispatchRouteCount")
-                        + ", dispatchRoutes=" + senderStatus.getString("dispatchRoutes")
-                        + ", ackReceiverRunning=" + senderStatus.getBoolean("ackReceiverRunning")
-                        + ", ackReceiverFailure=" + senderStatus.getString("ackReceiverFailure"));
-            }
-
-            assertEquals("all nine fragment ACKs must be durable in sender Outbox",
-                    "111111111", senderStatus.getString("ackBitmap"));
-            assertTrue("the final authenticated chat.ack must settle the target",
-                    senderStatus.getBoolean("targetAcked"));
-
-            Bundle receiverStatus = request(receiver.messenger,
-                    E4CrossProcessSessionHarness.RECEIVER_STATUS, query);
-            assertTrue(receiverStatus.getString("error", ""), receiverStatus.getBoolean("ok"));
-            assertTrue("receiver must commit the complete message to its own SQLite Inbox",
-                    receiverStatus.getBoolean("inboxPresent"));
-            assertEquals("receiver Inbox body must match the original UTF-8 payload",
-                    body, receiverStatus.getString("inboxBody"));
-            assertEquals("partial fragment rows must be cleaned after durable Inbox commit",
-                    0, receiverStatus.getInt("partialFragmentCount"));
+            // Run two independent durable messages over the same process pair and path.
+            // This catches a first-window/continuation race that a single successful send
+            // could otherwise miss.
+            assertLongMessageRoundTrip(sender.messenger, receiver.messenger,
+                    "e4-cross-process-long-20261224-a", 'E');
+            assertLongMessageRoundTrip(sender.messenger, receiver.messenger,
+                    "e4-cross-process-long-20261224-b", 'R');
         } finally {
             try { request(sender.messenger, E4CrossProcessSessionHarness.STOP_SESSION, null); }
             catch (Exception ignored) { }
@@ -158,6 +106,67 @@ public final class E4IndependentProcessIsolationTest {
             context.stopService(new Intent(context, E4LocalProcessService.class));
             context.stopService(new Intent(context, E4RemoteProcessService.class));
         }
+    }
+
+    private static void assertLongMessageRoundTrip(Messenger sender, Messenger receiver,
+            String messageId, char fill) throws Exception {
+        final String body = repeat(fill, 2700); // 9 fragments; exercises the 8-fragment window.
+        Bundle send = new Bundle();
+        send.putString("messageId", messageId);
+        send.putString("body", body);
+        Bundle admitted = request(sender, E4CrossProcessSessionHarness.SEND_LONG_MESSAGE, send);
+        assertTrue(admitted.getString("error", ""), admitted.getBoolean("ok"));
+        assertEquals("message must be fragmented into nine protocol fragments",
+                9, admitted.getInt("fragmentCount"));
+
+        Bundle query = new Bundle();
+        query.putString("messageId", messageId);
+        Bundle senderStatus = null;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(45);
+        while (System.nanoTime() < deadline) {
+            senderStatus = request(sender, E4CrossProcessSessionHarness.SENDER_STATUS, query);
+            assertTrue(senderStatus.getString("error", ""), senderStatus.getBoolean("ok"));
+            String ingressFailure = senderStatus.getString("ackReceiverFailure", "");
+            assertTrue("sender production ACK ingress failed: " + ingressFailure,
+                    ingressFailure.isEmpty());
+            if (senderStatus.getBoolean("allTargetsAcked")
+                    && "111111111".equals(senderStatus.getString("ackBitmap"))) break;
+            Thread.sleep(100L);
+        }
+        assertNotNull(senderStatus);
+        if (!senderStatus.getBoolean("allTargetsAcked")) {
+            Bundle receiverDiagnostic = request(receiver,
+                    E4CrossProcessSessionHarness.RECEIVER_STATUS, query);
+            fail("cross-process long-message delivery did not reach final authenticated ACK; "
+                    + "messageId=" + messageId
+                    + ", bitmap=" + senderStatus.getString("ackBitmap")
+                    + ", targetAcked=" + senderStatus.getBoolean("targetAcked")
+                    + ", receiverInbox=" + receiverDiagnostic.getBoolean("inboxPresent")
+                    + ", partialFragments=" + receiverDiagnostic.getInt("partialFragmentCount")
+                    + ", usableWifiLanPath=" + senderStatus.getBoolean("usableWifiLanPath")
+                    + ", sessionSocketCurrent=" + senderStatus.getBoolean("sessionSocketCurrent")
+                    + ", targetCount=" + senderStatus.getInt("targetCount")
+                    + ", targets=" + senderStatus.getString("targets")
+                    + ", dispatchRouteCount=" + senderStatus.getInt("dispatchRouteCount")
+                    + ", dispatchRoutes=" + senderStatus.getString("dispatchRoutes")
+                    + ", ackReceiverRunning=" + senderStatus.getBoolean("ackReceiverRunning")
+                    + ", ackReceiverFailure=" + senderStatus.getString("ackReceiverFailure"));
+        }
+
+        assertEquals("all nine fragment ACKs must be durable in sender Outbox",
+                "111111111", senderStatus.getString("ackBitmap"));
+        assertTrue("the final authenticated chat.ack must settle the target",
+                senderStatus.getBoolean("targetAcked"));
+
+        Bundle receiverStatus = request(receiver,
+                E4CrossProcessSessionHarness.RECEIVER_STATUS, query);
+        assertTrue(receiverStatus.getString("error", ""), receiverStatus.getBoolean("ok"));
+        assertTrue("receiver must commit the complete message to its own SQLite Inbox",
+                receiverStatus.getBoolean("inboxPresent"));
+        assertEquals("receiver Inbox body must match the original UTF-8 payload",
+                body, receiverStatus.getString("inboxBody"));
+        assertEquals("partial fragment rows must be cleaned after durable Inbox commit",
+                0, receiverStatus.getInt("partialFragmentCount"));
     }
 
     private static String repeat(char value, int count) {
