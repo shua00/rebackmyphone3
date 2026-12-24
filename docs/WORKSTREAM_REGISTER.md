@@ -1105,3 +1105,13 @@ E4 Gate1 #55：Sender/Receiver instrumentation 各 OK (1 test)；两条 2700-cha
 - recovery promotion 在事务内将 retry_paused 改为 pending，但当前没有 per-pool cap 检查。未来 ACTIVE 满载时不得先消费恢复事件或重置计数；必须保留资格并有界重试。
 - 新消息 headroom 可从现有 attempt/recovery 标记推导的可能性待验证，不先新增 schema 字段。
 - 只读审计，无代码/test/schema/workflow/CI/AVD/设备变化。
+
+
+## §65 P19 容量分池专项测试资产缺口（2026-12-25）
+
+报告：`docs/repair-reviews/P19_CAPACITY_POOL_DATA_MODEL_DESIGN_20261225.md` §12。
+
+- 已有测试覆盖统一 200 行、waiting_peers 占用、delivered 释放、UTF-8 bytes、peer/global recovery cooldown。
+- 缺少 retry_paused 独立池、三池/global cap 交互、ACTIVE 满载 recovery promotion、headroom、并发 enqueue、动态调参、迁移/unknown state 等专项测试。
+- 不得把旧统一容量测试描述为新分池验收；后续要新增目标明确的专项测试。
+- 只读盘点，无代码/test/workflow 修改，无 CI/AVD/设备验收。

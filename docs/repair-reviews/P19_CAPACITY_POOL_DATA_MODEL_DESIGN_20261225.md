@@ -271,3 +271,27 @@ SQLite 写事务串行化可作为并发入队的基础，但必须确认当前 
 - `RECOVERY_PROMOTION_REQUIRES_NEW_POOL_GATE`：当前 recovery promotion 没有 per-pool admission gate，是未来实施时必须处理的真实接入点。
 - `HEADROOM_MARKERS_CANDIDATE_ONLY`：已有持久标记可研究，但尚未证明所有旧数据/状态路径均可安全推导。
 - 本轮仅只读源码与文档；没有修改集成分支 runtime/tests/workflow/schema，也没有执行 CI/AVD/设备验收。
+
+
+## 12. 现有专项测试覆盖核查（2026-12-25）
+
+集成主线 `LanChatStorePersistenceTest.java` Blob `f6d472abd4c9a33c73eba3989d85423423373853`，`LanChatRetryPolicyTest.java` Blob `832f2b3077a27210830bcd528cfe281182c7901d`。
+
+已覆盖：
+- 当前固定 200 行边界；`waiting_peers` 仍占统一容量；`delivered` 转终态后释放容量。
+- 聚合 UTF-8 正文 bytes 上限。
+- target-level retry pause、peer-scoped/global recovery、recovery cooldown 与进程重开后的 deadline。
+- loadPending 75 条读取及 caller limit 行为。
+
+尚未覆盖（不能把现有测试误称为容量分池验收）：
+1. `retry_paused` 从 ACTIVE 容量独立计量；RECOVERY 池自身 row/byte ceiling。
+2. `waiting_peers` retained ceiling 与 global hard cap 的交互。
+3. ACTIVE/RECOVERY/RETAINED 三池同时混合、单池满载与全局满载的拒绝原因。
+4. recovery promotion 在 ACTIVE 满载时不消费恢复资格、不重置计数，并在容量释放后有界恢复。
+5. 新消息 admission headroom 与首次 dispatch/恢复重置/多 target 部分 ACK 的边界。
+6. 并发 enqueue 下 per-pool/global row 与 byte 上限均不超限。
+7. 动态调低配置不删除既有行、over-limit 处理；动态调高与配置快照并发。
+8. unknown state、旧 schema migration、UTF-8 多字节边界与 terminal history retention。
+9. SQLite 事务竞争、query count、WAL/page 增长与压力数据下的耗时/内存。
+
+结论：已有统一容量与恢复行为测试可作为回归基线；分池必须新增针对新状态空间和 admission 算法的专项测试，不能仅改常量后沿用旧容量测试。

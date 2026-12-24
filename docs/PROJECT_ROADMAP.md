@@ -281,3 +281,10 @@ INIT-04/Stage-0 由内部 PR #19 继续审查；ZL-03 A–D 由内部 PR #17 继
 - ACTIVE 满载时 recovery 必须保留资格；新消息 headroom 的现有持久标记可行性仍待完整迁移审计。
 - 详细证据见 `docs/repair-reviews/P19_CAPACITY_POOL_DATA_MODEL_DESIGN_20261225.md` §11。
 - 只读源码审计；无 runtime/schema/tests/workflow 修改，无 CI/AVD/设备验收。
+
+
+## §22 P19 容量分池专项测试缺口（2026-12-25）
+
+- 现有测试只覆盖统一 200 行、waiting_peers 占用、delivered 释放、UTF-8 bytes 和恢复 cooldown。
+- 新增分池后必须覆盖 RECOVERY/RETAINED 独立 ceiling、global cap、headroom、recovery promotion 满载公平性、并发入队、动态配置、旧迁移与未知状态。
+- 详细见 `docs/repair-reviews/P19_CAPACITY_POOL_DATA_MODEL_DESIGN_20261225.md` §12；本轮无测试/代码/CI/AVD 变化。

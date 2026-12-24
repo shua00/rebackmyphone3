@@ -2357,3 +2357,13 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - global/peer recovery 会在事务内把 retry_paused 改为 pending，但当前没有 per-pool capacity gate；未来加入 ACTIVE ceiling 时必须原子检查，ACTIVE 满载不能消费恢复资格。
 - headroom 可能从 attempt/recovery 持久字段派生，但尚未覆盖所有旧迁移和状态路径，仍为待验证。
 - 本轮只读源码与文档，无 runtime/test/schema/workflow 修改，无 CI/AVD/设备验证。
+
+
+## 3.109 P19 Outbox 容量分池专项测试缺口核查（2026-12-25）
+
+报告：`docs/repair-reviews/P19_CAPACITY_POOL_DATA_MODEL_DESIGN_20261225.md` §12。
+
+- 现有 Store 测试覆盖统一 200 行、waiting_peers 计入、delivered 释放、UTF-8 aggregate bytes，以及 peer/global recovery cooldown。
+- 尚无 retry_paused 独立池、三池混合/global cap、ACTIVE 满载 recovery promotion 保资格、headroom、并发 enqueue pool caps、动态调参/迁移/unknown-state 专项验收。
+- 现有测试只作为回归基线，不代表容量分池已验收；未来必须新增与新状态模型匹配的专项测试。
+- 本轮只读测试资产核查，无测试/代码/workflow 修改，无 CI/AVD/设备验证。
