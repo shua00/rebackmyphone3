@@ -76,6 +76,7 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
     private Inet4Address localAddress;
     private LanChatListenerRuntime.Lease receiverLease;
     private LanChatListenerRuntime.Lease senderLease;
+    private LanChatListenerInstance senderTestInstance;
 
     @Before public void setUp() throws Exception {
         Context app = RuntimeEnvironment.getApplication();
@@ -150,12 +151,8 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
         collectServiceSockets(sender, senderRuntime, serviceSockets);
         collectServiceSockets(receiver, receiverRuntime, serviceSockets);
 
-        // This fixture owns the synthetic sender Lease; revoke its authorization before
-        // Service teardown, but leave physical socket closure to the Service/fixture owner.
-        if (senderLease != null && senderRuntime != null) {
-            if (senderLease.resourceOwner != null) senderLease.resourceOwner.revoke();
-            senderRuntime.remove(senderLease);
-        }
+        // Keep the complete synthetic Lease/Instance tuple visible to onDestroy so the
+        // production Service teardown can revoke its owner and close the attached socket.
         if (senderController != null) senderController.destroy();
         if (receiverController != null) receiverController.destroy();
 
@@ -163,6 +160,27 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
         joinWorker(receiverStartup, "receiver startup");
         for (Thread worker : senderWorkers) joinWorker(worker, "sender listener");
         for (Thread worker : receiverWorkers) joinWorker(worker, "receiver listener");
+
+        // The long-message fixture publishes a synthetic primary Instance but deliberately
+        // has no receive worker (the test thread owns its UDP receive loop). Service.onDestroy
+        // revokes the owner and closes its socket; retire only this fixture-owned bookkeeping
+        // after Service teardown, rather than pre-removing its Lease and hiding it from onDestroy.
+        if (senderTestInstance != null) {
+            assertNull("synthetic sender Instance must not claim a production receive worker",
+                    senderTestInstance.thread());
+            senderTestInstance.requestStop();
+            LanChatListenerRuntime.Lease remainingSenderLease =
+                    senderRuntime.get(pathFingerprint);
+            if (remainingSenderLease != null) {
+                assertSame("only the fixture's exact sender Lease may remain",
+                        senderLease, remainingSenderLease);
+                senderRuntime.remove(senderLease);
+            }
+            if (senderRuntime.getInstance(pathFingerprint) == senderTestInstance) {
+                assertTrue("fixture-owned synthetic Instance must retire after Service destroy",
+                        senderRuntime.removeInstance(senderTestInstance));
+            }
+        }
 
         // The sender's 8887 socket is test-owned in the short-message topology and is
         // attached to the Service Instance only in the long-message topology.
@@ -344,6 +362,7 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
         LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(pathSet);
         LanChatListenerInstance instance = new LanChatListenerInstance(
                 pathFingerprint, senderLease.pathVersion, senderLease.resourceOwner);
+        senderTestInstance = instance;
         assertTrue("test-owned sender UDP socket must attach to the exact PathVersion owner",
                 instance.attachSocket(senderSocket));
         assertTrue("sender runtime must publish the exact current listener instance",
