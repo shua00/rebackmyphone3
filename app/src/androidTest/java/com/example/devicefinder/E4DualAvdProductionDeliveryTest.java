@@ -103,8 +103,28 @@ public final class E4DualAvdProductionDeliveryTest {
             while (System.nanoTime() < deadline) {
                 status = request(sender, E4CrossProcessSessionHarness.SENDER_STATUS, query);
                 assertTrue(status.getString("error", ""), status.getBoolean("ok"));
-                assertEquals("ACK ingress must remain healthy", "",
-                        status.getString("ackReceiverFailure", ""));
+                String ackFailure = status.getString("ackReceiverFailure", "");
+                if (!ackFailure.isEmpty()) {
+                    Log.e(TAG, "SENDER_ACK_INGRESS_FAILURE messageId=" + messageId
+                            + " failure=" + ackFailure
+                            + " socketCurrent=" + status.getBoolean("sessionSocketCurrent")
+                            + " dispatchContextCurrent=" + status.getBoolean("sessionDispatchContextCurrent")
+                            + " pathVersionCurrent=" + status.getBoolean("sessionPathVersionCurrent")
+                            + " resourceOwnerActive=" + status.getBoolean("sessionResourceOwnerActive")
+                            + " routeBindingCurrent=" + status.getBoolean("sessionRouteBindingCurrent")
+                            + " ackReceiverRunning=" + status.getBoolean("ackReceiverRunning")
+                            + " listenerCount=" + status.getInt("runtimeListenerCount")
+                            + " senderLogs=" + status.getString("senderRecentLogs", ""));
+                }
+                assertEquals("ACK ingress must remain healthy; socketCurrent="
+                                + status.getBoolean("sessionSocketCurrent")
+                                + " dispatchContextCurrent=" + status.getBoolean("sessionDispatchContextCurrent")
+                                + " pathVersionCurrent=" + status.getBoolean("sessionPathVersionCurrent")
+                                + " resourceOwnerActive=" + status.getBoolean("sessionResourceOwnerActive")
+                                + " routeBindingCurrent=" + status.getBoolean("sessionRouteBindingCurrent")
+                                + " ackReceiverRunning=" + status.getBoolean("ackReceiverRunning")
+                                + " senderLogs=" + status.getString("senderRecentLogs", ""),
+                        "", ackFailure);
                 if (status.getBoolean("allTargetsAcked")
                         && "111111111".equals(status.getString("ackBitmap"))) break;
                 Thread.sleep(150L);
