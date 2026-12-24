@@ -620,8 +620,8 @@ public class TrackingService extends Service implements LocationListener {
     // 网络快照状态仅用于标识本机网络路径代数；不作为 UDP 可达性的证明。
     private static final Object NETWORK_STATE_LOCK = new Object();
     // A newer capture supersedes any older in-flight capture before it may publish.
-    private static final java.util.concurrent.atomic.AtomicLong NETWORK_SNAPSHOT_CAPTURE_SEQUENCE =
-            new java.util.concurrent.atomic.AtomicLong(0L);
+    // Sequence allocation and publication share NETWORK_STATE_LOCK to avoid a check/write race.
+    private static long networkSnapshotCaptureSequence = 0L;
     private static volatile String lastNetworkSignature = "";
     private static volatile long lastNetworkChangedAt = 0L;
     private static volatile long networkGeneration = 0L;
@@ -4941,7 +4941,12 @@ public class TrackingService extends Service implements LocationListener {
 
     // Package-private reader seam keeps the real Service publication path testable.
     JSONObject buildNetworkSnapshot(NetworkSnapshotProvider.NetworkReader reader) {
-        final long captureSequence = NETWORK_SNAPSHOT_CAPTURE_SEQUENCE.incrementAndGet();
+        final long captureSequence;
+        synchronized (NETWORK_STATE_LOCK) {
+            networkSnapshotCaptureSequence++;
+            if (networkSnapshotCaptureSequence <= 0L) networkSnapshotCaptureSequence = 1L;
+            captureSequence = networkSnapshotCaptureSequence;
+        }
         JSONObject out = new JSONObject();
         try {
             NetworkSnapshotProvider.Snapshot snapshot = reader == null
@@ -4959,7 +4964,7 @@ public class TrackingService extends Service implements LocationListener {
             out.put("snapshot_complete", snapshot.isComplete() ? 1 : 0);
 
             synchronized (NETWORK_STATE_LOCK) {
-                long latestSequence = NETWORK_SNAPSHOT_CAPTURE_SEQUENCE.get();
+                long latestSequence = networkSnapshotCaptureSequence;
                 if (NetworkSnapshotProvider.shouldPublishNetworkSnapshot(
                         captureSequence, latestSequence, snapshot.isComplete())) {
                     String signature = snapshot.getSignature();

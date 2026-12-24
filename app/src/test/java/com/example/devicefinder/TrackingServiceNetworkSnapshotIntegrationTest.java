@@ -32,8 +32,6 @@ public class TrackingServiceNetworkSnapshotIntegrationTest {
         final Network network;
         final NetworkCapabilities capabilities;
         final LinkProperties links;
-        final CountDownLatch entered;
-        final CountDownLatch release;
 
         FakeReader(int networkId, String iface, String ipv4) throws Exception {
             network = ReflectionHelpers.callConstructor(Network.class,
@@ -51,8 +49,6 @@ public class TrackingServiceNetworkSnapshotIntegrationTest {
                 ReflectionHelpers.callInstanceMethod(links, "addLinkAddress",
                         ReflectionHelpers.ClassParameter.from(LinkAddress.class, address));
             }
-            entered = null;
-            release = null;
         }
 
         FakeReader(int networkId, String iface, String ipv4,
