@@ -241,6 +241,8 @@ final class E4CrossProcessSessionHarness {
         result.putBoolean("targetAcked", store.isTargetAcked(messageId, service.e4PeerId()));
         result.putBoolean("allTargetsAcked", store.allTargetsAcked(messageId));
         result.putString("ackReceiverFailure", ackReceiverFailure);
+        result.putString("senderDeviceId", service.e4DeviceId());
+        result.putString("senderRecentLogs", FileLogger.getMemoryLogs());
         result.putBoolean("ackReceiverRunning", ackReceiverRunning);
         result.putBoolean("usableWifiLanPath",
                 Boolean.TRUE.equals(invoke("hasUsableWifiLanPath", new Class<?>[0])));
@@ -357,6 +359,13 @@ final class E4CrossProcessSessionHarness {
         result.putInt("receiverRegistryListenerCount", pathRegistry().unicastListenerCount());
         result.putString("receiverSocketFingerprint", (String) field("rescueSocketPathFingerprint"));
         result.putString("receiverExpectedFingerprint", sessionPathFingerprint);
+        Object receiverThreadValue = field("rescueListenerThread");
+        result.putBoolean("receiverListenerThreadAlive",
+                receiverThreadValue instanceof Thread && ((Thread) receiverThreadValue).isAlive());
+        result.putString("receiverListenerThreadName",
+                receiverThreadValue instanceof Thread ? ((Thread) receiverThreadValue).getName() : "none");
+        result.putString("receiverDeviceId", service.e4DeviceId());
+        result.putString("receiverRecentLogs", FileLogger.getMemoryLogs());
     }
 
     private void awaitStartupInitialization() throws Exception {
