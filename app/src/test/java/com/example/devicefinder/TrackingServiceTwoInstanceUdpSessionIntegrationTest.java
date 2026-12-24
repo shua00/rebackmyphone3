@@ -169,14 +169,21 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
             assertNull("synthetic sender Instance must not claim a production receive worker",
                     senderTestInstance.thread());
             senderTestInstance.requestStop();
+        }
+        // Both topologies register this fixture-owned sender Lease. The short-message
+        // topology has no synthetic Instance, so Service.onDestroy has no Instance worker
+        // finalizer to retire that Lease; remove only the exact Lease created by this fixture.
+        if (senderRuntime != null) {
             LanChatListenerRuntime.Lease remainingSenderLease =
                     senderRuntime.get(pathFingerprint);
             if (remainingSenderLease != null) {
                 assertSame("only the fixture's exact sender Lease may remain",
                         senderLease, remainingSenderLease);
-                senderRuntime.remove(senderLease);
+                assertTrue("fixture-owned sender Lease must retire after Service destroy",
+                        senderRuntime.remove(senderLease));
             }
-            if (senderRuntime.getInstance(pathFingerprint) == senderTestInstance) {
+            if (senderTestInstance != null
+                    && senderRuntime.getInstance(pathFingerprint) == senderTestInstance) {
                 assertTrue("fixture-owned synthetic Instance must retire after Service destroy",
                         senderRuntime.removeInstance(senderTestInstance));
             }
