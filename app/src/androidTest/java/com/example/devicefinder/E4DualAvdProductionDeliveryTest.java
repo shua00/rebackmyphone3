@@ -56,7 +56,7 @@ public final class E4DualAvdProductionDeliveryTest {
             int command = "sender".equals(role)
                     ? E4CrossProcessSessionHarness.CONFIGURE_SENDER
                     : E4CrossProcessSessionHarness.CONFIGURE_RECEIVER;
-            Bundle configured = request(bound.messenger(), command, configure);
+            Bundle configured = request(bound.messenger, command, configure);
             assertTrue(configured.getString("error", ""), configured.getBoolean("ok"));
             assertEquals(ownIp, configured.getString("localAddress"));
             assertEquals("sender".equals(role) ? 8887 : 8888,
@@ -68,13 +68,13 @@ public final class E4DualAvdProductionDeliveryTest {
                     + " path=" + configured.getString("pathFingerprint"));
 
             if ("sender".equals(role)) {
-                runSender(bound.messenger(), nonce);
+                runSender(bound.messenger, nonce);
             } else {
-                runReceiver(bound.messenger(), nonce);
+                runReceiver(bound.messenger, nonce);
             }
             Log.i(TAG, "ROLE_DONE role=" + role + " nonce=" + nonce);
         } finally {
-            try { request(bound.messenger(), E4CrossProcessSessionHarness.STOP_SESSION, null); }
+            try { request(bound.messenger, E4CrossProcessSessionHarness.STOP_SESSION, null); }
             catch (Exception ignored) { }
             context.unbindService(bound.connection);
             context.stopService(new Intent(context, serviceClass));
