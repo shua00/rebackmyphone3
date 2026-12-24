@@ -277,3 +277,60 @@
 - ZL-03：DESIGN_BASELINED / IMPLEMENTATION_NOT_STARTED / CI_NOT_RUN / DEVICE_NOT_VERIFIED。
 - 当前仅完成设计和治理标准；未修改runtime/tests/workflow，未创建分支/PR，未构建APK或执行设备/Armbian测试。
 - 下一步先核对可复用分支和现有测试，再基于当前生产HEAD建立唯一隔离候选；先做目标级准入修复，调度、缓存、FileLogger分开处理。
+
+## 21. Path A → Path B fallback 测试夹具生命周期隔离（BATCH-LAN-FALLBACK-FIXTURE-2026-12-24-01）
+
+### 21.1 问题与证据分级
+
+- **问题表现：** Build APK Run #4526（被测 commit `3da6de2cf83d6c5c5427417a67a2ceaa06655f8d`）的 602 项 Android 单元测试中，唯一失败为 `TrackingServiceLanFallbackIntegrationTest.realTrackingServiceSendEntryAutomaticallyFallsBackFromPathAToPathB`（原失败断言位于测试文件约第 909 行）。失败时 Path A socket 曾 bound，但已 closed，Listener Lease 已失效，`closeCalls=1`。
+- **关闭调用链：** `FailingDatagramSocket.close()` → `TrackingService.stopSecondaryLanChatListener()` → `reconcileLanChatSecondaryListeners()` → rescue listener thread。该链说明关闭来自 Listener 协调/清理路径；不能据此断言是 Path A 发送失败处理器直接关闭。
+- **根因判断（受限）：** `TrackingService.onCreate()` 会启动异步 `TrackingService-Startup`；原测试在 `controller.create()` 后立即安装合成 Path A/B，未等待 startup、NetworkCallback 和真实 Listener reconciliation 收敛。最符合证据的解释是测试夹具与真实 Service 启动/网络/Listener 生命周期发生竞争。当前证据没有识别导致关闭的某一次具体 Plan 更新，也没有证明生产 Listener 生命周期存在缺陷；因此记录为 **TEST_FIXTURE_LIFECYCLE_RACE / PRODUCTION_ROOT_CAUSE_NOT_ESTABLISHED**。
+- **原始重跑信息：** Run #4526 的失败 Job 单独重跑成功，只证明原测试具有非确定性，不能作为修复证据。
+- **证据等级：** 本批属于候选集成分支的测试与 CI 证据（E2/E3 范围）；不是 Android 实体设备证据，不升级为 DEVICE_VERIFIED。
+
+### 21.2 修正内容与边界
+
+- **修正提交：** `897e064fa2981bd395494c821c923a3812d61b3e`，message：`test(lan): isolate startup listeners before fallback fixtures`。
+- **分支：** `integration/device-finder-mainline`。
+- **变更文件：** 仅 `app/src/test/java/com/example/devicefinder/TrackingServiceLanFallbackIntegrationTest.java`。
+- **生产影响：** 未修改 TrackingService 或其他生产 runtime；未修改 Listener Lease 校验、Path Generation、回退实现、workflow、协议或数据库；未合并生产权威分支。此修正只建立测试夹具安装前的确定性隔离，不是生产运行时修复。
+- **setUp 隔离顺序：**
+  1. 创建真实 Robolectric Service 后等待反射取得的 `startupThread` 结束（最多 15 秒）。
+  2. 注销该 Service 的 ConnectivityManager NetworkCallbacks，并断言清理成功。
+  3. idle 主 Looper，交付已排队的网络回调。
+  4. 将 `lanChatListenerPathPlan` 置空，避免真实 Listener 退出时按旧 Plan 重新创建 secondary listener。
+  5. 获取 Runtime instance snapshot 与 rescue listener thread，关闭真实 ingress socket，并等待 worker 线程退出。
+  6. 清除 startup 阶段遗留的 Handler callbacks/messages，再次 idle 主 Looper。
+  7. 断言 active listener、rescue listener 状态及 Runtime instance snapshot 均为空；此后才注入合成 Path A/B。
+- **范围审查：** `removeCallbacksAndMessages(null)` 是较宽的清理操作；本测试类当前在 setUp 中、合成夹具安装前使用，测试所需的发送/回退任务随后重新建立，未发现该类现有测试依赖被清理的 startup callback。若未来在该类引入必须跨 setUp 保留的 startup Handler 任务，应改为按 token/runnable 精确清理并补充断言。
+
+### 21.3 验收证据（精确绑定）
+
+| 证据 | 精确标识 | 结果 |
+|---|---|---|
+| 修正提交 | `897e064fa2981bd395494c821c923a3812d61b3e` | 测试文件单文件提交 |
+| Build APK workflow | Run ID `51569590161` | 第一轮全部 10/10 Jobs completed/success |
+| Build APK 稳定性复跑 | Job ID `159389879468` | build Job completed/success；日志显示 Gradle build success |
+| 第一轮 unit-test artifact | `17761795918` | 602 tests，93 suites，0 failures/errors/skipped |
+| 第二轮 unit-test artifact | `17762795250` | 602 tests，93 suites，0 failures/errors/skipped |
+| 目标测试类 | `TrackingServiceLanFallbackIntegrationTest` | 两轮均 11/11，0 failures/errors/skipped |
+| 原失败测试 | `realTrackingServiceSendEntryAutomaticallyFallsBackFromPathAToPathB` | 两轮均明确通过 |
+| E4 Gate 1 | Run ID `51569590078`；Job ID `159384699048` | Android E4 Gate 1 production UDP delivery across two AVDs completed/success |
+
+- **Build workflow 其他门禁：** Windows Socket Binding、Android E4 dual-AVD direct UDP topology smoke、Rescue2 diagnostic reference model（Ubuntu/Windows）、three-node simulator（Ubuntu/Windows）、Python validation、Android E4 Debug process/SQLite isolation、change detection 均为 success；该 Run 的 10 个 Job 均已到终态。
+- **稳定性解释：** 两轮完整 602/602 且目标类连续 11/11，降低了“偶然单次通过”的解释空间；Build job 单独复跑也成功。但这不证明所有设备/OEM/网络组合均无生命周期竞争。
+- **双 AVD 边界：** E4 Gate 1 证明本轮候选对应的双 AVD production UDP delivery gate 通过；它不是 ZTE/Note8/Redmi 真机、真实 RF、多接口或 OEM 生命周期验证。
+
+### 21.4 修复评价与后续门禁
+
+- **根因层级：** 已定位到测试夹具创建时序缺少 Service startup/Listener quiescence barrier；具体关闭触发的 Plan 更新尚未证明。生产根因保持 UNKNOWN / NOT ESTABLISHED。
+- **为何原测试漏检：** setUp 原先把 Service create 与合成 Path 注入视为同步步骤，没有显式等待异步 startup、注销真实 NetworkCallbacks、清空真实 Listener Runtime；单次重跑通过也未形成稳定性门禁。
+- **最早发现阶段：** Android unit-test CI（Run #4526）；原始失败 Job 的单独重跑通过，说明需要稳定性复验，不能据一次重跑关闭。
+- **本次回归门禁：** 同一精确修正 commit 两轮全量 602 tests；目标类两轮 11/11；原目标用例两轮通过；E4 Gate 1 双 AVD UDP delivery 通过。
+- **同类代码审查提示：** 其他直接创建 TrackingService 并立即注入 Path/Listener/Network 状态的 Robolectric 集成测试，应检查是否存在同样的异步 startup 与 fixture 安装竞态；先盘点后增量补充，不在本批泛化改动其他测试。
+- **残余风险：** 未证明真实 Android OS 的 callback/Listener 时序；未覆盖 ZTE OEM、省电策略、STA+AP、VPN、多接口切换、真实无线丢包；未对生产 runtime 做修复或现场回归。
+- **状态：** `TEST_FIXTURE_ISOLATION_FIXED / TWO_ROUND_CI_PASSED / E4_DUAL_AVD_GATE_PASSED / DEVICE_NOT_VERIFIED / PRODUCTION_NOT_CHANGED`。
+- **唯一下一步：** 在集成分支后续 Android lifecycle 测试审计中，按上述触发模式只读盘点同类 Service fixture；若发现真实缺口，再单独提出最小测试批次。不得把本次测试夹具修正扩写成生产 Listener 逻辑变更。
+
+> **权威性说明：** 本节是 `integration/device-finder-mainline` 的集成测试经验与证据记录。它不修改 `feature/lan-p2p-v2-only` 的生产权威状态，也不替代生产分支的 `GOVERNANCE_MASTER.md` 或 Stage-0/现场验收门槛。
+
