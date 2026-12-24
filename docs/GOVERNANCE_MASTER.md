@@ -2309,3 +2309,16 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - 状态分类：Outbox `SOURCE_SEMANTICS_ACCEPTED_FOR_DESIGN / NOT_INTEGRATED`；Peer backoff `COMPLEMENT_RECOMMENDED / NOT_INTEGRATED`。均非已吸收、非 CI/AVD 通过。
 - 下一步：P19-OUTBOX-DESIGN 与 P19-PEER-BACKOFF-DESIGN，先冻结 bounded scan、state owner、deadline composition、rollback semantics 和测试矩阵，再另行授权 runtime/test 实施。
 - 本轮只更新生产权威 Markdown；未改 runtime/tests/workflows/schema/build；未合并、安装、部署或进行设备验证。
+
+
+## 3.106 P19 Outbox 候选与容量公平性设计纠偏（2026-12-25）
+
+权威设计报告：`docs/repair-reviews/P19_OUTBOX_ELIGIBILITY_AND_CAPACITY_DESIGN_20261225.md`。
+
+- 纠正前轮 keyset paging 假设：`MAX_PENDING_MESSAGES=200` 同时是入队硬容量和读取上限；`hasOutboxCapacity` 对所有非终态行（含 `waiting_peers`、`retry_paused`）计数，并限制正文 8 MiB。因此当前没有第 201 条未终态消息，keyset paging 不是当前阶段必需项。
+- 当前主线读取最多 200 条后直接按 3×3 处理；PR #19 来源读取最多 50 条后才做 message eligibility。建议采用来源 eligibility 语义，但必须基于完整 200 条有界快照，先做 per-message/per-target eligibility，再取最多 9 条；使用批量 target snapshot，不能照搬来源 N+1 查询。
+- 来源 eligibility 目前只检查 fresh route 或 peer backoff due，没有在消息筛选阶段检查 endpoint-specific target retry cooldown；下一版契约应至少有一个 target 真正可发送或可探测才占用批次。
+- 新发现容量问题：`waiting_peers` 冻结且不自动重试、`retry_paused` 可恢复，但两者均占用 200 行/8 MiB；可能导致新消息入队被拒绝。Service 明确 Toast 拒绝并阻止发送，不静默丢失。
+- 推荐继续设计活动池/恢复池/保留结果池与硬总容量的分离；不自动淘汰未 ACK 消息，数值待负载数据，当前不调整 200/8 MiB/7 天。
+- ACK fragment ingress 以 `loadPending(200)` 全局候选扫描查找 messageId；被候选查询排除但仍存在的记录可能无法命中。应设计按 messageId 精确读取，作为独立修复/测试切片。
+- 状态：`ELIGIBILITY_DESIGN_RECOMMENDED / CAPACITY_POOL_POLICY_OPEN / ACK_DIRECT_LOOKUP_RISK_IDENTIFIED / NOT_IMPLEMENTED`。本轮只读与文档更新，无 CI/AVD/真机通过声明。

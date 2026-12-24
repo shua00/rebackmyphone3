@@ -1071,3 +1071,14 @@ E4 Gate1 #55：Sender/Receiver instrumentation 各 OK (1 test)；两条 2700-cha
 2. P19-PEER-BACKOFF-DESIGN：确定唯一 peer backoff owner、与 single Outbox timer 的 deadline composition、reservation token rollback/consume 规则；覆盖 60/300/900 秒、peer isolation、path invalidation、global scope 和并发 miss。
 3. 设计评审完成后再请求 runtime/tests 实施授权；只在 integration/device-finder-mainline 分批实施，完整 CI 所有 Jobs 到终态。
 4. 本轮为只读源码评估和生产文档更新；无 runtime/test/workflow/schema/build 变化，无 CI/AVD/真机通过声明。
+
+
+## 61. P19 Outbox eligibility 与容量公平性设计（2026-12-25）
+
+权威报告：`docs/repair-reviews/P19_OUTBOX_ELIGIBILITY_AND_CAPACITY_DESIGN_20261225.md`。
+
+- 纠正前轮分页前提：200 是入队硬容量和读取上限，非终态行含 waiting_peers/retry_paused 均占槽；当前无第 201 条待处理记录。
+- 下一步将来源 eligibility 语义用于完整 200 条快照，先筛选真正可发送/可探测的消息，再取最多 9 条；批量加载 targets，检查 endpoint-specific retry cooldown；不照搬来源 50 行上限或 N+1 查询。
+- 容量公平性独立设计：waiting_peers 冻结保留、retry_paused 可恢复，二者目前均占容量；推荐分池+硬总容量，不自动淘汰未 ACK；数值待负载证据。
+- ACK fragment ingress 的精确 messageId lookup 风险另立切片。
+- 本轮只读；无代码、测试、workflow、schema、CI、AVD 或实机变更。

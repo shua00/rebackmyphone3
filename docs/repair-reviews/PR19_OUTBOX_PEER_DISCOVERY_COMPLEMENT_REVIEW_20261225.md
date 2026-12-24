@@ -141,3 +141,15 @@
 - Peer discovery backoff：`PROGRESSIVE_BACKOFF_RECOMMENDED / PRESERVE_SINGLE_MAINLINE_SCHEDULER / RESERVATION_AND_MISS_STATE_MUST_BE_SEPARATED`。
 - PR #19：仍 Open/Draft；本报告只分类两个功能切片，不改变 PR 状态。
 - 本轮：`READ_ONLY_AUDIT_COMPLETE / DOCUMENTED / NO_RUNTIME_CHANGE / NO_CI_CLAIM / NO_DEVICE_VALIDATION`。
+
+
+## 追加纠正：P19 Outbox 容量与候选扫描前提（2026-12-25）
+
+本节优先于本文 §3.3、§5、§6 中此前关于“扫描 200 条之外候选”的建议。
+
+- 实时源码确认 `MAX_PENDING_MESSAGES=200` 同时是入队容量上限和 `loadPending` 最大读取上限；`hasOutboxCapacity` 在同一事务中统计所有非终态行（包括 `waiting_peers` 与 `retry_paused`），并同时限制正文总量 8 MiB。故当前模型下没有第 201 条未终态 Outbox 行；keyset paging 不是本阶段必需方案。
+- PR #19 来源仍将 `loadPending` 夹到 50，后续 eligibility 只能看到前 50 条；来源的 eligibility 语义值得吸收，但应在完整 200 条快照上工作，并优化批量 target snapshot，不能照搬 50 行与 N+1 查询。
+- `waiting_peers` 是冻结结果、停止自动重试，却仍占 200 行容量；`retry_paused` 是可由真实恢复事件重开的消息，也占容量。两者可能使新消息入队失败。当前 Service 会明确 Toast 拒绝且不发送，未静默丢失。
+- 下一步不再以 keyset paging 为主，而是：先在完整有界快照中做 per-message/per-target eligibility，再应用 9 条 cap；另立容量分池设计，保持总行数/字节数/TTL 硬界和不自动淘汰未 ACK 记录。
+- 新发现：ACK fragment ingress 通过遍历 `loadPending(200)` 按 messageId 找正文；对 `retry_paused` 等被候选查询排除但仍存在的行可能无法找到。应设计精确 messageId lookup，独立修复/测试。
+- 本节覆盖先前 P19-OUTBOX-DESIGN 中“前 200 条离线、之后还有候选”的测试提案；改为验证来源 50 行 cap 的不足、完整 200 行 eligibility、公平入队和容量满载。

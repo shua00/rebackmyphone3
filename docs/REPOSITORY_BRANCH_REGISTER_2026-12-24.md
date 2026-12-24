@@ -174,3 +174,14 @@ ZL-03 A/B/D 与 ZL-04 已从待吸收队列移除；ZL-03 C 的 full per-peer pa
 - **Outbox eligibility — SOURCE_SEMANTICS_ACCEPTED_FOR_DESIGN / NOT_INTEGRATED：** 来源 helper 在 Store 最多 50 条候选内过滤后选 9 条；当前主线 Store 最多 200 条，Service 直接处理 3×3。两者都存在固定候选窗口外饥饿风险。下一步设计 bounded keyset paging + scan budget + continuation；保留 target-level build admission、attempt/ACK最终门禁。
 - **Peer discovery backoff — COMPLEMENT_RECOMMENDED / NOT_INTEGRATED：** 当前主线 60 秒 per-peer reservation + OutboxWakePlanner + single timer；来源 60/300/900 秒 miss backoff + atomic dedupe。保留当前 scheduler/reservation，将递增 miss 状态作为唯一 peer failure policy；不增加第二 scheduler/timer。明确 path invalidation、peer recovery、global scope 和异步 reservation rollback/consume 规则。
 - 本轮没有代码吸收或测试执行；PR #19 仍逐项待审。后续批次必须先完成 P19-OUTBOX-DESIGN 与 P19-PEER-BACKOFF-DESIGN，再单独请求实施授权。
+
+
+## 9. P19 Outbox eligibility 与容量公平性设计纠偏（2026-12-25）
+
+权威报告：`docs/repair-reviews/P19_OUTBOX_ELIGIBILITY_AND_CAPACITY_DESIGN_20261225.md`。
+
+- 当前主线 200 行同时是 `hasOutboxCapacity` 的入队上限和 `loadPending` 读取上限；非终态中的 waiting_peers/retry_paused 也计入。此前 keyset paging / “第 201 条候选”提案由本节纠正：当前阶段不需要跨 200 行分页。
+- PR #19 来源仍只有 50 行候选读取，再做 eligibility；采用其筛选语义但要在完整 200 条快照上实施，并批量读取 targets、检查 target retry cooldown。
+- 容量分池待设计：waiting_peers 冻结、retry_paused 可恢复，两者均占 200 行/8 MiB；不自动淘汰未 ACK；新消息 admission headroom 与 retained hard cap 的数值待负载测量。
+- ACK fragment handler 以全局 loadPending 候选列表查 messageId，可能错过被筛掉但仍存在的记录；精确 ID lookup 独立跟进。
+- PR #19 仍逐项审查；本节不是 runtime 吸收或 CI/AVD 通过声明。

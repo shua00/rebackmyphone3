@@ -249,3 +249,15 @@ INIT-04/Stage-0 由内部 PR #19 继续审查；ZL-03 A–D 由内部 PR #17 继
 - 采用来源 peer miss 递增 backoff（60s→5min→15min cap）的状态策略，但不移植第二套 scheduler；reservation 防重复入队，confirmed miss 记录失败，二者分离。
 - 下一阶段先完成 P19-OUTBOX-DESIGN / P19-PEER-BACKOFF-DESIGN：keyset cursor 与扫描预算、peer state owner、deadline 合并、reservation rollback/consume 语义、短/长离线恢复测试。未获授权不改 runtime/tests/workflow。
 - 状态：`DESIGN_RECOMMENDED / NOT_IMPLEMENTED / NOT_CI_VERIFIED / NOT_DEVICE_VERIFIED`。
+
+
+## §19 P19 Outbox 候选筛选与容量公平性（2026-12-25）
+
+详见 `docs/repair-reviews/P19_OUTBOX_ELIGIBILITY_AND_CAPACITY_DESIGN_20261225.md`。
+
+- 当前 200 同时是总未终态行数上限和候选读取上限；不是只读窗口。暂不引入 keyset paging。
+- 集成主线应在完整最多 200 条快照上先做 message/per-target eligibility，再应用 9 条 wake cap；保持 3×3、target build admission、事务性 `markAttempt` 与 peer-scoped recovery 边界。来源 PR #19 的 50 行 cap 不足，且需优化 N+1 target 查询。
+- eligibility 必须检查 target 对当前 endpoint 的 retry cooldown；仅有 fresh route 不足以证明消息此刻可发送。
+- 容量是独立问题：`waiting_peers`、`retry_paused` 都占用 200 行/8 MiB；前者冻结，后者可恢复。设计活动/恢复/保留池和硬总上限，不自动淘汰未 ACK 消息，具体数值待负载测试。
+- ACK fragment ingress 的 messageId lookup 不应遍历 retry candidate list；改为精确 Store lookup 的设计与测试独立跟进。
+- 状态：`DESIGN_RECOMMENDED / CAPACITY_POLICY_OPEN / NOT_IMPLEMENTED / NOT_CI_VERIFIED`。
