@@ -973,3 +973,40 @@ ZL-03 A–D 集成只证明该工作线内部组合，不证明与 ZL-04/ZL-05 �
 - 当前目录 42 branches / 8 open PRs；全量 SHA 见 `docs/REPOSITORY_BRANCH_REGISTER_2026-12-24.md`。
 - 下一批先审查 INIT-04/Stage-0 和 ZL-03 的重叠语义，保留 ZL-04 按需 8-fragment window，拒绝叠加 full packet cache；Fragment observability 单独做资源审计。
 - 不删除或归档来源分支；不合并生产、不安装/部署、不声明 E4/E5 完成。
+
+## 58. 分支吸收台账纠偏与防重复工作闭环（2026-12-24）
+
+权威明细与逐项证据：docs/REPOSITORY_BRANCH_REGISTER_2026-12-24.md §7；本节更新 §57 的历史主线快照。
+
+### 58.1 当前主线状态
+
+- integration/device-finder-mainline HEAD：543ed92c9ed1e4428b1520fd4417cacd4c27f365。
+- B-01/B-02/B-03 TrackingService lifecycle test batches 已完成。B-03 Build #4538 / Run 51590317522：10/10 Jobs；93 suites、602 tests、0 failures/errors/skipped；目标类 14/14。
+- E4 Gate 1 Run 51590317479：双 AVD UDP 长消息投递通过；两条 2700-character 消息均 9/9 fragments ACK，Receiver Inbox committed，cleanup 无 app/Instrumentation process、Service、UDP 8887/8888 残留。
+- 生产权威分支 feature/lan-p2p-v2-only 未因这些集成工作改变 runtime。
+
+### 58.2 已处理的吸收项
+
+| 来源 | 状态 | 处置 |
+|---|---|---|
+| ZL-03 A | PARTIAL / ABSORBED | target-level build admission / pre-build eligibility 已选择性进入主线；不重复执行 A。 |
+| ZL-03 B | ABSORBED | Outbox wake/retry scheduling 已进入主线；保留 per-target deadline、generation-owned single timer、bounded peer fallback；不重复吸收。 |
+| ZL-03 C | REJECTED / SUPERSEDED | 不引入完整 per-peer authenticated packet cache；保留 ZL-04 B3.1 按需最多 8-fragment ACK window。 |
+| ZL-03 D | PARTIAL / ABSORBED | 仅 FileLogger.java 与 FileLoggerTest.java，主线提交 37a84008b8d75f8acef21c29d57f6a236342e9a8；其余旁支不导入。 |
+| ZL-04 B1–B4/B3.1-C | BASELINE_ALREADY_PRESENT | dfd5f6a4bde551a13501f26799266277e4870f7a 是当前长期集成主线起始代码基线；PR #18 closed/unmerged 不表示缺失。 |
+| Rescue2 R1 diagnostics | ABSORBED | 12 files，+1,442/-18；主线提交 31ef81a9896ed72b6485607c31e7df300be8baa2；Run #4414 7 success / 1 Android build skipped。 |
+
+PR #17 与 PR #18 均不得因未合并/已关闭而重新列为待吸收。PR #17 不整包合并；ZL-03 C full packet cache 明确拒绝。
+
+### 58.3 当前待核验项
+
+- PR #19 / test/stage0-cross-platform-faults-20261218 @ 4331df0185300fc3ccc3e00cb03c8de0e6f03a29：Open/Draft，1,407 commits / 173 changed files，base branch 为 integration/device-finder-mainline。
+- 对 PR #19 逐项审查 INIT-04 READY gate、Listener path admission/plan、network snapshot/reconcile、three-service process harness、cross-platform fault tests。每项必须分类为 ABSORBED / PARTIAL / REJECTED / SUPERSEDED / PENDING / UNKNOWN。
+- UNKNOWN 不得默认转成 PENDING；PR 状态、ahead/behind、文件数和大 diff 均不能单独证明内容缺失。
+- Fragment build observability 保持独立资源/诊断审计，不并入 PR #19 的默认吸收范围。
+
+### 58.4 执行门禁
+
+每次继续吸收前先读取最新吸收台账；确认当前主线 HEAD；检查 source SHA ancestry；再核对 unique commits、changed paths、文件语义和既有吸收提交；记录精确接受/拒绝范围、主线 commit、CI tested SHA、所有 Jobs 终态及失败重试。不得整包 merge 或直接覆盖 TrackingService.java。
+
+**状态：** ZL03_A_B_D_RECONCILED / ZL03_C_REJECTED / ZL04_BASELINE_PRESENT / PR19_ITEMIZED_REVIEW_PENDING / PRODUCTION_RUNTIME_UNCHANGED。
