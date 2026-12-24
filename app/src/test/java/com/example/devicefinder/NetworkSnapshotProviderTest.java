@@ -29,7 +29,15 @@ public class NetworkSnapshotProviderTest {
         boolean cm = true;
         Network active = NETWORK;
         NetworkCapabilities caps = NetworkSnapshotProviderTest.capabilities(true, true, false, false);
-        LinkProperties links = links("wlan0", "192.168.1.42", "192.168.1.1");
+        LinkProperties links = defaultLinks();
+
+        private static LinkProperties defaultLinks() {
+            try {
+                return NetworkSnapshotProviderTest.links("wlan0", "192.168.1.42", "192.168.1.1");
+            } catch (Exception e) {
+                throw new IllegalStateException("Unable to create fake LinkProperties", e);
+            }
+        }
         boolean connected = true;
         int type = ConnectivityManager.TYPE_WIFI;
         String wifiIdentity = "legacy-wifi|1";
