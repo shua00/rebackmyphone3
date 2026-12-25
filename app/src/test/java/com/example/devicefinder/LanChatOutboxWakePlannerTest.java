@@ -2,6 +2,7 @@ package com.example.devicefinder;
 import org.junit.Test;
 import java.util.*;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 public class LanChatOutboxWakePlannerTest {
  @Test public void earliestDueTargetWinsOnlyWithFreshRoute() {
   LanChatStore.Target slow=new LanChatStore.Target("slow","pending",3,"192.168.1.3",8888,"",20_000L);
