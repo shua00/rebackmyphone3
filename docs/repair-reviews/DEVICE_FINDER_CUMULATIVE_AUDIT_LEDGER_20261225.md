@@ -1018,35 +1018,48 @@ Cross-Platform 新增 `LanChatRecoveryConcurrencyIntegrationTest.java` SHA `de72
 
 ## 10.2 P0 Primary 与 R-Discovery 两条平行候选的独有增量结论（2026-12-25）
 
-### 10.2.1 P0 Primary Listener 分支（146 commits parallel delta）
+### 10.2.1 P0 Primary Listener 分支（146 commits parallel delta；完成本轮文件/语义复核）
 
 精确关系：
-- P0 Primary HEAD `6fec8eb5b8198e57c8f9e1939436fe4f9cd16648` 对当前 integration：146 branch-only / 1262 integration-only / 17 changed files，merge-base `74cce046...`。
-- CrossPlatform 相对 P0：1896 CrossPlatform-only / 146 P0-only / 215 changed files；因此 P0 不是 CrossPlatform 祖先，也不能按历史前驱关闭。
+- P0 Primary HEAD `6fec8eb5b8198e57c8f9e1939436fe4f9cd16648` 对当前 integration：146 branch-only / 1262 integration-only，merge-base `74cce04635644a6e783254684bf1a93cfd835304`；净差异 17 files。146 是独有提交数，不是功能/文件数。
+- CrossPlatform 相对 P0：1896 CrossPlatform-only / 146 P0-only，merge-base 同为 `74cce046...`；两者是平行分支，不存在祖先/后继关系。未找到以该 P0 分支为 head/base 的 PR。
+- P0 TrackingService SHA `42b94d5f778d8e567b11dfa28399823b935f502e`；P0 contract test SHA `a2eb86dd14a804d4c10d04a8084828d1810f3b4d`；P0 Python core tests SHA `ae7e6b32e6a2c74771200b59c9d4de0d1f522640`。
 
 代码语义对照：
-- P0 `LanChatListenerPathAdmissionPolicy` SHA `9d2e65a9817f6c28c26ce770f9a5649935f40120` 有 7 tests；CrossPlatform 同名类 SHA `89ddeeb9d6a1517a31bde4d4ba727528f3efa3f7` 有 6 tests。CrossPlatform 版本更严格：modern path 需完整 plan/usable fingerprint；API21–22 legacy fallback 也要求 usable fingerprint。优先使用 CrossPlatform 版本，不吸收 P0 较宽松 fallback 语义。
-- P0 `LanTransferPathSet` SHA `b88d3cda5ec5e56e764070e887b395ad98879f15`；CrossPlatform SHA `c947c3b05c82cc16bacdcc696aea1b7f0e256f86`，后者 35 tests，支持 disjoint AP candidate/冲突隔离/STA 保留/Primary route selection；P0 版本被 CrossPlatform 的演进语义覆盖。
-- P0 `LanNetworkPathTest` 的 no-broadcast/point-to-point-or-restricted interface 测试可作为接口分类证据；它不证明需要把所有 P2P interface 过滤掉，也不改变 U17 的 OEM 分类待验证结论。
-- P0 `TrackingService.java` 是 284 行级差异，但核心 Admission/PathSet 语义在 CrossPlatform 有更完整的组合实现；不覆盖当前 TrackingService。
+- P0 `LanChatListenerPathAdmissionPolicy` SHA `9d2e65a9817f6c28c26ce770f9a5649935f40120` 有 7 tests；CrossPlatform 同名类 SHA `89ddeeb9d6a1517a31bde4d4ba727528f3efa3f7` 有 6 tests。CrossPlatform 更严格：所有 admission（含 API21–22 legacy fallback）都要求 usable fingerprint；P0 允许 verified legacy fallback 在 fingerprint=null 时启动。保留 CrossPlatform 严格语义，不吸收 P0 的 pathless/null-fingerprint 放宽。
+- P0 `LanTransferPathSet` SHA `b88d3cda5ec5e56e764070e887b395ad98879f15`；CrossPlatform SHA `c947c3b05c82cc16bacdcc696aea1b7f0e256f86`。CrossPlatform 35 tests，支持多个 disjoint AP candidates、冲突候选局部隔离、保留有效 STA、Primary Wi-Fi Network/route fingerprint；P0 只允许一个 unrepresented candidate，候选多于一个时整体丢弃（有 STA 时保 STA）。PathSet 采用 CrossPlatform 演进版，不吸收 P0 旧实现。
+- P0 `LanNetworkPathTest` no-broadcast/point-to-point-or-restricted interface 测试仅作接口分类证据，不证明所有 P2P interface 都应过滤；U17 仍需 OEM/真实接口证据。
+- P0 `TrackingService.java` 相对共同祖先有 284 行级净差异。**不能再将其整体概括为“CrossPlatform 已完整覆盖”**：F46/F47 和 retry-slot 有 CrossPlatform 同类实现；但 P0 还包含 F48–F51 四项当前 integration 与 CrossPlatform 都未具备的有效修正，见下。
+  - F46 Thread.start failure 有 receive-loop finally 之外的失败记账/有界 retry；F47 attachThread/startAllowed 之前发生 Path Generation handoff 时补发 event-driven restart。P0 与 CrossPlatform 都有，当前 integration 缺失；按 CrossPlatform 作为后续实现基线，保留 P0 contract 作为证据。
+  - P0 retry 使用单一可替换 Runnable 槽，启动新 Listener 时取消旧 retry、onDestroy 时取消、Runnable 出队后核验自身身份；CrossPlatform 有同类实现，当前 integration 缺失。归入 F07，不重复建批。
+  - **F48** P0 hotspot/tethering receiver 在完整 PathPlan 已就绪、存在 primary、但 Listener 缺失时调用一次 admission；当前 integration 与 CrossPlatform 只刷新 Path/Transfer，不会在该事件上主动唤醒缺失的 Primary。P0 是唯一已核对到的有效实现。
+  - **F49** P0 的 HTTP report failure 分支只执行 remote config recovery，不触发 `triggerRescueListener()`；当前 integration 与 CrossPlatform 在 HTTP 连续失败时都会触发本地 UDP Listener restart，混淆 Internet/HTTP 与本地 LAN ingress 故障。P0 修正应选择性保留。
+  - **F50** P0 在 Socket publish 后捕获 `LanChatDispatchContext`，验证 `primaryIngressContext.isCurrent()`、Instance/Socket/Owner/Path Generation 后才 acquire MulticastLock；当前 integration 与 CrossPlatform 在 Socket/Ingress Lease capture 前 acquire。P0 修正应选择性保留，验收需覆盖 acquire/release race 与失败 admission 零持锁。
+  - **F51** P0 在 finally cleanup 前读取 `stopRequestedBeforeCleanup`，再 revoke Listener Resource；普通失败才增加 RetryBackoff。当前 integration 与 CrossPlatform 先 revoke（内部 requestStop）再读 stop 状态，普通失败会被误分类为 intentional stop，失败预算不增长。P0 修正应选择性保留；还需验证 same-generation/no-replacement-owner/destroyed 三项二次门禁。
+  - P0 `triggerRescueListener()` 在 complete PathPlan/no-path admission 前置检查，live listener 不安排 recurring wake；CrossPlatform 有 `canAdmitPrimaryListenerLocked()` 同类 preflight，当前 integration 缺少完整 no-path gate。不要放宽成 pathless wildcard listener。
 
-测试去重：
-- P0 `tests/test_lan_p2p_core.py` 有 317 个测试方法；当前 integration 同文件 319 个，只有 7 个 P0 方法名不在当前同名文件。CrossPlatform 版本有 338 个方法；P0 独有方法在 CrossPlatform 中只剩 8 项（含 2 项有语义近似的不同名称）。
-- P0-only 方法：
-  1. `test_android_and_python_share_worst_case_recipient_preflight`：当前已有 `test_peer_id_limit_and_worst_case_json_budget_probe` 等等价预算测试，判 `DUPLICATE_INTENT`。
-  2. `test_already_running_primary_listener_does_not_schedule_recurring_wakeup`：当前真实 Listener idle blocking/no-polling 测试与 CrossPlatform indefinite event wait 覆盖，判 `COVERED_BY_EQUIVALENT`。
-  3. `test_real_listener_retains_old_socket_until_backoff_finishes_then_rebinds`：旧 Socket 保留策略与当前 Listener Lease/Generation retire-before-close 不同；不照搬，需先明确失败 Listener 是否仍有发送资格。
-  4. `test_p0_1_real_dispatcher_endpoint_overwrite_race_all_services`：测试让先收到的 chat.message 延迟写库，后到的 challenge-only peer.hello 先写入，随后断言旧 message task 覆盖新 HELLO endpoint。当前两类事件都以 `status=suspect` 写入，`record_peer()` 用处理时 `time.time()` 无条件覆盖 endpoint/last_seen_at，没有 arrival timestamp/evidence rank。该测试的预期结果不能直接采纳；列为新缺口 `U39 / ENDPOINT_OBSERVATION_ORDER_RACE`。
-  5. `test_p0_2_server2_health_reports_ready_during_real_listener_backoff`：CrossPlatform `test_python_services_expose_distinct_liveness_and_readiness` 已覆盖同类概念；当前 server2 readiness endpoint 仍需确认是否区分服务健康与 UDP listener 可用性。
-  6. `test_p0_3_real_send_entries_use_old_socket_during_backoff`：与保留旧 Socket 发送策略绑定；当前 Path/Lease 退休后不应允许旧 Listener 继续发送，暂不吸收。
-  7. `test_p0_4_old_dispatcher_tasks_finish_persistence_after_listener_rebind`：旧任务可完成 durable Inbox claim，但不能通过 retired Socket 发 ACK；与 ACK Receipt“持久化权利与发送授权分离”一致，保留为跨 Python 服务的 test-only 候选，需动态端口化。
-- P0 独有 `tests/test_ts_net_01_primary_listener_admission_contract.py` SHA `a2eb86dd14a804d4c10d04a8084828d1810f3b4d`（12 项静态 contract test）不在 CrossPlatform；其中 complete PathPlan admission、no-path no-listener、generation-before-revoke、retry bounded 等意图与 CrossPlatform Java tests 有重叠。保留 test ideas，不整文件直接搬运；将独有的 start-failure recovery、pre-start handoff、HTTP report failure isolation、multicast lock lease order 等逐项映射到现有 Java integration tests。
-- P0 的 Python process tests 使用固定 UDP 8887/8888/8889 和 HTTP 8081，部分遇占用时 skip；若保留，必须改为动态端口/独立 runner namespace，不能直接作为并行 CI job。
+测试去重与处置：
+- P0 `tests/test_lan_p2p_core.py` 317 tests；当前 integration 同文件 319 tests；CrossPlatform 338 tests。P0 相对 CrossPlatform 有 8 个不同测试名，其中 `test_python_chat_ack_requires_verified_peer_route_in_all_services` 与 `test_fragment_ack_advances_next_window_without_retry_budget_or_fifo_lock` 在当前 integration 已存在同名测试，不能重复吸收。
+- `test_python_chat_ack_requires_verified_peer_route_in_all_services`：当前三服务源码均检查 active peer route / sent endpoint route，且不使用 discovery ACK bypass；当前测试已存在，判 `ALREADY_COVERED`。
+- `test_fragment_ack_advances_next_window_without_retry_budget_or_fifo_lock`：当前仍有异步 continuation、durable ACK bitmap、RejectedExecution 保留等语义，但发送窗口已演进为 `LanChatFragmentWindowBuilder` + PayloadCache，并增加 Path A→B exact-byte fallback；P0 的 `firstMissing % 8` 旧实现不可照搬。保留为行为测试思想，按当前 Builder/Path B 适配，不重复吸收旧方法。
+- `test_already_running_primary_listener_does_not_schedule_recurring_wakeup`：当前 integration 已有同名测试/等价 idle blocking 约束，判 `ALREADY_COVERED`。
+- `test_real_listener_retains_old_socket_until_backoff_finishes_then_rebinds`：保留为 Python ingress readiness 与 outbound send capability 分离的策略候选；不能单独由“旧 Socket 仍 open”推导 Listener 仍 ready。与 U40/F52 同批裁决。
+- `test_p0_1_real_dispatcher_endpoint_overwrite_race_all_services`：测试先延迟旧 chat.message Handler，再写入较新的 HELLO，最后断言旧 Handler 覆盖新 endpoint；这个期望方向错误。应反转为旧 arrival/低证据等级事件不得覆盖更新且已验证的 HELLO。归入 U39，不吸收原断言。
+- `test_p0_2_server2_health_reports_ready_during_real_listener_backoff`：原测试断言 backoff 时 `ready=true`，与 readiness 语义相反；改为 `process alive=true / UDP ingress ready=false`，并单独报告 outbound socket send capability。原断言不吸收。
+- `test_p0_3_real_send_entries_use_old_socket_during_backoff`：是独立 outbound capability 策略证据，不能直接判错或照搬；只有定义 ingress Lease 已失效但旧 Socket 是否允许有限 outbound send、并保证不接收/不 ACK/不恢复旧 Listener 身份后，才适配测试。
+- `test_p0_4_old_dispatcher_tasks_finish_persistence_after_listener_rebind`：保留 test-only 候选。目标是旧 ingress task 可完成 durable Inbox claim，但 retired Socket 不可发 ACK；符合 ACK 持久化权利与后续发送授权分离。当前 P0 CI 的 rescue2 子测试在 claim 阶段失败，日志明确显示测试替换的 `TimeNamespace` 缺少 `strftime`；修复 harness、动态化源端口并适配当前 Receipt/Lease API 后再执行。
+- P0 独有 `tests/test_ts_net_01_primary_listener_admission_contract.py` SHA `a2eb86dd14a804d4c10d04a8084828d1810f3b4d` 共 12 项静态源码契约测试；本次 P0 validate-python 日志中这 12 项全部通过。它们证明代码结构满足契约，不代替 Android 编译、Robolectric、双 AVD 或 OEM 真机验收。
 
-P0 最终处置：
-- Runtime：`SEMANTICALLY_REPRESENTED_BY_CROSSPLATFORM_CANDIDATE / NO_P0_BRANCH_MERGE`。
-- Unique test ideas：`SELECTIVE_TEST_ONLY`，尤其 old dispatcher persistence after Listener rebind；endpoint evidence precedence 先定协议语义；old socket during backoff 不吸收。
-- P0 branch 不再作为 CrossPlatform 历史前驱；保留平行候选关系。
+P0 精确 CI 结论：
+- P0 HEAD `6fec8eb5b8198e57c8f9e1939436fe4f9cd16648` / Run `47493794802`：6 checks success、`validate-python` 失败、Android Build skipped；共运行 629 tests，4 failures、1 skipped。
+- 4 个失败为 P0_1 三服务子场景均在 claim marker 等待阶段超时，以及 P0_4 rescue2 子场景在 claim 阶段失败；该子场景日志明确为测试 monkeypatch 的 `TimeNamespace.strftime` 缺失。P0_1 失败发生在最终 endpoint-precedence assertion 前，不能作为生产代码行为结论。
+- P0_2 与 P0_3 原测试通过，但其 ready=true / 旧 Socket 继续 send 的策略预期尚未获设计批准。
+- Android Build 被跳过，因此 P0 Java runtime 和 Java tests 没有由该 Run 验证。P0 static contract green ≠ Android build/test green。
+
+P0 最终处置（修正旧结论）：
+- Runtime：`NO_P0_BRANCH_MERGE / SELECTIVE_RUNTIME_CANDIDATE`。PathSet/AdmissionPolicy 采用 CrossPlatform 更严格演进语义；F46/F47/F07 以 CrossPlatform 为候选基线；F48/F49/F50/F51 从 P0 提取行为与契约，逐项适配当前 integration，不复制整个 TrackingService。
+- Tests：`SELECTIVE_TEST_ONLY`。保留反转后的 U39、修正后的 U40/F52、F52 send-capability policy、P0_4 durable persistence；旧 Socket 测试需先定策略；Fragment continuation 测试按当前 Builder 重写。
+- 不把 P0 作为 CrossPlatform 历史前驱；保留平行候选关系。
 
 ### 10.2.2 R-Discovery 分支（8 commits parallel delta）
 
@@ -1135,9 +1148,9 @@ R-Discovery 最终处置：
 | F46 | Primary Listener Thread.start failure recovery | P0 Primary 42b94d5f778d / CrossPlatform 8aeaad3e9481; current 9a5cc9075b8c | 当前 catch 清理 Instance 后直接 rethrow；未记录 Primary RetryBackoff 或安排 receive-loop 之外的恢复；候选在 same-generation failure 下记录失败并使用单一 bounded retry，在 generation changed 时重新 admission | CURRENT_GAP / MEDIUM | 注入 Thread.start RuntimeException；same generation 只记一次 retry；generation changed 转新 admission；Service destroyed no-op；不能无限重试 |
 | F47 | Primary pre-start handoff restart trigger | P0 42b94d5f778d / CrossPlatform 8aeaad3e9481; current 9a5cc9075b8c | 当前 attachThread=false 与 startAllowed=false 两分支清理 Instance 后直接 return；Path Generation 若在发布到 attach/start 间变化，之前被旧 Instance 阻塞的 Network callback 没有后续触发 | CURRENT_GAP / MEDIUM-HIGH | cleanup 后仅当 service current 且 captured generation != current generation 时 triggerRescueListener；保留 PathPlan admission；Path A/B、destroy、same-generation rejection tests |
 | F48 | Absent Primary Listener is not re-admitted on unchanged Network/Hotspot event | P0 42b94d5f778d / CrossPlatform 8aeaad3e9481; current 9a5cc9075b8c | 当前 refreshWifiLanTransport 在 fingerprint null/unchanged 时直接 return；hotspot receiver 只刷新 Path Plan/Transfer，不触发 Primary admission；PathPlan refresh 本身不在无 active primary 时启动 Listener | CURRENT_GAP / MEDIUM | Network/Hotspot real state event 后对已发布完整 PathPlan 做一次 isPrimaryListenerMissing admission；无路径不启动；已有 Listener 不重复启动；Soft AP transitional state 不触发 |
-| F49 | HTTP report failure must not trigger local UDP Listener restart | P0 contract a2eb86dd14a8; current 9a5cc9075b8c; CrossPlatform 8aeaad3e9481 | 当前 sendReport consecutiveFailures>=1 分支仍调用 triggerRescueListener；P0 删除该耦合；CrossPlatform 候选仍保留，故不是已被 CrossPlatform 修复 | CURRENT_CROSSPLATFORM_GAP / LOW-MEDIUM | HTTP/remote reachability failure 不得重启本地 LAN Listener；保留 fetchRemoteConfig；网络/热点 Path event 才负责本地 Listener admission |
-| F50 | MulticastLock acquire only after current ingress Lease capture | P0 contract a2eb86dd14a8 / P0 TrackingService 42b94d5f778d; current 9a5cc9075b8c; CrossPlatform 8aeaad3e9481 | 当前与 CrossPlatform 都在 Socket/Lease/DispatchContext capture 前 acquire MulticastLock；P0 在 capture + isCurrent 后、worker start 前 acquire | SELECTIVE_ENERGY_CANDIDATE / LOW-MEDIUM | Acquire outside Dispatch Gate after exact current ingress Context/Lease; no lock held for failed admission/bind; release exactly once on owner revoke/destroy |
-| F51 | Listener failure stop-intent snapshot before self-revoke | P0 contract a2eb86dd14a8; current 9a5cc9075b8c; CrossPlatform 8aeaad3e9481 | current 与 CrossPlatform finally 都先 revokeLanChatListenerResource()（内部 requestStop），之后才读 isStopRequested() 判断是否 recordFailure；因此普通失败被自身 cleanup 标成 stopped，Failure Count 不增长；CrossPlatform 的 MAX_CONSECUTIVE_FAILURES 因此无法真正生效 | CURRENT_AND_CROSSPLATFORM_BUG / MEDIUM-HIGH | Snapshot stopRequestedBeforeCleanup before revoke；在 rescueLock 下再确认同 generation、no replacement owner、not destroyed 后 recordFailure；combine max 5/NO_RETRY + single pending retry slot；intentional stop no count，stale failure cannot poison replacement |
+| F49 | HTTP report failure must not trigger local UDP Listener restart | P0 TrackingService 42b94d5f778d; P0 contract a2eb86dd14a8; current 9a5cc9075b8c; CrossPlatform 8aeaad3e9481 | 当前与 CrossPlatform sendReport consecutiveFailures>=1 分支均调用 triggerRescueListener；P0 已移除该耦合并保留 fetchRemoteConfig | P0_SELECTIVE_FIX_CANDIDATE / LOW-MEDIUM | HTTP/remote reachability failure 不得重启本地 LAN Listener；保留 fetchRemoteConfig；网络/热点 Path event 才负责本地 Listener admission；加独立故障注入测试 |
+| F50 | MulticastLock acquire only after current ingress Lease capture | P0 contract a2eb86dd14a8 / P0 TrackingService 42b94d5f778d; current 9a5cc9075b8c; CrossPlatform 8aeaad3e9481 | 当前与 CrossPlatform 都在 Listener Socket/Ingress Context capture 前 acquire；P0 在 Socket publish 后 capture exact Context、验证 isCurrent/Owner/Generation，再 acquire | P0_SELECTIVE_ENERGY_CANDIDATE / LOW-MEDIUM | Acquire only after exact current ingress Lease/Owner/Generation; failed admission/bind holds no lock; release exactly once; inject revoke/destroy race and verify no late acquire |
+| F51 | Listener failure stop-intent snapshot before self-revoke | P0 contract a2eb86dd14a8 / P0 TrackingService 42b94d5f778d; current 9a5cc9075b8c; CrossPlatform 8aeaad3e9481 | current 与 CrossPlatform finally 都先 revokeLanChatListenerResource()（内部 requestStop），之后才读 isStopRequested()；P0 已在 revoke 前 snapshot stopRequestedBeforeCleanup，普通失败才 recordFailure | P0_SELECTIVE_FIX_CANDIDATE / MEDIUM-HIGH | Snapshot stop intent before revoke；再在 rescueLock 下验证 same generation/no replacement owner/not destroyed 后记失败；结合 MAX_CONSECUTIVE_FAILURES/NO_RETRY 与单一 pending retry；intentional stop 不计数，stale failure 不污染 replacement |
 | F52 | Python server2 liveness/readiness during UDP receive backoff (U40) | current server2 72b4709d5a78; CrossPlatform Stage0 server2 a03c8ee79e9c; P0 test branch 6fec8eb5b819 | UDP_LISTENING / _V2_LISTENER_READY_EVENT remain true during exception sleep and are cleared only in finally; /ready can report ready while receive loop has exited | CURRENT_SOURCE_CONFIRMED / MEDIUM | Immediately publish ingress-not-ready before retry delay; keep process liveness true; if old Socket may still send outbound, expose separate send capability; add real subprocess recvfrom fault test |
 
 
@@ -1238,7 +1251,8 @@ R-Discovery 最终处置：
 | P0 admission intermediate commits | `7116b6861c`, `962621834f`, `5f0a6ed1c3` | 8/8 each | Intermediate code/test evidence |
 | P0 branch final HEAD | `6fec8eb5b8198e57c8f9e1939436fe4f9cd16648` | validate-python failed; Android build skipped | Do not call final branch all green |
 
-| P0 final CI exact run | Run 47493794802 / validate-python check 145592223529 | 6 checks success, 1 validate-python failure, Android build skipped | No final all-green evidence; P0 static contract and P0-4 Python tests are not approved solely by this run |
+| P0 final CI exact run | Run 47493794802 / validate-python check 145592223529 | 6 checks success, validate-python failed (629 tests: 4 failures, 1 skipped), Android Build skipped | 3 P0_1 service subcases timed out before endpoint assertion; P0_4 rescue2 failed because test TimeNamespace omitted strftime; 12 P0 static contract tests passed; Java runtime unbuilt/unverified |
+| P0 selective listener corrections | TrackingService 42b94d5f778d / contract tests a2eb86dd14a8 | Source review: F48 hotspot absent-primary wake; F49 HTTP failure isolation; F50 current Lease before MulticastLock; F51 stop-intent snapshot before self-revoke | Valid P0-only fixes; adapt selectively; no whole branch merge |
 | P0 contract source | a2eb86dd14a804d4c10d04a8084828d1810f3b4d / P0 Python test file ae7e6b32e6a2c74771200b59c9d4de0d1f522640 | Source reviewed; final validate-python failed | Treat as test design evidence only until current integration adapted and green |
 | CrossPlatform pre-start handoff test | LifecycleTest 6daff31e137299e6f383c6e85f8c2854e63ad762 | Contains pathGenerationChangeBeforeWorkerAttachCompletesPrimaryHandoff | Candidate test exists; source-equivalent CI da36a6bf... skipped Android Build, so not current Android build evidence |
 | U39/U28 current Python regression | Current core 0d947c83e3eb334c735b4c14506799d3bf06334d; current tests f95f00d858bdf42855883b1fdceabce3e2ae2860 | Source-confirmed; no U39 delayed-handler or U28 due-worker route-auth test executed | New deterministic tests required |
