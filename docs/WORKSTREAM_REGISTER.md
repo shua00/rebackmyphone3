@@ -1227,3 +1227,18 @@ Build #4556 `51690112082` 和 #4557 `51690329842` 均 10/10 Jobs success；E4 Ga
 - 本次只更新权威 Markdown，不修改 runtime/tests/workflow/schema/build，不合并 PR、不触发 CI、不安装 APK、不部署、不进行真机测试。
 
 **下一步唯一工作：** 开展 #4029 原始问题 Test Escape Review 的证据映射；不解除 P0，不把未获得的现场证据写成已完成。
+
+
+## 75. WS-ARCH Python Listener 生命周期与发送可靠性审计（2026-12-26）
+
+- **Batch ID：** `BATCH-PY-LAN-LISTENER-AUDIT-2026-12-26`。
+- **状态：** 静态审计和设计收敛已完成；运行时故障注入未执行；WS-ARCH 仍 `PAUSED / 按 Stage-0 门禁恢复`。
+- **输入快照：** 候选 `4331df0185300fc3ccc3e00cb03c8de0e6f03a29`；历史 integration 对照 `69a035faad62d96dd06499d46d29d7de0b2d80d0`。本次写入前实时 refs：production `0dd263c78d0b7436c7d27406816c230399da300b`、integration `b614d59faebb1f164233c53231313b9e6b38033d`，分支已分叉；实现前必须刷新当前代码差异。
+- **完成内容：** Python ListenerPublication/SendContext 边界；Dispatcher Ingress Context 与主动 Recovery 当前 Context 区分；send/revoke 线性化和锁顺序；Outbox attempt reservation 与崩溃安全语义；Challenge 有界恢复；Worker/Dispatcher 生命周期风险；LS/CH/OB/DP 故障注入矩阵；建议 A–E 实施依赖。
+- **主要待验证风险：** 旧 Socket 被异步任务持有；Challenge ACK 丢失后缺少独立有限重试；Context 明确拒绝可能误耗 attempt；exhausted cooldown epoch 自动恢复疑点；Dispatcher 部分启动、READY 存活性和 submit/close 竞态。详见专项报告，不在本登记册重复技术细节。
+- **验收证据：** 仅源码静态审计和设计复核；无故障注入、无 CI、无双 AVD/真机测试。本批未修改 runtime/tests/workflow/schema/build/deployment，未建 PR、未合并或部署。
+- **下一步约束：** 不直接开始实现 A。先在获得下一阶段授权且 Stage-0/项目门禁允许后，刷新当前 production/integration HEAD 差异，核实已有实现并更新唯一技术主记录；只对真实缺口提出最小候选。实现建议顺序 A ListenerPublication/Context → B Dispatcher/Ingress → C Recovery/Challenge → D Outbox reservation → E 三服务集成与 CI；这是依赖建议，不是批准的实施计划。
+- **架构不变量：** 维持即时可靠通信、项目感知、事件驱动、近零空闲能耗；不新增重复常驻 worker/timer，不以高频轮询换取即时性；不增加 TrackingService 复杂度。
+- **授权状态：** `DOCUMENTATION_ACCEPTED / IMPLEMENTATION_NOT_AUTHORIZED / PRODUCTION_RUNTIME_UNCHANGED`。
+
+**治理事件：** `GOV-2026-12-26-01`；**专项主记录：** `repair-reviews/PYTHON_LAN_P2P_LISTENER_RELIABILITY_AUDIT_20261226.md`。
