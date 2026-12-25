@@ -1102,7 +1102,7 @@ R-Discovery 最终处置：
 | F13 | Python ACK 不得硬编码 Peer type（U08） | Audit/Stage0；当前 server2 `72b4709d5a78` | chat.ack active_route 更新 `android/android-main`，可覆盖 rescue2 类型 | `MEDIUM_CURRENT_GAP` | 保留 envelope/service identity；按真实 Peer×Service scope 验证，不硬编码 |
 | F14 | Rescue2 upload size/decompression limits（U09） | Audit；当前 `rescue2.py` `018cb187a811` | 先读 Content-Length body 再验证 token；gzip.decompress 无展开上限 | `MEDIUM_SECURITY_GAP` | 读取前压缩 body cap；认证后 streaming bounded decompression；并发/时间限制；上传失败隔离 |
 | F15 | Android selective-hole fragment retry（U10） | CrossPlatform Policy `2221dd8965d4` + Dispatcher `649563616d40` | 当前 Builder `3d53dea3c9c1` 与候选 Policy 都在窗口边界部分 ACK 时重发尾部未确认片 | `NOT_READY / NEEDS_POLICY_FIX` | 边界 bitmap `1111111101000000` 只发 [8]；无 ACK 窗口仍能 timeout 重发；保留 current Path B fallback |
-| F16 | Android Attempt reservation compare-release（U11） | Audit；当前 Store `615a6415b1be`、Coordinator `a29557b87d70` | markAttempt 先增加 attempt_count；ACK 在 UDP 前到达时 dispatchIfPending 可跳过全部片；无唯一 reservation refund | `MEDIUM_CURRENT_GAP` | reservation token/epoch；仅同 reservation 且零 datagram 时 CAS release；部分发送不退款；多 Path 并发测试 |
+| F16 | Android Attempt charge timing（U11） | Audit；当前 Store `615a6415b1be`、Coordinator `a29557b87d70`、Path Sender `8ad34ea00bd2` | markAttempt 当前在 Target/Path Gate 之前；ACK/Path 竞态可导致零 datagram 仍消耗 attempt | `MEDIUM_CURRENT_GAP` | 优先在 Target Gate ACK 检查 + Path Gate currentness 验证后、socket.send 前 charge-on-first-send；若无法做到，再用 reservation token/compare-release；部分/失败发送语义单独测试 |
 | F17 | Android Fragment quota Peer fairness（U12） | Audit；当前 LanChatStore | 全局 Session COUNT/Fragment bytes SUM，不按 Peer/scope 配额 | `MEDIUM_CURRENT_GAP` | per-peer/per-scope soft quota + global cap；公平回收 |
 | F18 | Android receive full-session read amplification | CrossPlatform Coordinator `d6e35a8d4ec3` / Store `ab27b72feb19` | 当前 Coordinator 每片都 materialize 完整 Fragment Session | `SELECTIVE_PERFORMANCE_CANDIDATE` | scalar completeness query 后只完整读取一次；API25/30/35 SQLite query plan/CPU benchmark；不误报 O(1) |
 | F19 | Cross-path Fragment Inbox/final ACK tests（U26/U32） | Audit/CrossPlatform Coordinator tests | 当前 Coordinator 8 tests；候选新增 Path B Inbox reuse/final ACK、commit后 Path retired、517-fragment once commit/perf | `TEST_ONLY_CANDIDATE` | 适配 current Coordinator；model tests 不冒充真实 UDP；与现有 Listener/ACK loopback tests 组合 |
@@ -1336,3 +1336,38 @@ U10 仍为 `MEDIUM / CURRENT_SOURCE_CONFIRMED / CANDIDATE_POLICY_INCOMPLETE`；�
 ## 8. 更正记录追加
 
 - **C-036 / U10 duplicate ACK scheduling**：当前 `acknowledgeTargetFragment()` 对重复 bit 仍返回 true，ACK handler 每次都会 schedule Fragment Window Advance；active/pending coalescing 不记录已处理 bitmap，worker 完成后的 duplicate ACK 可再次触发同窗口发送。U10 修复必须加入 ACK_CHANGED/ACK_DUPLICATE 语义和 bitmap-progress dedupe，同时保留 all-ACK completion probe 与 timeout recovery。
+
+
+## 4.12.8 U11 设计细化：优先在双 Gate 内 charge-on-first-send，避免事后退款
+
+当前真实调用链：
+- `TrackingService.dispatchLanChatTargetPacket()` → `LanChatTargetDatagramDispatcher.dispatchIfPending()`；
+- `LanChatTargetDispatchCoordinator.dispatchIfPending()` 在 Target Gate 内检查 whole-target ACK 和 fragment ACK，再执行 sender callback；
+- `LanChatPathDatagramSender.send()` → `LanChatDispatchContext.dispatch(LanDispatchGate,LanPathLifecycle,...)`，在 Path Gate 内重新验证 exact Lease/Owner/PathVersion，然后调用 `socket.send()`；
+- 但 initial send 的 `store.markAttempt()` 当前在调用 `dispatchLanChatTargetPacket()` 之前；Primary failure fallback 的 `markAttempt()` 也在 fallback datagram dispatch 之前。
+
+**首选修复不是无条件 decrement，也不一定需要新增 DB token：**
+1. 给 `LanChatPathDatagramSender` 增加窄的 `beforeSendAdmission` callback；在 `context.dispatch()` 已验证 exact Path/Lease/Owner、socket 未关闭后、`socket.send()` 前执行。
+2. `LanChatTargetDispatchCoordinator` 已持有 Target Gate，先检查目标/Fragment ACK；只有通过 ACK 检查才进入 sender callback。因此 callback 在 Target Gate + Path Gate 双重授权后执行。
+3. 每个目标/Endpoint attempt 持有一个小的 `AttemptChargeContext`：第一个真实 datagram 调用 `markAttempt()`；同一 window 后续片不重复 charge。若第一片因 ACK 被跳过，charge 状态保持未触发，下一片仍可成为首个实际发送。
+4. 若所有片都因 ACK 跳过、目标已 final-ACK、或 Path/Lease 在 Path Gate 前失效，callback 不执行，不产生 attempt_count。
+5. `markAttempt()` 返回预算拒绝时，必须返回独立 `ATTEMPT_BUDGET_REJECTED` 结果，不得当成网络 IOException 触发 Path B fallback。
+6. UDP send 在 admission 后真正执行但抛 I/O failure，仍计为一次真实 send attempt；这与“ACK gate 跳过、没有执行任何 UDP send”区分。
+7. Path A primary failure 后，Path B 不同 Endpoint 仍按现有 `chargeFallbackAttempt=true` 规则单独 charge 一次；ACK continuation 的 Path B fallback 继续 `chargeFallbackAttempt=false`，复用已 charge attempt。
+8. 保留 `matchesAttemptedAckEndpoint` 的短暂 grace：markAttempt 在 socket.send 前完成；ACK 若在 socket.send 后、last_sent_endpoint success bookkeeping 前到达，可等一次 delayed recheck。
+9. Target Gate → Path Gate 是当前 dispatch 的既有顺序；beforeSendAdmission 不得再获取反向锁或调用会反向进入 Target Gate 的代码。测量 DB transaction 对 Gate hold time 的影响。
+10. 若无法把 charge 放入双 Gate 的最终发送点，再采用唯一 reservation token + compare-release，并增加 last-successful-reservation identity；禁止裸 `attempt_count-1`。
+
+### U11 deterministic tests
+- Target final ACK 在 dispatch gate 前已提交：send skipped，attempt_count 不增加。
+- Fragment ACK 在 packet build 后、dispatch gate 前到达并覆盖全部预构建片：所有 packet skipped，attempt_count 不增加，Outbox 不因空发送进入 retry_paused。
+- 多片窗口首个 pending packet charge 一次；后续 7 片不重复 charge。
+- 首个 packet 已 ACK、第二个 packet pending：第二个 packet 执行 charge 后发送。
+- Path/Lease stale before Path Gate：beforeSendAdmission 不执行，不 charge。
+- Attempt budget denied：不 send、不 fallback。
+- Socket send I/O failure after admission：按真实 attempt 计费；若 Path B fallback 是新 endpoint，按当前 distinct-endpoint 规则计费一次。
+- ACK 与 send 并发：Target Gate 保证 ACK 不会插入 markAttempt 与 socket.send 之间；ACK 在 success bookkeeping 前到达时只触发一次 grace recheck。
+- ACK continuation Path B fallback：不重复 charge；同一 Outbox attempt、相同 encoded bytes。
+- 双 Path 并发：同一 Target Gate 不会因两个 endpoint 同时开始而重复 charge 同一 endpoint attempt；Path B 的不同 endpoint 是否独立 charge 按明确策略测试。
+
+U11 当前结论：`MEDIUM / CURRENT_SOURCE_CONFIRMED / DESIGN_REFINED_NOT_IMPLEMENTED`。优先尝试双 Gate 内 charge-on-first-send；只有实现边界证明不可行时，才增加 reservation CAS schema。
