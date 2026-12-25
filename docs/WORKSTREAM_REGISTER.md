@@ -657,3 +657,25 @@
 - **当前N4结论：** 以Gate1 #92和#93两轮独立成功作为验收证据；#89/#90/#91保留为测试探针迭代失败，不覆盖后续通过，也不归因于生产ACK/Lease逻辑缺陷。
 
 **状态：** `AVD_N4_REAL_UDP_ACK_CAPTURE_BEFORE_WIFI_LEASE_REVOKE_PASSED / EXACT_MESSAGE_ACK_RECEIPT_PERSISTED_AFTER_REVOKE / DUPLICATE_ACK_IDEMPOTENT / OLD_SOCKET_CONTEXT_PATHVERSION_OWNER_STAY_STALE / WIFI_RECOVERED / GATE1_92_AND_93_PASSED / BUILD_4584_AND_4585_10_OF_10 / NO_RELEASE_RUNTIME_CHANGE / NEXT_AVD_MATRIX_REVIEW`
+
+
+### 26.10 AVD-N5无预置Peer的真实广播发现与ACK收件人准入（2026-12-25）
+
+- **目标：** 验证冷启动双AVD不预置`lan_peers`、不预置RouteBinding时，首次空目标消息仍可经真实LAN广播发现接收端；同时证明普通`peer.hello/peer.ack`握手只能建立Peer/Route信息，不能扩张消息收件人，只有本消息窗口内的认证`chat.ack`才可建立消息级ACK目标。
+- **测试拓扑：** 两台独立API30 AVD，分别运行独立`E4LocalProcessService`/`E4RemoteProcessService`进程和独立SQLite。Debug Harness在配置阶段清理测试Peer表及缓存，并跳过显式`recordVerifiedPeer`；测试启动时两端`lan_peers`均为0，发送端当前Peer RouteBinding不存在。
+- **真实生产路径：** 发送端以空收件人快照写入Outbox，再把真实`sendLocalUdpMessage(message,messageId)`提交到Service即时发送Executor。生产发送链打开first-discovery窗口，通过真实Wi-Fi子网广播发送`peer.hello`与`chat.message`；接收端生产Listener收到广播、完成Inbox持久化并返回认证`chat.ack`。发送端ACK入站线程只统计匹配本次`message_id`的`chat.ack`。
+- **关键竞态设计：** 在发送前阻塞真实`lanChatAckExecutor`，让`chat.ack`已被真实UDP Listener捕获但尚未执行持久化；独立`lanChatControlExecutor`仍可处理`peer.ack`并建立RouteBinding。此时查询发送端必须满足：peer row/verified route已存在、`routeBindingCurrent=true`，但该消息`targetCount=0`且discovery window仍打开。释放ACK worker后，只有本消息的认证`chat.ack`可以创建一个目标，并直接进入`acked`。
+- **实测证据（Gate1 #95，Run `51719500019`，提交`157813ed`）：** 1/1 Job success。日志：`N5_NATURAL_DISCOVERY ... initialTargets=0 peerRowsBeforeAck=1 routeBeforeAckCommit=true targetsAfterChatAck=1 targetStatus=acked ackPackets=1`。接收端同时记录`RECEIVER_INBOX_COMMITTED`，bodyLength=46、partialFragments=0。说明Peer/Route已建立而消息目标仍为0；释放ACK worker后，真实`chat.ack`才创建唯一ACKed目标。
+- **复合验收：** 同一次Gate1 #95还完成两条2700字符长消息的9/9分片ACK、N4 ACK/Lease撤销竞态、N1 Wi-Fi切换、N2三轮Wi-Fi回调稳定性；Gate1 #96（Run `51719554872`，提交`86638bbb`）再次1/1成功。Build #4586（Run `51719495518`）与Build #4588（Run `51719554878`）均10/10 Jobs success。
+- **结论：** N5是本轮新增的真实AVD功能覆盖，不是重复旧长消息验收。它直接覆盖“无预置Peer→广播→Peer/Route发现→ACK才准入收件人”的协议闭环；普通Peer握手不扩张Outbox目标，消息级认证ACK才允许扩张。它能减少需要真机验证的常规发现/准入回归；厂商多网卡、STA+AP、热点共存仍不由当前双Wi-Fi AVD替代。
+
+**状态：** `AVD_N5_NATURAL_BROADCAST_DISCOVERY_WITHOUT_PRESEEDED_PEER_PASSED / PEER_ACK_ROUTE_ONLY_TARGET_COUNT_ZERO / AUTHENTICATED_CHAT_ACK_ADDS_ONE_ACKED_TARGET / INBOX_COMMITTED / GATE1_95_AND_96_PASSED / BUILD_4586_AND_4588_10_OF_10 / NO_RELEASE_RUNTIME_CHANGE / NEXT_AVD_MATRIX_REVIEW`
+
+### 26.11 双AVD Netsim诊断工件稳定快照（2026-12-25）
+
+- **故障证据：** Build #4587（Run `51719500070`）的双AVD UDP topology sender/receiver测试本身均通过；Job只在`actions/upload-artifact@v4`打包阶段失败。日志明确为`ENOENT`：Netsim在artifact ZIP创建期间移除了临时`netsim-*-WIFI.pcap`文件，上传动作仍对活动`android-tmp/**`树做路径枚举，导致文件消失竞态。
+- **修复：** `.github/workflows/build.yml`新增`Snapshot stable Netsim diagnostics`步骤：只枚举当时仍存在的regular files，复制到`e4-netsim-snapshot`稳定目录；上传动作不再直接遍历活动`android-tmp`树。瞬时pcap若在复制前已被Netsim清理则允许缺失，不再让诊断文件生命周期导致Build失败。
+- **复测：** Build #4589（Run `51720317750`，提交`ce51fdc0`）10/10 Jobs success，artifact `e4-dual-avd-network-diagnostics`成功生成（103,883 bytes），包含稳定快照中的Netsim artifacts zip、session stats、stderr及Emulator/Instrumentation/Network日志。
+- **边界：** 该修复只改变CI诊断工件采集方式，不改变AVD UDP拓扑测试判定，也不修改应用运行时。
+
+**状态：** `NETSIM_ARTIFACT_ENOENT_RACE_FIXED_BY_STABLE_SNAPSHOT / BUILD_4589_10_OF_10 / DIAGNOSTIC_ARTIFACT_CREATED / CI_ONLY_CHANGE`
