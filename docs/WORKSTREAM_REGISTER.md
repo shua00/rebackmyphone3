@@ -696,3 +696,25 @@
 - **变更范围：** 仅Debug Harness与androidTest新增进程重启控制/状态探针；无Release运行时逻辑变更。生产权威分支未改，PR #19未合并。
 
 **状态：** `AVD_N6_PARTIAL_FRAGMENT_SQLITE_SURVIVES_REAL_SERVICE_PROCESS_DEATH / NEW_PID_AND_SERVICE_EPOCH_SAME_DATABASE / LAST_FRAGMENT_REASSEMBLES_INBOX / SENDER_BITMAP_111111111_TARGET_ACKED / GATE1_100_PASSED / BUILD_4593_10_OF_10 / NO_RELEASE_RUNTIME_CHANGE`
+
+
+### 26.13 AVD/CI/真机验收分工总表与功能吸收门槛（2026-12-25）
+
+| 风险/能力 | 日常主验收 | 当前证据/边界 | 真机保留条件 |
+|---|---|---|---|
+| Wi-Fi Network变化、Generation、Path Revision、Listener Lease撤销/重建 | 双AVD | N1 Gate1 #84；N2三轮真实Wi-Fi替换，Gate1 #100复验 | OEM NetworkCallback异常、厂商网络栈特有行为 |
+| Callback重复/风暴、Listener/Lease有界稳定 | CI + 双AVD真实切换 | N2；稳定后Generation/Path Revision不继续抖动，Listener/Lease/plan均保持1，tracked Network有界 | 真实厂商回调风暴或无线驱动行为与AVD不同 |
+| Path A→B真实失败回退 | CI生产调用链 | N3现有11项TrackingService集成测试11/11；当前双AVD没有两条同时有效、独立LAN Network，不能伪造 | STA+AP、热点并发、两个真实LAN接口/路径 |
+| 真实UDP ACK与Listener Lease撤销竞态 | 双AVD + CI | N4 Gate1 #92/#93/#100；精确Receipt在撤销后允许唯一持久化，旧Socket/Context/PathVersion/Owner不复活 | 厂商特有socket close/回调顺序 |
+| 无预置Peer的广播发现、Peer/Route与消息收件人准入分离 | 双AVD | N5 Gate1 #95/#96/#100；peer.ack只建Peer/Route，认证chat.ack才创建消息目标 | 不同AP/路由器对广播隔离、企业Wi-Fi策略 |
+| 分片中断、接收Service进程死亡、SQLite部分片恢复、最终Inbox提交 | 双AVD | N6 Gate1 #100；8片跨PID/Service Epoch恢复，最后一片完成2700字节消息 | OEM后台杀进程、Doze、省电策略、真实长时间挂起 |
+| 固定双AVD Guest-to-Guest UDP基础拓扑 | CI + 双AVD | 保留真实Guest直连UDP Gate0；不能用host port-forward替代 | 只在真实无线环境才出现的拓扑差异 |
+| VPN、mobile-only、热点/STA+AP、漫游、多接口策略路由 | CI模拟边界 + 阶段性真机 | 当前固定Wi-Fi双AVD不构成这些网络场景的证据 | 必须由支持对应无线/蜂窝硬件和OEM系统的设备验收 |
+
+**功能吸收的强制同步决策：**
+- 每次吸收/修改功能时，设计评审必须同步回答：新增或改变了哪些风险、哪些可由CI确定性注入、哪些可由双AVD真实执行、哪些必须保留真机；不能等功能完成后再补一轮泛化验收。
+- 新增AVD项必须连接真实生产调用链或可观察的生产状态，定义能区分好坏版本的断言，并保留可复核Artifact；重复旧测试、增加日志、或仅证明系统开关动作不算覆盖增强。
+- 先尝试CI确定性屏障/故障注入，再把可真实构造的部分升格双AVD。若AVD缺少同时有效的独立Network、真实热点/STA+AP、OEM无线行为等条件，明确标记CI-only或hardware-only，不以模拟Path/伪造接口冒充AVD通过。
+- 目标不是取消真机，而是把真机从高频通用回归中释放出来，集中用于AVD无法替代的硬件、OEM、射频/多网络和发布关键风险。
+
+**当前矩阵状态：** `AVD_N1_N2_N4_N5_N6_PASSED / N3_CI_11_OF_11 / DUAL_AVD_DAILY_INTEGRATION_GATE / HARDWARE_ONLY_BOUNDARIES_EXPLICIT / FEATURE_ABSORPTION_MUST_UPDATE_ACCEPTANCE_MATRIX`
