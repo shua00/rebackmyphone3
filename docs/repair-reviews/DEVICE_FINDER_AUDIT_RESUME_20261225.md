@@ -50,7 +50,8 @@
 1. **U10**: implement explicit ACK_CONTINUATION vs INITIAL_OR_TIMEOUT modes; boundary bitmap `1111111101000000` → [8], interior holes → only holes before last ACK, no later ACK → wait, timeout → all missing; suppress duplicate ACKs for already-processed bitmap while retaining final completion probe.
 2. **U11**: add beforeSendAdmission inside Target Gate + Path Gate; charge only the first actual datagram; distinguish ACK skip/stale path/budget denial/I/O failure; preserve Path A→B endpoint charge semantics. Use token CAS only if the dual-Gate placement is infeasible.
 3. **P0 unique tests**: resolve endpoint evidence precedence; evaluate old Listener socket during backoff against Lease/Generation rules; adapt old-task durable persistence-after-rebind test with dynamic ports.
-4. **B12**: explicitly named matrix only covers B01–B11; B12 is still UNVERIFIED. Search remaining branch tests/commit history before closing.
+4. **U39/P0_1**: P0 test expects older delayed chat.message task to overwrite newer challenge-only HELLO endpoint; current record_peer writes both as suspect and uses handler completion time. Define observation/evidence precedence before adapting test.
+5. **B12**: explicitly named matrix only covers B01–B11; B12 is still UNVERIFIED. Search remaining branch tests/commit history before closing.
 5. **PR19 path rows**: old 173-path ledger is historical inventory; D1 now implemented, D2/D3 partial, P6 missing, P8 partial. Do not merge PR19.
 6. **Final user review**: present the cumulative ledger and ask for explicit approval before any absorption.
 
