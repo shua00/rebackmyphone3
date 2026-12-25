@@ -5041,7 +5041,8 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         self.assertIn("'delivered','expired','waiting_peers','retry_paused'", pending_targets)
 
         scheduler = extract_java_method(tracking, "private void scheduleLanChatRetryFromOutbox(")
-        self.assertIn("store.loadTargets(item.messageId)", scheduler)
+        self.assertIn("store.loadTargetsForMessages(pendingMessageIds)", scheduler)
+        self.assertNotIn("store.loadTargets(item.messageId)", scheduler)
         self.assertIn("LanChatOutboxWakePlanner.earliestRouteProbeAtMs", scheduler)
         self.assertIn("LanChatOutboxWakePlanner.earliestTargetRetryAtMs", scheduler)
         policy = (
@@ -5067,6 +5068,39 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         self.assertIn("lanChatRouteProbeLastAtMs.remove(peerId)", tracking)
         self.assertIn("OUTBOX_RETRY_FIRST_DELAY_MS", planner)
         self.assertIn("deadline <= now", planner)
+
+    def test_outbox_message_eligibility_filters_before_cap_and_uses_bulk_target_snapshot(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        tracking = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        store = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
+        policy = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatOutboxEligibilityPolicy.java").read_text(encoding="utf-8")
+
+        retry = extract_java_method(tracking, "private void retryPendingLanChatMessages(boolean recoveryEvent)")
+        self.assertIn("store.loadTargetsForMessages(pendingMessageIds)", retry)
+        self.assertIn("LanChatOutboxEligibilityPolicy.selectEligibleMessages", retry)
+        self.assertIn("snapshotFreshLanChatPeerRoutes", retry)
+        self.assertIn("snapshotDueLanChatProbePeers", retry)
+        self.assertIn("globalDiscoveryDue", retry)
+        self.assertNotIn("store.hasUnackedTargetForAnyPeer", retry)
+        self.assertLess(retry.index("LanChatOutboxEligibilityPolicy.selectEligibleMessages"),
+                        retry.index("for (int batchNo"))
+        self.assertIn("batchSize * maxBatchesPerWake", retry)
+
+        scheduler = extract_java_method(tracking, "private void scheduleLanChatRetryFromOutbox(")
+        self.assertIn("store.loadTargetsForMessages(pendingMessageIds)", scheduler)
+        self.assertNotIn("store.loadTargets(item.messageId)", scheduler)
+
+        bulk = extract_java_method(store, "public Map<String, List<Target>> loadTargetsForMessages(")
+        self.assertIn("WHERE message_id IN (", bulk)
+        self.assertEqual(bulk.count("rawQuery("), 1)
+        pending = extract_java_method(store, "public List<PendingMessage> loadPending(int limit)")
+        self.assertIn("ORDER BY 6,o.created_at_ms,o.message_id", pending)
+
+        self.assertIn("LanChatRetryPolicy.isTargetBuildEligible", policy)
+        self.assertIn("LanChatOutboxWakePlanner.hasProbeEndpoint", policy)
+        self.assertIn("globalDiscoveryDue", policy)
+        self.assertNotIn("store.markAttempt(", policy)
+        self.assertNotIn("acknowledge(", policy)
 
     def test_android_lan_chat_requires_current_wifi_socket_before_charging_attempt(self):
         repo_root = Path(__file__).resolve().parents[1]

@@ -6891,24 +6891,54 @@ public class TrackingService extends Service implements LocationListener {
                     // Store owns durable rows and per-target attempt budgets; this service only
                     // snapshots a bounded work set and dispatches it through the FIFO send lane.
                     // One stable snapshot per wake prevents a stalled first batch from hiding later rows.
-                    List<LanChatStore.PendingMessage> pending = store.loadPending(LanChatRetryPolicy.MAX_PENDING_MESSAGES);
-                    // A single-peer route response must not wake unrelated fixed recipients.
-                    boolean peerScopedBatch = !recoveryEventCaptured && !peerRecoveryEventsCaptured.isEmpty();
-                    if (peerScopedBatch) {
-                        // A verified peer may only wake messages that still need that peer.
-                        // Preserve any independent route-refresh request for the normal Outbox cadence.
-                        if (routeRefreshCaptured) lanChatRouteRefreshPending.set(true);
-                        List<LanChatStore.PendingMessage> peerPending =
-                                new ArrayList<>(pending.size());
-                        for (LanChatStore.PendingMessage candidate : pending) {
-                            if (candidate != null && store.hasUnackedTargetForAnyPeer(
-                                    candidate.messageId, peerRecoveryEventsCaptured)) {
-                                peerPending.add(candidate);
-                            }
-                        }
-                        pending = peerPending;
+                    List<LanChatStore.PendingMessage> pendingSnapshot =
+                            store.loadPending(LanChatRetryPolicy.MAX_PENDING_MESSAGES);
+                    List<String> pendingMessageIds = new ArrayList<>(pendingSnapshot.size());
+                    for (LanChatStore.PendingMessage candidate : pendingSnapshot) {
+                        if (candidate != null && candidate.messageId != null
+                                && !candidate.messageId.isEmpty()) pendingMessageIds.add(candidate.messageId);
                     }
-                    int queuedBefore = pending.size();
+                    // One bulk read supplies every message->targets relationship for this wake.
+                    Map<String, List<LanChatStore.Target>> targetSnapshot =
+                            store.loadTargetsForMessages(pendingMessageIds);
+
+                    // A single-peer route response must not wake unrelated offline recipients.
+                    boolean peerScopedBatch = !recoveryEventCaptured && !peerRecoveryEventsCaptured.isEmpty();
+                    if (peerScopedBatch && routeRefreshCaptured) {
+                        // Preserve any independent route-refresh request for the normal Outbox cadence.
+                        lanChatRouteRefreshPending.set(true);
+                    }
+
+                    Set<String> candidatePeerIds = new HashSet<>();
+                    for (List<LanChatStore.Target> targets : targetSnapshot.values()) {
+                        for (LanChatStore.Target target : targets) {
+                            if (target == null || target.peerId == null || target.peerId.isEmpty()
+                                    || "acked".equals(target.status)
+                                    || target.attemptCount >= LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS) {
+                                continue;
+                            }
+                            candidatePeerIds.add(target.peerId);
+                        }
+                    }
+                    Map<String, java.net.InetSocketAddress> freshRouteEndpoints =
+                            snapshotFreshLanChatPeerRoutes(candidatePeerIds);
+                    Set<String> probeDuePeerIds = snapshotDueLanChatProbePeers(
+                            candidatePeerIds, freshRouteEndpoints.keySet(),
+                            recoveryEventCaptured, peerScopedBatch, peerRecoveryEventsCaptured);
+                    boolean globalDiscoveryDue = recoveryEventCaptured
+                            || (!peerScopedBatch && !routeRefreshCaptured);
+                    int queuedBefore = pendingSnapshot.size();
+                    List<LanChatStore.PendingMessage> pending =
+                            LanChatOutboxEligibilityPolicy.selectEligibleMessages(
+                                    pendingSnapshot, targetSnapshot, freshRouteEndpoints,
+                                    probeDuePeerIds, globalDiscoveryDue, System.currentTimeMillis(),
+                                    batchSize * maxBatchesPerWake);
+                    FileLogger.log(this, "CHAT", "LAN Outbox eligibility candidates=" + queuedBefore
+                            + " eligible=" + pending.size() + " cap="
+                            + (batchSize * maxBatchesPerWake)
+                            + " freshRoutes=" + freshRouteEndpoints.size()
+                            + " probeDuePeers=" + probeDuePeerIds.size()
+                            + " globalDiscoveryDue=" + globalDiscoveryDue);
                     for (int batchNo = 0; batchNo < maxBatchesPerWake && !serviceDestroyed; batchNo++) {
                         int startIndex = batchNo * batchSize;
                         if (startIndex >= pending.size()) break;
@@ -7344,6 +7374,14 @@ public class TrackingService extends Service implements LocationListener {
             final long now = System.currentTimeMillis();
             final List<LanChatStore.PendingMessage> pending =
                     store.loadPending(LanChatRetryPolicy.MAX_PENDING_MESSAGES);
+            List<String> pendingMessageIds = new ArrayList<>(pending.size());
+            for (LanChatStore.PendingMessage item : pending) {
+                if (item != null && item.messageId != null && !item.messageId.isEmpty()) {
+                    pendingMessageIds.add(item.messageId);
+                }
+            }
+            final Map<String, List<LanChatStore.Target>> targetSnapshot =
+                    store.loadTargetsForMessages(pendingMessageIds);
             long earliestEligibleAtMs = Long.MAX_VALUE;
             java.util.Set<String> activePeers = new java.util.HashSet<>();
             java.util.Set<String> probeCandidatePeers = new java.util.HashSet<>();
@@ -7351,7 +7389,8 @@ public class TrackingService extends Service implements LocationListener {
             java.util.List<LanChatStore.Target> allTargets = new java.util.ArrayList<>();
             for (LanChatStore.PendingMessage item : pending) {
                 if (item == null || item.messageId == null) continue;
-                List<LanChatStore.Target> targets = store.loadTargets(item.messageId);
+                List<LanChatStore.Target> targets = targetSnapshot.get(item.messageId);
+                if (targets == null) targets = java.util.Collections.emptyList();
                 if (targets.isEmpty()) {
                     // Compatibility for pre-target legacy rows only.
                     if (item.retryAttempts > 0) {
@@ -9243,6 +9282,58 @@ public class TrackingService extends Service implements LocationListener {
                 LanAdaptiveRouteSelector.selectPrimaryBinding(
                         lanChatPathRegistry, peerId, rescueSocketPathFingerprint, now);
         return binding != null && lanChatPathRegistry.isCurrentBinding(binding);
+    }
+
+    /** One immutable peer->endpoint view for message-level Outbox eligibility. */
+    private Map<String, java.net.InetSocketAddress> snapshotFreshLanChatPeerRoutes(
+            Set<String> peerIds) {
+        Map<String, java.net.InetSocketAddress> routes = new HashMap<>();
+        if (peerIds == null || peerIds.isEmpty()) return java.util.Collections.unmodifiableMap(routes);
+        final long nowElapsed = android.os.SystemClock.elapsedRealtime();
+        final String preferredPath = rescueSocketPathFingerprint;
+        for (String peerId : peerIds) {
+            if (peerId == null || peerId.isEmpty()) continue;
+            LanChatPathRegistry.RouteBinding binding =
+                    LanAdaptiveRouteSelector.selectPrimaryBinding(
+                            lanChatPathRegistry, peerId, preferredPath, nowElapsed);
+            if (binding == null || !lanChatPathRegistry.isCurrentBinding(binding)
+                    || binding.route == null || binding.route.endpoint == null
+                    || binding.route.endpoint.getAddress() == null) continue;
+            routes.put(peerId, binding.route.endpoint);
+        }
+        return java.util.Collections.unmodifiableMap(routes);
+    }
+
+    /**
+     * Probe due is peer-scoped: a peer recovery only bypasses that peer's cooldown.
+     * A global recovery may reopen all peers; ordinary wakes use only elapsed persisted deadlines.
+     */
+    private Set<String> snapshotDueLanChatProbePeers(Set<String> peerIds,
+            Set<String> freshRoutePeerIds, boolean globalRecoveryEvent,
+            boolean peerScopedBatch, Set<String> peerRecoveryEvents) {
+        Set<String> due = new HashSet<>();
+        if (peerIds == null || peerIds.isEmpty()) return java.util.Collections.unmodifiableSet(due);
+        final long now = System.currentTimeMillis();
+        synchronized (lanChatRouteProbeLock) {
+            for (String peerId : peerIds) {
+                if (peerId == null || peerId.isEmpty()
+                        || (freshRoutePeerIds != null && freshRoutePeerIds.contains(peerId))) continue;
+                if (globalRecoveryEvent) {
+                    due.add(peerId);
+                    continue;
+                }
+                if (peerScopedBatch) {
+                    if (peerRecoveryEvents != null && peerRecoveryEvents.contains(peerId)) due.add(peerId);
+                    continue;
+                }
+                Long lastProbeAtMs = lanChatRouteProbeLastAtMs.get(peerId);
+                if (lastProbeAtMs != null
+                        && LanChatOutboxWakePlanner.shouldProbePeerNow(lastProbeAtMs, now)) {
+                    due.add(peerId);
+                }
+            }
+        }
+        return java.util.Collections.unmodifiableSet(due);
     }
 
     private boolean isCurrentLanChatSendBinding(LanChatPathRegistry.RouteBinding binding,

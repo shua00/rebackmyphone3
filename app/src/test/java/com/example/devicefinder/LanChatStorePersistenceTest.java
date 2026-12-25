@@ -1082,6 +1082,54 @@ public class LanChatStorePersistenceTest {
     }
 
     @Test
+    public void bulkTargetSnapshotPreservesMessageOrderAckStateAndEmptyDiscoveryRows() {
+        long now = System.currentTimeMillis();
+        Map<String, InetSocketAddress> firstRoutes = new java.util.LinkedHashMap<>();
+        firstRoutes.put("bulk-peer-b", new InetSocketAddress("192.0.2.72", 8888));
+        firstRoutes.put("bulk-peer-a", new InetSocketAddress("192.0.2.71", 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "bulk-message-a", "desktop-peer", "body-a", now, firstRoutes));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "bulk-message-b", "desktop-peer", "body-b", now + 1L,
+                Collections.singletonMap("bulk-peer-c", new InetSocketAddress("192.0.2.73", 8888))));
+        assertTrue(store.enqueue("bulk-discovery-only", "desktop-peer", "discovery", now + 2L));
+        assertTrue(store.acknowledge("bulk-message-a", "bulk-peer-a"));
+
+        Map<String, List<LanChatStore.Target>> snapshot = store.loadTargetsForMessages(
+                java.util.Arrays.asList("bulk-message-b", "bulk-message-a", "bulk-discovery-only"));
+
+        assertEquals(java.util.Arrays.asList(
+                "bulk-message-b", "bulk-message-a", "bulk-discovery-only"),
+                new java.util.ArrayList<>(snapshot.keySet()));
+        assertEquals(1, snapshot.get("bulk-message-b").size());
+        assertEquals(2, snapshot.get("bulk-message-a").size());
+        assertEquals("bulk-peer-a", snapshot.get("bulk-message-a").get(0).peerId);
+        assertEquals("acked", snapshot.get("bulk-message-a").get(0).status);
+        assertEquals("pending", snapshot.get("bulk-message-a").get(1).status);
+        assertTrue(snapshot.get("bulk-discovery-only").isEmpty());
+        try {
+            snapshot.get("bulk-message-a").clear();
+            throw new AssertionError("bulk target snapshot lists must be immutable");
+        } catch (UnsupportedOperationException expected) {
+            // Immutable snapshot prevents selection code from mutating durable target observations.
+        }
+    }
+
+    @Test
+    public void loadPendingUsesMessageIdAsStableFinalTieBreaker() {
+        long now = System.currentTimeMillis();
+        assertTrue(store.enqueue("tie-z", "desktop-peer", "z", now));
+        assertTrue(store.enqueue("tie-a", "desktop-peer", "a", now));
+        assertTrue(store.enqueue("tie-m", "desktop-peer", "m", now));
+
+        List<LanChatStore.PendingMessage> pending = store.loadPending(10);
+        List<String> ids = new java.util.ArrayList<>();
+        for (LanChatStore.PendingMessage item : pending) ids.add(item.messageId);
+
+        assertEquals(java.util.Arrays.asList("tie-a", "tie-m", "tie-z"), ids);
+    }
+
+    @Test
     public void pendingOutboxCapacityCountsWaitingPeersAndReleasesDeliveredRows() {
         long base = System.currentTimeMillis();
         for (int i = 0; i < LanChatStore.MAX_PENDING_MESSAGES; i++) {

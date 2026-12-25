@@ -7,7 +7,10 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Durable transport ledger for LAN peer chat.
@@ -977,7 +980,7 @@ public final class LanChatStore extends SQLiteOpenHelper {
                     "AND t.status!='acked' AND t.attempt_count<?)) " +
                     "OR (NOT EXISTS (SELECT 1 FROM lan_outbox_targets t WHERE t.message_id=o.message_id) " +
                     "AND o.retry_attempt_count<?)) " +
-                    "ORDER BY 6,o.created_at_ms LIMIT ?",
+                    "ORDER BY 6,o.created_at_ms,o.message_id LIMIT ?",
                     new String[]{String.valueOf(MAX_AUTOMATIC_RETRY_ATTEMPTS),
                             String.valueOf(MAX_AUTOMATIC_RETRY_ATTEMPTS),
                             String.valueOf(MAX_AUTOMATIC_RETRY_ATTEMPTS),
@@ -1240,24 +1243,70 @@ public final class LanChatStore extends SQLiteOpenHelper {
             c = getReadableDatabase().rawQuery(
                     "SELECT peer_id,status,attempt_count,last_endpoint,last_attempt_endpoint,last_attempt_at " +
                     "FROM lan_outbox_targets WHERE message_id=? ORDER BY peer_id", new String[]{messageId});
-            while (c.moveToNext()) {
-                String endpoint = c.getString(3);
-                String ip = "";
-                int port = 0;
-                if (endpoint != null) {
-                    int split = endpoint.lastIndexOf(':');
-                    if (split > 0) {
-                        ip = endpoint.substring(0, split);
-                        try { port = Integer.parseInt(endpoint.substring(split + 1)); } catch (Exception ignored) {}
-                    }
-                }
-                result.add(new Target(c.getString(0), c.getString(1), c.getInt(2), ip, port,
-                        c.getString(4), c.getLong(5)));
-            }
+            while (c.moveToNext()) result.add(readTargetFromCursor(c, 0));
             return result;
         } finally {
             if (c != null) c.close();
         }
+    }
+
+    /**
+     * Read one bounded Outbox target snapshot for the supplied message IDs.
+     * The returned map preserves input message order and includes empty lists for discovery-only rows.
+     */
+    public Map<String, List<Target>> loadTargetsForMessages(List<String> messageIds) {
+        if (messageIds == null || messageIds.isEmpty()) return Collections.emptyMap();
+        LinkedHashMap<String, List<Target>> result = new LinkedHashMap<>();
+        ArrayList<String> ids = new ArrayList<>();
+        for (String messageId : messageIds) {
+            if (messageId == null || messageId.isEmpty() || result.containsKey(messageId)) continue;
+            result.put(messageId, new ArrayList<>());
+            ids.add(messageId);
+        }
+        for (int start = 0; start < ids.size(); start += MAX_PENDING_MESSAGES) {
+            int count = Math.min(MAX_PENDING_MESSAGES, ids.size() - start);
+            StringBuilder sql = new StringBuilder(
+                    "SELECT message_id,peer_id,status,attempt_count,last_endpoint,last_attempt_endpoint,last_attempt_at " +
+                    "FROM lan_outbox_targets WHERE message_id IN (");
+            String[] args = new String[count];
+            for (int i = 0; i < count; i++) {
+                if (i > 0) sql.append(',');
+                sql.append('?');
+                args[i] = ids.get(start + i);
+            }
+            sql.append(") ORDER BY message_id,peer_id");
+            Cursor c = null;
+            try {
+                c = getReadableDatabase().rawQuery(sql.toString(), args);
+                while (c.moveToNext()) {
+                    List<Target> targets = result.get(c.getString(0));
+                    if (targets != null) targets.add(readTargetFromCursor(c, 1));
+                }
+            } finally {
+                if (c != null) c.close();
+            }
+        }
+        LinkedHashMap<String, List<Target>> frozen = new LinkedHashMap<>();
+        for (Map.Entry<String, List<Target>> entry : result.entrySet()) {
+            frozen.put(entry.getKey(), Collections.unmodifiableList(entry.getValue()));
+        }
+        return Collections.unmodifiableMap(frozen);
+    }
+
+    private Target readTargetFromCursor(Cursor c, int peerColumn) {
+        String endpoint = c.getString(peerColumn + 3);
+        String ip = "";
+        int port = 0;
+        if (endpoint != null) {
+            int split = endpoint.lastIndexOf(':');
+            if (split > 0) {
+                ip = endpoint.substring(0, split);
+                try { port = Integer.parseInt(endpoint.substring(split + 1)); } catch (Exception ignored) {}
+            }
+        }
+        return new Target(c.getString(peerColumn), c.getString(peerColumn + 1),
+                c.getInt(peerColumn + 2), ip, port,
+                c.getString(peerColumn + 4), c.getLong(peerColumn + 5));
     }
 
     /** Atomically enforce the per-recipient attempt cap and persisted exponential backoff. */
