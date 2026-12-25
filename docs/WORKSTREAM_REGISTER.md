@@ -532,3 +532,44 @@
 - **下一步：** 按批次继续审计下一项Android lifecycle测试；先核实该测试自身的Service、callback、Listener和资源所有权，再决定是否需要修正，避免机械复制本类helper。
 
 > **权威性说明：** 本节是 `integration/device-finder-mainline` 的集成测试证据；生产权威分支 `feature/lan-p2p-v2-only` HEAD仍为 `dff559b8f63446e6ab8a90b5058cf5771dd0d120`，未合并本批提交；本节不构成实体设备或现场网络验收。
+
+
+## 26. AVD验收范围校准：从固定双Wi-Fi基线转向LAN P2P风险驱动覆盖（2026-12-25）
+
+### 26.1 本轮证据与结论
+
+- **分支：** `integration/device-finder-mainline`；本节只记录集成验证策略与证据，不授权合并生产权威分支。
+- **Build #4563：** Run `51698675460`，提交 `7c5684a21f9dc6c00aa45021a05af23e7e80a5f5`，10/10 Jobs success。双AVD基础拓扑 smoke通过；Sender记录 `SENDER_ECHO_OK`，`attempts=1`，Receiver记录 `RECEIVED_AND_ECHOED`。测试是真实独立Guest之间UDP echo，不是host port-forward。
+- **Build #4565：** Run `51700013533`，提交 `709b052ac5b32092ea3a22aa03a507ad06d4b13a`，9/10 Jobs success；唯一失败为 `Android E4 dual-AVD direct UDP topology smoke`（Job `159818895959`）。失败发生在 `E4DualAvdUdpTopologySmokeTest.directGuestToGuestUdpEcho()` 的 `DatagramSocket.send()`，立即返回 `ENETUNREACH`。两台AVD已启动，均有Wi-Fi Network 100、各自wlan0地址及同一 `10.0.2.0/24` 路由；Netsim统计 `device_count=2`、`peak_concurrent_devices=2`，两端Wi-Fi pcap均已生成。现有证据尚不能区分Android per-app network binding/routing问题与Netsim guest dataplane问题，不得直接归因为生产LAN P2P缺陷或简单归因为随机模拟器故障。诊断Artifact：`17815036057`。
+- **E4 Gate 1 #75：** Run `51700013539`，同一提交 `709b052a`，1/1 Job success。独立双AVD的真实 `TrackingService` 生产UDP路径交付两条2700字符消息；每条 `bitmap=111111111`、`targetStatus=acked`，接收端均 `RECEIVER_INBOX_COMMITTED`、`partialFragments=0`；Sender/Receiver使用独立Debug进程和SQLite文件。
+- **证据解读：** #4565的基础UDP拓扑smoke失败，与同提交E4 Gate 1生产消息交付成功必须并列保留。Gate 1成功不能抹掉基础网络探针失败；基础探针失败也不能推翻生产消息交付证据。两者测试层次和Socket/Network绑定路径不同。
+- **本轮NSP-02：** 提交 `2e23487d` 提取report network object组装入口；提交 `709b052a` 增加VPN快照经过report对象组装及JSON序列化后仍保持空 `local_ip` 的测试。Build #4565的Android Debug process/SQLite isolation及其他非AVD Jobs成功；Build总体仍因上述AVD topology smoke失败，故不得记为全绿。
+
+### 26.2 当前AVD验收覆盖的真实边界
+
+现有双AVD验收并非只有旧的空壳测试：Gate 1已覆盖真实Service生产UDP、长消息分片、持久ACK bitmap、Inbox提交、进程/SQLite隔离；基础拓扑探针也已增强独立冷启动、Wi-Fi Network绑定、双向UDP echo和Netsim/路由诊断。
+
+但从**风险场景覆盖**看，最近的功能验收仍集中在固定API 30、双AVD、单Wi-Fi网络、稳定路由。最近增加的大部分是诊断可观测性，而不是新的网络生命周期/多路径/竞态行为场景。不得把“多次重复通过同一双Wi-Fi长消息用例”计为覆盖面持续扩大。
+
+### 26.3 后续AVD/CI验收按风险场景递进
+
+| 优先级 | 新增验收场景 | 必须证明的行为 | 适合的验收层 |
+|---|---|---|---|
+| AVD-N1 | 实际Network切换与快照更新 | Wi-Fi断开/恢复或默认Network变化后，NetworkCallback、LinkProperties、Generation及上报网络对象一致；旧/不完整快照不覆盖新状态 | 双AVD instrumentation + Provider/Service测试 |
+| AVD-N2 | Callback storm与Listener稳定性 | 连续Capabilities/LinkProperties变化只发布完整计划；无重复Listener、无过期Lease、无无效扫描/资源泄漏 | CI确定性竞态测试 + AVD真实Service观测 |
+| AVD-N3 | Path A失效后的真实dispatch回退 | 必须经 `dispatchLanChatTargetPacket()` → `handleLanChatPrimaryDispatchFailure()` → 已验证Path B；验证目标去重、ACK状态和Lease/Generation，不允许直接调用fallback helper代替生产链 | CI故障注入先红绿；AVD若能构造真实双路径则升级；否则明确保留真机门槛 |
+| AVD-N4 | ACK ingress与Listener Lease撤销竞态 | ACK捕获后撤销Listener/Lease，旧RouteBinding不得被新Generation接受；ACK不重复提交、不误确认 | CI屏障/竞态测试 + 双进程AVD真实UDP |
+| AVD-N5 | 无预置Peer的自然发现与首次交付 | 冷启动后自然challenge/ACK/endpoint交换；只有认证 `chat.ack` 可按既定窗口扩展首轮广播收件人；不靠预置数据库或人工点击补全 | 双AVD生产Service E2E |
+| AVD-N6 | 分片中断、进程重启与恢复 | 中断后Inbox/Outbox/fragment ACK持久化；重启后幂等续传/补ACK，无重复消息或残留partial session | 双AVD生产Service E2E + CI故障注入 |
+| DEVICE-N1 | VPN、热点、STA+AP、厂商多接口 | 验证OEM网络栈、真实多接口与无线硬件差异；不能由固定双Wi-Fi AVD替代 | ZTE/Note8/Redmi等实体设备阶段性验收 |
+
+### 26.4 执行规则与停止条件
+
+- 现有双AVD固定Wi-Fi拓扑保留为**基础环境/生产交付基线**，不再把它当作LAN P2P覆盖面的总代表。
+- 每次新增验收必须对应一个明确风险、一个可观察的生产调用链/状态转换、一个坏版本应失败的断言，以及证据产物；仅增加日志、重复跑旧测试或增加无行为断言的Instrumentation，不算覆盖提升。
+- 优先先在CI构造确定性故障/屏障，证明坏路径会红灯，再把可真实模拟的部分提升到双AVD。不能构造真实第二网络路径的场景，必须标记为CI仿真或设备专属，不能伪称AVD已覆盖。
+- 不通过host port-forward替代Guest-to-Guest UDP；不因基础拓扑探针失败而跳过它，也不允许E4 Gate 1成功覆盖其失败。
+- Build #4565未达到全绿；下一步先定位基础UDP探针 `ENETUNREACH` 的网络绑定/路由/Netsim证据，再推进AVD-N1/N2。Path A→B和ACK撤销竞态列为后续核心验收，不因当前固定双Wi-Fi Gate 1通过而降级。
+- 生产运行时未授权变更；PR #19保持未合并；本节不改变生产权威分支文档或门禁。
+
+**状态：** `AVD_BASELINE_RETAINED / RISK_COVERAGE_GAPS_EXPLICIT / BUILD_4565_FAILED_ONE_JOB / E4_GATE1_75_PASSED / NEXT_AVD_N1_N2_AFTER_TOPOLOGY_DIAGNOSIS / NO_PRODUCTION_MERGE`
