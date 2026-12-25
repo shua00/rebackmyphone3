@@ -417,7 +417,7 @@ public class TrackingService extends Service implements LocationListener {
             new java.util.concurrent.atomic.AtomicBoolean(false);
     private final Object lanChatRouteProbeLock = new Object();
     private final java.util.Map<String, Long> lanChatRouteProbeLastAtElapsedMs = new java.util.HashMap<>();
-    // Confirmed misses are peer-scoped; reservations are tied to a live challenge nonce.
+    // TS 2026-12-25 P19: confirmed misses are peer-scoped; reservations bind to a live challenge nonce.
     private final LanPeerDiscoveryBackoff lanPeerDiscoveryBackoff = new LanPeerDiscoveryBackoff();
     private final java.util.concurrent.ConcurrentHashMap<String, String> pendingPeerChallengeReservationTokens =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -592,6 +592,7 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     /** 网络路径变化立即撤销旧 LAN endpoint，避免跨子网沿用旧 IP。 */
+    // TS 2026-12-25 P19: only trusted path invalidation clears every peer/global miss state.
     private void invalidateVerifiedChatPeers(String reason) {
         synchronized (verifiedChatPeerRouteVersions) {
             verifiedChatPeers.clear();
@@ -8679,6 +8680,7 @@ public class TrackingService extends Service implements LocationListener {
                 + " ingressGeneration=" + ingressGeneration);
     }
 
+    // TS 2026-12-25 P19: release only the reservation owned by this challenge nonce.
     private void clearPendingPeerChallenge(String nonce) {
         if (nonce == null || nonce.isEmpty()) return;
         String reservationToken = pendingPeerChallengeReservationTokens.remove(nonce);
