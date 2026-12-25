@@ -2368,8 +2368,8 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
   5. Rescue2 Fragment Diagnostics：29 个独有提交、11 个净变化路径；诊断运行时已在当前 integration，5 类/7 个独立测试用例已逐项去重，F59/G-M24 当前日志风险已登记。
   6. ZL03 Batch A：180/584 commits vs current integration、34 net paths；运行时/大部分测试已被 current integration 演进版覆盖，17 项候选文档在生产权威分支已有相同或更新版本；只保留 F60 一项 Store race test。
 - 仍待完成的分支/PR 专题审计：
-  1. Rescue2 branch audit 已完成（§10.2.5）；尚需在统一测试批次中适配 F58 的 5 类/7 个测试用例，并处理 F59/G-M24 同步日志延迟与标识符隐私风险。
-  2. test/zl03-batch-a-20261223：TargetBuildAdmission 运行时已存在；changed-verified-endpoint bypass cooldown 的独有测试候选尚待主线适配验收。
+  1. Rescue2 branch audit 已完成（§10.2.5）；不再列为待审分支。统一测试批次仍需适配 F58 的 5 类/7 个测试用例，并处理 F59/G-M24 同步日志延迟与标识符隐私风险。
+  2. ZL03 Batch A branch audit 已完成（§10.2.6）；不再列为待审分支。统一测试批次仅保留 F60 ACK-after-build/before-reservation Store race test。
   3. integration/rescue2-fragment-899-regression-20261225（PR #21）：精确 head CI 通过但尚未合并；仍需按当前主线语义做最终测试审查与用户批准。
   4. INIT-04 Stage0 线性谱系：CrossPlatform 的三服务 E2E 仍缺 proxy/shared DB/long fragments/rescue2 reverse send/all-service graceful drain；不得将 predecessor 的主要入口审过误说成所有独有测试均已结案。
   5. 其他尚未逐项核验的远端分支独有提交/测试差异：需继续按 §10 BRANCH_DISPOSITION 的 PENDING/SELECTIVE 标记核对，不重新盘点全部分支。
