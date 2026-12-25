@@ -99,4 +99,25 @@ public class LanPeerDiscoveryBackoffTest {
         assertFalse(state.isDue(LanPeerDiscoveryBackoff.GLOBAL_SCOPE, 2_000L));
         assertTrue(state.isDue("A", 2_000L));
     }
+
+    @Test public void repeatedPeerMissesAdvanceThroughSixtyThreeHundredAndNineHundredSeconds() {
+        LanPeerDiscoveryBackoff state = new LanPeerDiscoveryBackoff();
+        assertTrue(state.recordMissIfDue("A", 10_000L));
+        assertFalse(state.recordMissIfDue("A", 69_999L));
+        assertTrue(state.recordMissIfDue("A", 70_000L));
+        assertFalse(state.recordMissIfDue("A", 369_999L));
+        assertTrue(state.recordMissIfDue("A", 370_000L));
+        assertFalse(state.recordMissIfDue("A", 1_269_999L));
+        assertTrue(state.isDue("A", 1_270_000L));
+        assertEquals(3, state.consecutiveMisses("A"));
+    }
+
+    @Test public void authenticatedGlobalDiscoveryResponseResetsOnlyGlobalScope() {
+        LanPeerDiscoveryBackoff state = new LanPeerDiscoveryBackoff();
+        assertTrue(state.recordMissIfDue(LanPeerDiscoveryBackoff.GLOBAL_SCOPE, 1_000L));
+        assertTrue(state.recordMissIfDue("A", 1_000L));
+        state.recordVerified(LanPeerDiscoveryBackoff.GLOBAL_SCOPE);
+        assertTrue(state.isDue(LanPeerDiscoveryBackoff.GLOBAL_SCOPE, 1_001L));
+        assertFalse(state.isDue("A", 1_001L));
+    }
 }
