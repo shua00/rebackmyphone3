@@ -1488,9 +1488,9 @@ CrossPlatform 候选 `TrackingService.java` SHA `8aeaad3e948101b33b96a433397d3ed
 CrossPlatform `retryFailedStartupInitialization()` 的调用点在 `selfHeal()`：
 - `selfHeal()` 先检查 startup worker 是否仍运行；若运行则设置 `selfHealPendingDuringStartup`，worker 结束后合并一次 selfHeal；
 - 若 Startup 未 READY 且 worker 已结束，再检查 FAILED/INTERRUPTED/ABORTED，满足时重新启动 worker；
-- Startup Worker catch/finally 记录 terminal outcome，但没有发现失败终态本身立即安排下一次 retry 的独立调度器。
+- Startup Worker catch/finally 记录 terminal outcome；只有启动期间已有 `selfHealPendingDuringStartup=true` 时，finally 才 post `scheduleSelfHeal("startup-settled")`。这个回放的是此前已经到达的 selfHeal 事件，不是每次失败都无条件自动重试。
 
-因此 candidate 能在**下一次 selfHeal 事件**到达时恢复，但如果 Startup worker 失败后没有新的 selfHeal/network/permission/foreground event，它不会立即重试。当前 selfHeal 由多类事件调度，不应把 10 分钟 report watchdog 当作唯一来源。
+因此 candidate 能在**下一次 selfHeal 事件**到达时恢复；如果 selfHeal 事件在 Startup worker 运行期间到达，会 coalesce 一个并在 worker 结束后回放；如果失败后没有新的/待处理 selfHeal/network/permission/foreground event，则不会主动安排 retry。当前 selfHeal 由多类事件调度，不应把 10 分钟 report watchdog 当作唯一来源。
 
 F45 推荐策略：
 1. Worker 失败终态本身是一次真实事件；按错误分类决定是否安排一个 one-shot retry。
@@ -1501,3 +1501,7 @@ F45 推荐策略：
 6. SelfHeal 与 startup retry 共用一个 scheduler/ownership gate，不并行启动第二个初始化线程；startup 中到达的多个 selfHeal 事件合并一个 pending bit。
 7. 不新增 10-minute watchdog；现有 report watchdog保持原职责，startup retry 不能依赖它。
 
+
+## 8. 更正记录追加
+
+- **C-038 / F45 retry trigger precision**：CrossPlatform Startup Worker finally 仅在 `selfHealPendingDuringStartup` 为 true 时 replay `scheduleSelfHeal("startup-settled")`；不是每次 FAILED 都无条件自动重试。没有待处理 selfHeal 时，失败终态等待下一真实 selfHeal 事件。此前“失败终态本身立即调度 retry”的措辞不准确，现按实际调用条件修正。
