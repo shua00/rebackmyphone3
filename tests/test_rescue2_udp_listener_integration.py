@@ -214,6 +214,33 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
                     and fields.get("bytes") == 899
                     and fields.get("reason_code") == "authentication_failed"
                 ]))
+                # A rejected datagram must not poison or stop the receive loop.
+                # The next valid fragment must still be stored and acknowledged.
+                post_reject_message_id = "listener-fragment-after-reject"
+                post_reject_fragments = fragment_chat_message(
+                    post_reject_message_id, receiver_id, "valid-after-reject",
+                    created_at_ms=1766400000001)
+                self.assertEqual(1, len(post_reject_fragments))
+                post_reject_packet = dict(post_reject_fragments[0])
+                post_reject_packet.update({
+                    "sender_peer_id": sender_id,
+                    "sender_peer_type": "android",
+                    "service_id": "android-main",
+                })
+                sender.sendto(encode_packet(post_reject_packet, secret), listener_addr)
+                post_reject_fragment_ack = receive_packet("chat.fragment.ack")
+                self.assertEqual(post_reject_message_id,
+                                 post_reject_fragment_ack.get("message_id"))
+                self.assertEqual(0, post_reject_fragment_ack.get("fragment_index"))
+                post_reject_final_ack = receive_packet("chat.ack")
+                self.assertEqual(post_reject_message_id,
+                                 post_reject_final_ack.get("message_id"))
+                post_reject_cached = load_incoming_chat_fragments(
+                    db_path, "rescue2", sender_id, post_reject_message_id)
+                self.assertEqual(1, len(post_reject_cached))
+                self.assertEqual("valid-after-reject",
+                                 assemble_chat_fragments(post_reject_cached))
+
                 with contextlib.closing(sqlite3.connect(db_path)) as conn:
                     row = conn.execute(
                         "SELECT COUNT(*) FROM received_chat_messages "
@@ -239,6 +266,25 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
                     item.stop()
                 self.assertFalse(listener_thread.is_alive(),
                                  "production udp_listener did not stop cleanly")
+
+
+    def test_packet_rejection_reason_maps_decoder_errors_to_stable_codes(self):
+        import rescue2
+
+        cases = {
+            "invalid LAN P2P datagram size": "invalid_datagram_size",
+            "invalid LAN P2P JSON": "invalid_json",
+            "invalid packet authentication": "authentication_failed",
+            "unsupported LAN P2P protocol version": "unsupported_version",
+            "unsupported LAN P2P packet type": "unsupported_packet_type",
+            "missing required field in packet schema": "invalid_schema",
+            "invalid peer identity": "invalid_peer_identity",
+            "invalid UTF-8 packet text": "invalid_text_encoding",
+            "unclassified decoder failure": "invalid_packet",
+        }
+        for message, expected in cases.items():
+            with self.subTest(message=message):
+                self.assertEqual(expected, rescue2._packet_rejection_reason(ValueError(message)))
 
 
 if __name__ == "__main__":
