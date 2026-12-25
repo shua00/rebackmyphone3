@@ -26,6 +26,9 @@ import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Debug-only bridge for E4-B. All send, receive, Inbox, Outbox, fragment ACK and final ACK
@@ -40,6 +43,9 @@ final class E4CrossProcessSessionHarness {
     static final int STOP_SESSION = 9;
     static final int COMMIT_RESTART_FIXTURE = 10;
     static final int NETWORK_STATUS = 11;
+    static final int BLOCK_ACK_WORKER = 12;
+    static final int RELEASE_ACK_WORKER = 13;
+    static final int ACK_RACE_STATUS = 14;
 
     private static final int RECEIVER_PORT = 8888;
     private static final int SENDER_ACK_PORT = 8887;
@@ -59,6 +65,10 @@ final class E4CrossProcessSessionHarness {
     private volatile boolean ackReceiverRunning;
     private volatile Thread ackReceiverThread;
     private volatile String ackReceiverFailure = "";
+    private final AtomicInteger ackIngressPacketsObserved = new AtomicInteger();
+    private volatile CountDownLatch ackWorkerBlockStarted;
+    private volatile CountDownLatch ackWorkerBlockRelease;
+    private volatile boolean ackWorkerBlocked;
 
     E4CrossProcessSessionHarness(E4ProcessProbeService service) {
         this.service = service;
@@ -90,6 +100,16 @@ final class E4CrossProcessSessionHarness {
                 break;
             case NETWORK_STATUS:
                 publishNetworkStatus(result);
+                break;
+            case BLOCK_ACK_WORKER:
+                blockAckWorker(result);
+                break;
+            case RELEASE_ACK_WORKER:
+                releaseAckWorker();
+                result.putBoolean("released", true);
+                break;
+            case ACK_RACE_STATUS:
+                ackRaceStatus(data, result);
                 break;
             default:
                 throw new IllegalArgumentException("Unknown E4 session command " + what);
@@ -393,6 +413,65 @@ final class E4CrossProcessSessionHarness {
         }
     }
 
+    /** Block only the Service's asynchronous ACK persistence executor for a deterministic lease race. */
+    private void blockAckWorker(Bundle result) throws Exception {
+        if (ackWorkerBlocked) throw new IllegalStateException("ACK worker is already blocked");
+        ackIngressPacketsObserved.set(0);
+        final CountDownLatch started = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        ackWorkerBlockStarted = started;
+        ackWorkerBlockRelease = release;
+        ExecutorService executor = (ExecutorService) field("lanChatAckExecutor");
+        executor.execute(() -> {
+            ackWorkerBlocked = true;
+            started.countDown();
+            try {
+                release.await(45L, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } finally {
+                ackWorkerBlocked = false;
+            }
+        });
+        if (!started.await(5L, TimeUnit.SECONDS)) {
+            release.countDown();
+            throw new IllegalStateException("ACK executor blocker did not start");
+        }
+        result.putBoolean("ackWorkerBlocked", ackWorkerBlocked);
+    }
+
+    private void releaseAckWorker() {
+        CountDownLatch release = ackWorkerBlockRelease;
+        if (release != null) release.countDown();
+    }
+
+    private void ackRaceStatus(Bundle data, Bundle result) throws Exception {
+        requireRole(true, "sender");
+        String messageId = data == null ? null : data.getString("messageId");
+        if (messageId == null || messageId.isEmpty()) {
+            throw new IllegalArgumentException("messageId required");
+        }
+        LanChatStore store = currentStore();
+        result.putBoolean("allTargetsAcked", store.allTargetsAcked(messageId));
+        result.putBoolean("targetAcked", store.isTargetAcked(messageId, service.e4PeerId()));
+        result.putString("ackBitmap", store.loadTargetFragmentAckBitmap(messageId, service.e4PeerId()));
+        result.putInt("ackIngressPacketsObserved", ackIngressPacketsObserved.get());
+        result.putBoolean("ackWorkerBlocked", ackWorkerBlocked);
+        long generation = ((java.util.concurrent.atomic.AtomicLong) field("lanSocketGeneration")).get();
+        result.putBoolean("sessionSocketCurrent", sessionSocket != null && !sessionSocket.isClosed()
+                && field("rescueSocketRef") == sessionSocket
+                && Boolean.TRUE.equals(invoke("isCurrentLanChatSocket",
+                        new Class<?>[]{DatagramSocket.class, long.class}, sessionSocket, generation)));
+        result.putBoolean("sessionDispatchContextCurrent",
+                sessionContext != null && sessionContext.isCurrent());
+        result.putBoolean("sessionPathVersionCurrent", sessionContext != null
+                && sessionContext.pathVersion != null
+                && pathLifecycle().isCurrent(sessionContext.pathVersion));
+        result.putBoolean("sessionResourceOwnerActive", sessionContext != null
+                && sessionContext.resourceOwner != null && sessionContext.resourceOwner.isActive());
+        result.putString("ackReceiverFailure", ackReceiverFailure);
+    }
+
     private void senderStatus(Bundle data, Bundle result) throws Exception {
         requireRole(true, "sender");
         String messageId = data == null ? null : data.getString("messageId");
@@ -675,6 +754,7 @@ final class E4CrossProcessSessionHarness {
     private void startAckReceiver() throws Exception {
         ackReceiverRunning = true;
         ackReceiverFailure = "";
+        ackIngressPacketsObserved.set(0);
         final DatagramSocket socket = sessionSocket;
         final LanChatDispatchContext context = sessionContext;
         Thread thread = new Thread(() -> {
@@ -685,6 +765,7 @@ final class E4CrossProcessSessionHarness {
                     socket.receive(packet);
                     service.handleSecondaryLanRealtimePacket(
                             socket, packet, SystemClock.elapsedRealtime(), context);
+                    ackIngressPacketsObserved.incrementAndGet();
                 } catch (SocketTimeoutException timeout) {
                     // A bounded socket timeout permits prompt shutdown without periodic polling.
                 } catch (SocketException closed) {
@@ -773,6 +854,7 @@ final class E4CrossProcessSessionHarness {
     }
 
     void close() {
+        releaseAckWorker();
         ackReceiverRunning = false;
         LanChatListenerInstance instance = sessionInstance;
         LanChatListenerRuntime.Lease lease = sessionLease;
