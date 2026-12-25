@@ -7842,6 +7842,18 @@ public class TrackingService extends Service implements LocationListener {
                 now, lastPeerDiscoveryAt, discoveryNeeded);
         boolean shouldDiscoverPeers = discoveryDue
                 && peerDiscoveryInFlight.compareAndSet(false, true);
+        String globalReservationToken = null;
+        if (shouldDiscoverPeers && pendingTargetIds.isEmpty()) {
+            String candidateToken = java.util.UUID.randomUUID().toString();
+            if (lanPeerDiscoveryBackoff.reserve(LanPeerDiscoveryBackoff.GLOBAL_SCOPE,
+                    candidateToken, android.os.SystemClock.elapsedRealtime())) {
+                globalReservationToken = candidateToken;
+            } else {
+                shouldDiscoverPeers = false;
+                peerDiscoveryInFlight.set(false);
+            }
+        }
+        final String emptyRecipientReservationToken = globalReservationToken;
 
         // Empty-recipient first delivery must broadcast the chat packet synchronously
         // within this ordered send. For fixed recipients, discovery is only auxiliary:
@@ -7858,6 +7870,9 @@ public class TrackingService extends Service implements LocationListener {
             String nonce = java.util.UUID.randomUUID().toString();
             java.util.concurrent.CountDownLatch peerLatch = new java.util.concurrent.CountDownLatch(1);
             pendingPeerChallenges.put(nonce, peerLatch);
+            if (emptyRecipientReservationToken != null) {
+                pendingPeerChallengeGlobalReservationTokens.put(nonce, emptyRecipientReservationToken);
+            }
             if (!registerPendingPeerChallengeIngress(nonce, socketDispatchContext)) {
                 clearPendingPeerChallenge(nonce);
                 peerDiscoveryInFlight.set(false);
@@ -7865,7 +7880,21 @@ public class TrackingService extends Service implements LocationListener {
             } else {
             if (!scheduleLanChatTask("peer-discovery-timeout", () -> {
                 if (pendingPeerChallenges.get(nonce) == peerLatch) {
-                    if (peerLatch.getCount() > 0L) logPeerChallengeTimeout(nonce, "message-discovery");
+                    if (peerLatch.getCount() > 0L) {
+                        logPeerChallengeTimeout(nonce, "message-discovery");
+                        String globalToken = pendingPeerChallengeGlobalReservationTokens.remove(nonce);
+                        boolean dispatched = pendingPeerChallengeGlobalDispatchedNonces.remove(nonce);
+                        PendingPeerChallengeIngress timeoutIngress = pendingPeerChallengeIngress.get(nonce);
+                        if (globalToken != null) {
+                            if (dispatched && timeoutIngress != null && timeoutIngress.isCurrent()) {
+                                lanPeerDiscoveryBackoff.confirmMiss(LanPeerDiscoveryBackoff.GLOBAL_SCOPE,
+                                        globalToken, android.os.SystemClock.elapsedRealtime());
+                            } else {
+                                lanPeerDiscoveryBackoff.release(LanPeerDiscoveryBackoff.GLOBAL_SCOPE,
+                                        globalToken);
+                            }
+                        }
+                    }
                     clearPendingPeerChallenge(nonce);
                 }
             }, LAN_PEER_CHALLENGE_TIMEOUT_MS)) {
@@ -7896,6 +7925,7 @@ public class TrackingService extends Service implements LocationListener {
                         helloPacket.put("network_scope", getLanProtocolNetworkScope());
                         helloPacket.put("capabilities", new JSONArray().put("chat.text").put("chat.ack"));
                         byte[] hello = LanP2pProtocol.encode(helloPacket, RESCUE_SECRET);
+                        int broadcastSentCount = 0;
                         for (String target : discoveryBroadcasts) {
                             if (!isCurrentLanChatSocket(socket, socketGeneration)) break;
                             for (int peerPort : new int[]{8888, 8887, 8889, 8890}) {
@@ -7904,9 +7934,21 @@ public class TrackingService extends Service implements LocationListener {
                                     DatagramPacket packet = new DatagramPacket(hello, hello.length,
                                             java.net.InetAddress.getByName(target), peerPort);
                                     sendLanUdpPacket(socketDispatchContext, packet, "PEER_HELLO_" + peerPort);
+                                    broadcastSentCount++;
                                 } catch (Exception e) {
                                     FileLogger.log(this, "CHAT", "⚠️ P2P 发现广播失败 port="
                                             + peerPort + ": " + e.getClass().getSimpleName());
+                                }
+                            }
+                        }
+                        if (emptyRecipientReservationToken != null) {
+                            if (broadcastSentCount > 0) {
+                                pendingPeerChallengeGlobalDispatchedNonces.add(nonce);
+                            } else {
+                                String unusedToken = pendingPeerChallengeGlobalReservationTokens.remove(nonce);
+                                if (unusedToken != null) {
+                                    lanPeerDiscoveryBackoff.release(LanPeerDiscoveryBackoff.GLOBAL_SCOPE,
+                                            unusedToken);
                                 }
                             }
                         }
