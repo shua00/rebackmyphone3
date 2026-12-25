@@ -417,6 +417,10 @@ public class TrackingService extends Service implements LocationListener {
             new java.util.concurrent.atomic.AtomicBoolean(false);
     private final Object lanChatRouteProbeLock = new Object();
     private final java.util.Map<String, Long> lanChatRouteProbeLastAtMs = new java.util.HashMap<>();
+    // Confirmed misses are peer-scoped; reservations are tied to a live challenge nonce.
+    private final LanPeerDiscoveryBackoff lanPeerDiscoveryBackoff = new LanPeerDiscoveryBackoff();
+    private final java.util.concurrent.ConcurrentHashMap<String, String> pendingPeerChallengeReservationTokens =
+            new java.util.concurrent.ConcurrentHashMap<>();
     // Coalesce delayed/outstanding Outbox planning requests across all message IDs.
     private final java.util.concurrent.atomic.AtomicBoolean lanChatRetryPlanPending =
             new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -494,17 +498,21 @@ public class TrackingService extends Service implements LocationListener {
 
     // A challenge nonce is valid only on the exact listener path/socket epoch that sent it.
     private static final class PendingPeerChallengeIngress {
+        final LanChatDispatchContext dispatchContext;
         final String pathFingerprint;
         final DatagramSocket socket;
         final long generation;
         final long resourceLeaseId;
 
         PendingPeerChallengeIngress(LanChatDispatchContext context) {
+            this.dispatchContext = context;
             this.pathFingerprint = context.pathFingerprint;
             this.socket = context.socket;
             this.generation = context.listenerGeneration;
             this.resourceLeaseId = context.lease.resourceLeaseId;
         }
+
+        boolean isCurrent() { return dispatchContext != null && dispatchContext.isCurrent(); }
 
         boolean matches(String path, DatagramSocket ingressSocket, long ingressGeneration,
                 long ingressResourceLeaseId) {
@@ -590,6 +598,8 @@ public class TrackingService extends Service implements LocationListener {
         pendingPeerChallengeExpectedIds.clear();
         pendingPeerChallengeExpectedEndpoints.clear();
         pendingPeerChallengeDispatches.clear();
+        pendingPeerChallengeReservationTokens.clear();
+        lanPeerDiscoveryBackoff.clear();
         FileLogger.log(this, "CHAT", "LAN P2P peer 路由已失效，等待重新发现: " + reason);
     }
     // The listener-running flag is process-wide; its guard must be process-wide too.
@@ -6796,6 +6806,7 @@ public class TrackingService extends Service implements LocationListener {
         if (peerId == null || peerId.isEmpty() || serviceDestroyed) return;
         // A verified peer-specific recovery event bypasses only this peer's probe cooldown.
         synchronized (lanChatRouteProbeLock) { lanChatRouteProbeLastAtMs.remove(peerId); }
+        lanPeerDiscoveryBackoff.recordVerified(peerId);
         lanChatPeerRecoveryEvents.add(peerId);
         retryPendingLanChatMessages(false);
     }
@@ -6814,6 +6825,7 @@ public class TrackingService extends Service implements LocationListener {
             lanChatRecoveryEventPending.set(true);
             // A genuine global path/listener recovery is an explicit probe permission.
             synchronized (lanChatRouteProbeLock) { lanChatRouteProbeLastAtMs.clear(); }
+            lanPeerDiscoveryBackoff.clear();
         }
         if (serviceDestroyed || !lanChatRetryInFlight.compareAndSet(false, true)) return;
         // Capture the route-refresh wake, but restore it if executor admission or this batch fails.
@@ -7712,10 +7724,17 @@ public class TrackingService extends Service implements LocationListener {
             final int challengePort = target.endpointPort;
             // TS 2026-12-23 B1: reserve the per-peer cooldown at the directed-challenge queue boundary.
             final long challengeProbeAtMs = System.currentTimeMillis();
+            final String challengeReservationToken = java.util.UUID.randomUUID().toString();
             final Long previousProbeAtMs;
+            if (!lanPeerDiscoveryBackoff.reserve(challengePeerId, challengeReservationToken,
+                    android.os.SystemClock.elapsedRealtime())) {
+                pendingPeerChallengeDispatches.remove(challengePeerId, challengeDispatchToken);
+                continue;
+            }
             synchronized (lanChatRouteProbeLock) {
                 previousProbeAtMs = lanChatRouteProbeLastAtMs.get(challengePeerId);
                 if (!LanChatOutboxWakePlanner.shouldProbePeerNow(previousProbeAtMs, challengeProbeAtMs)) {
+                    lanPeerDiscoveryBackoff.release(challengePeerId, challengeReservationToken);
                     pendingPeerChallengeDispatches.remove(challengePeerId, challengeDispatchToken);
                     continue;
                 }
@@ -7740,7 +7759,7 @@ public class TrackingService extends Service implements LocationListener {
                         boolean challengeDispatched = lanChatTargetDatagramDispatcher.dispatchIfPending(
                                 messageId, challengePeerId, -1, false,
                                 () -> sendDirectedPeerChallenge(socketDispatchContext, socket,
-                                        challengePeerId, savedAddress, challengePort));
+                                        challengePeerId, savedAddress, challengePort, challengeReservationToken));
                         if (!challengeDispatched) return;
                         long dispatchMs = android.os.SystemClock.elapsedRealtime() - dispatchStartedAt;
                         if (queueMs >= 150L || dispatchMs >= 150L) {
@@ -7753,11 +7772,16 @@ public class TrackingService extends Service implements LocationListener {
                                 + challengePeerId + " reason=" + staleEndpoint.getClass().getSimpleName());
                     } finally {
                         pendingPeerChallengeDispatches.remove(challengePeerId, challengeDispatchToken);
+                        // Once sendPeerHello registered the nonce, its timeout/ACK owns the token.
+                        if (!pendingPeerChallengeReservationTokens.containsValue(challengeReservationToken)) {
+                            lanPeerDiscoveryBackoff.release(challengePeerId, challengeReservationToken);
+                        }
                     }
                 });
                 directedChallenges++;
             } catch (java.util.concurrent.RejectedExecutionException rejected) {
                 pendingPeerChallengeDispatches.remove(challengePeerId, challengeDispatchToken);
+                lanPeerDiscoveryBackoff.release(challengePeerId, challengeReservationToken);
                 synchronized (lanChatRouteProbeLock) {
                     Long reservedAt = lanChatRouteProbeLastAtMs.get(challengePeerId);
                     if (reservedAt != null && reservedAt.longValue() == challengeProbeAtMs) {
@@ -8526,13 +8550,18 @@ public class TrackingService extends Service implements LocationListener {
 
     private void sendDirectedPeerChallenge(LanChatDispatchContext dispatchContext, DatagramSocket socket,
             String expectedPeerId, java.net.InetAddress address, int port) {
+        sendDirectedPeerChallenge(dispatchContext, socket, expectedPeerId, address, port, null);
+    }
+
+    private void sendDirectedPeerChallenge(LanChatDispatchContext dispatchContext, DatagramSocket socket,
+            String expectedPeerId, java.net.InetAddress address, int port, String reservationToken) {
         if (serviceDestroyed || dispatchContext == null || dispatchContext.socket != socket
                 || !dispatchContext.isCurrent() || address == null
                 || expectedPeerId == null || expectedPeerId.isEmpty()
                 || !(port == 8888 || port == 8887 || port == 8889 || port == 8890)) return;
         if (pendingPeerChallengeExpectedIds.containsValue(expectedPeerId)) return;
         sendPeerHello(dispatchContext, socket, address.getHostAddress(), new int[]{port}, true,
-                expectedPeerId, new java.net.InetSocketAddress(address, port));
+                expectedPeerId, new java.net.InetSocketAddress(address, port), reservationToken);
     }
 
     private boolean registerPendingPeerChallengeIngress(String nonce, LanChatDispatchContext context) {
@@ -8586,6 +8615,11 @@ public class TrackingService extends Service implements LocationListener {
 
     private void clearPendingPeerChallenge(String nonce) {
         if (nonce == null || nonce.isEmpty()) return;
+        String reservationToken = pendingPeerChallengeReservationTokens.remove(nonce);
+        String reservedPeerId = pendingPeerChallengeExpectedIds.get(nonce);
+        if (reservationToken != null && reservedPeerId != null) {
+            lanPeerDiscoveryBackoff.release(reservedPeerId, reservationToken);
+        }
         pendingPeerChallenges.remove(nonce);
         pendingPeerChallengeRejectionLogged.remove(nonce);
         pendingPeerChallengeIngress.remove(nonce);
@@ -8606,6 +8640,13 @@ public class TrackingService extends Service implements LocationListener {
     private void sendPeerHello(LanChatDispatchContext dispatchContext, DatagramSocket socket,
             String address, int[] ports, boolean challengeOnly, String expectedPeerId,
             java.net.InetSocketAddress expectedEndpoint) {
+        sendPeerHello(dispatchContext, socket, address, ports, challengeOnly,
+                expectedPeerId, expectedEndpoint, null);
+    }
+
+    private void sendPeerHello(LanChatDispatchContext dispatchContext, DatagramSocket socket,
+            String address, int[] ports, boolean challengeOnly, String expectedPeerId,
+            java.net.InetSocketAddress expectedEndpoint, String reservationToken) {
         if (dispatchContext == null || dispatchContext.socket != socket || !dispatchContext.isCurrent()) return;
         String nonce = java.util.UUID.randomUUID().toString();
         java.util.concurrent.CountDownLatch challengeLatch =
@@ -8618,6 +8659,7 @@ public class TrackingService extends Service implements LocationListener {
         if (expectedPeerId != null && expectedEndpoint != null) {
             pendingPeerChallengeExpectedIds.put(nonce, expectedPeerId);
             pendingPeerChallengeExpectedEndpoints.put(nonce, expectedEndpoint);
+            if (reservationToken != null) pendingPeerChallengeReservationTokens.put(nonce, reservationToken);
         }
         // Count only guarded socket dispatches; success does not prove peer receipt.
         int attemptedCount = 0;
@@ -8900,6 +8942,8 @@ public class TrackingService extends Service implements LocationListener {
                         pendingPeerChallengeExpectedIds.remove(nonce);
                         pendingPeerChallengeExpectedEndpoints.remove(nonce);
                         pendingPeerChallengeRejectionLogged.remove(nonce);
+                        pendingPeerChallengeReservationTokens.remove(nonce);
+                        lanPeerDiscoveryBackoff.recordVerified(senderId);
                     }
                     LanChatStore store = lanChatStore;
                     if (store == null) {
@@ -9004,6 +9048,7 @@ public class TrackingService extends Service implements LocationListener {
                                         verifiedChatPeerRouteVersionCounter.incrementAndGet());
                                 verifiedChatPeers.put(senderId,
                                         new java.net.InetSocketAddress(peerAddress, port));
+                                lanPeerDiscoveryBackoff.recordVerified(senderId);
                                 verifiedChatPeerSeen.put(senderId, System.currentTimeMillis());
                             }
                             latch.countDown();
