@@ -967,7 +967,7 @@ Cross-Platform 新增 `LanChatRecoveryConcurrencyIntegrationTest.java` SHA `de72
 | 16 | `integration/ts-lc-listener-ack-20261209` @ `ff6fa9406c40` | 11/786 | 8b38832d | 5 | `ALREADY_PRESENT_OR_SUPERSEDED`；ServiceRegistrationGate 核心和测试已在当前主线，旧 TrackingService 不覆盖 |
 | 17 | `integration/ts-lc-listener-ack-gate-20261209` @ `464c0c0846e7` | 10/785 | 83fb3cf8 | 6 | `ALREADY_PRESENT_OR_SUPERSEDED`；ServiceRegistrationGate 与当前 Blob 相同 |
 | 18 | `integration/ts-reg-03-unregister-cleanup-20261209` @ `220a6e532e65` | 15/784 | 4207f33b | 6 | `ALREADY_PRESENT_OR_SUPERSEDED`；API23 compatibility/registration rollback tests 已相同或被当前更完整版本替代 |
-| 19 | `integration/zl03-a-d-20261223` @ `5cadabf54fd4` | 199/509 | 6d480106 | 45 | `PR17_SELECTIVE_CANDIDATE`；PR #17 Draft/Open，分叉且 base stale，按 A/B/C/D 功能台账处理 |
+| 19 | `integration/zl03-a-d-20261223` @ `5cadabf54fd4` | head is ancestor of current integration 69a035fa | current integration contains this head | 0 remaining commits from this head | `ANCESTOR_ALREADY_INTEGRATED / NO_MERGE_ACTION`；PR #17 原45文件增量历史已进入当前主线，不再列为待吸收；仅保留 ZL03 A/B/D 的测试/语义差异审查，Batch C 明确不吸收 |
 | 20 | `main` @ `4235cdc258c7` | 15/4098 | 1dafa815 | 1 | `HISTORICAL_BASELINE / NO_ACTION` |
 | 21 | `test/fragment-build-observability-20261222` @ `0acdc263e3ca` | 1324/773 | 3f48995e | 161 | `SELECTIVE_TIMING_AND_WAKELOCK_CANDIDATE`；相对 CrossPlatform 只有 16 commits/4 files，Timing 可适配，WakeLock 需 API30/35 能耗测量 |
 | 22 | `test/init-b01-b12-fault-injection-20261212` @ `d805cc57508b` | 571/773 | 3f48995e | 61 | `LINEAGE_PREDECESSOR`；B12 ownership tests 已确认，当前主线缺同等 owner fence；通过后续 Startup/CrossPlatform 入口审查 |
@@ -2155,3 +2155,27 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 - C-041 / P0-2 readiness：P0-2 将 receive-backoff 中 stale ready=true 当作预期；当前 server2 和 Stage0 candidate 都先 sleep 后清理 Ready flag/event。新增 U40；应保持 liveness true、ingress readiness false。
 - C-042 / Python Listener backoff split：P0-3 旧 Socket outbound send 与 ingress readiness 必须分离；不能把 Android Lease retire semantics 直接套到 Python，也不能以 outbound socket 可用证明 Listener ready。
 
+
+
+## 10.2 分支审计完成度边界与未完成项（2026-12-25，防止误报）
+
+**审计口径必须区分：分支盘点、关系/谱系分类、独有增量文件级审计、吸收决策。四者不是同一件事。**
+
+- 远端分支盘点：本次 GitHub API 实时返回 44 个分支；§10 有 44 条分支记录，名称逐一对应。此项完成。
+- 关系/谱系初步分类：44 个分支均有 merge-base/ahead-behind 快照及初步 disposition。此项完成到“关系登记”层面；它不等于每个分支的全部独有提交已审完。
+- 独有增量逐项审计：**未完成**。以下是台账中明确仍需单独核对的候选，不能把它们标成已完成：
+  1. fix/p0-ts-net-01-primary-ingress-lease-20261203：与 CrossPlatform 非祖先平行线；146 个相对分叉独有提交的语义/文件级去重仍需完成。
+  2. test/r-discovery-resource-characterization-20261210：有 8 个独有 commits；独有测试与当前 Path/DispatchContext 机制仍需逐项核对。
+  3. test/fragment-build-observability-20261222：相对 CrossPlatform 有 16 commits/4 files；Timing 可适配，WakeLock 需 API30/35 能耗证据后决策。
+  4. fix/rs-ch-minimal-packages-20261213 与 fix/source-identity-header-safety-20261213：Build Identity、runtime dependency closure、包清单、Header Tool 安全性需独立审查；前者是后者的较新审查入口，但不能据此宣称两个候选的每个独有语义都已结案。
+  5. test/rescue2-fragment-diagnostics-20261222：已识别主要测试资产，但逐测试适配/去重和诊断隐私边界尚未验收。
+  6. test/zl03-batch-a-20261223：TargetBuildAdmission 运行时已存在，但 changed-verified-endpoint bypass cooldown 测试候选尚待主线适配验收。
+  7. integration/rescue2-fragment-899-regression-20261225：PR #21 当前精确 SHA CI 通过，但尚未合并；需要按当前主线语义做最终测试审查/用户批准。
+  8. INIT-04 Stage0 线性谱系虽以 CrossPlatform 为最终审查入口，但 CrossPlatform 的三服务 E2E 缺口（proxy/shared DB/long fragments/rescue2 reverse send/all-service graceful drain）仍需补齐；不能将“谱系入口审过”误说成所有 predecessor 的每个独有测试都已逐项结案。
+- 已按继承关系归并而不逐分支合并的 predecessor（Recovery、Three-Service、Unified Repair、Network Snapshot、Startup 等）已做谱系归属和主要功能入口审查；仍需在最终 Feature Ledger 中确认每项独有测试/行为有明确 disposition，不能只凭祖先关系自动判定吸收。
+- PR #19 的 173/173 路径名称 inventory 已登记；但生产旧 ledger 的原始状态计数不能当作当前状态。integration cumulative ledger 已做 30-path currentization 和关键语义行覆盖；**不应表述为 173 个路径全部已在最新主线基线上重新完成独立源码审查**。最终 review 前还需逐行对照旧 inventory、当前 Blob、F01–F52 和吸收状态，完成 173 行的当前化。
+- §10 row 19 更正：integration/zl03-a-d-20261223 head 5cadabf54fd4 已是当前 integration 69a035fa... 的祖先；PR #17 原45文件增量已进入当前主线，状态改为 ANCESTOR_ALREADY_INTEGRATED / NO_MERGE_ACTION。A/B/D 只保留语义/测试差异审查，C 不吸收。
+
+**因此当前总状态：44/44 分支盘点和关系登记完成；44/44 初步处置有记录；独有增量文件级审计未全部完成；PR19 173/173 文件名清单完成但最新基线逐行当前化未完成；统一吸收尚未获批准、未执行。**
+
+后续继续时先处理本节列出的平行候选和 173 行当前化，不重新扫描已确认的祖先谱系；每完成一项立即更新 §10/§11/§13 和恢复文档，并写明证据 SHA、测试状态与未决项。
