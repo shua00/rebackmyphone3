@@ -451,9 +451,168 @@ CI：
 - primary-snapshot-base → primary-snapshot-dispatch → network-refresh-idempotency → multipath B/C/D → unified repair → Cross-Platform 分支组的谱系与主要功能差异审查。
 
 ### 下一批继续
-1. 审查 `test/init-b01-b12-fault-injection-20261212` 与 `fix/dialer-recovery-selfcheck-20261212` 的独有增量，避免重复已吸收的 P0 no-WiFi/ACK Receipt。
-2. 继续审查 `test/lan-p2p-log3776-recovery-20261215`、`test/startup-ready-instance-isolation-20261212`、`test/trackingservice-network-snapshot-extraction-20261212` 的独有增量与替代关系。
-3. 复核 Android Fragment ACK/Retry 与 Path A→B fallback 组合边界；不重审已确认的 ACK Receipt 核心类。
-4. 将 PR #19 173 文件清单以当前 69a HEAD 重算，修正 D1/D2/D3/P5/P6/P7/P8/D4 状态；不要仅更新日期。
-5. 补齐 44 分支逐项 BRANCH_DISPOSITION 表。
-6. 完成后先提交台账供用户复核/批准，再统一组织吸收；不在审计中途零散移植。
+1. 完成 B01-B12 / startup-ready 独有测试与当前分散测试类的跨文件去重；特别核对 B12 是否有明确覆盖，不能把候选 LifecycleTest 的 82 个方法直接算作 68 个主线缺失。
+2. 复核 `test/lan-p2p-log3776-recovery-20261215` 的 517-fragment、Outbox fairness、Path A→B、真实 UDP ACK 等测试资产；以 Cross-Platform 最终版本为入口，区分历史窗口算术测试与后续 selective-hole retry dispatcher。
+3. 复核 startup-ready 候选：保留 service-instance startup ownership/foreground+observer READY gate/启动失败一次重试/selfHeal defer-and-replay 语义；排除 10 分钟 `Thread.sleep` Watchdog，避免引入周期空闲唤醒；将逻辑评估为可抽取 coordinator，不把复杂度堆回 TrackingService。
+4. 单独处置 Dialer 8866 recovery-mode / MainActivity Device Admin 回归 UX；5678 Elder Mode 与 4321 Self Check 当前已存在，不重复吸收。
+5. 复核 Android Fragment ACK/Retry 与 Path A→B fallback 组合边界；不重审已确认的 ACK Receipt 核心类。
+6. 将 PR #19 173 文件清单以当前 69a 源码基线重算，修正 D1/D2/D3/P5/P6/P7/P8/D4 状态；不要仅更新日期。
+7. 补齐 44 分支逐项 BRANCH_DISPOSITION 表。
+8. 完成后先提交台账供用户复核/批准，再统一组织吸收；不在审计中途零散移植。
+
+
+---
+
+## 4.11 B01-B12 / Dialer / Startup Ready / Network Snapshot 分支组复核（2026-12-25）
+
+### 4.11.1 分支谱系
+
+该组同样是一条连续演进链，以 Cross-Platform 为最终候选入口：
+
+`test/init-b01-b12-fault-injection-20261212` (`d805cc57508b4d216bb98d0e6fc0d38cf638ecd3`)
+→ `fix/dialer-recovery-selfcheck-20261212` (`8d0cc92f41dedbae019b04809571218b535dc84c`)
+→ `test/startup-ready-instance-isolation-20261212` (`6ee49c9a822b08027cff8c5cfe0e3c96a08ed456`)
+→ `test/trackingservice-network-snapshot-extraction-20261212` (`522961efe2b96b35705867580c7d5a2a52cbbe13`)
+→ `test/lan-p2p-log3776-recovery-20261215` (`08e93e4e7dff2ddb2c6a5b4d34347402a8fc5131`)
+→ Cross-Platform `4331df0185300fc3ccc3e00cb03c8de0e6f03a29`.
+
+精确 compare：
+- init B01-B12 → Dialer：40 commits；
+- Dialer → Startup Ready：29 commits；
+- Startup Ready → Network Snapshot Extraction：248 commits；
+- Network Snapshot Extraction → Log3776：482 commits；
+- Log3776 → Cross-Platform：117 commits。
+- 以上均为前者祖先、后者后继；相对当前 integration 的共同祖先仍是 `3f48995e...`。
+- `fix/lan-p2p-vpn-path-filter` HEAD `e37b2d7...` 已是当前 integration 祖先，标记 `ALREADY_INTEGRATED / NO_ACTION`。
+- 旧分支不分别整分支审查；以 Cross-Platform 最终源码/测试树为审查入口，追溯前序文档只为理解语义和测试来源。
+
+### 4.11.2 Snapshot-only 更新后的发送授权（高优先级当前缺口）
+
+当前 integration Blob：
+- `LanPathLifecycle.java` `d82042b0fb04b5cbba9c0160697eee7a797c158f`：Snapshot 只存 Path list、PathVersion map、全局 fingerprint/revision；没有按 Path Identity 保存动态 Snapshot Fingerprint，也没有 `isCurrentSnapshot()`。
+- `LanPathResourceOwner.java` `1de8c516333bacc862bfecd34d0707bf6b075936`：`isActive()` 只校验 Owner active + PathGeneration current。
+- `LanChatDispatchContext.java` `4ab22200e67a15a889d9e231933b9afc363998a3`：`isCurrent()` 校验 Listener Lease/Owner/PathVersion/ServiceEpoch/runtime current，不校验当前 Path Snapshot；Gate 内 action 只再次检查 runtime Lease。
+- `LanDispatchGate.java` `722da18bbde1d4fdd003c94a5c1280a89e8eaef0`：当前与 Cross-Platform 完全相同；继续使用既有 Service Read + Path Read/Write Gate，不需另造锁。
+
+Cross-Platform：
+- `LanPathLifecycle.java` `4aaecbc6948e56a11ed1954addeb3e48f97971f5`：Snapshot 增加 `Map<LanPathIdentity,String> pathSnapshotFingerprints`，发布完整 Path Plan 时原子生成；新增 `isCurrentSnapshot(version,fingerprint)`。
+- `LanPathResourceOwner.java` `5ab293933aad8bab9ec5933c6ad260bbb0c5b5e9`：新增 `matchesCurrentSnapshot()`。
+- `LanChatDispatchContext.java` `817381be7232517b1ae14ea9023435533e969898`：`isCurrent()` 加入精确 Snapshot 校验；`dispatch()` 在 Gate 前及 Gate 内 action 执行前再次检查 `isCurrent()`。Path Plan 发布通过现有 Path Write Gate 与真实 UDP send 排序，避免 Snapshot 已更新后旧 Context 越过 Gate 发送旧 Endpoint。
+- Path A Snapshot 更新不影响 Path B；Path Generation 不因 Snapshot-only 变化而递增。
+
+当前风险：Snapshot-only 更新已发布、旧 Listener 物理撤销尚未完成时，旧 Listener Lease/Owner 仍可能在相同 PathGeneration 下被判为 current，发送旧 Endpoint。处置：`SNAPSHOT_ONLY_DISPATCH_CONTEXT_INVALIDATION / HIGH-PRIORITY SELECTIVE CANDIDATE`。当前 HEAD 必须补真实 Gate/UDP 回归，不允许只测 boolean。
+
+候选新增测试：
+- `LanChatDispatchContextTest.retiringAndRebuildingPathADoesNotInvalidatePathBContext`
+- `LanChatDispatchContextTest.snapshotOnlyChangeInvalidatesOldDispatchContextImmediately`
+- `LanChatDispatchContextTest.peerRouteGuardRejectsDatagramInsidePathDispatchGate`
+- `LanPathLifecycleTest.wiredApRoamWithSameIpv4TupleReplacesNetworkBoundPathIdentity`
+- `LanPrimaryListenerLifecycleIntegrationTest` 5 项真实 PathLifecycle/Owner/ListenerRuntime/DispatchContext/DispatchGate + loopback UDP 场景。
+当前 integration 的 DispatchContextTest 没有上述 3 项；PathLifecycleTest 没有 wired AP roam same IPv4 tuple 专项用例。
+
+### 4.11.3 Startup Ready / Instance Ownership
+
+当前 integration `TrackingService.java` SHA `9a5cc9075b8cb39fc27b44c8a13276e505bd76b9` 没有候选的 `startupReady`、`startupStateLock`、`startupInstanceId`、启动 stage/outcome/failure 状态机。当前有 selfHeal，但未把完整初始化 Worker 的 READY/失败重试/实例归属形成独立状态机。
+
+Cross-Platform `TrackingService.java` SHA `8aeaad3e948101b33b96a433397d3ed4d30f9d61` 新增：
+- 每个 Service Instance 的 startup state owner，防止旧实例迟到写入新实例 READY。
+- 只在 stage 变化时持久化 stage/outcome/failure/time；不周期写盘。
+- Startup worker 完成 foreground promotion 检查、Network Observer 注册检查后才发布 core `startupReady`。
+- Core service READY 与 LAN Listener READY 是两个独立能力；移动网络/暂时没有 LAN Path 不应让核心 Service 永远无法 READY。
+- Startup Worker 未完成时的 selfHeal 请求合并为一个 pending 标志；Worker 结束后只重放一次 health pass。
+- 只有 FAILED/INTERRUPTED/ABORTED 且 worker 已退出时才尝试一次启动恢复；避免重复启动并发初始化。
+- onDestroy 先关闭 Registration Gate，再发布 serviceDestroyed/Listener DESTROYED、取消 retry、清空 startupReady，之后才执行 super/物理资源清理。
+
+测试资产：候选 `TrackingServiceLifecycleTest` 82 个测试方法；当前同名文件 14 个方法，但很多候选测试已经分散到当前其他专用测试类，不能把 68 个方法差直接计为缺失。必须按语义跨文件去重。值得优先保留的候选主题：
+- startupReady 归属精确 Service Instance、destroy 清除；
+- foreground promotion 和两类 Network Observer 均为 READY 前置；
+- core READY 与 LAN Listener READY 分离；
+- 旧 Service 不可发布新 READY/启动 Worker；
+- startup stage failure 可持久化并按 terminal state 重试；
+- Worker 运行中 selfHeal 合并、完成后仅一次重放；
+- 已出队 Primary retry 在 destroy 后不能执行或恢复身份；
+- primary retry 不排队等待一个已经运行的 Listener；
+- Service destroy 取消 pending retry；
+- Job/Alarm retry budget 有界并按 Job ID 隔离。
+
+**不吸收的周期 Watchdog：** 同一候选 `startWatchdog()` 创建线程后执行 `while (!serviceDestroyed) Thread.sleep(10 * 60 * 1000)`，每 10 分钟醒来检查上报时间，必要时强制 sendReport。这是周期空闲唤醒，与项目 near-zero-idle/event-driven 原则冲突；当前 integration 没有该 watchdogThread。Startup Ready 的实例归属/状态机可继续评估，但必须剔除该周期 Watchdog，优先复用已有 Alarm/Job/真实事件触发。
+- 候选 startup worker 是一次性后台初始化；stage 写入按变化发生，不是轮询。
+- `startupRecoveryDecisionMatrixCoversB01ThroughB11` 名称明确覆盖 B01–B11；B12 是否由其他测试覆盖尚未确认，列为待核对，不能宣称 B01–B12 全部通过。
+
+处置：`STARTUP_READY_INSTANCE_ISOLATION / SELECTIVE_CANDIDATE`；先提取小型 StartupReadinessCoordinator/StateOwner，不把更多状态机堆回 TrackingService；不吸收 10 分钟 Watchdog。
+
+### 4.11.4 Dialer Recovery UX（独立可选项）
+
+当前 integration `DialerReceiver.java` SHA `b2f7ead7498f6d28bd551b7848fde30e6a678576` 已有：
+- 5678：切换 Elder Mode；
+- 4321：Self Check 通知；
+- 8866：直接打开 MainActivity。
+
+Cross-Platform `DialerReceiver.java` SHA `887e7dde0e5c16f5b56c1059b4afc37ff3058a19` 将 8866 改为带 `EXTRA_RECOVERY_MODE=true` 的恢复入口；`MainActivity.java` SHA `a11ecb076fdd07f06d518fbf736cd8a76164a26e` 增加 Device Admin 返回结果处理与 recovery flow，避免隐藏图标/Device Admin 恢复时 Activity 卡在空白或等待状态。
+处置：`DIALER_RECOVERY_ENTRY / OPTIONAL_UX_CANDIDATE`，与 P2P runtime、Startup Ready 状态机分开审批。5678/4321 当前已有，不重复吸收。
+
+### 4.11.5 Snapshot Builder / Multi-Network 测试资产
+
+Cross-Platform 新增 `LanNetworkSnapshotBuilderTest`（12 项，当前 integration 无同名文件），覆盖：
+- 单次枚举每个相关 Network 对象只读取一次，保留 STA+AP；
+- 多 STA 时 active Wi-Fi 优先；active Network 为 cellular 时唯一 Wi-Fi fallback；
+- Mobile default/VPN overlay 下保留底层 Wi-Fi 和独立 AP；
+- 多个非 Default Wi-Fi 保留完整 Path inventory，不伪造 Primary；
+- 不完整 Wi-Fi LinkProperties/Caps/Cellular/VPN snapshot fail closed；
+- Wi-Fi 无可用 LAN IPv4 不发布无效 Path，也不阻塞独立 AP；
+- 同 IPv4 interface candidate 连接 Wi-Fi callback handoff；
+- 无 Android Network 时，完整空 Path Set 与单个 unrepresented AP 的区别。
+
+当前 integration 已有：
+- `NetworkSnapshotProviderTest` SHA `8106050430935669d9a3d6b050e071ee544ada3e`：6 项；
+- `LanTransferPathSetTest` SHA `cf1b693a2da53ec95db0f1c71e2346eca5cf6d1f`：约 11 项；
+- `TrackingServiceNetworkSnapshotIntegrationTest` SHA `2814057fc4ae9f6fcd5ceee6fcf511d38a5e3817`：4 项。
+候选 12 项有重叠，但对完整 PathSet 构建/primary selection 的覆盖仍有独立价值。优先适配为 test-only 或把纯 PathSet builder 抽出为窄接口，不吸收候选旧版 `NetworkSnapshotProvider`（当前版本更完整）。
+
+Cross-Platform 还新增 `LanMultiNetworkLifecycleStressTest`（当前 integration 无同名文件，3 项）：
+- STA/AP/VPN overlap + late loss + stable burst 时 Path/Resource 数量有界；
+- 独立 candidate 维持独立 Generation/Route；
+- Path snapshot reorder 不增加 revision、不重建资源。
+列为 `MULTI_NETWORK_LIFECYCLE_STRESS_TESTS / TEST_ONLY_CANDIDATE`。
+
+### 4.11.6 其他测试差异与去重
+
+- `LanChatListenerRuntime.java` 当前与 Cross-Platform Blob SHA 完全相同；候选 `LanChatListenerRuntimeTest` 仅新增一项“retiring BROADCAST_INGRESS role preserves same-path UNICAST peer route”，列 test-only。
+- `LanChatAckIngressReceiptTest` 当前与候选测试方法集合相同；不重复吸收。
+- `TrackingServiceNetworkCallbackRegistrationRollbackTest` 候选比当前多 `processOwnerAutomaticallyRetriesUnregisterOnMainLooper` 一项；列 test-only candidate。
+- `TrackingServiceNetworkCallbackLifecycleTest` 候选多 `callbacksFromDestroyedServiceCannotAffectReplacementService` 一项；当前可能由其他 Service epoch/race tests 部分覆盖，先按测试语义确认。
+- `LanPathLifecycleTest` 候选多 `wiredApRoamWithSameIpv4TupleReplacesNetworkBoundPathIdentity`。
+- `LanChatDispatchContextTest` 候选多 3 项 Path A/B、Snapshot-only invalidation、Path route guard 测试。
+- `DirectedChallengeAdmissionRegistry` 虽有类和单测，但 Cross-Platform TrackingService 未找到实际调用点，继续标记 `UNUSED_CANDIDATE / DO_NOT_ABSORB_AS_RUNTIME`。
+- `LanDispatchGate.java` 当前与候选 Blob SHA 完全相同；不重吸收。
+- `ServiceRegistrationGate.java` 当前与候选 Blob SHA 完全相同；不重吸收。
+
+### 4.11.7 Log3776 长消息/Outbox 测试资产
+
+`test/lan-p2p-log3776-recovery` 文档明确的测试资产：
+- 517-fragment receive：所有片到齐后只提交一次 Inbox、只发一次最终 ACK；completion probe 恢复丢失 final ACK，不重建 Inbox。
+- 517-fragment ACK bitmap：内部洞、乱序 ACK、重复 ACK 幂等，SQLite reopen 后 bitmap 保持。
+- 真实 TrackingService Outbox/UDP/ACK 集成、固定收件人保留、Path A 部分失败后 Path B 只补未确认窗口。
+- Network callback 10,000 次相同 Capabilities/LinkProperties burst 的稳定状态测试：仅第一次有效快照触发 PathSet refresh。
+- 历史 `LanChatFragmentWindowPolicy` 的早期版本只做窗口算术，不能把它当成已解决 interior-hole retransmission；Cross-Platform 后续 `LanChatFragmentWindowPolicy` + `LanChatFragmentRetryDispatcher` 才是 selective-hole 发送候选。必须按精确 Blob/调用链区分历史版本。
+- Log3776 文档中的 CI Run #3979 对应 SHA `0b37653c4e9f2b10c36e34048754d229f513d72f`，10/10 jobs success；该分支仍是候选，不是生产或当前 integration 通过证据。
+
+### 4.11.8 本批处置
+
+- B01-B12 → Dialer → Startup Ready → Snapshot Extraction → Log3776 → Cross-Platform：`HISTORICAL_PREDECESSOR / REVIEW_VIA_CROSS_PLATFORM`。
+- `fix/lan-p2p-vpn-path-filter`：`ALREADY_INTEGRATED / NO_ACTION`。
+- `SNAPSHOT_ONLY_DISPATCH_CONTEXT_INVALIDATION)：优先功能候选。
+- `STARTUP_READY_INSTANCE_ISOLATION)：选择性设计/测试候选，剔除周期 Watchdog。
+- `LanNetworkSnapshotBuilderTest`、`LanMultiNetworkLifecycleStressTest`、上述额外 Lifecycle/DispatchContext/Listener/NetworkCallback 测试：按当前测试分布去重后 test-only 选择性吸收。
+- Dialer 8866 recovery mode：可选 UX，单独审批。
+- 不吸收 `DirectedChallengeAdmissionRegistry` runtime（无调用点）；不吸收候选旧 `NetworkSnapshotProvider`；不吸收 10 分钟 Watchdog。
+- 本批仍为只读源码/测试/文档审计，没有运行候选测试、没有 runtime 修改、没有 PR 合并。
+
+## 8. 更正记录追加
+
+- **C-013 / Snapshot-only send authorization**：当前 integration `LanPathLifecycle` 没有 per-path Snapshot Fingerprint map，`LanChatDispatchContext` 未在 Gate 内验证动态 Snapshot；Cross-Platform 增加 `isCurrentSnapshot` + ResourceOwner/Context 两阶段校验，列高优先级当前缺口。
+- **C-014 / Startup Ready 与 Watchdog 区分**：Cross-Platform 的 Startup Ready Instance Ownership 是一次性状态机；同一候选的 `startWatchdog()` 另有 10 分钟 Thread.sleep 循环，不能因 startup state 有价值就连同 Watchdog 吸收。
+- **C-015 / B01-B12 覆盖范围**：现有候选测试名 `startupRecoveryDecisionMatrixCoversB01ThroughB11` 只明确覆盖 B01–B11；B12 尚待证据，不得写成 12/12。
+- **C-016 / Candidate test count**：Cross-Platform `TrackingServiceLifecycleTest` 82 个方法、当前同名文件 14 个方法；大量测试已分散到当前其他专用类，不能把差值直接算成缺失。
+- **C-017 / Dialer state**：当前 5678 Elder Mode、4321 Self Check 已存在；候选独有的是 8866 Recovery Mode 与 MainActivity Device Admin 返回流程。
+- **C-018 / Network Snapshot test split**：当前已有 NetworkSnapshotProvider 6 项、PathSet 约 11 项、TrackingService Snapshot Integration 4 项；候选 12 项 Builder test 是额外组合覆盖，不是当前完全没有 Network Snapshot 测试。
