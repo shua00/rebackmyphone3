@@ -608,41 +608,51 @@
 
 ### 26.7 AVD-N2真实NetworkCallback切换风暴与Listener稳定性验收（2026-12-25）
 
-- **测试实现：** \`E4NetworkSwitchIntegrationTest.wifiCallbackBurstsKeepListenerStateBounded()\`在双AVD Gate1内运行，使用真实\`svc wifi disable/enable\`触发Android Connectivity/Wi-Fi框架回调；连续三轮替换Wi-Fi Network，每轮等待NetworkSnapshot、Path Lifecycle、Listener重建完成，再等待5秒让重复回调及维护任务排空后读取Service状态。
-- **观测面：** Debug-only \`NETWORK_STATUS\`探针额外报告\`LanNetworkEventFilter.trackedNetworkCount\`。每轮断开要求Snapshot为OFFLINE、\`wifiLanFingerprint=NO_WIFI\`、Network Generation与Path Revision前进、旧Listener PathVersion失效；恢复要求WIFI/\`wlan0\`、内核\`wlan0\`表含peer IPv4 route、新Listener Socket打开、PathVersion current、ResourceOwner active。
+- **测试实现：** `E4NetworkSwitchIntegrationTest.wifiCallbackBurstsKeepListenerStateBounded()`在双AVD Gate1内运行，使用真实`svc wifi disable/enable`触发Android Connectivity/Wi-Fi框架回调；连续三轮替换Wi-Fi Network，每轮等待NetworkSnapshot、Path Lifecycle、Listener重建完成，再等待5秒让重复回调及维护任务排空后读取Service状态。
+- **观测面：** Debug-only `NETWORK_STATUS`探针额外报告`LanNetworkEventFilter.trackedNetworkCount`。每轮断开要求Snapshot为OFFLINE、`wifiLanFingerprint=NO_WIFI`、Network Generation与Path Revision前进、旧Listener PathVersion失效；恢复要求WIFI/`wlan0`、内核`wlan0`表含peer IPv4 route、新Listener Socket打开、PathVersion current、ResourceOwner active。
 - **稳定性断言：** 每轮恢复后，稳定窗口内Network Generation和Path Revision不得继续变化；Listener plan/instance/lease数量分别保持1；tracked Network数量不超过8；Resource Lease ID在每次真实Network替换后递增；Listener Path fingerprint在稳定窗口不变。
-- **实测证据（Gate1 #86，Run \`51710776181\`，提交\`f7c73735\`）：** N2 Instrumentation \`OK (1 test)\`，耗时27.883秒。三轮均通过：
+- **实测证据（Gate1 #86，Run `51710776181`，提交`f7c73735`）：** N2 Instrumentation `OK (1 test)`，耗时27.883秒。三轮均通过：
   - Cycle 1：Network Generation 3 / Path Revision 3 / Listener instances 1 / leases 1 / tracked Networks 1 / Lease ID 2。
   - Cycle 2：Network Generation 5 / Path Revision 5 / Listener instances 1 / leases 1 / tracked Networks 1 / Lease ID 3。
   - Cycle 3：Network Generation 7 / Path Revision 7 / Listener instances 1 / leases 1 / tracked Networks 1 / Lease ID 4。
-  - 三轮每次Wi-Fi恢复均观察到内核路由\`10.0.2.0/24 dev wlan0\`。N1单轮断开恢复测试、N2三轮压力测试、Gate0双向UDP topology、生产\`E4DualAvdProductionDeliveryTest\` sender/receiver均为\`OK (1 test)\`；Gate1 1/1 Job success。Artifact \`17819111945\`保存Instrumentation、Logcat、Network/Route状态和进程诊断。
-- **Build #4578（Run \`51710776272\`）分类：** 10个Job中9个成功。双AVD direct UDP sender/receiver本身均输出\`OK (1 test)\`，日志有\`SENDER_ECHO_OK\`和\`RECEIVED_AND_ECHOED\`；该Job最终失败发生在最后的\`actions/upload-artifact@v4\`创建诊断ZIP阶段（\`An error has occurred while creating the zip file for upload\`），不是UDP topology测试失败。Gate1 #86在独立工作流完整通过。此项属于CI诊断工件打包失败，仍需单独修复/复测，不能将Build #4578记作完整Build通过。
+  - 三轮每次Wi-Fi恢复均观察到内核路由`10.0.2.0/24 dev wlan0`。N1单轮断开恢复测试、N2三轮压力测试、Gate0双向UDP topology、生产`E4DualAvdProductionDeliveryTest` sender/receiver均为`OK (1 test)`；Gate1 1/1 Job success。Artifact `17819111945`保存Instrumentation、Logcat、Network/Route状态和进程诊断。
+- **Build #4578（Run `51710776272`）分类：** 10个Job中9个成功。双AVD direct UDP sender/receiver本身均输出`OK (1 test)`，日志有`SENDER_ECHO_OK`和`RECEIVED_AND_ECHOED`；该Job最终失败发生在最后的`actions/upload-artifact@v4`创建诊断ZIP阶段（`An error has occurred while creating the zip file for upload`），不是UDP topology测试失败。Gate1 #86在独立工作流完整通过。此项属于CI诊断工件打包失败，仍需单独修复/复测，不能将Build #4578记作完整Build通过。
 - **结论与限制：** N2已证明三轮真实Wi-Fi Network替换期间，生产Service的Generation/Path/Listener/Lease生命周期能够收敛，且没有Listener实例、Lease或Network tracking累积。它不是10k回调数量级压力测试，也没有直接注入重复Capabilities/LinkProperties事件；后续如有必要，应先增强可控回调风暴注入与精确回调计数，再考虑是否值得放入AVD。不要把三轮Wi-Fi电源切换夸大成10k callback storm覆盖。
-- **变更边界：** 本批次只涉及Debug状态探针、androidTest和CI workflow，无生产运行时行为修改；工作仍在\`integration/device-finder-mainline\`，生产权威分支未改，PR #19未合并。
+- **变更边界：** 本批次只涉及Debug状态探针、androidTest和CI workflow，无生产运行时行为修改；工作仍在`integration/device-finder-mainline`，生产权威分支未改，PR #19未合并。
 
-**状态：** \`AVD_N2_REAL_WIFI_TRANSITION_STRESS_PASSED_3_CYCLES / NETWORK_GENERATION_3_TO_7 / PATH_REVISION_3_TO_7 / LISTENER_LEASE_BOUNDED / TRACKED_NETWORKS_1 / GATE1_86_PASSED / BUILD_4578_ARTIFACT_PACKAGING_FAILURE_ONLY / NO_PRODUCTION_RUNTIME_CHANGE / NEXT_AVD_N3\`
+**状态：** `AVD_N2_REAL_WIFI_TRANSITION_STRESS_PASSED_3_CYCLES / NETWORK_GENERATION_3_TO_7 / PATH_REVISION_3_TO_7 / LISTENER_LEASE_BOUNDED / TRACKED_NETWORKS_1 / GATE1_86_PASSED / BUILD_4578_ARTIFACT_PACKAGING_FAILURE_ONLY / NO_PRODUCTION_RUNTIME_CHANGE / NEXT_AVD_N3`
 
 
 ### 26.8 AVD-N3 Path A→B生产发送失败回退：现有CI证据与AVD边界（2026-12-25）
 
-- **先审计既有覆盖，避免重复造测试：** \`TrackingServiceLanFallbackIntegrationTest\`当前11/11通过（Build #4578的Android单元测试报告：635 tests / 0 failures / 0 errors / 0 skipped）。其中已有\`singleArgumentUiEntryPersistsAndAutomaticallyFallsBackFromPathAToPathB\`、\`realTrackingServiceSendEntryAutomaticallyFallsBackFromPathAToPathB\`、\`realServiceScheduledWakeRunsRetryAndUsesPathBFallback\`、\`mixedTargetsKeepAckedAndBackoffPeersIsolatedWhileLivePeerUsesPathBFallback\`、长消息窗口与ACK continuation回退等覆盖。
-- **生产调用链：** Service Outbox/UI入口进入真实发送循环；Path A的\`sendLanUdpPacket()\`实际抛出注入的SocketException；发送循环调用\`handleLanChatPrimaryDispatchFailure()\`；该方法进入\`tryLanChatFallbackDispatch()\`，经\`LanAdaptiveRouteSelector.selectFallbackBindings()\`选取另一条当前RouteBinding/Listener Lease，再经\`dispatchLanChatTargetPacket()\`和目标ACK Gate完成Path B UDP发送。测试还检查Path A Listener仍current、Path B Lease仍current、attempt计数和最后尝试Endpoint，以及UDP send不等于最终认证\`chat.ack\`。
+- **先审计既有覆盖，避免重复造测试：** `TrackingServiceLanFallbackIntegrationTest`当前11/11通过（Build #4578的Android单元测试报告：635 tests / 0 failures / 0 errors / 0 skipped）。其中已有`singleArgumentUiEntryPersistsAndAutomaticallyFallsBackFromPathAToPathB`、`realTrackingServiceSendEntryAutomaticallyFallsBackFromPathAToPathB`、`realServiceScheduledWakeRunsRetryAndUsesPathBFallback`、`mixedTargetsKeepAckedAndBackoffPeersIsolatedWhileLivePeerUsesPathBFallback`、长消息窗口与ACK continuation回退等覆盖。
+- **生产调用链：** Service Outbox/UI入口进入真实发送循环；Path A的`sendLanUdpPacket()`实际抛出注入的SocketException；发送循环调用`handleLanChatPrimaryDispatchFailure()`；该方法进入`tryLanChatFallbackDispatch()`，经`LanAdaptiveRouteSelector.selectFallbackBindings()`选取另一条当前RouteBinding/Listener Lease，再经`dispatchLanChatTargetPacket()`和目标ACK Gate完成Path B UDP发送。测试还检查Path A Listener仍current、Path B Lease仍current、attempt计数和最后尝试Endpoint，以及UDP send不等于最终认证`chat.ack`。
 - **测试真实性边界：** 这是TrackingService级生产编排与真实UDP接收的确定性故障注入；Path A使用“socket仍绑定但send失败”的受控DatagramSocket，Path B使用另一个受控Socket转发到真实本机UDP接收端。它证明生产决策链和持久状态语义，不等同于两个真实Android LAN Network/物理接口。
 - **AVD适配判断：** 当前双AVD日常拓扑是每台AVD一个有效Wi-Fi LAN Network。反复Wi-Fi断开/恢复（N1/N2）只形成先后两个Network Epoch，不会同时提供两个可用LAN Path；模拟第二个Path fingerprint或把同一Wi-Fi上的第二个Socket冒充Path B会产生虚假覆盖。因此本批次不新增“假双路径”AVD测试，也不把Gate1的Wi-Fi单路径交付称为Path A→B验收。
 - **后续执行门槛：** 保留现有11项CI生产链路测试；下一步优先审计/增强Path B失效、Path B Lease在选择后被撤销、ACK Gate/目标状态变化与回退并发、重复Endpoint不重复计费等确定性负向用例。只有当AVD能构造两个同时有效、独立且可区分的LAN Network/Listener Lease时，才将真实Path A→B升格为AVD；否则仅将CI作为日常回归、把STA+AP/热点并发等不可模拟路径保留给阶段性真机验收。
 - **本轮状态：** N3生产调用链已有强CI覆盖，暂不重复实现。当前双AVD仍通过N1/N2降低网络回调、Listener生命周期和单Wi-Fi交付的真机需求；多路径切换本身尚未被AVD证明。无生产运行时改动。
 
-**状态：** \`N3_EXISTING_CI_11_OF_11_PASSED / PRODUCTION_PATH_A_FAILURE_TO_PATH_B_DISPATCH_VERIFIED / ACK_NOT_INFERRED_FROM_UDP_SEND / REAL_DUAL_LAN_PATH_AVD_NOT_AVAILABLE_IN_CURRENT_TOPOLOGY / NO_FAKE_PATH_B_TEST / NEXT_N3_NEGATIVE_RACE_AUDIT_AND_N4_ACK_LEASE_REVOKE\`
+**状态：** `N3_EXISTING_CI_11_OF_11_PASSED / PRODUCTION_PATH_A_FAILURE_TO_PATH_B_DISPATCH_VERIFIED / ACK_NOT_INFERRED_FROM_UDP_SEND / REAL_DUAL_LAN_PATH_AVD_NOT_AVAILABLE_IN_CURRENT_TOPOLOGY / NO_FAKE_PATH_B_TEST / NEXT_N3_NEGATIVE_RACE_AUDIT_AND_N4_ACK_LEASE_REVOKE`
 
 
 ### 26.9 AVD-N4真实UDP ACK已入站、Listener Lease先撤销、异步ACK后落账竞态（2026-12-25）
 
-- **实现方式：** 在Debug-only \`E4CrossProcessSessionHarness\`中加入ACK执行队列阻塞/释放命令和入站计数。测试先将发送端真实\`TrackingService.lanChatAckExecutor\`队列阻塞，再通过两台独立AVD的真实UDP发送一条短消息；接收端生产Service完成Inbox提交并回发真实\`chat.ack\`。发送端生产ACK Listener收到数据报后，调用\`handleSecondaryLanRealtimePacket()\`捕获当前Listener Lease/RouteBinding对应的不可变\`AckIngressReceipt\`，随后把持久化任务排在阻塞队列之后。
-- **竞态窗口：** 测试等待发送端确认已捕获ACK入站数据报（不是仅等待对端发送），随后执行真实\`svc wifi disable\`；等待发送端NetworkCallback发布\`OFFLINE\`、Network Generation和Path Revision均前进，确认旧Listener Lease已撤销，再释放ACK持久化队列。
+- **实现方式：** 在Debug-only `E4CrossProcessSessionHarness`中加入ACK执行队列阻塞/释放命令和入站计数。测试先将发送端真实`TrackingService.lanChatAckExecutor`队列阻塞，再通过两台独立AVD的真实UDP发送一条短消息；接收端生产Service完成Inbox提交并回发真实`chat.ack`。发送端生产ACK Listener收到数据报后，调用`handleSecondaryLanRealtimePacket()`捕获当前Listener Lease/RouteBinding对应的不可变`AckIngressReceipt`，随后把持久化任务排在阻塞队列之后。
+- **竞态窗口：** 测试等待发送端确认已捕获ACK入站数据报（不是仅等待对端发送），随后执行真实`svc wifi disable`；等待发送端NetworkCallback发布`OFFLINE`、Network Generation和Path Revision均前进，确认旧Listener Lease已撤销，再释放ACK持久化队列。
 - **核心断言：** 已捕获的精确ACK Receipt允许其唯一对应的消息目标在Lease撤销后完成持久化；与此同时，旧Socket不再current、旧DispatchContext不再current、旧PathVersion不再current、ResourceOwner保持revoked。ACK提交不能恢复或复活旧Listener。随后重新启用Wi-Fi，验证新Network Generation恢复。
-- **实测证据（Gate1 #88，Run \`51714882151\`，提交\`3449f036\`）：** 1/1 Job success。Job日志明确记录：发送端两条常规长消息均完成\`bitmap=111111111 / targetStatus=acked\`；N4消息接收端\`RECEIVER_INBOX_COMMITTED\`，bodyLength=61；发送端在Wi-Fi关闭并完成路径撤销后记录\`N4_ACK_COMMITTED_AFTER_LEASE_REVOKE\`，\`ackPackets=1\`、\`networkGeneration=3\`、\`pathRevision=3\`、\`oldSocketCurrent=false\`、\`oldPathCurrent=false\`。测试同时断言\`targetAcked=true\`、旧DispatchContext失效、旧ResourceOwner inactive，随后Wi-Fi恢复。Build #4580（Run \`51714882142\`）10/10 Jobs success；其前一提交Build #4579（Run \`51714876861\`）亦10/10 Jobs success。
-- **与已有CI测试的关系：** 现有\`TrackingServiceAuthenticatedAckUdpIntegrationTest\`和\`LanChatAckIngressReceiptTest\`已覆盖确定性Receipt身份匹配、捕获后撤销、仅允许精确持久化、禁止用过期Lease授权后续Continuation。N4新增的价值是把同一竞态放到真实Android NetworkCallback、真实双AVD UDP、独立Service进程和生产ACK执行队列中验证，而不是再复制一套纯模拟测试。
+- **实测证据（Gate1 #88，Run `51714882151`，提交`3449f036`）：** 1/1 Job success。Job日志明确记录：发送端两条常规长消息均完成`bitmap=111111111 / targetStatus=acked`；N4消息接收端`RECEIVER_INBOX_COMMITTED`，bodyLength=61；发送端在Wi-Fi关闭并完成路径撤销后记录`N4_ACK_COMMITTED_AFTER_LEASE_REVOKE`，`ackPackets=1`、`networkGeneration=3`、`pathRevision=3`、`oldSocketCurrent=false`、`oldPathCurrent=false`。测试同时断言`targetAcked=true`、旧DispatchContext失效、旧ResourceOwner inactive，随后Wi-Fi恢复。Build #4580（Run `51714882142`）10/10 Jobs success；其前一提交Build #4579（Run `51714876861`）亦10/10 Jobs success。
+- **与已有CI测试的关系：** 现有`TrackingServiceAuthenticatedAckUdpIntegrationTest`和`LanChatAckIngressReceiptTest`已覆盖确定性Receipt身份匹配、捕获后撤销、仅允许精确持久化、禁止用过期Lease授权后续Continuation。N4新增的价值是把同一竞态放到真实Android NetworkCallback、真实双AVD UDP、独立Service进程和生产ACK执行队列中验证，而不是再复制一套纯模拟测试。
 - **边界：** 本测试验证“ACK先入站捕获、Lease后撤销、异步持久化再执行”的单消息最终ACK路径；它不等同于ACK分片窗口Continuation在撤销后恢复，也不覆盖多LAN Path A→B。后者继续按N3边界由CI确定性用例和真实STA+AP/热点设备验收承担。
-- **变更范围：** 新增的队列阻塞、ACK入站计数和竞态命令均在Debug E4 Harness；androidTest只操作测试AVD Wi-Fi。无生产Release运行时逻辑改动。工作仍在\`integration/device-finder-mainline\`，生产权威分支未改，PR #19未合并。
+- **变更范围：** 新增的队列阻塞、ACK入站计数和竞态命令均在Debug E4 Harness；androidTest只操作测试AVD Wi-Fi。无生产Release运行时逻辑改动。工作仍在`integration/device-finder-mainline`，生产权威分支未改，PR #19未合并。
 
-**状态：** \`AVD_N4_REAL_UDP_ACK_CAPTURE_BEFORE_WIFI_LEASE_REVOKE_PASSED / EXACT_ACK_RECEIPT_PERSISTED_AFTER_REVOKE / OLD_SOCKET_CONTEXT_PATHVERSION_OWNER_STAY_STALE / WIFI_RECOVERED / GATE1_88_PASSED / BUILD_4580_10_OF_10 / NO_RELEASE_RUNTIME_CHANGE / NEXT_AVD_MATRIX_REVIEW\`
+**状态：** `AVD_N4_REAL_UDP_ACK_CAPTURE_BEFORE_WIFI_LEASE_REVOKE_PASSED / EXACT_ACK_RECEIPT_PERSISTED_AFTER_REVOKE / OLD_SOCKET_CONTEXT_PATHVERSION_OWNER_STAY_STALE / WIFI_RECOVERED / GATE1_88_PASSED / BUILD_4580_10_OF_10 / NO_RELEASE_RUNTIME_CHANGE / NEXT_AVD_MATRIX_REVIEW`
+
+
+- **测试稳定性迭代与失败归因：**
+  - Gate1 #89 首次尝试在Gate0前置阶段未等到发送端\`wlan0\`内核peer route；重跑后进入N4，暴露“全局ACK入站包计数”会把旧消息/非目标数据报误计入竞态窗口，并且同一消息可能因Outbox有界重试收到重复最终ACK。测试改为只计数\`type=chat.ack\`且\`message_id\`精确匹配本次race消息；重复ACK允许出现，但最终目标状态必须保持幂等。
+  - Gate1 #90（Build #4582对应提交）确认上述全局计数会导致过早撤销Wi-Fi，随后ACK未能落账；Build #4582自身的Build Job另有Maven Central HTTP 429依赖限流，属于外部基础设施失败。
+  - Gate1 #91暴露测试命令契约遗漏：Debug Harness要求\`BLOCK_ACK_WORKER\`携带本次\`messageId\`，Instrumentation调用未传入；已补齐。
+  - Gate1 #92（Run \`51717401981\`，提交\`36441f78\`）1/1 Job success；精确消息ACK计数后，日志确认\`ackPackets=1\`、Wi-Fi撤销后目标ACK成功落账、旧Socket/PathVersion仍失效。
+  - Gate1 #93（Run \`51718203974\`，提交\`bcdb5fbf\`）再次1/1 Job success；同时增强ACK worker阻塞器，使其在Executor线程带有预存interrupt状态时仍保持竞态窗口，直到显式释放或90秒安全超时。Build #4583、#4584、#4585均10/10 Jobs success；#4582仅因Maven Central 429未通过。
+- **当前N4结论：** 以Gate1 #92和#93两轮独立成功作为验收证据；#89/#90/#91保留为测试探针迭代失败，不覆盖后续通过，也不归因于生产ACK/Lease逻辑缺陷。
+
