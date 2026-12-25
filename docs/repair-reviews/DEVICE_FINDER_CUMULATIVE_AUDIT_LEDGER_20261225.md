@@ -643,3 +643,123 @@ Cross-Platform 还新增 `LanMultiNetworkLifecycleStressTest`（当前 integrati
 当前同名 `LanChatAckIngressReceiptTest` 与候选方法集合相同；`LanChatListenerRuntime.java`、`LanDispatchGate.java` 与候选代码 Blob 相同。这些均不作为 runtime 吸收项。
 
 处置：`TRACKING_SERVICE_LIFECYCLE_TEST_DEDUP / PARTIAL`。后续应继续把候选测试名映射到当前所有专用测试类，而不是仅比较同名文件。
+
+---
+
+## 4.12 Fragment ACK / Selective Retry / Path A→B 当前发送链复核（2026-12-25）
+
+### 4.12.1 U-10 更正：Cross-Platform selective-hole policy 也有窗口边界缺陷
+
+Cross-Platform `LanChatFragmentWindowPolicy` SHA `2221dd8965d46cc5d5b19d4da51a5eaffa1edcd2` 的 `missingIndicesInCurrentWindow()`：
+1. 先在当前 8-fragment window 中找到 `lastAcked`；
+2. 但当 `firstMissing % WINDOW_SIZE == 0` 时，无条件执行 `lastAcked = end - 1`；
+3. 这把“窗口边界上已有后续 ACK 的部分在途窗口”误判成“新窗口首次发送”。
+
+将原始 U10 bitmap `1111111101000000` 代入：
+- firstMissing=8，window=[8,16)；
+- index 9 已 ACK，原始 lastAcked=9；
+- 因 firstMissing 位于窗口边界，候选代码把 lastAcked 覆盖为 15；
+- 实际返回 `[8,10,11,12,13,14,15]`，不是预期的 `[8]`。
+
+因此：
+- 当前 `LanChatFragmentWindowBuilder.buildAckWindow()` 对该 bitmap 返回相同的全部未 ACK 片；
+- Cross-Platform 的 `LanChatFragmentWindowPolicy` 只解决“firstMissing 不在窗口边界”的 interior hole；
+- 候选测试 `completedWindowMakesNextWindowReadyForInitialSend` 证明全新窗口可以发送 8 片，但没有证明“窗口已发出、已有部分 ACK”的边界情形。
+
+正确判定至少要区分：
+- 当前窗口没有任何 ACK 证据：可视为新窗口首次发送，发全部片；
+- 当前窗口已有后续 ACK：只重发 firstMissing 到 lastAcked 之间的洞，不重发 lastAcked 之后仍可能在途的尾部片。
+对 bitmap `1111111101000000`，应只发 `[8]`。
+仍需增加窗口边界部分 ACK、多个洞、无 ACK/全丢失、尾部超时恢复的测试。U10 状态更正为 `CURRENT_AND_CANDIDATE_GAP / MEDIUM / CURRENT_HEAD_TEST_REQUIRED`。
+
+### 4.12.2 Cross-Platform RetryDispatcher 的适用边界
+
+候选：
+- `LanChatFragmentRetryDispatcher.java` SHA `649563616d40531976c8fff3ac7dcb543b282d4f`；
+- `LanChatFragmentRetryDispatcherTest.java` SHA `a7d4282f06ef2035763910033530154613929407`，7 项测试；
+- `LanChatFragmentWindowPolicyTest.java` SHA `a161c7f9d448bab6a67cdc3a9447141b9eb5ace4`，6 项测试。
+
+Dispatcher 的价值：每个 fragment callback 前检查 Currentness；Listener Lease 失效后停止剩余发送；统计 attempted/sent/stale。测试覆盖窗口内洞、多个洞、尾部未确认不重发、窗口初始发送、Lease 失效中止、单片失败后继续其他洞、非法/全 ACK bitmap。
+
+但候选 TrackingService 的 ACK continuation 调用：
+- 先调用 `buildAuthenticatedLanChatFragmentPacketsWithDiagnostics()` 构造整条消息的完整 target-specific packet list；
+- 再由 RetryDispatcher 选择部分 index；
+- 发送异常由外层 catch 记录 deferred，没有调用当前主线的 `handleLanChatContinuationDispatchFailure()` / verified Path B fallback。
+
+这与当前主线设计不兼容：
+- 当前主线 `LanChatFragmentPayloadCache` 只缓存消息级 PreparedMessage；
+- `LanChatFragmentWindowBuilder` 每次只构建最多 8 片当前窗口；
+- 当前 continuation 在 Path A 失败且 RouteBinding/Lease 仍 current 时，会把同一份已编码 Window 交给 `tryLanChatFallbackDispatch()`，Path B 复用完全相同 datagram bytes，不另收费 Outbox retry epoch。
+
+处置：不吸收候选 TrackingService continuation 代码，不恢复全消息 per-target packet build，不丢弃当前 Path B fallback。只提取经修正的“选择性 fragment index”策略，适配当前 WindowBuilder/PreparedMessage/Path B 发送链；是否需要独立 RetryDispatcher 类待评估，当前 send loop 已逐片检查 `ingressContext.isCurrent()` 并通过 `dispatchLanChatTargetPacket()` 进入 Target Dispatch Gate/Path Gate。
+
+### 4.12.3 当前主线 Path A→B continuation 已有真实集成证据
+
+当前 integration `TrackingService.java` SHA `9a5cc9075b8cb39fc27b44c8a13276e505bd76b9`：
+- `advanceLanChatFragmentWindow()` 通过 Path A 当前 RouteBinding、Listener Lease、固定收件人 Outbox 目标验证 ACK 来源；
+- 使用 `LanChatFragmentPayloadCache` 获取消息级 PreparedMessage；
+- `LanChatFragmentWindowBuilder` 构建最多 8 片当前 ACK Window 或 final completion probe；
+- 每片发送前重新检查 ingress Context current；
+- `dispatchLanChatTargetPacket()` 经 `LanChatTargetDatagramDispatcher.dispatchIfPending()` 与 Path/Lease Gate；
+- Path A 发送失败后，只有 ingress Context 与 primary RouteBinding 仍 current 才允许 Path B；
+- `handleLanChatContinuationDispatchFailure()` 调用 `tryLanChatFallbackDispatch(..., chargeFallbackAttempt=false)`，要求原 target 已有 charged attempt；Path B 读取最新 ACK bitmap，跳过已 ACK 片，并重用相同 encoded bytes；
+- Path B 成功后持久化成功 Endpoint；partial window 失败也保留已成功 Endpoint 证据。
+
+当前 `TrackingServiceLanFallbackIntegrationTest` SHA `cd8c8a2000c4a51bdcdccd6c19dcb2b08c3f2a6a`：
+- `longFragmentWindowFallsBackThroughProductionSendEntryWithoutBuildingTail`：9 片消息首次只发送 8 片，Path B 只接收首窗口，attempt/ACK 状态正确；
+- `continuationWindowPathAFailureFallsBackWithIdenticalDatagramBytes`：真实 Path A UDP Listener 收到 8 个 fragment ACK，bitmap 变为 `111111110`，后续 fragment 8 的 Path A send 失败后 Path B 收到相同 datagram bytes；continuation 不增加新的 Outbox retry epoch；
+- `realTrackingServiceSendEntryAutomaticallyFallsBackFromPathAToPathB`：真实 TrackingService 发送入口经 Path A 失败自动走 Path B；
+- 同文件还有 long mixed target、固定收件人、deadline wake、Service destroy timer 等回归。
+
+因此 Path A→B 的基本 continuation 设计不是当前缺口；真正缺少的是把 selective-hole policy 正确接入该既有发送链，并覆盖窗口边界部分 ACK。不能用候选旧 Dispatcher 替换当前 Path B continuation。
+
+### 4.12.4 U-11：Attempt reservation 竞态仍在当前主线
+
+当前首发流程顺序：
+1. 先构建目标的 `LanChatFragmentWindowBuilder.Window`（当时读取 ACK bitmap）；
+2. `store.markAttempt(messageId, peerId, endpoint, "")` 事务性设置 `TARGET_ATTEMPT_RESERVED` 并 `attempt_count=attempt_count+1`；
+3. 再次读取 ACK bitmap；
+4. 对预构建片逐个调用 `dispatchLanChatTargetPacket()`；
+5. `LanChatTargetDatagramDispatcher.dispatchIfPending()` 在 Target Dispatch Gate 内重新检查目标/Fragment ACK；若已 ACK 则不执行 UDP send。
+
+若 ACK 在 Window 构建或 markAttempt 后、实际 datagram 前到达，所有预构建片可能被 dispatch gate 跳过，`dispatchedAny=false`；但 `markAttempt()` 已增加 attempt_count、将状态设为 `TARGET_ATTEMPT_RESERVED`。当前 `LanChatStore` 没有与该次 reservation 唯一绑定的 release/compare-refund API，不能安全地直接 `attempt_count-1`，因为并发 Path/Executor 可能已有另一 reservation 或部分发送。
+
+当前 `LanChatStore.markAttempt()` SHA `615a6415b1be8d037058c5cd7cf750c929216c88`；当前 `LanChatTargetDispatchCoordinator` SHA `a29557b87d70f24c2c759ccf96fd6804d2d7aa39`。Coordinator 的 ACK/fragment ACK recheck 能防止重复发送已 ACK 片，但不会撤销此前 reservation。
+
+处置：`U11 / MEDIUM / CURRENT_SOURCE_CONFIRMED`。修复需返回唯一 reservation token（可评估用 attempt epoch/count+endpoint+timestamp CAS，或显式 token），仅当同一 reservation 仍 current 且没有任何 datagram 成功时才 compare-release；部分发送必须保留 attempt 和成功 Endpoint 证据；不得无条件 decrement。
+
+### 4.12.5 本批验收矩阵
+
+当前主线后续实现/测试必须覆盖：
+1. 窗口内部洞：后续片已 ACK，只补洞；
+2. 窗口边界洞：`1111111101000000` 只补 index 8；
+3. 新窗口全零 ACK：首次发送 8 片；
+4. 当前窗口无任何 ACK：超时后仍能重发整窗口，不能永久丢尾片；
+5. Path A 部分发送失败：Path B 只补仍未 ACK 的片，复用相同 encoded bytes；
+6. ACK 在 reservation 后、UDP 前到达：若零 datagram dispatch，精确释放同一 reservation；
+7. 多 Path 并发 reservation：不能误释放另一 Path/Executor reservation；
+8. 部分发送后失败：保留 attempt 与成功 Endpoint，不能退款；
+9. Listener/Path Snapshot 在窗口发送中撤销：停止后续片；旧 Context 不得借 Path B 继续发送；
+10. 固定 recipient snapshot 不变，任何 retry/Path B 都不能扩大收件人集合。
+
+## 8. 更正记录追加
+
+- **C-019 / U10 selective-hole candidate 更正**：Cross-Platform `LanChatFragmentWindowPolicy` 对 firstMissing 位于窗口边界时无条件把 lastAcked 设为窗口尾，故 bitmap `1111111101000000` 仍返回 `[8,10,11,12,13,14,15]`；候选没有完整解决 U10。
+- **C-020 / Fragment RetryDispatcher 适配边界**：Cross-Platform ACK continuation 先构建完整 per-target packet list，且没有当前主线的 verified Path B continuation fallback；不吸收候选调用链，只适配经修正的 index policy 到当前 8-packet WindowBuilder 和 Path A→B 机制。
+- **C-021 / U11 reservation**：当前 `markAttempt` 在最终 ACK gate 前增加 attempt_count；如果所有片随后因并发 ACK 被 dispatchIfPending 跳过，当前没有唯一 reservation compare-release。修复必须按 reservation 身份退款，不可直接 decrement。
+
+## 9. 下一步恢复队列更新
+
+### 已完成并锁定，不重复审查
+- U10 当前 Builder 与 Cross-Platform policy 的窗口内部/边界行为比较；已确认两者均未解决窗口边界部分 ACK。
+- 当前 Path A→B continuation 的真实发送/相同 datagram bytes/不增加新 retry epoch 证据。
+- U11 markAttempt → ACK bitmap recheck → dispatchIfPending 竞态的当前源码链。
+
+### 下一批继续
+1. 设计并测试 U10 正确的窗口边界选择性重传策略，保留全窗口超时恢复。
+2. 为 U11 设计唯一 reservation token/compare-release，并补 ACK race、多 Path reservation、部分发送不退款测试。
+3. 将选择性洞策略与当前 Path A→B continuation 集成验收；旧 Candidate Dispatcher 不覆盖当前发送链。
+4. 完成 B01-B12 startup test cross-file 去重及 B12 证据核对。
+5. 复核 Log3776 517-fragment/Outbox fairness/Path B 其余差异测试。
+6. PR #19 173 文件台账当前化；补齐 44 分支逐项处置。
+7. 所有吸收仍需用户复核/批准后统一组织。
