@@ -763,3 +763,81 @@ Dispatcher 的价值：每个 fragment callback 前检查 Currentness；Listener
 5. 复核 Log3776 517-fragment/Outbox fairness/Path B 其余差异测试。
 6. PR #19 173 文件台账当前化；补齐 44 分支逐项处置。
 7. 所有吸收仍需用户复核/批准后统一组织。
+
+
+---
+
+## 4.13 Fragment Receive / 517-part / Recovery Concurrency 第二轮复核（2026-12-25）
+
+### 4.13.1 当前完整 Session 反复读取的性能问题
+
+当前 integration：
+- `LanChatFragmentReceiveCoordinator.java` SHA `b5c7ba71304aa8eaf3c7838b70f0b5085a84f5c7`；
+- 每次 `storeIncomingFragment()` 返回 stored/duplicate/complete 后，Coordinator 都调用 `store.loadIncomingFragments(receiverScope,senderId,messageId,nowMs)`，读取完整 Session 的所有 `fragment_data`，然后用 `cached.size() != fragmentCount` 判断是否已完整。
+- 517 片场景会在每次 arrival 物化不断增长的 Session；这是重复读取 Base64 数据和对象分配，不只是一个 COUNT 查询。
+
+Cross-Platform：
+- `LanChatFragmentReceiveCoordinator.java` SHA `d6e35a8d4ec3bf4fa06d74fa8799aa3d08728546`；
+- 增加 `FragmentSessionLoader` 注入 seam；
+- 先调用 `LanChatStore.hasCompleteIncomingFragmentSession(receiverScope,senderId,messageId,fragmentCount,nowMs)`；
+- 未完整则立即返回 PARTIAL；只有完整时才调用 Loader 读取有序 Fragment rows 并组装；
+- `LanChatStore.java` SHA `ab27b72feb19eb1219dd2b907f9380a5ddede8fc` 新增 scalar `COUNT(*)` + Session metadata/expiry 查询，使用既有 `idx_lan_fragments_session(receiver_scope,sender_peer_id,message_id)`；
+- 完整 Session 的 Base64 数据只在组装阶段读取一次。
+
+这是真实 runtime 性能改进候选，不只是测试 seam。它减少每个 arrival 的完整 BLOB/对象物化；但 `COUNT(*)` 仍扫描对应 Session 的索引项，不能宣称为严格 O(1)。当前候选 characterization test 只统计完整 Session Loader 次数和返回行数，没有测量 COUNT query 的 SQLite wall-clock/CPU，也没有证明 Android API30/35 的实际耗时。处置：`FRAGMENT_RECEIVE_FULL_SESSION_READ_AMPLIFICATION / SELECTIVE_PERFORMANCE_CANDIDATE`；先补 API25/30/35 真实 SQLite benchmark/trace，再决定是否进一步维护 session received_count。
+
+### 4.13.2 候选 Fragment Receive 测试差异
+
+当前 integration `LanChatFragmentReceiveCoordinatorTest` SHA `03cd45db614af010e27a05b40e9e4853452dd7e1` 有 8 个核心测试方法，覆盖：
+- 乱序片完整组装后先提交 Inbox 再最终 ACK；
+- final ACK 丢失后的 completion probe；
+- Inbox commit 失败时不发最终 ACK、保留片段；
+- stale ingress 不持久化/不 ACK；
+- Fragment ACK send failure 后重复片仍可 ACK；
+- commit 后 ingress stale 时保留 durable Inbox；
+- process/store reopen 后最后片通过 production Coordinator 完成；
+- 已送达 Inbox digest mismatch 拒绝。
+
+Cross-Platform `LanChatFragmentReceiveCoordinatorTest` SHA `289fd722e7074e4473264aebf6c260bdf9f41d51` 在此基础上增加：
+1. 同一 Message 从第二条 Path 到达时复用已提交 Inbox、返回 final ACK，不重复 commit；
+2. Path A final ACK 丢失后 Path B completion probe 汇合 sender Outbox/receiver Inbox 两份 ledger；
+3. Inbox commit 成功后 Path A Lease 立即退休，Path B completion probe 仍可恢复最终 ACK；
+4. 517 片所有 arrival 的完整 Session Loader 只执行一次、只返回 517 行；
+5. 517 片全部到齐后只提交一次 Inbox/最终 ACK；重复 completion probe 只重复 final ACK。
+
+证据边界：
+- Path A final ACK lost → Path B completion probe 测试明确是两个 SQLite ledger 的 model/integration test；它手动调用 `senderStore.acknowledge()`，不是实际 UDP Listener ingress。
+- Path retired after Inbox commit 测试通过 `IngressGuard` boolean supplier 模拟 currentness，不是完整 ListenerRuntime/DispatchGate/真实 UDP。
+- 517 最大规模 commit 测试为避免重复触发当前全 Session read，直接把前 516 片写入 Store，仅最后一片通过 Coordinator；它证明 commit/ACK 边界，不单独证明 517 次完整 production ingress。
+- 517 full-session read characterization test 才覆盖 517 次 Coordinator arrival 和 Loader 调用次数。
+
+处置：前 3 项作为跨 Path/final ACK 的 test-only 候选，需与当前真实 UDP Listener/ACK tests 组合；后 2 项分别作为性能基线和最大规模 commit correctness test。适配当前 Coordinator 接口后选择性加入，不整文件覆盖。
+
+### 4.13.3 517-part Recovery Concurrency
+
+Cross-Platform 新增 `LanChatRecoveryConcurrencyIntegrationTest.java` SHA `de7290539fa491c5745b28bf6516b9b581ee4816`，2 项测试：
+- 7 条固定收件人 Outbox 消息；一个 Peer 已 ACK、另一个 Peer 离线并耗尽 retry；Store reopen 后 Recovery Event 只重开离线固定目标，不能追加 late joiner，恢复 ACK 后所有消息完成。
+- 517 片 ACK bitmap 中间洞/乱序/重复 ACK 在 SQLite reopen 后保持，ACK bitmap 不代表 whole-target delivered。
+
+当前 integration 没有同名测试类。测试资产价值明确，但需与当前 Store 已有的 retry exhaustion/resume、fixed recipient、Fragment ACK bitmap 测试去重；其中 `markAttempt(..., nowMs)` 测试 seam 若当前 Store 没有，需适配，不直接搬运候选 Store。
+处置：`FRAGMENT_RECOVERY_CONCURRENCY / TEST_ONLY_CANDIDATE`。
+
+### 4.13.4 与当前 U03/U04/U12 的边界
+
+- 新的 `hasCompleteIncomingFragmentSession()` 只减少完整 Fragment rows 的反复读取，不修复 Python U03 的 TTL 后 final ACK tombstone。
+- 它不修复 Android U12：`storeIncomingFragment()` 仍使用全局 Session COUNT 和全局 Fragment bytes SUM，没有 Peer/receiver scope 配额公平性。
+- 候选 Cross-Platform `LanChatStore` 也没有解决 U12；不能因为有新增 scalar query 就标记资源公平性已完成。
+
+### 4.13.5 本批处置
+
+- `LanChatFragmentReceiveCoordinator`：候选标量完整性查询/Loader seam 是选择性性能候选；不整类覆盖，保留当前状态/ACK/Inbox/Lease 语义。
+- `LanChatStore.hasCompleteIncomingFragmentSession`：候选可提取，但先验证 SQL query plan、API25/30/35 SQLite 耗时和 Session expiry/cleanup 竞态。
+- `LanChatFragmentReceiveCoordinatorTest` 新增的跨 Path/517 测试：test-only 候选，按上文证据边界适配。
+- `LanChatRecoveryConcurrencyIntegrationTest`：test-only 候选，先与现有 Store tests 去重。
+- 不吸收候选旧 TrackingService/全量 packet retry 调用链；U10/U11/Path A→B 依 §4.12 处理。
+
+## 8. 更正记录追加
+
+- **C-022 / Fragment receive 517 performance**：当前 Coordinator 每片 arrival 都读取完整 Session；Cross-Platform 新增 scalar completeness query，只在完整后 materialize rows。它是 runtime 性能候选，不是单纯 test-only。
+- **C-023 / 517 Path B evidence boundary**：候选 Path A final ACK lost → Path B completion probe 是 SQLite ledger model，不是真实 UDP ingress；需要与当前真实 Listener/ACK 测试组合。
+- **C-024 / U03/U12 boundary**：Fragment receive scalar completeness query 不修复 Python TTL tombstone，也不修复 Android 全局 Fragment quota fairness。
