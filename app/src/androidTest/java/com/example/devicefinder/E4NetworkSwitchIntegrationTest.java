@@ -16,6 +16,7 @@ import android.util.Log;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
+import org.junit.Assume;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
@@ -41,7 +42,9 @@ public final class E4NetworkSwitchIntegrationTest {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         Bundle args = InstrumentationRegistry.getArguments();
         String peerIp = args.getString("e4PeerIp", "");
-        assertFalse("e4PeerIp required", peerIp.isEmpty());
+        Assume.assumeTrue(
+                "AVD-N1 is invoked only by the dual-AVD workflow with e4PeerIp",
+                !peerIp.isEmpty());
 
         Bound bound = bind(context, E4RemoteProcessService.class);
         boolean receiverConfigured = false;

@@ -568,6 +568,31 @@ jobs:
           bounded_logcat emulator-5554 -s E4Gate1:I
           bounded_logcat emulator-5556 -s E4Gate1:I
 
+          # AVD-N1 runs after Gate 1 delivery on the same isolated dual-AVD Wi-Fi
+          # topology. It toggles only the receiver guest while the sender stays online.
+          capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-network-switch-before.txt"
+          "$ADB" -s emulator-5556 logcat -c
+          set +e
+          timeout --signal=TERM --kill-after=5s 240 "$ADB" -s emulator-5556 shell am instrument -w -r \
+            -e class "com.example.devicefinder.E4NetworkSwitchIntegrationTest#wifiLossAndRecoveryAdvanceProductionNetworkAndPathLifecycle" \
+            -e e4PeerIp "$SENDER_IP" "$PACKAGE" \
+            | tee "$RUNNER_TEMP/e4-gate1-network-switch-instrumentation.log"
+          NETWORK_SWITCH_STATUS=${PIPESTATUS[0]}
+          set -e
+          if [[ "$NETWORK_SWITCH_STATUS" -ne 0 ]] || \
+             ! grep -Fq "OK (1 test)" "$RUNNER_TEMP/e4-gate1-network-switch-instrumentation.log" || \
+             grep -Fq "FAILURES!!!" "$RUNNER_TEMP/e4-gate1-network-switch-instrumentation.log"; then
+            echo "AVD-N1 production Wi-Fi loss/recovery integration test failed."
+            bounded_logcat emulator-5556 -s E4NetworkSwitch:I TrackingService:D LanChat*:D \
+              > "$RUNNER_TEMP/e4-gate1-network-switch-logcat.txt" || true
+            capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-network-switch-failure.txt"
+            cat "$RUNNER_TEMP/e4-gate1-network-switch-logcat.txt" || true
+            exit 1
+          fi
+          bounded_logcat emulator-5556 -s E4NetworkSwitch:I TrackingService:D LanChat*:D \
+            > "$RUNNER_TEMP/e4-gate1-network-switch-logcat.txt" || true
+          capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-network-switch-after.txt"
+
       - name: Upload Gate 1 diagnostics
         if: always()
         uses: actions/upload-artifact@v4

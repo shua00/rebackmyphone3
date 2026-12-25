@@ -490,46 +490,6 @@ jobs:
           capture_network_state "post-success sender" emulator-5554
           capture_network_state "post-success receiver" emulator-5556
 
-          # AVD-N1: keep the receiver guest Wi-Fi-only, then exercise the real
-          # TrackingService NetworkCallbacks across Wi-Fi loss and recovery.
-          if ! "$ADB" -s emulator-5556 root; then
-            echo "WARN: adb root client disconnected during adbd restart; verifying reconnection."
-          fi
-          timeout --signal=TERM --kill-after=5s 60 "$ADB" -s emulator-5556 wait-for-device
-          guest_uid="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell id -u | tr -d '\r')"
-          test "$guest_uid" = "0"
-          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell svc data disable || true
-          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell settings put global mobile_data 0 || true
-          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell ip link set dev eth0 down
-          link_state="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell ip -o link show dev eth0 | tr -d '\r')"
-          if grep -Eq '<[^>]*UP[,>]|state UP' <<< "$link_state"; then
-            echo "FATAL_TOPOLOGY: receiver eth0 remained UP before AVD-N1: $link_state" >&2
-            exit 1
-          fi
-          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell iptables -I OUTPUT 1 -d "$RECEIVER_SUBNET" -j ACCEPT
-          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell iptables -I OUTPUT 2 -j REJECT
-          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell ip6tables -I OUTPUT 1 -j REJECT
-          "$ADB" -s emulator-5556 logcat -c
-          set +e
-          timeout --signal=TERM --kill-after=5s 240 "$ADB" -s emulator-5556 shell am instrument -w -r \
-            -e class "com.example.devicefinder.E4NetworkSwitchIntegrationTest#wifiLossAndRecoveryAdvanceProductionNetworkAndPathLifecycle" \
-            -e e4PeerIp "$SENDER_IP" "$PACKAGE" \
-            | tee "$RUNNER_TEMP/e4-network-switch-instrumentation.log"
-          NETWORK_SWITCH_STATUS=${PIPESTATUS[0]}
-          set -e
-          if [[ "$NETWORK_SWITCH_STATUS" -ne 0 ]] || \
-             ! grep -Fq "OK (1 test)" "$RUNNER_TEMP/e4-network-switch-instrumentation.log" || \
-             grep -Fq "FAILURES!!!" "$RUNNER_TEMP/e4-network-switch-instrumentation.log"; then
-            echo "AVD-N1 production Wi-Fi loss/recovery integration test failed."
-            "$ADB" -s emulator-5556 logcat -d -s E4NetworkSwitch:I TrackingService:I LanChat*:I \
-              > "$RUNNER_TEMP/e4-network-switch-logcat.log" || true
-            capture_network_state "AVD-N1 failure receiver" emulator-5556
-            cat "$RUNNER_TEMP/e4-network-switch-logcat.log" || true
-            exit 1
-          fi
-          "$ADB" -s emulator-5556 logcat -d -s E4NetworkSwitch:I TrackingService:I LanChat*:I \
-            > "$RUNNER_TEMP/e4-network-switch-logcat.log" || true
-          capture_network_state "AVD-N1 post-recovery receiver" emulator-5556
       - name: Upload dual-AVD network diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -542,8 +502,6 @@ jobs:
             ${{ runner.temp }}/e4-sender-instrumentation.log
             ${{ runner.temp }}/e4-receiver-instrumentation.log
             ${{ runner.temp }}/e4-network-state.log
-            ${{ runner.temp }}/e4-network-switch-instrumentation.log
-            ${{ runner.temp }}/e4-network-switch-logcat.log
             ${{ runner.temp }}/android-tmp/**
   build:
     needs: [detect-android-changes, validate-python, validate-windows-socket-binding, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
