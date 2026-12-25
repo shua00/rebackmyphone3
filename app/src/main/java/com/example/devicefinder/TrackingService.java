@@ -416,7 +416,7 @@ public class TrackingService extends Service implements LocationListener {
     private final java.util.concurrent.atomic.AtomicBoolean lanChatRouteRefreshPending =
             new java.util.concurrent.atomic.AtomicBoolean(false);
     private final Object lanChatRouteProbeLock = new Object();
-    private final java.util.Map<String, Long> lanChatRouteProbeLastAtMs = new java.util.HashMap<>();
+    private final java.util.Map<String, Long> lanChatRouteProbeLastAtElapsedMs = new java.util.HashMap<>();
     // Confirmed misses are peer-scoped; reservations are tied to a live challenge nonce.
     private final LanPeerDiscoveryBackoff lanPeerDiscoveryBackoff = new LanPeerDiscoveryBackoff();
     private final java.util.concurrent.ConcurrentHashMap<String, String> pendingPeerChallengeReservationTokens =
@@ -6809,7 +6809,7 @@ public class TrackingService extends Service implements LocationListener {
     private void retryPendingLanChatMessagesForPeer(String peerId) {
         if (peerId == null || peerId.isEmpty() || serviceDestroyed) return;
         // A verified peer-specific recovery event bypasses only this peer's probe cooldown.
-        synchronized (lanChatRouteProbeLock) { lanChatRouteProbeLastAtMs.remove(peerId); }
+        synchronized (lanChatRouteProbeLock) { lanChatRouteProbeLastAtElapsedMs.remove(peerId); }
         lanPeerDiscoveryBackoff.recordVerified(peerId);
         lanChatPeerRecoveryEvents.add(peerId);
         retryPendingLanChatMessages(false);
@@ -6828,7 +6828,7 @@ public class TrackingService extends Service implements LocationListener {
         if (recoveryEvent) {
             lanChatRecoveryEventPending.set(true);
             // A genuine global path/listener recovery is an explicit probe permission.
-            synchronized (lanChatRouteProbeLock) { lanChatRouteProbeLastAtMs.clear(); }
+            synchronized (lanChatRouteProbeLock) { lanChatRouteProbeLastAtElapsedMs.clear(); }
             lanPeerDiscoveryBackoff.clear();
         }
         if (serviceDestroyed || !lanChatRetryInFlight.compareAndSet(false, true)) return;
@@ -7445,16 +7445,16 @@ public class TrackingService extends Service implements LocationListener {
                 }
             }
             synchronized (lanChatRouteProbeLock) {
-                lanChatRouteProbeLastAtMs.keySet().retainAll(probeCandidatePeers);
+                lanChatRouteProbeLastAtElapsedMs.keySet().retainAll(probeCandidatePeers);
                 for (String peerId : probeCandidatePeers) {
                     if (peersWithFreshRoutes.contains(peerId)) {
-                        lanChatRouteProbeLastAtMs.remove(peerId);
-                    } else if (!lanChatRouteProbeLastAtMs.containsKey(peerId)) {
-                        lanChatRouteProbeLastAtMs.put(peerId, nowElapsed);
+                        lanChatRouteProbeLastAtElapsedMs.remove(peerId);
+                    } else if (!lanChatRouteProbeLastAtElapsedMs.containsKey(peerId)) {
+                        lanChatRouteProbeLastAtElapsedMs.put(peerId, nowElapsed);
                     }
                 }
                 long probeDeadline = LanChatOutboxWakePlanner.earliestRouteProbeAtMs(
-                        allTargets, peersWithFreshRoutes, lanChatRouteProbeLastAtMs, now,
+                        allTargets, peersWithFreshRoutes, lanChatRouteProbeLastAtElapsedMs, now,
                         lanPeerDiscoveryBackoff, nowElapsed);
                 earliestEligibleAtMs = Math.min(earliestEligibleAtMs, probeDeadline);
             }
@@ -7729,7 +7729,7 @@ public class TrackingService extends Service implements LocationListener {
             final String challengeIp = target.endpointIp;
             final int challengePort = target.endpointPort;
             // TS 2026-12-23 B1: reserve the per-peer cooldown at the directed-challenge queue boundary.
-            final long challengeProbeAtMs = android.os.SystemClock.elapsedRealtime();
+            final long challengeProbeAtElapsedMs = android.os.SystemClock.elapsedRealtime();
             final String challengeReservationToken = java.util.UUID.randomUUID().toString();
             final Long previousProbeAtMs;
             if (!lanPeerDiscoveryBackoff.reserve(challengePeerId, challengeReservationToken,
@@ -7738,13 +7738,13 @@ public class TrackingService extends Service implements LocationListener {
                 continue;
             }
             synchronized (lanChatRouteProbeLock) {
-                previousProbeAtMs = lanChatRouteProbeLastAtMs.get(challengePeerId);
-                if (!LanChatOutboxWakePlanner.shouldProbePeerNow(previousProbeAtMs, challengeProbeAtMs)) {
+                previousProbeAtMs = lanChatRouteProbeLastAtElapsedMs.get(challengePeerId);
+                if (!LanChatOutboxWakePlanner.shouldProbePeerNow(previousProbeAtMs, challengeProbeAtElapsedMs)) {
                     lanPeerDiscoveryBackoff.release(challengePeerId, challengeReservationToken);
                     pendingPeerChallengeDispatches.remove(challengePeerId, challengeDispatchToken);
                     continue;
                 }
-                lanChatRouteProbeLastAtMs.put(challengePeerId, challengeProbeAtMs);
+                lanChatRouteProbeLastAtElapsedMs.put(challengePeerId, challengeProbeAtElapsedMs);
             }
             final long challengeQueuedAt = android.os.SystemClock.elapsedRealtime();
             try {
@@ -7784,11 +7784,11 @@ public class TrackingService extends Service implements LocationListener {
                             if (isCurrentLanChatSocket(socket, socketGeneration)
                                     && !hasFreshLanChatPeerRoute(challengePeerId)) {
                                 synchronized (lanChatRouteProbeLock) {
-                                    Long currentReservation = lanChatRouteProbeLastAtMs.get(challengePeerId);
+                                    Long currentReservation = lanChatRouteProbeLastAtElapsedMs.get(challengePeerId);
                                     if (currentReservation != null
-                                            && currentReservation.longValue() == challengeProbeAtMs) {
-                                        if (previousProbeAtMs == null) lanChatRouteProbeLastAtMs.remove(challengePeerId);
-                                        else lanChatRouteProbeLastAtMs.put(challengePeerId, previousProbeAtMs);
+                                            && currentReservation.longValue() == challengeProbeAtElapsedMs) {
+                                        if (previousProbeAtMs == null) lanChatRouteProbeLastAtElapsedMs.remove(challengePeerId);
+                                        else lanChatRouteProbeLastAtElapsedMs.put(challengePeerId, previousProbeAtMs);
                                     }
                                 }
                             }
@@ -7800,10 +7800,10 @@ public class TrackingService extends Service implements LocationListener {
                 pendingPeerChallengeDispatches.remove(challengePeerId, challengeDispatchToken);
                 lanPeerDiscoveryBackoff.release(challengePeerId, challengeReservationToken);
                 synchronized (lanChatRouteProbeLock) {
-                    Long reservedAt = lanChatRouteProbeLastAtMs.get(challengePeerId);
-                    if (reservedAt != null && reservedAt.longValue() == challengeProbeAtMs) {
-                        if (previousProbeAtMs == null) lanChatRouteProbeLastAtMs.remove(challengePeerId);
-                        else lanChatRouteProbeLastAtMs.put(challengePeerId, previousProbeAtMs);
+                    Long reservedAt = lanChatRouteProbeLastAtElapsedMs.get(challengePeerId);
+                    if (reservedAt != null && reservedAt.longValue() == challengeProbeAtElapsedMs) {
+                        if (previousProbeAtMs == null) lanChatRouteProbeLastAtElapsedMs.remove(challengePeerId);
+                        else lanChatRouteProbeLastAtElapsedMs.put(challengePeerId, previousProbeAtMs);
                     }
                 }
                 FileLogger.log(this, "CHAT", "P2P directed challenge queue full peer=" + challengePeerId);
@@ -9414,7 +9414,7 @@ public class TrackingService extends Service implements LocationListener {
                     if (peerRecoveryEvents != null && peerRecoveryEvents.contains(peerId)) due.add(peerId);
                     continue;
                 }
-                Long lastProbeAtMs = lanChatRouteProbeLastAtMs.get(peerId);
+                Long lastProbeAtMs = lanChatRouteProbeLastAtElapsedMs.get(peerId);
                 if (lastProbeAtMs != null
                         && LanChatOutboxWakePlanner.shouldProbePeerNow(lastProbeAtMs, now)) {
                     due.add(peerId);
@@ -11613,7 +11613,7 @@ public class TrackingService extends Service implements LocationListener {
         handler.removeCallbacksAndMessages(null);
         // Permanently revoke this Service instance's wake timer before scheduler shutdown.
         lanChatOutboxWakeTimer.close();
-        synchronized (lanChatRouteProbeLock) { lanChatRouteProbeLastAtMs.clear(); }
+        synchronized (lanChatRouteProbeLock) { lanChatRouteProbeLastAtElapsedMs.clear(); }
         pendingPeerChallengeReservationTokens.clear();
         activeDispatchedPeerProbeTokens.clear();
         lanPeerDiscoveryBackoff.clear();
