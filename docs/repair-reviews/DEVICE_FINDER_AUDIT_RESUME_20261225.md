@@ -175,7 +175,7 @@
 - PR19: 173/173 path names are inventoried; currentization has mapped 30 changed paths and key semantic overrides, but is not a fresh source/blob/disposition review of every row.
 - Corrected ZL03 row 19: head 5cadabf54fd4 is already an ancestor of integration 69a035fa; PR17 original 45-file delta is already in mainline; no merge action. A/B/D retain semantic/test review; C is not absorbed.
 - Current total status: 44/44 inventory/relationship/initial disposition complete; 5 focused branch-line audits complete with selective candidates/blockers; overall unique-delta audit and PR19 currentization remain in progress; no absorption authorized or executed.
-- Latest cumulative ledger: commit 07dd0e8f045a6467c92098f2cc4f070e15a1d154; blob f926ea0adb7861ec284aec4ee439889a50d38c26.
+- Latest cumulative ledger: commit 9d1fa174b3ea7b29a0452a0bf0ec0015160615f9; blob a7298768818f88a77960d624c52cbe33af7c269e.
 - Next work starts at `test/zl03-batch-a-20261223`, not from a fresh branch scan. No code changes, no merge, no absorption.
 
 ## 18. P0 Primary parallel-branch audit completed and corrected (2026-12-25)
@@ -246,3 +246,17 @@ Continue with `fix/rs-ch-minimal-packages-20261213` and `fix/source-identity-hea
 
 ### Next audit
 Rescue2 Fragment Diagnostics completed in §10.2.5; continue with `test/zl03-batch-a-20261223` and its changed-verified-endpoint bypass-cooldown test, then PR #21 final review. Keep the F58 test-only gaps and F59 logging privacy/latency risk in the ledger.
+
+## 22. Rescue2 Fragment Diagnostics branch audit completed (2026-12-25)
+
+- Branch `test/rescue2-fragment-diagnostics-20261222` HEAD `a9f2658d8d97df2260a9ef65907be15e0d91f212`; 29 branch-only / 606 integration-only, merge-base `9d2a27c068e888d2a39b80596b9c784640a17e1e`, 11 paths. PR #16 closed/unmerged.
+- Final HEAD Run 51054382293 conclusion success: 7 checks success, Android Build skipped.
+- The 23 fragment/ACK/reassembly diagnostic event names, `chat_fragment_rejection_reason`, diagnostic callback, and rotating logger are already in current integration `rescue2.py`/`lan_p2p_core.py`; no runtime absorption and no whole-file replacement.
+- Current tests already cover same 378-fragment/899-byte listener integration, real production listener/process restart across services, durable partial fragments/final ACK probe, bounded message queue and ACK-lane priority, and most rejection reasons. Candidate process-restart/listener integration/message-overflow one-lane tests are duplicates or superseded.
+- Keep 5 categories / 7 test cases: 378-fragment per-fragment/final ACK loss; actual UDP listener message queue overflow + same-ID retry; ACK queue full while message lane remains independent; dispatcher worker exception then continues; rejection reason metadata/encoding/length and storage non-mutation/callback isolation. Adapt to current APIs; use isolated ports and assert one durable Inbox row.
+- Candidate diagnostics are synchronous RotatingFileHandler writes before some ACKs; bounded 4 MiB × 4 but no per-fragment latency/redaction test. Peer ID, message ID, source IP/port, fragment index are not redacted. Track F59/G-M24; do not log body; any export needs redaction/consent.
+- Latest cumulative ledger commit: 9d1fa174b3ea7b29a0452a0bf0ec0015160615f9; blob a7298768818f88a77960d624c52cbe33af7c269e.
+- No runtime changes, no merge, no build triggered by documentation update.
+
+### Next audit
+Continue with `test/zl03-batch-a-20261223` (TargetBuildAdmission changed-verified-endpoint bypass-cooldown test), then review PR #21 `integration/rescue2-fragment-899-regression-20261225` on its exact current head. After that finish Stage0 E2E missing scenarios and PR19 173-row currentization.
