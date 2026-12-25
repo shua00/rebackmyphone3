@@ -62,7 +62,7 @@
 | PR #17 ZL-03 A-D | Draft/Open，45 files，base stale | 按功能选择性审查，不整分支合并 |
 | PR #19 Stage-0 | Draft/Open，173 files，base stale | 173 文件旧清单需以当前 69a HEAD 重新映射 |
 | PR #20 Rescue2 receive regression | 已合并，merge commit `69a035fa...` | 已在当前 integration；不重复吸收 |
-| PR #21 Rescue2 fragment 899 regression | Open；base 正是 `69a035fa...`；head `bed89f22...` | `TEST_ONLY_PRIORITY_CANDIDATE`；10/10 checks success；未合并 |
+| PR #21 Rescue2 fragment 899 regression | Open；base snapshot `69a035fa...`，当前 integration 已前进 81 docs-only commits；head `bed89f22...` | `TEST_ONLY_SELECTIVE_CANDIDATE / REVIEWED / AWAIT_USER_APPROVAL`；10/10 checks success；mergeable=true；未合并 |
 | `fix/p0-ts-net-01-primary-ingress-lease` | 旧版 P0 前驱 | 由 Cross-Platform 演进版统一审查，不单独排批 |
 | `fix/p0-no-wifi-lease` | 关键语义已在当前主线 | `ALREADY_PRESENT`，不重吸收 |
 | `integration/ts-lc-listener-ack-gate`、`integration/ts-reg-03-unregister-cleanup` | ServiceRegistrationGate/测试 Blob 与当前主线匹配 | `ALREADY_PRESENT` |
