@@ -57,7 +57,7 @@ final class LanChatOutboxWakePlanner {
                 }
             }
             // A due peer behind the bounded 3x3 batch waits one short continuation slice,
-            // not a 1ms overdue-timer loop; its challenge gate still allows it immediately.
+            // not a 1ms overdue-timer loop; the shared scheduler rechecks the peer at its effective deadline.
             if (deadline <= now) deadline = safeAdd(now, LanChatRetryPolicy.OUTBOX_RETRY_FIRST_DELAY_MS);
             earliest = Math.min(earliest, deadline);
         }
