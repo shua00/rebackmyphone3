@@ -83,7 +83,7 @@ public final class E4DualAvdProductionDeliveryTest {
             if ("sender".equals(role)) {
                 runSender(bound.messenger, nonce);
             } else {
-                runReceiver(bound.messenger, nonce);
+                bound = runReceiver(context, bound, peerIp, nonce);
             }
             Log.i(TAG, "ROLE_DONE role=" + role + " nonce=" + nonce);
         } finally {
@@ -284,6 +284,7 @@ public final class E4DualAvdProductionDeliveryTest {
                     + " endpoint=" + status.getString("lastSentEndpoint"));
         }
         runAckLeaseRevocationRace(sender, nonce);
+        runFragmentRestartRecovery(sender, nonce);
     }
 
     /**
@@ -497,7 +498,72 @@ public final class E4DualAvdProductionDeliveryTest {
         }
     }
 
-    private static void runReceiver(Messenger receiver, String nonce) throws Exception {
+    /**
+     * AVD-N6 sender: hold selective ACK persistence until the receiver has stored
+     * the first eight fragments and restarted its Service process from the same DB.
+     */
+    private static void runFragmentRestartRecovery(Messenger sender, String nonce) throws Exception {
+        String messageId = "e4-gate1-" + nonce + "-fragment-restart";
+        String body = repeat('F', 2700);
+        Bundle hold = new Bundle();
+        hold.putString("messageId", messageId);
+        Bundle held = request(sender, E4CrossProcessSessionHarness.BLOCK_ACK_WORKER, hold);
+        assertTrue("N6 sender ACK executor must be held", held.getBoolean("ackWorkerBlocked"));
+
+        Bundle send = new Bundle();
+        send.putString("messageId", messageId);
+        send.putString("body", body);
+        Bundle admitted = request(sender, E4CrossProcessSessionHarness.SEND_LONG_MESSAGE, send);
+        assertTrue(admitted.getString("error", ""), admitted.getBoolean("ok"));
+        assertEquals("N6 2700-byte message must use nine fragments", 9,
+                admitted.getInt("fragmentCount"));
+
+        Bundle query = new Bundle();
+        query.putString("messageId", messageId);
+        Bundle ingress = null;
+        long ingressDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(45);
+        while (System.nanoTime() < ingressDeadline) {
+            ingress = request(sender, E4CrossProcessSessionHarness.ACK_RACE_STATUS, query);
+            assertTrue(ingress.getString("error", ""), ingress.getBoolean("ok"));
+            if (ingress.getInt("fragmentAckIngressPacketsObserved") >= 8) break;
+            Thread.sleep(50L);
+        }
+        assertNotNull(ingress);
+        assertTrue("all eight first-window fragment ACKs must be captured before worker release",
+                ingress.getInt("fragmentAckIngressPacketsObserved") >= 8);
+        assertTrue("fragment ACK persistence must still be blocked",
+                ingress.getBoolean("ackWorkerBlocked"));
+
+        // Give the receiver instrumentation time to kill and recreate only :e4_remote.
+        Thread.sleep(5_000L);
+        request(sender, E4CrossProcessSessionHarness.RELEASE_ACK_WORKER, null);
+
+        Bundle status = null;
+        long completionDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
+        while (System.nanoTime() < completionDeadline) {
+            status = request(sender, E4CrossProcessSessionHarness.SENDER_STATUS, query);
+            assertTrue(status.getString("error", ""), status.getBoolean("ok"));
+            if (status.getBoolean("allTargetsAcked")
+                    && "111111111".equals(status.getString("ackBitmap"))) break;
+            Thread.sleep(150L);
+        }
+        assertNotNull(status);
+        assertTrue("receiver restart must not lose the durable first-window ACK progress",
+                status.getBoolean("allTargetsAcked"));
+        assertEquals("all nine fragment ACK bits must become durable after restart",
+                "111111111", status.getString("ackBitmap"));
+        assertTrue("final ACK must settle the target after Inbox reconstruction",
+                status.getBoolean("targetAcked"));
+        Log.i(TAG, "N6_FRAGMENT_RESTART_RECOVERY messageId=" + messageId
+                + " ingressFragmentAcks=" + ingress.getInt("fragmentAckIngressPacketsObserved")
+                + " finalBitmap=" + status.getString("ackBitmap")
+                + " targetStatus=" + status.getString("targetStatus"));
+    }
+
+    private static Bound runReceiver(Context context, Bound initialBound,
+            String peerIp, String nonce) throws Exception {
+        Bound activeBound = initialBound;
+        Messenger receiver = activeBound.messenger;
         long deadline = System.nanoTime()
                 + TimeUnit.SECONDS.toNanos(RECEIVER_DEADLINE_SECONDS);
         for (int index = 0; index < 4; index++) {
@@ -581,6 +647,99 @@ public final class E4DualAvdProductionDeliveryTest {
                     + " bodyLength=" + expectedBody.length()
                     + " partialFragments=" + status.getInt("partialFragmentCount"));
         }
+        String restartMessageId = "e4-gate1-" + nonce + "-fragment-restart";
+        Bundle restartQuery = new Bundle();
+        restartQuery.putString("messageId", restartMessageId);
+        Bundle partial = null;
+        long partialDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
+        while (System.nanoTime() < partialDeadline) {
+            partial = request(activeBound.messenger, E4CrossProcessSessionHarness.RECEIVER_STATUS,
+                    restartQuery);
+            assertTrue(partial.getString("error", ""), partial.getBoolean("ok"));
+            if (partial.getInt("partialFragmentCount") == 8) break;
+            Thread.sleep(100L);
+        }
+        assertNotNull(partial);
+        assertEquals("receiver must persist all eight first-window fragments before restart",
+                8, partial.getInt("partialFragmentCount"));
+        assertEquals("persisted fragment indices must be contiguous before process death",
+                "0,1,2,3,4,5,6,7", partial.getString("partialFragmentIndexes"));
+        int oldPid = partial.getInt("pid");
+        String oldEpoch = partial.getString("serviceEpoch", "");
+        String databasePath = partial.getString("databasePath", "");
+
+        Bundle kill = request(activeBound.messenger, E4CrossProcessSessionHarness.KILL_PROCESS, null);
+        assertTrue(kill.getBoolean("killScheduled"));
+        assertEquals("the command must kill the dedicated receiver process",
+                oldPid, kill.getInt("scheduledPid"));
+        context.unbindService(activeBound.connection);
+        awaitProcessGone(context, oldPid);
+
+        activeBound = bind(context, E4RemoteProcessService.class);
+        Bundle configure = new Bundle();
+        configure.putString("e4PeerIp", peerIp);
+        Bundle restarted = request(activeBound.messenger,
+                E4CrossProcessSessionHarness.CONFIGURE_RECEIVER, configure);
+        assertTrue(restarted.getString("error", ""), restarted.getBoolean("ok"));
+        assertTrue("receiver Service process must be recreated",
+                restarted.getInt("pid") != oldPid);
+        assertNotEquals("new Service Epoch must be published after process restart",
+                oldEpoch, restarted.getString("serviceEpoch", ""));
+        assertEquals("the same durable SQLite database must be reopened",
+                databasePath, restarted.getString("databasePath", ""));
+
+        Bundle afterRestart = request(activeBound.messenger,
+                E4CrossProcessSessionHarness.RECEIVER_STATUS, restartQuery);
+        assertFalse("Inbox must not be committed before the ninth fragment arrives",
+                afterRestart.getBoolean("inboxPresent"));
+        assertEquals("eight partial fragments must survive the receiver process restart",
+                8, afterRestart.getInt("partialFragmentCount"));
+        assertEquals("all persisted fragment indices must survive process restart",
+                "0,1,2,3,4,5,6,7", afterRestart.getString("partialFragmentIndexes"));
+        Log.i(TAG, "N6_RECEIVER_RESTART_RESTORED oldPid=" + oldPid
+                + " newPid=" + restarted.getInt("pid")
+                + " oldEpoch=" + oldEpoch
+                + " newEpoch=" + restarted.getString("serviceEpoch", "")
+                + " partialFragments=" + afterRestart.getInt("partialFragmentCount")
+                + " databasePath=" + databasePath);
+
+        Bundle completed = null;
+        long inboxDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(150);
+        while (System.nanoTime() < inboxDeadline) {
+            completed = request(activeBound.messenger,
+                    E4CrossProcessSessionHarness.RECEIVER_STATUS, restartQuery);
+            if (completed.getBoolean("inboxPresent")) break;
+            Thread.sleep(150L);
+        }
+        assertNotNull(completed);
+        assertTrue("restarted receiver must complete Inbox after final fragment retransmission",
+                completed.getBoolean("inboxPresent"));
+        assertEquals("reassembled Inbox body must match the original message",
+                repeat('F', 2700), completed.getString("inboxBody"));
+        assertEquals("partial fragment cache must be cleared only after Inbox commit",
+                0, completed.getInt("partialFragmentCount"));
+        Log.i(TAG, "N6_RECEIVER_INBOX_COMMITTED messageId=" + restartMessageId
+                + " bodyLength=" + completed.getString("inboxBody").length()
+                + " partialFragments=" + completed.getInt("partialFragmentCount")
+                + " processPid=" + completed.getInt("pid"));
+        return activeBound;
+    }
+
+    private static void awaitProcessGone(Context context, int oldPid) throws Exception {
+        String processName = context.getPackageName() + ":e4_remote";
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline) {
+            String pids = executeShellCommand("pidof " + processName);
+            boolean oldPidPresent = false;
+            for (String value : pids.split("\\s+")) {
+                if (String.valueOf(oldPid).equals(value.trim())) oldPidPresent = true;
+            }
+            if (!oldPidPresent) return;
+            Thread.sleep(100L);
+        }
+        throw new AssertionError("receiver process did not exit after test kill; pid=" + oldPid);
+    }
+
     }
 
     /** Snapshot the live kernel UDP bind table before test teardown closes production sockets. */
