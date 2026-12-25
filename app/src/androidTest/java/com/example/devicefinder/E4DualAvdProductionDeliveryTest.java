@@ -315,7 +315,7 @@ public final class E4DualAvdProductionDeliveryTest {
         Bundle query = new Bundle();
         query.putString("messageId", messageId);
         Bundle beforeAckCommit = null;
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
         while (System.nanoTime() < deadline) {
             beforeAckCommit = request(sender, E4CrossProcessSessionHarness.DISCOVERY_STATUS, query);
             assertTrue(beforeAckCommit.getString("error", ""), beforeAckCommit.getBoolean("ok"));
