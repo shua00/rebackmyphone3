@@ -8726,10 +8726,13 @@ public class TrackingService extends Service implements LocationListener {
                     PendingPeerChallengeIngress timeoutIngress = pendingPeerChallengeIngress.get(nonce);
                     String timeoutPeerId = pendingPeerChallengeExpectedIds.get(nonce);
                     String timeoutToken = pendingPeerChallengeReservationTokens.remove(nonce);
-                    if (timeoutPeerId != null && timeoutToken != null
-                            && timeoutIngress != null && timeoutIngress.isCurrent()) {
-                        lanPeerDiscoveryBackoff.confirmMiss(timeoutPeerId, timeoutToken,
-                                android.os.SystemClock.elapsedRealtime());
+                    if (timeoutPeerId != null && timeoutToken != null) {
+                        if (timeoutIngress != null && timeoutIngress.isCurrent()) {
+                            lanPeerDiscoveryBackoff.confirmMiss(timeoutPeerId, timeoutToken,
+                                    android.os.SystemClock.elapsedRealtime());
+                        } else {
+                            lanPeerDiscoveryBackoff.release(timeoutPeerId, timeoutToken);
+                        }
                     }
                 }
                 clearPendingPeerChallenge(nonce);
@@ -11611,6 +11614,7 @@ public class TrackingService extends Service implements LocationListener {
         lanChatOutboxWakeTimer.close();
         synchronized (lanChatRouteProbeLock) { lanChatRouteProbeLastAtMs.clear(); }
         pendingPeerChallengeReservationTokens.clear();
+        activeDispatchedPeerProbeTokens.clear();
         lanPeerDiscoveryBackoff.clear();
 
         if (startupThread != null) {
