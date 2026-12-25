@@ -1865,6 +1865,121 @@ P0 与 CrossPlatform 候选均有 pendingLanChatListenerRetry、schedule/cancel 
 | Single replaceable retry | 匿名 postDelayed；无 pending identity slot；dequeued Runnable 无身份复核 | 有 pending identity slot/cancel helper 和执行时身份检查 | 有 pending identity slot/cancel helper 和执行时身份检查 |
 
 
+
+---
+
+## 4.20 U39 Endpoint Observation Provenance × U28 Recovery Snapshot（2026-12-25）
+
+### 4.20.1 当前源码事实与竞态闭环
+
+当前 integration baseline 69a035fa...：
+- lan_p2p_core.py SHA 0d947c83e3eb334c735b4c14506799d3bf06334d；
+- server2.py SHA 72b4709d5a78583af022e0e034a161dc44978d91；
+- record_peer() lines 128–188；
+- list_due_outgoing_peers() lines 698–738；
+- load_pending_outgoing_for_peer() lines 880–916；
+- list_known_peer_snapshot() lines 1299–1319；
+- complete_peer_challenge() lines 1410+；
+- server2 recovery worker lines 1433–1640。
+
+当前 record_peer() 的单行表约束为 PRIMARY KEY(receiver_scope, peer_id)，没有 Endpoint Observation timestamp/sequence。函数在 Handler 实际执行时取 now=time.time()，并将 endpoint_ip/port、last_seen_at 无条件更新为本次 Handler 的输入与执行时间。对同一 Peer：
+- peer.hello 以 status=suspect 写入来源 Endpoint；
+- chat.message 在 durable Inbox claim 后也以 status=suspect 写入来源 Endpoint；
+- complete_peer_challenge() 对 nonce 绑定的 Endpoint 写 status=active，并更新 last_verified_at/lease_expires_at；
+- 延迟完成的旧 chat.message Handler 后写入时，可能覆盖较新 active Endpoint，清除 last_verified_at 并把 Peer status 降为 suspect。
+
+所以 U39 不只是“last write wins endpoint”：它可以撤销一个较新、已通过 nonce challenge 的有效路由。Handler 完成时间不能代表 UDP 观察时间。
+
+### 4.20.2 U39 正确语义边界
+
+1. UDP ingress observation time 必须在 Listener recvfrom 返回后、提交到 BoundedPacketDispatcher 前捕获；不能等排队后的 Handler 开始执行才打时间戳。
+2. chat.message、peer.hello 都是认证的入站观察，但它们本身只证明单向来源可达，不能替代 nonce-bound peer.ack 的双向验证。
+3. suspect observation 不得覆盖或降级仍有效的 active route。它可以创建新的候选 Endpoint 记录，但不能把 Peer-wide compatibility row 直接改成 suspect。
+4. 旧 Message Handler 仍应完成 durable Inbox claim；其 stored ACK 仍发给该消息实际收到的 addr，不应改发到后来的 Endpoint。若 Listener Socket 已关闭，ACK 发送失败由发送方从新 Endpoint 重试；不能因新 Endpoint 而篡改原始消息的 ACK 目标。
+5. 多个 Endpoint 都可能分别完成 nonce challenge。长期模型应保留 Peer×Endpoint/Path route，而不是用单行 lan_peers 让最后完成的 Handler 决定唯一地址。lan_peers 可继续作为兼容摘要/首选 route，但必须由显式选择规则更新。
+6. 同一 Endpoint 的重复 suspect observation 可刷新该候选观察时间，但不得刷新 last_verified_at/lease；只有匹配 nonce、Peer、IP、port 的 peer.ack 才能激活精确 Route。
+
+### 4.20.3 U39 必需确定性测试
+
+**U39-A / delayed old Message cannot overwrite newer verified Endpoint**
+1. t1：Peer P 从 Endpoint A 发出 authenticated chat.message；UDP ingress 捕获 observed_at=t1，Dispatcher 将任务提交到 Message Lane。
+2. 测试在 _claim_chat_message 完成 durable Inbox claim 后暂停 A Handler，确保它还未执行 record_peer。
+3. t2>t1：P 从 Endpoint B 发出 challenge_only peer.hello，记录 B 为 suspect。
+4. t3：本端对 B 发出 nonce-bound challenge，B 返回匹配 peer.ack；complete_peer_challenge 将 B 激活。
+5. 释放 A Handler；A 继续完成 Inbox 与 stored ACK 流程。
+6. 断言：Inbox 只提交一次；旧 A 观察不能覆盖 B active Route、不能清除 B last_verified_at/lease、不能把 B 降为 suspect；ACK 仍针对原始 A datagram addr；A 只保留为历史/候选观察（若设计保留）。
+7. 同一测试分别在 Listener 未重绑定、Listener 已重绑定（旧 Socket closed）两种场景运行，区分 durable persistence 与 ACK transport。
+
+**U39-B / Handler completion order cannot replace ingress observation order**
+- 先捕获 A(t1)，再捕获 B(t2)，但让 B Handler 先 commit、A Handler 后 commit。
+- Endpoint selection/compatibility summary 必须依据 observed_at/evidence/version，而非 SQL commit 顺序。
+- 相同 timestamp 使用稳定 observation sequence/row ID tie-break；不得依赖线程调度。
+
+**U39-C / stale challenge completion cannot erase another valid route**
+- 对同一 Peer 保留 A、B 两个未过期 nonce challenge；
+- B 的 challenge 先完成，A 的旧 challenge 后完成；
+- 如果 A、B 都仍是有效、独立的双向 Route，则应保留两条 Route，不得因单行覆盖丢掉 B；若产品策略只允许一个 Preferred Route，选择必须由 freshness/quality policy 明确完成，而不是 Handler commit order。
+- 旧 nonce 过期、被消费或 endpoint mismatch 时不得激活。
+
+**U39-D / suspect observation cannot demote active route**
+- 当前 active B + 未过期 lease；
+- 收到另一个 Endpoint A 的 chat.message 或 HELLO；
+- A 进入 suspect candidate；B 仍 active，last_verified_at/lease 保留；
+- A 只有完成自身 nonce challenge 后才可独立 active。
+
+### 4.20.4 U28 Recovery Worker 当前跨查询竞态
+
+当前 server2 worker：
+1. list_due_outgoing_peers() 返回 Peer ID 列表；
+2. 独立调用 list_known_peer_snapshot() 读取当前 Peer endpoint；
+3. 迭代 Peer ID，调用 _resume_pending_v2_for_peer()；
+4. _resume_pending_v2_for_peer() 再次调用 load_pending_outgoing_for_peer()，使用第三次查询读到的当前 lan_peers.endpoint_ip/port；
+5. send_outgoing_packet()/fragment sender 发送。
+
+这些查询不在同一 SQLite transaction/一致性快照内。两个明确风险：
+- due scan 时 P 的 Endpoint A 是 active；scan 后 P 的 Endpoint 变为 B/suspect/expired；known snapshot 或 pending loader 读到 B；Worker 仍根据 A 时刻的 due ID 对 B 发送。
+- list_due_outgoing_peers() 的 fragment_count>1 分支只要求 t.last_endpoint 非空，不要求 Peer 当前 active/lease valid；但 load_pending_outgoing_for_peer() 最后 JOIN 当前 lan_peers 行，读取当前 Endpoint B，而不是明确使用此前成功发送的 t.last_endpoint A。它没有 p.status='active' 或 p.lease_expires_at>now 条件。
+
+这与 U39 形成闭环：旧观察可把 Peer 行改成 suspect/new endpoint；U28 Worker 随后跨查询读取新 Endpoint，并可能把它当作恢复目的地。
+
+### 4.20.5 U28 修复/验收建议
+
+优先用一个窄 storage API 取代三次分散读取：
+- load_due_peer_recovery_snapshot(db_path, sender_scope, receiver_scope, now_ms, limit)；
+- 在同一 SQLite read transaction 中返回 Peer ID、Route/Endpoint ID、endpoint_ip/port、route_version、status、lease_expires_at、observed_at、due target IDs、last_successful_endpoint；
+- 查询明确区分当前 active route 与历史 last-successful endpoint；
+- 不把 suspect/expired candidate endpoint 当作新的发送授权；
+- Worker 发送前使用 route_version/lease identity 做一次 compare-and-authorize；若 route 已改变，跳过并等待新 route event，不要重新查询后悄悄换成另一条未经验证 Endpoint。
+
+历史 Endpoint 语义：
+- t.last_endpoint / last_successful_endpoint 只能作为“此前确实成功发送过”的有限恢复证据；
+- 仅对该 target/message 的有界 retry budget 和明确的 fragment recovery policy 有效；
+- 不能把历史成功 Endpoint 写回 Peer 当前 active route；
+- 当前 active route 变更时，必须明确决定是沿用历史 Endpoint 做有限补发，还是等待新 nonce verification；不能由 JOIN 当前 lan_peers endpoint 隐式决定。
+
+必需测试：
+1. Due scan 捕获 A active/version 7；随后 B suspect/version 8；Worker 不得向 B 发送。
+2. Due scan 后 A lease 过期；Worker 不得继续把 A 当 current active route。
+3. Fragment retry 的 last_successful_endpoint=A，current peer candidate=B suspect；只能按显式历史 Endpoint policy 使用 A，不能悄悄改发 B。
+4. B 完成 nonce challenge/version 9 后，新 Recovery snapshot 可以向 B 发送。
+5. route version 在 snapshot capture 与 send admission 间变化时，compare-and-authorize 失败并 defer。
+6. 多个 Peer 的 due snapshot 不因单个 Peer endpoint update 交叉污染。
+7. Recovery worker 收到新的 route event 时 coalesce；不通过 1s polling 反复重查。
+
+### 4.20.6 处置
+
+- U39 / ENDPOINT_OBSERVATION_ORDER_RACE：CURRENT_SOURCE_CONFIRMED / MEDIUM-HIGH；按 Endpoint observation/evidence 设计，不吸收 P0 旧测试中“旧任务应覆盖新 Endpoint”的错误断言。
+- U28 / ENDPOINT_PROVENANCE_RECOVERY_RACE：CURRENT_SOURCE_CONFIRMED / MEDIUM-HIGH；需要原子 Recovery snapshot 与 send authorization。
+- 不直接整体吸收 P0 branch 的 lan_p2p_core.py/server2.py/rescue2.py；只保留测试场景、timestamp provenance、atomic snapshot helper 语义。
+- 保留当前 BoundedPacketDispatcher durable work 与 ACK lane 隔离；不得因 Listener 重绑定取消已经接受的 Inbox persistence。
+- 不增加周期轮询；Recovery 由 ACK/Peer route state change/Outbox due deadline event 唤醒，按单一 deadline scheduler 工作。
+
+## 8. 更正记录追加
+
+- C-047 / U39 verified-route demotion：延迟 chat.message 的 record_peer 不只是覆盖 Endpoint，还可把较新 nonce-verified active route 降级为 suspect 并清除 last_verified_at。U39 测试必须包含 active B，不只 challenge_only HELLO B。
+- C-048 / U28 fragment endpoint：fragment due scan 可由历史 t.last_endpoint 触发，但 pending loader JOIN 当前 lan_peers endpoint，可能把恢复发送从历史成功 A 隐式切换到新 suspect B。
+- C-049 / U39 ACK destination：旧 Message Handler 的 stored ACK 目标仍应是原始 datagram addr；不要把后来的 Peer preferred endpoint 替换成该消息 ACK 目标。
+
 ## 8. 更正记录追加
 
 - C-040 / P0-4 interpretation：旧 Dispatcher task 在 Listener rebind 后完成 Inbox 持久化是有效语义；其旧 Socket ACK send 在已关闭 Socket 上失败。该测试不是旧 Socket 发送授权证明。
