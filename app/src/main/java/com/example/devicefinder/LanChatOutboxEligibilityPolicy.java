@@ -15,6 +15,7 @@ import java.util.Set;
  * per-target build gate and transactional markAttempt() remain authoritative at dispatch.
  */
 final class LanChatOutboxEligibilityPolicy {
+    // TS 2026-12-25: evaluate one bounded candidate snapshot before the 9-message retry cap.
     private LanChatOutboxEligibilityPolicy() {}
 
     static List<LanChatStore.PendingMessage> selectEligibleMessages(
