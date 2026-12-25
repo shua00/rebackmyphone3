@@ -19,7 +19,7 @@
 3. **Feature/gap/branch/CI indexes**: cumulative ledger §§10–14 contain BRANCH_DISPOSITION, FEATURE_ABSORPTION_LEDGER F01–F42, INTEGRATION_GAP_REGISTER, exact-SHA TEST_CI_EVIDENCE_INDEX and proposed absorption order.
 4. **U10**: current WindowBuilder and CrossPlatform WindowPolicy both fail the window-boundary partial-ACK case. Bitmap `1111111101000000` returns `[8,10,11,12,13,14,15]`; expected selective retry is `[8]`. Candidate policy is not ready. Also, duplicate fragment ACKs return true from Store and schedule another advance; no bitmap-progress dedupe exists (§4.12.7).
 5. **Path A→B**: current integration already has verified Path B continuation with identical encoded datagram bytes and no new retry epoch. Preserve it; do not replace it with the old CrossPlatform RetryDispatcher callsite.
-6. **U11**: markAttempt precedes final per-fragment ACK gate; a concurrent ACK can cause all datagrams to be skipped after attempt_count was charged. No unique reservation compare-release exists.
+6. **U11**: markAttempt precedes final per-fragment ACK gate; a concurrent ACK can cause all datagrams to be skipped after attempt_count was charged. Preferred fix: charge-on-first-send inside Target Gate + Path Gate immediately before socket.send; CAS reservation release is fallback only.
 7. **517-fragment receive**: current Coordinator reads the full Session on each arrival; CrossPlatform candidate adds indexed scalar completeness check and one full read after completion. Performance candidate, benchmark API25/30/35 first.
 8. **P0/R-Discovery lineage correction**: both are parallel branches, not CrossPlatform ancestors. P0 runtime semantics are represented by CrossPlatform's evolved Admission/PathSet; its unique test ideas are listed in §10.2. R-Discovery snapshot code/tests are represented by CrossPlatform; no separate merge.
 9. **PR and CI states**:
@@ -48,7 +48,7 @@
 ## 5. Next work — continue in this order
 
 1. **U10**: implement explicit ACK_CONTINUATION vs INITIAL_OR_TIMEOUT modes; boundary bitmap `1111111101000000` → [8], interior holes → only holes before last ACK, no later ACK → wait, timeout → all missing; suppress duplicate ACKs for already-processed bitmap while retaining final completion probe.
-2. **U11**: design unique attempt reservation token/epoch + compare-release; prove zero-send refund, concurrent Path reservations, partial-send no-refund.
+2. **U11**: add beforeSendAdmission inside Target Gate + Path Gate; charge only the first actual datagram; distinguish ACK skip/stale path/budget denial/I/O failure; preserve Path A→B endpoint charge semantics. Use token CAS only if the dual-Gate placement is infeasible.
 3. **P0 unique tests**: resolve endpoint evidence precedence; evaluate old Listener socket during backoff against Lease/Generation rules; adapt old-task durable persistence-after-rebind test with dynamic ports.
 4. **B12**: explicitly named matrix only covers B01–B11; B12 is still UNVERIFIED. Search remaining branch tests/commit history before closing.
 5. **PR19 path rows**: old 173-path ledger is historical inventory; D1 now implemented, D2/D3 partial, P6 missing, P8 partial. Do not merge PR19.
