@@ -633,3 +633,16 @@
 - **本轮状态：** N3生产调用链已有强CI覆盖，暂不重复实现。当前双AVD仍通过N1/N2降低网络回调、Listener生命周期和单Wi-Fi交付的真机需求；多路径切换本身尚未被AVD证明。无生产运行时改动。
 
 **状态：** \`N3_EXISTING_CI_11_OF_11_PASSED / PRODUCTION_PATH_A_FAILURE_TO_PATH_B_DISPATCH_VERIFIED / ACK_NOT_INFERRED_FROM_UDP_SEND / REAL_DUAL_LAN_PATH_AVD_NOT_AVAILABLE_IN_CURRENT_TOPOLOGY / NO_FAKE_PATH_B_TEST / NEXT_N3_NEGATIVE_RACE_AUDIT_AND_N4_ACK_LEASE_REVOKE\`
+
+
+### 26.9 AVD-N4真实UDP ACK已入站、Listener Lease先撤销、异步ACK后落账竞态（2026-12-25）
+
+- **实现方式：** 在Debug-only \`E4CrossProcessSessionHarness\`中加入ACK执行队列阻塞/释放命令和入站计数。测试先将发送端真实\`TrackingService.lanChatAckExecutor\`队列阻塞，再通过两台独立AVD的真实UDP发送一条短消息；接收端生产Service完成Inbox提交并回发真实\`chat.ack\`。发送端生产ACK Listener收到数据报后，调用\`handleSecondaryLanRealtimePacket()\`捕获当前Listener Lease/RouteBinding对应的不可变\`AckIngressReceipt\`，随后把持久化任务排在阻塞队列之后。
+- **竞态窗口：** 测试等待发送端确认已捕获ACK入站数据报（不是仅等待对端发送），随后执行真实\`svc wifi disable\`；等待发送端NetworkCallback发布\`OFFLINE\`、Network Generation和Path Revision均前进，确认旧Listener Lease已撤销，再释放ACK持久化队列。
+- **核心断言：** 已捕获的精确ACK Receipt允许其唯一对应的消息目标在Lease撤销后完成持久化；与此同时，旧Socket不再current、旧DispatchContext不再current、旧PathVersion不再current、ResourceOwner保持revoked。ACK提交不能恢复或复活旧Listener。随后重新启用Wi-Fi，验证新Network Generation恢复。
+- **实测证据（Gate1 #88，Run \`51714882151\`，提交\`3449f036\`）：** 1/1 Job success。Job日志明确记录：发送端两条常规长消息均完成\`bitmap=111111111 / targetStatus=acked\`；N4消息接收端\`RECEIVER_INBOX_COMMITTED\`，bodyLength=61；发送端在Wi-Fi关闭并完成路径撤销后记录\`N4_ACK_COMMITTED_AFTER_LEASE_REVOKE\`，\`ackPackets=1\`、\`networkGeneration=3\`、\`pathRevision=3\`、\`oldSocketCurrent=false\`、\`oldPathCurrent=false\`。测试同时断言\`targetAcked=true\`、旧DispatchContext失效、旧ResourceOwner inactive，随后Wi-Fi恢复。Build #4580（Run \`51714882142\`）10/10 Jobs success；其前一提交Build #4579（Run \`51714876861\`）亦10/10 Jobs success。
+- **与已有CI测试的关系：** 现有\`TrackingServiceAuthenticatedAckUdpIntegrationTest\`和\`LanChatAckIngressReceiptTest\`已覆盖确定性Receipt身份匹配、捕获后撤销、仅允许精确持久化、禁止用过期Lease授权后续Continuation。N4新增的价值是把同一竞态放到真实Android NetworkCallback、真实双AVD UDP、独立Service进程和生产ACK执行队列中验证，而不是再复制一套纯模拟测试。
+- **边界：** 本测试验证“ACK先入站捕获、Lease后撤销、异步持久化再执行”的单消息最终ACK路径；它不等同于ACK分片窗口Continuation在撤销后恢复，也不覆盖多LAN Path A→B。后者继续按N3边界由CI确定性用例和真实STA+AP/热点设备验收承担。
+- **变更范围：** 新增的队列阻塞、ACK入站计数和竞态命令均在Debug E4 Harness；androidTest只操作测试AVD Wi-Fi。无生产Release运行时逻辑改动。工作仍在\`integration/device-finder-mainline\`，生产权威分支未改，PR #19未合并。
+
+**状态：** \`AVD_N4_REAL_UDP_ACK_CAPTURE_BEFORE_WIFI_LEASE_REVOKE_PASSED / EXACT_ACK_RECEIPT_PERSISTED_AFTER_REVOKE / OLD_SOCKET_CONTEXT_PATHVERSION_OWNER_STAY_STALE / WIFI_RECOVERED / GATE1_88_PASSED / BUILD_4580_10_OF_10 / NO_RELEASE_RUNTIME_CHANGE / NEXT_AVD_MATRIX_REVIEW\`
