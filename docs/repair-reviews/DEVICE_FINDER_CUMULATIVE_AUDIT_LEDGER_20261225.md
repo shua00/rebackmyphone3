@@ -205,7 +205,7 @@ Cross-Platform 候选：
 
 ### 4.5 RESCUE2_FRAGMENT_FAULT_TESTS
 
-- PR #21 当前 base 正是 integration HEAD，10/10 checks success；测试真实 UDP listener/dispatcher/handler，覆盖 378 片、重复/重试 ACK、899-byte valid message/fragment、bad HMAC reject 和拒绝后继续接收。
+- PR #21 base snapshot 69a035fa is 81 commits behind current integration; intervening changes are docs-only and GitHub marks mergeable=true. Current test file already covers 378 fragments and 899-byte chat.message; PR adds valid/bad-HMAC 899-byte chat.fragment plus post-reject listener recovery. Exact head CI 10/10.
 - PR #16 closed/unmerged 的独有资产包括接收进程重启 SQLite 恢复、UDP queue overflow 后 ACK channel 仍工作、dispatcher restart/backpressure/worker failure。
 - 避免重复：PR #21 已覆盖部分 378-fragment listener path；PR #16 保留其独立 restart/overflow/dispatcher tests。只吸收适配当前主线后的测试，不覆盖 runtime 文件。
 
@@ -261,7 +261,7 @@ Audit 分支 exporter 有 ZIP manifest/hash、32 files/32MiB 名义预算、100 
 | Cross-Platform Stage-0 E2E | 同上源码树 | 独立进程/Windows/Linux/Armbian jobs 成功 | 不覆盖 proxy/shared DB/完整长分片/三服务优雅关闭 |
 | PR #17 ZL-03 | `5cadabf54fd4ae5dcb345bb9dcf2f920298570b1` | 8/8 | 与当前 integration 分叉 |
 | 当前 integration | `69a035faad62d96dd06499d46d29d7de0b2d80d0` | 10/10 | 当前 integration 基线，不代表生产权威分支 |
-| PR #21 Rescue2 fragment 899 | `bed89f22bcc81a6adc2afbd64d3766f8c92dd866` | 10/10 | PR open，尚未合并 |
+| PR #21 Rescue2 fragment 899 | `bed89f22bcc81a6adc2afbd64d3766f8c92dd866` | 10/10 | PR open/mergeable；test-only delta reviewed; await user approval |
 | Rescue2 fragment diagnostics | `a9f2658d8d97df2260a9ef65907be15e0d91f212` | 7 success + Android build skipped | PR #16 closed/unmerged |
 | Fragment build observability | `0acdc263e3cab423dc3a4400c909a5f868e33bf6` | 10/10 | 旧全包构建调用模型，WakeLock 不可直接照搬 |
 | RS/CH minimal package | `6e5284898c7672e29bb70506da78d030725d33b6` / Run `49317220470` | 10 success，Android build skipped | Build Identity/runtime closure 仍有边界 |
@@ -962,7 +962,7 @@ Cross-Platform 新增 `LanChatRecoveryConcurrencyIntegrationTest.java` SHA `de72
 | 11 | `fix/rs-ch-minimal-packages-20261213` @ `6e5284898c76` | 910/839 | 3f48995e | 100 | `AUDIT_COMPLETE / SELECTIVE_CANDIDATES / NO_BRANCH_MERGE`；同一身份/头部工作线最终入口；另含独立 ADB batch 候选，token/ZIP 资源风险未解决 |
 | 12 | `fix/source-identity-header-safety-20261213` @ `6a927db839ac` | 865/839 | 3f48995e | 96 | `LINEAGE_PREDECESSOR / NO_SEPARATE_MERGE`；是 RS/CH final 的祖先（45 commits behind）；其 Android/Python identity、Header Tool 安全改动已在 final 入口复核 |
 | 13 | `integration/device-finder-mainline` @ `e0bc6c71190b` (snapshot before this docs update) | docs-only +8 / runtime 0 | 69a035fa | docs only | `CURRENT_INTEGRATION`；runtime 基线 69a，累计审计台账在本分支持续维护 |
-| 14 | `integration/rescue2-fragment-899-regression-20261225` @ `bed89f22bcc8` | 1/0 | 69a035fa | 2 | `PR21_TEST_ONLY_PRIORITY_CANDIDATE`；10/10 checks success，PR #21 Open/Unmerged |
+| 14 | `integration/rescue2-fragment-899-regression-20261225` @ `bed89f22bcc8` | 1/81 | 69a035fa | 2 | `PR21_TEST_ONLY_REVIEWED / AWAIT_USER_APPROVAL`；10/10 checks，base 后续 81 commits 仅 docs；mergeable=true；仅 F61 测试增量，排除 branch trigger |
 | 15 | `integration/rescue2-receive-regression-20261225` @ `ff41c908e252` | 1/1 | 6866d54b | 2 | `PR20_ALREADY_MERGED_BY_SQUASH`；PR #20 已合并，不重复吸收原分支 |
 | 16 | `integration/ts-lc-listener-ack-20261209` @ `ff6fa9406c40` | 11/786 | 8b38832d | 5 | `ALREADY_PRESENT_OR_SUPERSEDED`；ServiceRegistrationGate 核心和测试已在当前主线，旧 TrackingService 不覆盖 |
 | 17 | `integration/ts-lc-listener-ack-gate-20261209` @ `464c0c0846e7` | 10/785 | 83fb3cf8 | 6 | `ALREADY_PRESENT_OR_SUPERSEDED`；ServiceRegistrationGate 与当前 Blob 相同 |
@@ -1328,7 +1328,7 @@ Workflow 变更：
 | F38 | TransmitOrderGate | CrossPlatform | Current fair ReentrantLock already serializes send phase; candidate reserves ticket after packet build and may consume discovery attempt before dispatch | `NOT_JUSTIFIED` | require lock wait/hold performance evidence before reconsidering |
 | F39 | ServiceRegistrationGate / ACK Receipt / Listener Runtime | TS/R-ACK branches | Core code/tests already exact or evolved in current integration | `ALREADY_PRESENT_OR_SUPERSEDED` | no duplicate absorption |
 | F40 | E4 dual-AVD integration gate | Current integration | dual-AVD delivery/UDP topology/network switch/cross-process harness already present | `CURRENT_ACCEPTANCE_CAPABILITY` | retain; does not replace Stage0 three-service E2E |
-| F41 | Rescue2 Fragment 899 regression | PR #21 `bed89f22bcc8` | test-only branch one commit ahead of current base; 10/10 checks | `TEST_ONLY_PRIORITY_CANDIDATE` | user review/merge approval; no runtime change |
+| F41 | Rescue2 Fragment 899 chat.message regression | PR #21 `bed89f22bcc8` | Current integration already tests 899-byte chat.message; PR21 adds chat.fragment variant | `BASE_CASE_ALREADY_COVERED / SEE F61` | Do not duplicate old chat.message test; retain only chat.fragment delta F61 |
 | F42 | Dialer recovery UX | CrossPlatform | current 5678 Elder Mode/4321 Self Check; candidate 8866 Recovery Mode + Device Admin return handling | `OPTIONAL_UX_CANDIDATE` | separate product approval, not core runtime |
 | F43 | Endpoint observation order/provenance（U39） | P0_1 test + current Python `record_peer` | 当前 suspect peer upsert uses Handler completion time and can demote newer nonce-verified route to suspect | `MEDIUM_CURRENT_GAP` | capture ingress timestamp/sequence + evidence kind; per-Peer×Path candidate routes; combine with U28 atomic worker snapshot |
 | F44 | Startup Service Instance Ownership / B12 | B01-B12 branch `d805cc57508b`; CrossPlatform `8aeaad3e9481` | 当前 TrackingService `9a5cc9075b8c` 有 startupThread/serviceInstanceId，但无 activeStartupServiceInstanceId、startupOutcome/stage、ownsStartupState；onDestroy 较晚才置 serviceDestroyed | `MEDIUM_PRIORITY_SELECTIVE_CANDIDATE` | owner-fenced stage/terminal/READY writes；stale Service 不能 start worker/publish READY；onDestroy 早期 fence + DESTROYED；跨类去重后吸收 B12 tests |
@@ -2400,7 +2400,7 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 - 仍待完成的分支/PR 专题审计：
   1. Rescue2 branch audit 已完成（§10.2.5）；不再列为待审分支。统一测试批次仍需适配 F58 的 5 类/7 个测试用例，并处理 F59/G-M24 同步日志延迟与标识符隐私风险。
   2. ZL03 Batch A branch audit 已完成（§10.2.6）；不再列为待审分支。统一测试批次仅保留 F60 ACK-after-build/before-reservation Store race test。
-  3. integration/rescue2-fragment-899-regression-20261225（PR #21）：精确 head CI 通过但尚未合并；仍需按当前主线语义做最终测试审查与用户批准。
+  3. PR #21 已在 §10.2.7 完成审计：10/10 CI、mergeable=true、仅测试增量；不再列为待审 PR。F61 保留为测试候选，G-M26 为合并前的小幅断言加强；等待用户批准，不自动合并。
   4. INIT-04 Stage0 线性谱系：CrossPlatform 的三服务 E2E 仍缺 proxy/shared DB/long fragments/rescue2 reverse send/all-service graceful drain；不得将 predecessor 的主要入口审过误说成所有独有测试均已结案。
   5. 其他尚未逐项核验的远端分支独有提交/测试差异：需继续按 §10 BRANCH_DISPOSITION 的 PENDING/SELECTIVE 标记核对，不重新盘点全部分支。
 - 已按继承关系归并而不逐分支合并的 predecessor（Recovery、Three-Service、Unified Repair、Network Snapshot、Startup 等）已有谱系归属和主要功能入口审查；最终仍要确保每项独有测试/行为有明确 disposition，不能仅凭祖先关系自动判定吸收。
