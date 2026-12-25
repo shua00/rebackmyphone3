@@ -2082,6 +2082,69 @@ Current integration lan_p2p_core.py SHA 0d947c83e3eb334c735b4c14506799d3bf06334d
 - **C-051 / Fragment historical endpoint path**：load_outgoing_fragment_targets_for_peer 已有 active-lease-or-last_endpoint 选择策略并有测试覆盖；U28 修复不得破坏该历史 Endpoint 有界恢复路径。due-scan worker 的 _resume_pending_v2_for_peer 仍可绕过它。
 - **C-052 / Dispatcher observation metadata**：当前 Dispatcher queue item 只有 envelope/socket/address；所有 Handler 完成顺序都无法恢复真实 UDP ingress 顺序。增加可选 metadata，不改变协议包/HMAC，也不破坏三参数测试 Handler。
 
+
+---
+
+## 5.1.3 PR #19 173-path inventory 的当前语义覆盖/更正表（2026-12-25）
+
+PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0e6f03a29，base 仍停在 dfd5f6a4bde551a13501f26799266277e4870f7a。以 runtime baseline 69a035fa... 对 head compare：diverged，merge-base 3f48995e857212dd42b94063f9e2e398511f8161，source ahead 1407 / integration ahead 773，仍 173 changed files。不能直接合并。
+
+旧 production ledger 514079224156b294a45e732071908a5ed8436d73 已有 173/173 path inventory 和原始 disposition；本节不改写生产权威文件，而是在 integration cumulative ledger 中给出当前语义覆盖。下表列出所有因本轮 U/F 审计而需要更正或细化的关键 PR19 path rows；未列路径继续沿用旧 173-path inventory 的文件级 note，但必须按 30-path currentization §5.1.2 解释当前 Blob/状态。旧 disposition counts 不再当作当前吸收状态统计，最终需由本表+旧 inventory 重算。
+
+| PR19 row | Path / old code | 当前语义状态 / 新处置 | 证据与剩余边界 |
+|---:|---|---|---|
+| 13,54 | LanChatFragmentReceiveCoordinator.java / Test (R5) | KEEP_CURRENT + SELECTIVE_PERFORMANCE_CANDIDATE | 候选 scalar completeness COUNT(*) 避免每片完整 materialize Session；API25/30/35 SQLite timing/query plan 未测。Path A→B model tests 不是真实 UDP ingress。 |
+| 14,55 | LanChatFragmentRetryDispatcher.java / Test (P3) | NO_PARALLEL_DISPATCHER_CLASS | 当前 WindowAdvance + per-fragment dispatchIfPending + Path A→B exact-byte fallback 已提供主要 Lease/Path checks；只提取测试思想，不覆盖当前协调器。 |
+| 15,56 | LanChatFragmentWindowPolicy.java / Test (S2) | STRUCTURE_SUPERSEDED; U10 SEMANTIC_FIX_REQUIRED | 不增加平行 Policy；当前 Builder 与 CrossPlatform Policy 都有 window-boundary partial-ACK bug，U10 按 §4.12 设计修正。 |
+| 16,57 | LanChatListenerInstance.java / Test (P10) | SELECTIVE_CANDIDATE | 当前缺 instance-level ingressReady/STARTING grace/stop 后拒绝迟到 READY；CrossPlatform 有状态实现和测试。 |
+| 17,58 | LanChatListenerPathAdmissionPolicy.java / Test (P2) | HIGH-PRIORITY CANDIDATE | 当前 Primary admission 不要求完整 PathPlan/usable primary；保留 API21–22 verified legacy fallback，不接受 pathless wildcard start。 |
+| 18,59 | LanChatListenerPathPlan.java / Test (P10) | HIGH-PRIORITY CANDIDATE | 当前缺 instanceToken、snapshot-stale、preferred-primary mismatch rebind；与 per-path snapshot fingerprint 一起验收。 |
+| 19,60 | LanChatListenerRetryBackoff.java / Test (P10) | DO_NOT_ABSORB_AS_IS | Candidate MAX_FAILURES/NO_RETRY 被 F51 stop-intent ordering bug 使计数无法增长；结合 P0 pre-revoke snapshot + exact current owner/generation + single pending retry slot + bounded max 5。 |
+| 20,62 | LanChatOutboxEligibilityPolicy.java / Test (D1) | IMPLEMENTED / CURRENT_EQUIVALENT | 当前 integration 已新增、接入 TrackingService 并有 tests；从待吸收队列移除，不重复吸收。 |
+| 21 | LanChatPathDatagramSender.java (P10) | KEEP_CURRENT; TARGETED_GUARD_REVIEW | 当前 Path DispatchContext/LanDispatchGate 保留；只比较候选额外 guard 是否有独立的实际发送授权，不能重复加锁。 |
+| 22,49,63 | LanChatPathRegistry.java / Selector / Tests (P10) | KEEP_MULTIPATH_REGISTRY; SELECTIVE_FRESHNESS/FAILURE_ACCOUNTING | 当前 Peer×Path Registry 已存在；需审查 fresh-route-only selection 和 dispatch failure accounting，不替换整类。 |
+| 24,68 | LanChatStore.java / PersistenceTest (R4/P10) | KEEP_CURRENT_STORE; U11 GAP OPEN | 当前 39-test Store suite 保留；attempt 在 ACK recheck/实际 UDP send 前记账，需唯一 reservation token 或 gate 内 beforeSendAdmission；不做裸 attempt_count--。 |
+| 25,70 | LanChatTransmitOrderGate.java / Test (P4) | DO_NOT_ABSORB | 当前 fair ReentrantLock 已串行发送；候选 Gate 在 packet build 后才 reserve ticket，且可能提前消耗 discovery attempt；无锁瓶颈/延迟证据。 |
+| 26,71 | LanHotspotState.java / Test (D3) | PARTIAL_REGISTRY; STATE_MACHINE MISSING | 当前 LanHotspotInterfaceRegistry 已接入，但缺 ENABLED/DISABLED/FAILED 稳定状态过滤及 transitional state suppression；候选状态类可选择性吸收。 |
+| 28,74,139,155 | LanNetworkPath.java / Test; lan_p2p_network_paths.py / Test (P7/P10) | OEM_CLASSIFICATION_PENDING | 当前没有 isPointToPoint/virtual classification；不要 blanket reject Wi-Fi Direct/P2P；需真实 OEM/接口证据。 |
+| 29,30,53,76 | LanPathLifecycle / ResourceOwner / DispatchContext / Tests (P10) | HIGH-PRIORITY CANDIDATE | 当前缺 per-Path Snapshot Fingerprint/isCurrentSnapshot；snapshot-only update 可让旧 DispatchContext 在物理撤销前继续 current；候选 guard 需 Path A/B isolation test。 |
+| 31,77 | LanPeerDiscoveryBackoff.java / Test (D2) | PARTIAL_ANDROID_IMPLEMENTATION | 当前 helper + WakePlanner 已接入；仍缺 Python deadline worker、持久化/重启语义和完整跨服务 peer state ownership。 |
+| 32–34,47,48,65,78–80,99,101,168 | PeerHelloDeduplicator/RecoveryProbePlan/RouteAdmission/related tests (F1) | FUSION_ONLY; NO_STANDALONE_COPY | 当前统一 Peer/Path/ACK owners 已覆盖部分语义；只映射独有行为，不新建第二套 registry/scheduler。Peer×Path Registry 与 SQLite compatibility marker CAS 仍需保留独立性。 |
+| 35,82,83 | LanSocketBinding.java / BroadcastListener Tests (P1/P10) | SELECTIVE_PORT_POLICY CANDIDATE | 当前 AP wildcard ingress 仍用 8888；候选 8887/8889/8890 最多三条并保留 8888 unicast，需端口冲突/多 AP/STA+AP验证；不复制旧 binder。 |
+| 36,86 | LanTransferPathSet.java / Test (P10) | SELECTIVE_PATHSET_CANDIDATE | 当前多于一个 unrepresented AP candidate 可能整体拒绝；候选只隔离重叠/冲突集合，保留独立 STA/AP；保留 Primary Wi-Fi/route fingerprint 语义。 |
+| 39,75 | NetworkSnapshotProvider.java / BuilderTest (A2) | KEEP_CURRENT_PROVIDER | 当前 Provider + NetworkReader seam + NSP-02 Service publication tests + API30 dual-AVD real adapter evidence 更完整；不覆盖为候选旧 Provider。 |
+| 41,92 | TrackingService.java / LifecycleTest (R2/P9) | WHOLE-FILE REJECTED; SELECTIVE F44–F51 | 继续只提取 startup owner fence、bounded retry、Primary admission/handoff/retry accounting、Hotspot/network wake 等窄语义；82 candidate test methods 不等于 68 missing tests。 |
+| 42–46,103–106 | Diagnostic Bundle / report models / tests (D4/P12) | DEFERRED / PRIVACY-REVIEW | 当前 DiagnosticReport pipeline 保留；Exporter 缺 total archive hard cap/redaction/streaming gzip cap，不能因 173-file presence 就吸收。 |
+| 50,149 | LanChatAckIngressReceiptTest / ingress ownership contract (P15) | CURRENT CORE RETAINED; ONE ASSERTION CANDIDATE | ACK Receipt核心 Blob/方法覆盖已在主线；只提取 Peer compatibility marker 不能授权 RouteBinding 的独立断言。 |
+| 52 | LanChatBroadcastIngressPortPolicyTest (P1) | SELECTIVE_TEST CANDIDATE | 与端口 helper 同批；当前 8888 wildcard ingress/单播冲突边界仍待解决。 |
+| 57,61,81 | ListenerInstance/Runtime/PrimaryListener lifecycle tests | SELECTIVE_TEST/RUNTIME CANDIDATE | 当前 ListenerRuntime/Lease/Owner 基础保留；候选 ingressReady、broadcast role retirement、STARTING grace 和旧失败不能污染新 READY 的竞态测试仍有价值。 |
+| 64,89,100,102 | PendingReceive/SecondaryIngress tests (P13) | TEST-ONLY MAPPING REQUIRED | 当前 receive coordinator/secondary listener 已有部分测试；需逐项去重并保留真实 ListenerRuntime/DispatchGate evidence。 |
+| 72,90,93,95,96,98 | MultiNetworkStress/CrossCallback/Maintenance/Network registration/PathGeneration tests (P13) | SELECTIVE_INTEGRATION_TEST CANDIDATE | 当前有 NetworkCallback lifecycle/rollback/PathGeneration partial tests；candidate cross-callback, destroy-register, maintenance coalescing, 10k burst 等需方法级去重，不能按文件缺失直接吸收。 |
+| 88 | DeviceAdmin UI test (D7) | DEFERRED | 与 LAN core 无直接依赖，保留延后。 |
+| 91,150 | HotspotReceiverLifecycle / hotspot event contract (D3) | SELECTIVE_TEST CANDIDATE | Registry tests已在主线；stable state、transitional suppression、registration fence、coordinator cancellation 仍缺。 |
+| 97 | NetworkCallbackRegistrationRollbackTest (T1) | KEEP_CURRENT | 当前主线更完整版本保留，不替换。 |
+| 108,138,141 | chat.py / lan_p2p_core.py / server2.py (P6) | STAGE0_RUNTIME MISSING; SELECTIVE CANDIDATE | 当前仍无 DF_* port override、Stop Event、deadline-aware recovery worker；1s wait/sleep polling仍在。Stage0 candidate也有 U39 observation-order缺口及 U40 stale READY backoff窗口，不能整文件覆盖。 |
+| 140 | rescue2.py (D5/P6 mixed scope) | SPLIT DISPOSITION | ADB/device-selection/diagnostic expansion D5 deferred；Stage0 UDP port/Stop Event/worker lifecycle P6 selectively review；当前 diagnostics additions must be preserved。 |
+| 143 | Android endpoint provenance contract (P10) | TEST CANDIDATE / U39-U28 | 当前没有跨 Handler ingress observation ordering 或 Recovery route snapshot/authorization tests；与 Python U39/U28 分开，不混同。 |
+| 145 | Outbox path reservation contract (P10) | TEST CANDIDATE / U11 | unique reservation identity/compare-release 或 beforeSendAdmission；部分发送保留 attempt/endpoint evidence。 |
+| 154 | tests/test_lan_p2p_core.py (P8) | KEEP_CURRENT + SELECTIVE STAGE0/P0 TESTS | 当前更大 suite 保留；P0-4 durable queued task after Listener rebind 可测试化，P0-2 ready=true assertion 必须反转，P0-3 old Socket send policy需单独决定；U39/U28新测试未覆盖。 |
+| 156,157,169–171 | real-socket E2E/recovery scan/Windows-POSIX lifecycle/listener isolation (P8) | PRIORITY TEST CANDIDATE; NOT INTEGRATED | CrossPlatform真实三进程 E2E 主体有效，但 proxy/shared DB/long fragments/rescue2 reverse send/all-service graceful drain仍缺；Windows fixed ports/posix reserve TOCTOU需修正。 |
+| 158 | Three-node simulator (P14) | SELECTIVE TEST CANDIDATE | 两端迁移、稳定收件人集合、retired-path ACK recovery 五项仍需适配当前 Path/ACK owners。 |
+| 159,161 | Secondary listener / transfer event-driven contracts (P2) | PARTIAL / SELECTIVE TEST | AP readiness/alternate port/revoke-before-close/bounded bind retry/shared reconcile snapshot 仍待实现；保留 event-driven no-polling。 |
+| 165 | Server2 active peer discovery UI (P6) | SELECTIVE TEST CANDIDATE | limited-broadcast fallback 需与 U02 explicit IP target 不扩大到所有接口的约束一起审查。 |
+
+### 5.1.4 PR19 disposition 计数与吸收批次更正
+
+1. 旧 PR19 Full Ledger 的 173/173 路径 inventory 仍有效，但原始 disposition counts 是以 a5dda integration 为基线，不能作为 69a current status 的最终统计。
+2. D1 rows 20/62 已实现，不再是 pending；D2 rows 31/77 部分实现；D3 rows 26/71 部分实现。
+3. R5 rows 13/54 不是简单“只加 loader seam”：有独立 517-fragment completeness-check 性能候选，先测 SQLite 再决定。
+4. S2 rows 15/56 的类结构被替代，但 U10 的边界语义在当前 Builder 和 CrossPlatform Policy 都仍有缺陷。
+5. P10 rows 12/16/18/19/21/22/29/30/36/41/53/57/59/60/61/63/68/74/76/83/86/98 等必须按 §4.10–4.19 的新发现更新，不能笼统称为“source delta pending”。
+6. P6 rows 108/138/141 和 mixed-scope row 140 不能说“Stage0 runtime partially present”：当前 Python runtime still lacks port/stop/deadline worker; Stage0 candidate itself still has U39/U40 issues.
+7. F46–F51 是从 P0 平行分支发现的当前 Primary Listener gaps；它们不是 PR19 原始 173-file count 的新增路径，但直接改变 PR19 TrackingService/Listener/Retry path 的吸收条件。
+8. U39/U28 当前 Python gaps 也不是通过复制 PR19 Python files 就能修复；Stage0 runtime/test必须带 ingress timestamp + route authorization contract。
+9. PR #19 继续保持 Draft/Open/Unmerged；用户复核前不合并。最终吸收需按 §14 的依赖顺序组织批次，并对每批在当前精确 integration SHA 重跑完整 CI/双 AVD gate。
+
 ## 8. 更正记录追加
 
 - C-040 / P0-4 interpretation：旧 Dispatcher task 在 Listener rebind 后完成 Inbox 持久化是有效语义；其旧 Socket ACK send 在已关闭 Socket 上失败。该测试不是旧 Socket 发送授权证明。
