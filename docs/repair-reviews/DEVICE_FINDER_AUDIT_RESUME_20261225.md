@@ -173,3 +173,28 @@
 - PR19: all 173 path names inventoried; currentization is 30-path baseline delta plus semantic overrides, not yet a fresh source/blob/disposition re-review of every one of the 173 rows.
 - Latest ledger update commit: 4d988083a016b0776672b9d3493aff4cfcc2f4d9; blob 5a488a0e00eded1093d00b6339cd094053c46d75.
 - Next work must start from §10.2, not rescan all 44 branches. No code changes, no merge, no absorption.
+
+
+## 18. P0 Primary parallel-branch audit completed and corrected (2026-12-25)
+
+- P0 branch `fix/p0-ts-net-01-primary-ingress-lease-20261203` HEAD `6fec8eb5b8198e57c8f9e1939436fe4f9cd16648`; merge-base with current integration and CrossPlatform is `74cce04635644a6e783254684bf1a93cfd835304`; 146 branch-only commits, 1262 integration-only, 17 net changed files. CrossPlatform has 1896 branch-only commits vs P0; branches are parallel, no ancestry.
+- P0 runtime review is complete at the final-tree/17-file scope. Do not call it fully superseded by CrossPlatform: PathSet/AdmissionPolicy prefer CrossPlatform, F46/F47/F07 have CrossPlatform equivalents, but P0-only valid fixes F48-F51 are not in CrossPlatform/current integration.
+- F48 P0 wakes an absent Primary Listener on stable complete PathPlan + hotspot event; current/CrossPlatform do not.
+- F49 P0 removes the incorrect HTTP report failure -> local UDP Listener restart coupling; current/CrossPlatform still contain it.
+- F50 P0 acquires MulticastLock only after socket publication and exact current ingress Context/Lease/Owner/Generation validation; current/CrossPlatform acquire too early.
+- F51 P0 snapshots external stop intent before self-revoke; current/CrossPlatform revoke first and therefore suppress ordinary failure accounting.
+- P0 final CI Run 47493794802: 6 checks success, validate-python failed (629 tests, 4 failures, 1 skipped), Android Build skipped. All 12 P0 static TrackingService contract tests passed. P0_1 three service subcases timed out before the endpoint assertion; P0_4 rescue2 explicitly failed because its test TimeNamespace stub omitted strftime. P0_1 expected old Handler to overwrite newer HELLO, which is the wrong assertion direction; invert it for U39. P0_2 expected ready=true during receive backoff; invert to alive=true/ready=false for U40/F52. P0_3 old socket outbound send remains a policy candidate, not an approved behavior. P0_4 durable Inbox persistence after Listener rebind is valid test-only intent but needs harness fix and dynamic source ports.
+- P0 Python chat.ack route guard test and fragment ACK continuation test are already present in current integration; fragment continuation has evolved to WindowBuilder/PayloadCache/Path-B exact-byte fallback, so do not import P0 old method.
+- Latest cumulative ledger update: commit 80fdaecb5250f1c15f31f8ad2c565e5701fb132d; blob 39aa2909aaa2e8ec4c7ed8433810fc21ade2700e.
+- No runtime code changed, no PR merged, no build triggered by this documentation update.
+
+### Next audit starting point
+Continue from §10.2 remaining list:
+1. Finish R-Discovery branch 8 unique commits: verify commit/file delta and each test/behavior against current Path/DispatchContext, then record final disposition.
+2. Audit Fragment Build Observability 16 commits/4 files and its energy evidence boundary.
+3. Audit RS/CH Build Identity + Header Safety branches as separate candidate pair.
+4. Audit Rescue2 Fragment Diagnostics test assets one by one, including dynamic ports, queue/backpressure, restart and privacy boundaries.
+5. Audit ZL03 Batch A unique test candidate and PR #21 final review.
+6. Finish PR19 173-row current Blob/status currentization.
+7. Stage0 E2E remaining scenarios: proxy/shared DB/long fragments/rescue2 reverse send/all-service graceful drain.
+Each item must be checkpointed in this resume file and cumulative ledger immediately after completion. Do not rescan all 44 branches; do not start absorption without explicit user approval.
