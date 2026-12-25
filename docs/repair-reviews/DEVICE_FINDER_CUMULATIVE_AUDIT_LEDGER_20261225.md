@@ -934,3 +934,81 @@ Cross-Platform 新增 `LanChatRecoveryConcurrencyIntegrationTest.java` SHA `de72
 - **C-026 / PR19 D2/D3 更正**：当前 integration 已有 `LanPeerDiscoveryBackoff`、`LanChatOutboxWakePlanner`、`LanHotspotInterfaceRegistry`；D2/D3 应为 partial，而不是全未实现。
 - **C-027 / PR19 E4/P8 更正**：当前 integration 已增加 E4 dual-AVD、UDP topology、Network switch、cross-process session tests/workflow；P8 为 partial，不再写成完全未集成。
 - **C-028 / PR19 173 paths count**：当前 integration 与 PR19 Cross-Platform source 的精确 compare 仍是 173 changed files；旧 173-path inventory 数量不变，但 disposition 必须按当前 69a 主线状态重算。
+
+
+---
+
+## 10. 全部 44 个远端分支 BRANCH_DISPOSITION（2026-12-25）
+
+统一比较基线：integration runtime HEAD `69a035faad62d96dd06499d46d29d7de0b2d80d0`。表中：
+- `B/I` = branch-only commits / integration-only commits；
+- `Δfiles` = GitHub compare changed file count；
+- `MB` = merge-base 前 8 位；
+- 这些数字描述 Git 历史关系，不表示所有 changed files 都是可吸收增量。
+- 当前 integration branch 文档 HEAD 为 `b3c2cd5efb5794c7c821bdfded95c41cacbe218f`，在 69a 后只有本累计审计文档提交；runtime 基线仍是 69a。
+
+| # | Branch @ HEAD (12-char) | B/I | MB | Δfiles | BRANCH_DISPOSITION / 后续动作 |
+|---:|---|---:|---|---:|---|
+| 1 | `archive/rescue2-diagnostics-2026-11-27` @ `f610cdbb9767` | 0/2857 | f610cdbb | 0 | `ARCHIVE_ANCESTOR / NO_ACTION` |
+| 2 | `audit/lan-p2p-third-party-package-20261217` @ `068261cc057d` | 2011/773 | 3f48995e | 300 | `AUDIT_ASSET_ONLY`；保留 U01–U38 发现/测试/证据，不合并 Audit 分支 |
+| 3 | `feature/lan-p2p-v2-only` @ `0dd263c78d0b` | 279/509 | 6d480106 | 48 | `PRODUCTION_AUTHORITY`；生产权威边界，integration 不替代它 |
+| 4 | `feature/lan-p2p-v2-only2` @ `481dc2cf6f9e` | 0/2915 | 481dc2cf | 0 | `ANCESTOR / NO_ACTION` |
+| 5 | `fix/ci-test-lifecycle-races-20261203` @ `1244ed339ad1` | 4/1264 | 0f83ec63 | 2 | `ALREADY_PRESENT_OR_SUPERSEDED`；DiagnosticExecutorTest 已相同，Lifecycle 语义由当前专用测试覆盖 |
+| 6 | `fix/dialer-recovery-selfcheck-20261212` @ `8d0cc92f41de` | 531/773 | 3f48995e | 59 | `LINEAGE_PREDECESSOR`；属于 B01→Startup→Snapshot→Log3776→CrossPlatform 逻辑链，不独立合并 |
+| 7 | `fix/lan-p2p-vpn-path-filter` @ `e37b2d712224` | 0/2210 | e37b2d71 | 0 | `ANCESTOR / NO_ACTION` |
+| 8 | `fix/p0-ts-net-01-no-wifi-lease-20261209` @ `490da0825dd5` | 6/787 | 37502e4b | 6 | `FUNCTIONALLY_PRESENT / NO_BRANCH_MERGE`；Path fingerprint/reserved-target 语义已在当前主线，保留差异证据 |
+| 9 | `fix/p0-ts-net-01-primary-ingress-lease-20261203` @ `6fec8eb5b819` | 146/1262 | 74cce046 | 17 | `PARALLEL_CANDIDATE`；不是 CrossPlatform 祖先。CrossPlatform 有相似 Admission/PathSet 语义，但该分支仍有独有增量，需单独检查，不整分支合并 |
+| 10 | `fix/primary-snapshot-dispatch-20261210` @ `a6bf44e941d8` | 526/773 | 3f48995e | 56 | `LINEAGE_PREDECESSOR`；由 network-refresh/multipath 线演进到 CrossPlatform |
+| 11 | `fix/rs-ch-minimal-packages-20261213` @ `6e5284898c76` | 910/773 | 3f48995e | 100 | `SELECTIVE_BUILD_PROVENANCE_CANDIDATE`；Build Identity、RS/CH 包、Armbian 包、Header Tool 分批审查 |
+| 12 | `fix/source-identity-header-safety-20261213` @ `6a927db839ac` | 865/773 | 3f48995e | 96 | `HISTORICAL_PREDECESSOR`；比 fix/rs 少 45 commits，统一通过 fix/rs 作为最终审查入口 |
+| 13 | `integration/device-finder-mainline` @ `b3c2cd5efb57` | docs-only +5 / runtime 0 | 69a035fa | docs only | `CURRENT_INTEGRATION`；runtime 基线 69a，累计审计台账在本分支持续维护 |
+| 14 | `integration/rescue2-fragment-899-regression-20261225` @ `bed89f22bcc8` | 1/0 | 69a035fa | 2 | `PR21_TEST_ONLY_PRIORITY_CANDIDATE`；10/10 checks success，PR #21 Open/Unmerged |
+| 15 | `integration/rescue2-receive-regression-20261225` @ `ff41c908e252` | 1/1 | 6866d54b | 2 | `PR20_ALREADY_MERGED_BY_SQUASH`；PR #20 已合并，不重复吸收原分支 |
+| 16 | `integration/ts-lc-listener-ack-20261209` @ `ff6fa9406c40` | 11/786 | 8b38832d | 5 | `ALREADY_PRESENT_OR_SUPERSEDED`；ServiceRegistrationGate 核心和测试已在当前主线，旧 TrackingService 不覆盖 |
+| 17 | `integration/ts-lc-listener-ack-gate-20261209` @ `464c0c0846e7` | 10/785 | 83fb3cf8 | 6 | `ALREADY_PRESENT_OR_SUPERSEDED`；ServiceRegistrationGate 与当前 Blob 相同 |
+| 18 | `integration/ts-reg-03-unregister-cleanup-20261209` @ `220a6e532e65` | 15/784 | 4207f33b | 6 | `ALREADY_PRESENT_OR_SUPERSEDED`；API23 compatibility/registration rollback tests 已相同或被当前更完整版本替代 |
+| 19 | `integration/zl03-a-d-20261223` @ `5cadabf54fd4` | 199/509 | 6d480106 | 45 | `PR17_SELECTIVE_CANDIDATE`；PR #17 Draft/Open，分叉且 base stale，按 A/B/C/D 功能台账处理 |
+| 20 | `main` @ `4235cdc258c7` | 15/4098 | 1dafa815 | 1 | `HISTORICAL_BASELINE / NO_ACTION` |
+| 21 | `test/fragment-build-observability-20261222` @ `0acdc263e3ca` | 1324/773 | 3f48995e | 161 | `SELECTIVE_TIMING_AND_WAKELOCK_CANDIDATE`；相对 CrossPlatform 只有 16 commits/4 files，Timing 可适配，WakeLock 需 API30/35 能耗测量 |
+| 22 | `test/init-b01-b12-fault-injection-20261212` @ `d805cc57508b` | 571/773 | 3f48995e | 61 | `LINEAGE_PREDECESSOR`；通过 Dialer/Startup/Snapshot/Log3776 线审查；B12 覆盖仍未证实 |
+| 23 | `test/lan-ap-path-admission-d-20261213` @ `fade9842dba3` | 826/773 | 3f48995e | 88 | `LINEAGE_PREDECESSOR`；Unified Repair 的祖先，最终以 CrossPlatform 语义入口审查 |
+| 24 | `test/lan-multipath-acceptance-b-20261213` @ `631d9bddf76d` | 811/773 | 3f48995e | 86 | `LINEAGE_PREDECESSOR`；不独立合并 |
+| 25 | `test/lan-multipath-runtime-c-20261213` @ `63e4babc82f0` | 819/773 | 3f48995e | 87 | `LINEAGE_PREDECESSOR`；不独立合并 |
+| 26 | `test/lan-multipath-unified-repair-20261213` @ `81404edc6b0b` | 1038/773 | 3f48995e | 118 | `LINEAGE_PREDECESSOR`；CrossPlatform 是其后继 +369 commits |
+| 27 | `test/lan-p2p-log3776-recovery-20261215` @ `08e93e4e7dff` | 1290/773 | 3f48995e | 158 | `LINEAGE_PREDECESSOR`；517-fragment/Outbox/ACK 测试按 §4.12–4.13 选择性提取 |
+| 28 | `test/lan-p2p-recovery-init04-integration-20261217` @ `e2e72ea1e1b5` | 1366/773 | 3f48995e | 169 | `INIT04_STAGE0_LINEAGE_PREDECESSOR`；与 Three-Service/CrossPlatform 构成线性谱系 |
+| 29 | `test/network-refresh-idempotency-20261212` @ `ff59716293bc` | 597/773 | 3f48995e | 61 | `LINEAGE_PREDECESSOR`；后续由 multipath B/C/Unified/CrossPlatform 演进 |
+| 30 | `test/primary-snapshot-base-20261210` @ `84bb5b17a482` | 202/773 | 3f48995e | 24 | `LINEAGE_BASE`；后续由 primary-snapshot-dispatch 等分支演进 |
+| 31 | `test/r-ack-receipt-race-20261210` @ `bbf019c8798e` | 13/777 | 599b8588 | 12 | `ALREADY_PRESENT_OR_SUPERSEDED`；ACK Receipt/RetryProbe 核心 Blob 与当前主线相同 |
+| 32 | `test/r-ack-retry-gate-cleanup-20261210` @ `727e6cd84c7d` | 7/777 | 599b8588 | 11 | `OVERLAPPING_HISTORICAL_CANDIDATE`；与 r-ack-receipt-race 重叠，不独立排批 |
+| 33 | `test/r-discovery-resource-characterization-20261210` @ `9ad1fa201d3c` | 210/773 | 3f48995e | 27 | `PARALLEL_CANDIDATE`；不是 Unified Repair 祖先，有 8 个独有 commits；CrossPlatform 重实现相似 Snapshot stale/Primary mismatch 语义，但独有测试仍待核对 |
+| 34 | `test/rescue2-fragment-diagnostics-20261222` @ `a9f2658d8d97` | 29/536 | 9d2a27c0 | 11 | `TEST_ONLY_CANDIDATE`；PR #16 Closed/Unmerged，保留 378-fragment/UDP/process restart/queue overflow tests，不合并整分支 |
+| 35 | `test/stage0-cross-platform-faults-20261218` @ `4331df018530` | 1407/773 | 3f48995e | 173 | `PR19_PRIORITY_SELECTIVE_CANDIDATE`；PR #19 Draft/Open/Unmerged，逐功能审查，不整分支 merge |
+| 36 | `test/stage0-three-service-e2e-20261218` @ `4ac2c6e5b750` | 1368/773 | 3f48995e | 169 | `INIT04_STAGE0_LINEAGE_PREDECESSOR`；CrossPlatform 后继 +39 commits |
+| 37 | `test/startup-ready-instance-isolation-20261212` @ `6ee49c9a822b` | 560/773 | 3f48995e | 61 | `LINEAGE_PREDECESSOR`；Startup Ready 状态机通过 CrossPlatform 最终入口审查 |
+| 38 | `test/trackingservice-network-snapshot-extraction-20261212` @ `522961efe2b9` | 808/773 | 3f48995e | 85 | `LINEAGE_PREDECESSOR`；Network Snapshot builder/test 语义通过 CrossPlatform 最终入口审查 |
+| 39 | `test/zl03-batch-a-20261223` @ `bd45f12aa404` | 180/509 | 6d480106 | 34 | `EQUIVALENT_RUNTIME_PLUS_TEST_GAP`；TargetBuildAdmission 已在主线，changed-verified-endpoint bypass cooldown 测试仍候选 |
+| 40 | `test/zl03-batch-b-20261223` @ `bacdec84dbf6` | 191/509 | 6d480106 | 36 | `EVOLVED_IMPLEMENTATION_PRESENT`；当前 OutboxWakePlanner + Backoff 更完整，不合并旧实现 |
+| 41 | `test/zl03-batch-c-20261223` @ `115451c1ca5c` | 195/509 | 6d480106 | 38 | `SUPERSEDED / DO_NOT_ABSORB`；per-message×peer packet cache 与当前 message-level payload cache/window builder 重复且缓存范围更大 |
+| 42 | `test/zl03-batch-d-20261223` @ `41af6b6f6231` | 160/509 | 6d480106 | 25 | `EQUIVALENT_IMPLEMENTATION_PRESENT`；当前 FileLogger 已有 bounded batch writer/queue/cleanup tests |
+| 43 | `test/zl04-target-admission-20261223` @ `dfd5f6a4bde5` | 0/300 | dfd5f6a4 | 0 | `ANCESTOR / NO_ACTION`；当前 integration 已包含该基线 |
+| 44 | `test/zte-init04-ready-gate-20261216` @ `4d0e0a512aff` | 1312/773 | 3f48995e | 159 | `INIT04_STAGE0_LINEAGE_PREDECESSOR`；作为 Recovery/Three-Service/CrossPlatform 的前序证据，不独立合并 |
+
+### 10.1 谱系分组与关键更正
+
+1. **当前祖先/无需吸收**：archive、feature2、fix/lan-p2p-vpn-path-filter、test/zl04。
+2. **INIT04 / Stage0 线性谱系**：ZTE INIT04 → Recovery → Three-Service → CrossPlatform；以 CrossPlatform 为最终审查入口。
+3. **Primary Snapshot / Multipath 线性谱系**：Primary Snapshot Base → Primary Snapshot Dispatch → Network Refresh → Multipath B → Runtime C → Unified Repair → CrossPlatform；AP Admission D 是 Unified Repair 祖先。
+4. **B01 / Startup / Log3776 线性谱系**：B01-B12 → Dialer → Startup Ready → Network Snapshot Extraction → Log3776 → CrossPlatform。
+5. **平行候选而非历史前驱**：
+   - P0 Primary Listener Admission 与 CrossPlatform 分叉；CrossPlatform 语义相似/更完整，但 P0 分支仍有独有提交，须保留单独 disposition。
+   - R-Discovery 与 Unified Repair/CrossPlatform 分叉；CrossPlatform 重实现部分谓词，不代表其 8 个独有提交/测试全部被继承。
+   - P0 no-WiFi、ZL03 A-D、Fix RS、Fragment Build Observability、Rescue2 Diagnostics、R-ACK、TS Listener Gate 都是独立候选或历史资产。
+6. **PR 状态**：PR #19 CrossPlatform Draft/Open；PR #17 ZL03 A-D Draft/Open；PR #21 Rescue2 Fragment 899 Open；PR #20 Rescue2 Receive 已合并；PR #16 Rescue2 diagnostics Closed/Unmerged。
+7. **绝不按 changed-file count 推断吸收量**：44 个分支中有大量历史祖先、平行分叉、已合并、测试资产和语义等价实现。只有逐项 Feature Ledger 才能决定是否吸收。
+
+## 8. 更正记录追加
+
+- **C-029 / P0 Primary lineage 更正**：`fix/p0-ts-net-01-primary-ingress-lease` 与 CrossPlatform 是平行分支（CrossPlatform 相对 P0 为 1896 ahead / P0 有 146 unique commits），不是 CrossPlatform 历史前驱。CrossPlatform 有相似 Admission/PathSet 语义，但 P0 独有增量仍需独立审查。
+- **C-030 / R-Discovery lineage 更正**：`test/r-discovery-resource-characterization` 与 Unified Repair 分叉（Unified 相对 R-Discovery 836 ahead / R-Discovery 有 8 unique commits），不是 Unified/CrossPlatform 祖先。CrossPlatform 重实现部分 Snapshot stale/Primary mismatch 谓词，不代表继承了 R-Discovery 全部测试/提交。
+- **C-031 / 44-branch inventory**：全部 44 个远端分支已按当前 69a runtime 基线重算 ahead/behind/merge-base/file count，并建立本节 BRANCH_DISPOSITION；仍有平行候选的独有测试需逐项审查，不能标记为全量完成。
