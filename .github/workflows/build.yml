@@ -399,6 +399,51 @@ jobs:
           SENDER_SUBNET="$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]+"/24").network)' "$SENDER_IP")"
           RECEIVER_SUBNET="$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]+"/24").network)' "$RECEIVER_IP")"
           test "$SENDER_SUBNET" = "$RECEIVER_SUBNET"
+
+          # Keep the direct guest-to-guest baseline on one unambiguous Wi-Fi
+          # transport. The Android Emulator exposes a competing cellular eth0
+          # on the same 10.0.2.0/24; do not let it become the default Network
+          # while this probe is explicitly testing Wi-Fi.
+          for serial in emulator-5554 emulator-5556; do
+            if ! "$ADB" -s "$serial" root; then
+              echo "WARN: adb root client disconnected during adbd restart; verifying reconnection."
+            fi
+            timeout --signal=TERM --kill-after=5s 60 "$ADB" -s "$serial" wait-for-device
+            guest_uid="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell id -u | tr -d '\r')"
+            test "$guest_uid" = "0"
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell svc data disable || true
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell settings put global mobile_data 0 || true
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell ip link set dev eth0 down
+            link_state="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell ip -o link show dev eth0 | tr -d '\r')"
+            if grep -Eq '<[^>]*UP[,>]|state UP' <<< "$link_state"; then
+              echo "FATAL_TOPOLOGY: $serial eth0 remained UP: $link_state" >&2
+              exit 1
+            fi
+          done
+          SENDER_IP="$(wait_wlan_ip emulator-5554)"
+          RECEIVER_IP="$(wait_wlan_ip emulator-5556)"
+          SENDER_SUBNET="$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]+"/24").network)' "$SENDER_IP")"
+          RECEIVER_SUBNET="$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]+"/24").network)' "$RECEIVER_IP")"
+          test "$SENDER_IP" != "$RECEIVER_IP"
+          test "$SENDER_SUBNET" = "$RECEIVER_SUBNET"
+          wait_wifi_default() {
+            local serial="$1"
+            local snapshot active
+            for _ in $(seq 1 30); do
+              snapshot="$("$ADB" -s "$serial" shell dumpsys connectivity | tr -d '\r')"
+              active="$(awk '/Active default network:/ {print $4; exit}' <<< "$snapshot")"
+              if [[ -n "$active" ]] && grep -F "network{$active}" <<< "$snapshot" | grep -q 'Transports: WIFI'; then
+                echo "$serial active default Network=$active is Wi-Fi"
+                return 0
+              fi
+              sleep 1
+            done
+            echo "FATAL_TOPOLOGY: $serial did not settle on a Wi-Fi default Network after eth0 isolation." >&2
+            "$ADB" -s "$serial" shell dumpsys connectivity || true
+            return 1
+          }
+          wait_wifi_default emulator-5554
+          wait_wifi_default emulator-5556
           "$ADB" -s emulator-5554 shell ip route
           "$ADB" -s emulator-5556 shell ip route
           # Record the guest routing tables; the instrumentation test binds sockets to
