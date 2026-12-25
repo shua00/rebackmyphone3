@@ -358,8 +358,10 @@ public final class E4DualAvdProductionDeliveryTest {
             assertNotNull(committed);
             assertTrue("the exact ACK receipt captured before revocation may commit its durable target",
                     committed.getBoolean("allTargetsAcked") && committed.getBoolean("targetAcked"));
-            assertEquals("exactly one real ACK ingress packet should have been captured",
-                    1, committed.getInt("ackIngressPacketsObserved"));
+            assertTrue("at least one real ACK ingress packet must be captured before Lease revocation",
+                    committed.getInt("ackIngressPacketsObserved") >= 1);
+            // The held ACK worker may let the bounded Outbox retry resend the message.
+            // Duplicate final ACK ingress is valid and must remain idempotent.
             assertFalse("the retired ACK Listener socket must not become current again",
                     committed.getBoolean("sessionSocketCurrent"));
             assertFalse("the captured old Listener DispatchContext must remain stale",
