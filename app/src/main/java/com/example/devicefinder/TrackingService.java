@@ -4939,6 +4939,22 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    // TS 2026-12-25: Keep report assembly testable without running the asynchronous HTTP worker.
+    static JSONObject buildReportNetworkObject(JSONObject snapshot, String[] wifi) throws org.json.JSONException {
+        JSONObject netObj = snapshot != null ? snapshot : new JSONObject();
+        String ssid = wifi != null && wifi.length > 0 && wifi[0] != null ? wifi[0] : "";
+        String bssid = wifi != null && wifi.length > 1 && wifi[1] != null ? wifi[1] : "";
+        String rssi = wifi != null && wifi.length > 2 && wifi[2] != null ? wifi[2] : "";
+        netObj.put("wifi_ssid", ssid);
+        netObj.put("wifi_bssid", bssid);
+        if (!bssid.isEmpty() && !"UNKNOWN".equalsIgnoreCase(bssid)) {
+            netObj.put("ap_bssid", bssid);
+        }
+        try { netObj.put("wifi_rssi", Integer.parseInt(rssi)); }
+        catch (Exception ignored) { netObj.put("wifi_rssi", -127); }
+        return netObj;
+    }
+
     // TS 2026-12-25: Provider-backed capture; only the latest complete observation publishes Generation.
     private JSONObject buildNetworkSnapshot() {
         return buildNetworkSnapshot(null);
@@ -5384,13 +5400,7 @@ public class TrackingService extends Service implements LocationListener {
 
                 PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE); json.put("is_screen_on", pm != null && pm.isInteractive()); json.put("uptime_ms", SystemClock.elapsedRealtime());
                 JSONObject battObj = new JSONObject(); battObj.put("level", battery[0]); battObj.put("is_charging", battery[1] == 1); json.put("battery", battObj);
-                JSONObject netObj = buildNetworkSnapshot();
-                netObj.put("wifi_ssid", wifi[0]);
-                netObj.put("wifi_bssid", wifi[1]);
-                if (wifi[1] != null && !wifi[1].isEmpty() && !"UNKNOWN".equalsIgnoreCase(wifi[1]))
-                    netObj.put("ap_bssid", wifi[1]);
-                try { netObj.put("wifi_rssi", Integer.parseInt(wifi[2])); }
-                catch (Exception ignored) { netObj.put("wifi_rssi", -127); }
+                JSONObject netObj = buildReportNetworkObject(buildNetworkSnapshot(), wifi);
                 // Do not backfill an empty per-network address with a process-wide interface scan.
                 json.put("network", netObj);
 
