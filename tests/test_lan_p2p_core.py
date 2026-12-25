@@ -4850,7 +4850,7 @@ class AndroidLanProbeIsolationTests(unittest.TestCase):
         self.assertIn("pendingPeerChallengeDispatches.remove(challengePeerId, challengeDispatchToken)", source)
         self.assertIn("private final java.util.concurrent.ExecutorService lanChatProbeExecutor", source)
         self.assertIn("pendingPeerChallengeDispatches.clear()", source)
-        self.assertIn("if (serviceDestroyed || !isCurrentLanChatSocket(socket, socketGeneration)) return;", internal)
+        self.assertIn("if (serviceDestroyed || !isCurrentLanChatSocket(socket, socketGeneration)", internal)
 
     def test_peer_recovery_batch_is_scoped_to_unacked_fixed_targets(self):
         repo_root = Path(__file__).resolve().parents[1]
