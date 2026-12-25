@@ -68,7 +68,7 @@
 | `integration/ts-lc-listener-ack-gate`、`integration/ts-reg-03-unregister-cleanup` | ServiceRegistrationGate/测试 Blob 与当前主线匹配 | `ALREADY_PRESENT` |
 | `test/r-ack-receipt-race`、`test/r-ack-retry-gate-cleanup` | ACK Receipt 核心类/测试与当前主线匹配或被更新实现替代 | 合并为历史证据，不重复排批 |
 | `fix/ci-test-lifecycle-races` | DiagnosticExecutor 测试已在当前主线；生命周期测试更完整 | `ALREADY_PRESENT_OR_SUPERSEDED` |
-| `test/fragment-build-observability-20261222` | 独立 16 commits；最终 HEAD 10/10 checks | Timing/diagnostic 选择性候选；WakeLock 待性能/能耗测量 |
+| `test/fragment-build-observability-20261222` @ `0acdc263e3ca` | 16 commits / 4 net paths vs CrossPlatform; Run 51036379229 10/10 incl Android Build | `TIMING_DIAGNOSTIC_SELECTIVE / WAKELOCK_DEFERRED`；WakeLock 当前覆盖每次消息预检，需当前 PayloadCache/Builder 适配与能耗证据 |
 | `test/rescue2-fragment-diagnostics-20261222` | 独立测试/诊断资产；PR #16 closed | 不整体吸收，保留差异化故障注入测试 |
 | `fix/rs-ch-minimal-packages-20261213` + `fix/source-identity-header-safety-20261213` | 逻辑连续的 Build Identity/最小包/Header Tool 工作线 | 合并为一个逻辑审查单元，四个独立功能批次 |
 | `archive/rescue2-diagnostics-2026-11-27` | 历史归档 | 不吸收 |
@@ -426,6 +426,33 @@ CI：
 - 不吸收：候选旧版 `NetworkSnapshotProvider`；与当前相同的 `LanNetworkEventFilter`；未接入的 `DirectedChallengeAdmissionRegistry`。
 - 暂缓/需裁决：activeTether 准入范围扩大、point-to-point/virtual interface 分类、5 次失败硬停止的自愈策略、最多 3 条 AP wildcard ingress 的容量边界。
 - 本批仅源码/测试/CI 静态复核；未修改 runtime、未运行候选测试、未合并分支。
+
+### 10.2.3 Fragment Build Observability 分支（16 commits / 4 net changed paths；完成本轮源码审计）
+
+精确关系与 CI：
+- Branch `test/fragment-build-observability-20261222` HEAD `0acdc263e3cab423dc3a4400c909a5f868e33bf6`；相对 CrossPlatform `4331df0185300fc3ccc3e00cb03c8de0e6f03a29`：16 branch-only / 99 CrossPlatform-only，merge-base `6bd346eb9cbd642e920212b5c62a048d19ce18f4`，4 net changed paths。
+- 16 commits：fragment build timing、timing tests、branch CI enable/restore、diagnostic guard tests、per-build CPU WakeLock、WakeLock lifecycle tests、minSdk21 compatibility、concurrency/failure test fixes。
+- 4 paths：`.github/workflows/build.yml`（+2/-1）、新增 `LanChatBuildWakeLockGuard.java`、`TrackingService.java`（+122/-18）、新增 `FragmentBuildTimingTest.java`。
+- Final HEAD Run `51036379229`：10/10 checks success，包含 Android `build`、Python、Windows/Linux simulators、Rescue2、Windows socket binding、Armbian package。该 Run 是最终 HEAD 精确 SHA 的完整成功证据。
+- Workflow diff 仅把该实验分支加入 branch filter，并在 detect-android-changes 中强制 build；这是候选分支的 CI enablement，不应把该 branch name 过滤条件带入生产 workflow。
+- 未找到关联 PR。该分支相对当前 integration 是旧基线分叉（1324 ahead / 837 behind），不能直接 merge。
+
+源码行为：
+- Guard SHA `3e4aa30caa7c72f50ac5a0e904a046ee402509e8`：每次调用创建独立 PARTIAL_WAKE_LOCK，reference-counted=false，60s timeout；Operation 成功/异常均 finally release；factory/acquire/release/diagnostic 异常被隔离，不阻断 Fragment build。
+- TrackingService SHA `cdcee2df51375d62013422e9a3e00c5538b250b0`：计时记录 elapsedRealtime、uptimeMillis、current-thread CPU nanos、线程名/ID、前后 PowerManager 状态；成功/失败均记录 Fragment build event。
+- Timing 公式：threadCpuMs = CPU counter delta；sleepApproxMs = elapsed - uptime（近似设备 deep-sleep 时间，不是线程 sleep）；awakeNonCurrentThreadMs = uptime - current-thread CPU（近似当前线程未运行时间，不等于其他线程 CPU 精确用量）。字段名称/说明应保持“approximate”，不可当作精确功耗或 CPU attribution。
+- **WakeLock 使用范围过宽**：`sendLocalUdpMessage()` 每条消息在 durable enqueue 前都会调用 `buildAuthenticatedLanChatFragmentPacketsWithDiagnostics(..., "enqueue-validation")`；该方法无论最终是单包还是多片，都会先获取 WakeLock。因此不是“仅长消息/实际重分片时才获取”，而是每条出站消息预检都获取一次。其他调用点还包括 broadcast/target prebuild（大包路径）和 ACK-window continuation（每次 continuation 重新 build 时）。
+- **Power telemetry 不能证明该局部 WakeLock 状态**：`buildLanPowerDiagnosticSnapshot()` 中的 `cpuWakeLockHeld` 读取 TrackingService 的成员 `wakeLock`，不是 `LanChatBuildWakeLockGuard` 此次创建的局部 WakeLock；所以 powerStart/powerEnd 的该字段不能用来判断本次 Fragment-build WakeLock 是否 held。应增加明确的 per-build lock state/diagnostic，或去掉误导字段。
+- 60s 是硬上限而不是正常持锁时长；finally 会在 build 返回后及时释放。Guard 对异常/并发隔离设计合理，但没有真实 Android PowerManager 生命周期测试或电量测量。
+- 当前 integration TrackingService SHA `9a5cc9075b8cb39fc27b44c8a13276e505bd76b9` 没有 Guard、Timing helper 或该 build wrapper；当前使用 `LanChatFragmentPayloadCache` + `LanChatFragmentWindowBuilder`，而候选每次 continuation 会重新构建完整 packet list。不能把候选 TrackingService 方法直接复制到当前架构。
+- Candidate `FragmentBuildTimingTest` SHA `c7b853247e51b73dad2b8380f7c5ee83df1f28b8` 共 12 tests：CPU/sleep/awake timing、无效/倒退 counter、异常 power snapshot、log contract、成功/失败 acquire-release、acquire failure、并发独立 lock、timeout 后不 double-release、missing lock/diagnostic failure。全部为 JVM fake lock/计算测试；不覆盖真实 PowerManager、API21/30/35、OEM Doze、电池消耗或发送延迟。
+- Candidate branch 的 Android Build 成功，证明编译/单元测试可通过；不证明 WakeLock 具有净收益。
+
+最终处置：
+- Timing/diagnostic：`SELECTIVE_DIAGNOSTIC_CANDIDATE`。若吸收，应把 timing helper 与当前 `LanP2pFragments.PreparedMessage` / PayloadCache / WindowBuilder 接口对接；日志需考虑采样/限频，避免每个 ACK continuation 高频记录。保留 elapsed/uptime/thread CPU 三种不同维度，但把 sleep/awake 指标标为近似值。
+- WakeLock runtime：`DEFERRED_PENDING_MEASURED_BENEFIT`。当前“每条消息预检都获取”不符合近零空闲能耗/最小额外开销原则；在证明 screen-off/Doze 下 Fragment build 确有 suspend/延迟问题之前，不吸收该策略。若有证据，再评估只在真实多片构建且超过阈值时 acquire，缩短 timeout，并保持 per-invocation独立锁/异常隔离。
+- 验收门槛：API21/30/35 真机或等效 Android runtime；单片预检不持锁；多片 build 的 acquire/release 成对；异常/Service destroy/并发无泄漏；屏幕亮/灭、Doze、battery optimization 下的构建时延、消息到达时延和增量电量对照；当前 PayloadCache 命中时不重复创建/持锁。
+- 不吸收 TrackingService 整文件，不合并该分支，不把 branch-specific workflow filter 带入生产。
 
 ## 8. 更正记录追加
 
@@ -1171,6 +1198,7 @@ R-Discovery 最终处置：
 | F50 | MulticastLock acquire only after current ingress Lease capture | P0 contract a2eb86dd14a8 / P0 TrackingService 42b94d5f778d; current 9a5cc9075b8c; CrossPlatform 8aeaad3e9481 | 当前与 CrossPlatform 都在 Listener Socket/Ingress Context capture 前 acquire；P0 在 Socket publish 后 capture exact Context、验证 isCurrent/Owner/Generation，再 acquire | P0_SELECTIVE_ENERGY_CANDIDATE / LOW-MEDIUM | Acquire only after exact current ingress Lease/Owner/Generation; failed admission/bind holds no lock; release exactly once; inject revoke/destroy race and verify no late acquire |
 | F51 | Listener failure stop-intent snapshot before self-revoke | P0 contract a2eb86dd14a8 / P0 TrackingService 42b94d5f778d; current 9a5cc9075b8c; CrossPlatform 8aeaad3e9481 | current 与 CrossPlatform finally 都先 revokeLanChatListenerResource()（内部 requestStop），之后才读 isStopRequested()；P0 已在 revoke 前 snapshot stopRequestedBeforeCleanup，普通失败才 recordFailure | P0_SELECTIVE_FIX_CANDIDATE / MEDIUM-HIGH | Snapshot stop intent before revoke；再在 rescueLock 下验证 same generation/no replacement owner/not destroyed 后记失败；结合 MAX_CONSECUTIVE_FAILURES/NO_RETRY 与单一 pending retry；intentional stop 不计数，stale failure 不污染 replacement |
 | F52 | Python server2 liveness/readiness during UDP receive backoff (U40) | current server2 72b4709d5a78; CrossPlatform Stage0 server2 a03c8ee79e9c; P0 test branch 6fec8eb5b819 | UDP_LISTENING / _V2_LISTENER_READY_EVENT remain true during exception sleep and are cleared only in finally; /ready can report ready while receive loop has exited | CURRENT_SOURCE_CONFIRMED / MEDIUM | Immediately publish ingress-not-ready before retry delay; keep process liveness true; if old Socket may still send outbound, expose separate send capability; add real subprocess recvfrom fault test |
+| F53 | Fragment build timing diagnostics and per-build CPU WakeLock | `test/fragment-build-observability-20261222` HEAD `0acdc263e3ca`; Guard `3e4aa30caa7c`; TrackingService `cdcee2df5137`; Test `c7b853247e51` | Current has no timing helper/Guard and uses PayloadCache + WindowBuilder; candidate times every build but acquires a partial WakeLock even for every single-message enqueue preflight; powerStart/end cpuWakeLockHeld reads the service-level lock, not the local build lock | `SELECTIVE_DIAGNOSTIC_CANDIDATE / WAKELOCK_DEFERRED` | Port timing only after adapting to current cache/builder; correct approximate metric labels and per-build lock telemetry; do not acquire on single-fragment preflight; require API21/30/35 screen-off/Doze latency and incremental energy evidence before any WakeLock policy |
 
 
 
@@ -1273,6 +1301,7 @@ R-Discovery 最终处置：
 | P0 final CI exact run | Run 47493794802 / validate-python check 145592223529 | 6 checks success, validate-python failed (629 tests: 4 failures, 1 skipped), Android Build skipped | 3 P0_1 service subcases timed out before endpoint assertion; P0_4 rescue2 failed because test TimeNamespace omitted strftime; 12 P0 static contract tests passed; Java runtime unbuilt/unverified |
 | P0 selective listener corrections | TrackingService 42b94d5f778d / contract tests a2eb86dd14a8 | Source review: F48 hotspot absent-primary wake; F49 HTTP failure isolation; F50 current Lease before MulticastLock; F51 stop-intent snapshot before self-revoke | Valid P0-only fixes; adapt selectively; no whole branch merge |
 | R-Discovery final HEAD | `9ad1fa201d3cc84f9fd093b0b346d1fe80ee52d7` / core fixes `9b001fb6bd68`, `42ab0c9cc6c9` | No Check Runs on final/fix SHAs; early ancestor `6389c6c4...` Run #3030 8/8 but final head is 12 commits later | Do not claim final R-Discovery head green; CrossPlatform equivalent tree `da36a6bf...` 10 success, 1 skipped (Android Build) |
+| Fragment Build Observability final HEAD | `0acdc263e3cab423dc3a4400c909a5f868e33bf6` / Run `51036379229` | 10/10 checks success incl Android Build and Armbian package | Unit tests validate fake WakeLock/timing only; no real device energy/Doze evidence; branch workflow filter is test-only |
 | P0 contract source | a2eb86dd14a804d4c10d04a8084828d1810f3b4d / P0 Python test file ae7e6b32e6a2c74771200b59c9d4de0d1f522640 | Source reviewed; final validate-python failed | Treat as test design evidence only until current integration adapted and green |
 | CrossPlatform pre-start handoff test | LifecycleTest 6daff31e137299e6f383c6e85f8c2854e63ad762 | Contains pathGenerationChangeBeforeWorkerAttachCompletesPrimaryHandoff | Candidate test exists; source-equivalent CI da36a6bf... skipped Android Build, so not current Android build evidence |
 | U39/U28 current Python regression | Current core 0d947c83e3eb334c735b4c14506799d3bf06334d; current tests f95f00d858bdf42855883b1fdceabce3e2ae2860 | Source-confirmed; no U39 delayed-handler or U28 due-worker route-auth test executed | New deterministic tests required |
