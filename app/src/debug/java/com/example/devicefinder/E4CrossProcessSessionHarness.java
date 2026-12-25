@@ -39,6 +39,7 @@ final class E4CrossProcessSessionHarness {
     static final int RECEIVER_STATUS = 8;
     static final int STOP_SESSION = 9;
     static final int COMMIT_RESTART_FIXTURE = 10;
+    static final int NETWORK_STATUS = 11;
 
     private static final int RECEIVER_PORT = 8888;
     private static final int SENDER_ACK_PORT = 8887;
@@ -87,10 +88,89 @@ final class E4CrossProcessSessionHarness {
             case COMMIT_RESTART_FIXTURE:
                 commitRestartFixture(data, result);
                 break;
+            case NETWORK_STATUS:
+                publishNetworkStatus(result);
+                break;
             default:
                 throw new IllegalArgumentException("Unknown E4 session command " + what);
         }
         result.putBoolean("ok", true);
+    }
+
+    /**
+     * Read-only Debug probe for real Service callback effects. NetworkSnapshotProvider.capture()
+     * observes the current Android Network without advancing TrackingService's published
+     * Network Generation; the generation and Path Lifecycle values below are read from the
+     * Service instance after its own NetworkCallbacks have processed the transition.
+     */
+    private void publishNetworkStatus(Bundle result) throws Exception {
+        awaitStartupInitialization();
+        NetworkSnapshotProvider.Snapshot snapshot = NetworkSnapshotProvider.capture(service);
+        result.putString("snapshotTransport", snapshot.getTransport());
+        result.putString("snapshotLocalIp", snapshot.getLocalIp());
+        result.putString("snapshotInterfaceName", snapshot.getInterfaceName());
+        result.putString("snapshotGatewayIp", snapshot.getGatewayIp());
+        result.putBoolean("snapshotComplete", snapshot.isComplete());
+        result.putBoolean("snapshotValidated", snapshot.isValidated());
+        result.putLong("publishedNetworkGeneration",
+                ((Number) field("networkGeneration")).longValue());
+        result.putLong("publishedNetworkChangedAt",
+                ((Number) field("lastNetworkChangedAt")).longValue());
+        Object signature = field("lastNetworkSignature");
+        result.putString("publishedNetworkSignature",
+                signature == null ? "" : signature.toString());
+        result.putBoolean("networkCallbacksRegistered",
+                Boolean.TRUE.equals(field("networkCallbacksRegistered")));
+
+        Object fingerprint = field("wifiLanFingerprint");
+        result.putString("wifiLanFingerprint",
+                fingerprint == null ? "" : fingerprint.toString());
+
+        LanPathLifecycle lifecycle = pathLifecycle();
+        LanPathLifecycle.Snapshot pathSnapshot =
+                lifecycle == null ? null : lifecycle.currentSnapshot();
+        result.putLong("pathRevision", pathSnapshot == null ? -1L : pathSnapshot.revision());
+        result.putInt("pathCount", pathSnapshot == null ? 0 : pathSnapshot.paths().size());
+        StringBuilder pathSummary = new StringBuilder();
+        if (pathSnapshot != null) {
+            for (LanNetworkPath path : pathSnapshot.paths()) {
+                if (pathSummary.length() > 0) pathSummary.append(" || ");
+                LanPathVersion version = pathSnapshot.versionFor(path.identity());
+                pathSummary.append(path.kind).append('|').append(path.interfaceName)
+                        .append('|').append(path.identity().stableKey())
+                        .append("|generation=").append(version == null ? -1L : version.pathGeneration);
+            }
+        }
+        result.putString("pathSummary", pathSummary.toString());
+
+        LanChatListenerPathPlan plan =
+                (LanChatListenerPathPlan) field("lanChatListenerPathPlan");
+        result.putInt("listenerPlanCount", plan == null ? 0 : plan.listenerCount());
+        LanChatListenerRuntime runtime = listenerRuntime();
+        result.putInt("listenerInstanceCount", runtime.instanceCount());
+        result.putInt("listenerLeaseCount", runtime.snapshot().size());
+
+        LanChatListenerInstance active =
+                (LanChatListenerInstance) field("activeLanChatListenerInstance");
+        result.putBoolean("activeListenerPresent", active != null);
+        if (active != null) {
+            java.net.DatagramSocket socket = active.socket();
+            result.putString("activeListenerPathFingerprint", active.pathFingerprint);
+            result.putLong("activeListenerPathGeneration",
+                    active.pathVersion == null ? active.generation : active.pathVersion.pathGeneration);
+            result.putBoolean("activeListenerStopRequested", active.isStopRequested());
+            result.putBoolean("activeListenerSocketOpen",
+                    socket != null && !socket.isClosed() && socket.isBound());
+            result.putBoolean("activeListenerPathCurrent",
+                    active.pathVersion != null && lifecycle != null
+                            && lifecycle.isCurrent(active.pathVersion));
+            result.putBoolean("activeListenerOwnerActive",
+                    active.resourceOwner == null || active.resourceOwner.isActive());
+            LanChatListenerRuntime.Lease lease =
+                    runtime.get(active.pathFingerprint, active.role);
+            result.putLong("activeListenerResourceLeaseId",
+                    lease == null ? -1L : lease.resourceLeaseId);
+        }
     }
 
     private void configureReceiver(Bundle data, Bundle result) throws Exception {
