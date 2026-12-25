@@ -8,7 +8,7 @@
 - Production authority: `feature/lan-p2p-v2-only`. Do not treat integration/test branches as production.
 - Long-term integration branch: `integration/device-finder-mainline`.
 - Runtime/source baseline: `69a035faad62d96dd06499d46d29d7de0b2d80d0`.
-- Cumulative audit ledger at this checkpoint: `docs/repair-reviews/DEVICE_FINDER_CUMULATIVE_AUDIT_LEDGER_20261225.md`, latest commit `e0f9a3cc3bddea5c2a39c02994226a4860c1e1c3`, blob `9954e73be9187bcc0c006bfcc467c5c2faebfa80` (updated with U39, B12/F44, B01–B11/F45; sections 4–14).
+- Cumulative audit ledger at this checkpoint: `docs/repair-reviews/DEVICE_FINDER_CUMULATIVE_AUDIT_LEDGER_20261225.md`, latest commit `50556e1f89d27c184b7b01d9857f431544194b41`, blob `cb19e4c68cb13442d8556a8f554656c248579782` (updated with U39, B12/F44, B01–B11/F45 and event-triggered retry design; sections 4–14).
 - Integration branch HEAD at the previous checkpoint was `b1d9566016047c6551672de6cf00bd62f550410a`; this resume update itself is docs-only. Runtime baseline remains 69a.
 - No runtime code, tests, workflows, production branch, deployments, devices, or PR merge has been changed in this audit. Docs-only commits are filtered from Actions; no CI was triggered by these ledger updates.
 
@@ -51,7 +51,7 @@
 2. **U11**: add beforeSendAdmission inside Target Gate + Path Gate; charge only the first actual datagram; distinguish ACK skip/stale path/budget denial/I/O failure; preserve Path A→B endpoint charge semantics. Use token CAS only if the dual-Gate placement is infeasible.
 3. **P0 unique tests**: resolve endpoint evidence precedence; evaluate old Listener socket during backoff against Lease/Generation rules; adapt old-task durable persistence-after-rebind test with dynamic ports.
 4. **U39/P0_1**: P0 test expects older delayed chat.message task to overwrite newer challenge-only HELLO endpoint; current record_peer writes both as suspect and uses handler completion time. Define observation/evidence precedence before adapting test.
-5. **B12/B01–B11**: B12 has three separate Service Instance Ownership tests; current TrackingService lacks activeStartupServiceInstanceId/ownsStartupState and publishes serviceDestroyed late. B01–B11 candidate retry matrix exists, but current mainline has no startup retry and candidate has no max-attempt/backoff budget. See ledger §4.15–4.15.1.
+5. **B12/B01–B11**: B12 has three separate Service Instance Ownership tests; current TrackingService lacks activeStartupServiceInstanceId/ownsStartupState and publishes serviceDestroyed late. B01–B11 candidate retry matrix exists, but current mainline has no startup retry; candidate retries only on a later selfHeal event, with no failure-triggered one-shot retry or max attempts/backoff. Existing 10-minute watchdog only sends reports; do not extend it. See ledger §4.15–4.15.2.
 5. **PR19 path rows**: old 173-path ledger is historical inventory; D1 now implemented, D2/D3 partial, P6 missing, P8 partial. Do not merge PR19.
 6. **Final user review**: present the cumulative ledger and ask for explicit approval before any absorption.
 
