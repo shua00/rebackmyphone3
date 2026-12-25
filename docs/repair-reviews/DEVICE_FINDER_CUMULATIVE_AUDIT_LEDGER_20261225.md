@@ -1860,9 +1860,9 @@ P0 与 CrossPlatform 候选均有 pendingLanChatListenerRetry、schedule/cancel 
 
 | Contract | 当前主线 | CrossPlatform | P0 |
 |---|---|---|---|
-| MulticastLock after ingress Lease | acquire 在 DispatchContext capture 前 | 同样在 capture 前 | capture/current 后 acquire |
-| Snapshot stop intent before cleanup | 缺失；cleanup 自己 set stopRequested 后再读 | 同样缺失；MAX_FAILURES 因而不能生效 | 有 snapshot；但需与 current-owner/generation guard 合并 |
-| Single replaceable retry | 匿名 postDelayed；无 pending identity slot | 有 pending identity slot/cancel helper | 有 pending identity slot/cancel helper |
+| MulticastLock after ingress Lease | acquire 在 DispatchContext capture 前 | 同样在 capture 前 | capture/current 后、Thread.start 前 acquire |
+| Snapshot stop intent before cleanup | revoke/requestStop 后才读 isStopRequested，普通失败不计数 | 同样的顺序 bug；MAX_FAILURES 因而不能生效 | 有 snapshot；仍需与 current-owner/generation guard 合并 |
+| Single replaceable retry | 匿名 postDelayed；无 pending identity slot；dequeued Runnable 无身份复核 | 有 pending identity slot/cancel helper 和执行时身份检查 | 有 pending identity slot/cancel helper 和执行时身份检查 |
 
 
 ## 8. 更正记录追加
