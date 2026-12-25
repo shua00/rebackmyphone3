@@ -1138,6 +1138,9 @@ R-Discovery 最终处置：
 | F48 | Absent Primary Listener is not re-admitted on unchanged Network/Hotspot event | P0 42b94d5f778d / CrossPlatform 8aeaad3e9481; current 9a5cc9075b8c | 当前 refreshWifiLanTransport 在 fingerprint null/unchanged 时直接 return；hotspot receiver 只刷新 Path Plan/Transfer，不触发 Primary admission；PathPlan refresh 本身不在无 active primary 时启动 Listener | CURRENT_GAP / MEDIUM | Network/Hotspot real state event 后对已发布完整 PathPlan 做一次 isPrimaryListenerMissing admission；无路径不启动；已有 Listener 不重复启动；Soft AP transitional state 不触发 |
 | F49 | HTTP report failure must not trigger local UDP Listener restart | P0 contract a2eb86dd14a8; current 9a5cc9075b8c; CrossPlatform 8aeaad3e9481 | 当前 sendReport consecutiveFailures>=1 分支仍调用 triggerRescueListener；P0 删除该耦合；CrossPlatform 候选仍保留，故不是已被 CrossPlatform 修复 | CURRENT_CROSSPLATFORM_GAP / LOW-MEDIUM | HTTP/remote reachability failure 不得重启本地 LAN Listener；保留 fetchRemoteConfig；网络/热点 Path event 才负责本地 Listener admission |
 
+| F50 | MulticastLock acquire only after current ingress Lease capture | P0 contract a2eb86dd14a8 / P0 TrackingService 42b94d5f778d; current 9a5cc9075b8c; CrossPlatform 8aeaad3e9481 | 当前与 CrossPlatform 都在 Socket/Lease/DispatchContext capture 前 acquire MulticastLock；P0 在 capture + isCurrent 后、worker start 前 acquire | SELECTIVE_ENERGY_CANDIDATE / LOW-MEDIUM | Acquire outside Dispatch Gate after exact current ingress Context/Lease; no lock held for failed admission/bind; release exactly once on owner revoke/destroy |
+| F51 | Listener failure stop-intent snapshot before self-revoke | P0 contract a2eb86dd14a8; current 9a5cc9075b8c; CrossPlatform 8aeaad3e9481 | current 与 CrossPlatform finally 都先 revokeLanChatListenerResource()（内部 requestStop），之后才读 isStopRequested() 判断是否 recordFailure；因此普通失败被自身 cleanup 标成 stopped，Failure Count 不增长；CrossPlatform 的 MAX_CONSECUTIVE_FAILURES 因此无法真正生效 | CURRENT_AND_CROSSPLATFORM_BUG / MEDIUM-HIGH | Snapshot stopRequestedBeforeCleanup before revoke；在 rescueLock 下再确认同 generation、no replacement owner、not destroyed 后 recordFailure；combine max 5/NO_RETRY + single pending retry slot；intentional stop no count，stale failure cannot poison replacement |
+
 
 
 ### 11.1 已有能力明确不重复吸收
@@ -1184,6 +1187,9 @@ R-Discovery 最终处置：
 | G-M15 | Medium | Primary Listener Thread.start exception is rethrown without a bounded retry schedule | P0/CrossPlatform | P1 primary listener recovery |
 | G-M16 | Medium-High | Path Generation handoff between Instance publication and worker attach/start can lose the only replacement trigger | P0/CrossPlatform | P1 listener handoff correctness |
 | G-M17 | Medium | Network/Hotspot event can publish a complete Path Plan but leave an absent Primary Listener absent when Wi-Fi fingerprint is unchanged | P0/CrossPlatform | P1 absent-primary self-heal |
+
+| G-M18 | Medium-High | Listener cleanup calls requestStop before reading stop intent; ordinary failures are misclassified as intentional stop and do not increment retry budget | P0/CrossPlatform | P1 retry budget correctness |
+| G-L08 | Low-Medium | Primary MulticastLock is acquired before exact ingress Lease/DispatchContext is captured | P0 contract | Reduce unnecessary lock-held startup window |
 | G-L07 | Low-Medium | HTTP report failure unnecessarily calls local triggerRescueListener | P0 contract | Remove cross-plane coupling |
 | G-L01 | Low | Lenient Android JSON parser | U13 | Hardening |
 | G-L02 | Low | Storage errors collapsed into False | U16 | Observability |
@@ -1779,6 +1785,84 @@ CrossPlatform TrackingService SHA 8aeaad3e：
 - C-044 / Pre-start handoff：current attachThread=false 与 startAllowed=false 都清理后直接 return；P0/CrossPlatform 有 generation-checked re-trigger。新增 F47。
 - C-045 / Absent Primary event wake：current PathPlan refresh 不自动 admission；Wi-Fi fingerprint unchanged branch早退，Hotspot receiver不触发 Primary。新增 F48。
 - C-046 / HTTP report failure coupling：current 与 CrossPlatform sendReport failure 都触发 Primary Listener；P0 移除该无因果耦合。新增 F49。
+
+
+
+---
+
+## 4.19 P0 Listener failure accounting / MulticastLock / retry scheduler contract（2026-12-25）
+
+### 4.19.1 Failure accounting bug：self-revoke 被误判成 external stop（F51）
+
+精确源码：
+- Current integration TrackingService SHA 9a5cc9075b8cb39fc27b44c8a13276e505bd76b9；LanChatListenerRetryBackoff SHA 64316f821b7d727cd65f89d61309c3d487d0f3fc。
+- CrossPlatform TrackingService SHA 8aeaad3e948101b33b96a433397d3ed4d30f9d61；RetryBackoff SHA dd91875781871b949a95e886ab7c7f2c735727e7。
+- P0 Primary TrackingService SHA 42b94d5f778d8e567b11dfa28399823b935f502e；其 RetryBackoff Blob 与当前相同。
+- P0 static contract test SHA a2eb86dd14a804d4c10d04a8084828d1810f3b4d，method test_failure_backoff_snapshots_stop_intent_before_own_cleanup_revokes_instance。
+
+当前 revokeLanChatListenerResource(instance) 的 revoke Runnable 首先调用 instance.requestStop()，随后撤销 Listener Lease/Owner。当前 Primary receive-loop finally 的顺序是：
+1. revokeLanChatListenerResource(listenerInstance)；
+2. 关闭 Socket、移除 Instance；
+3. 在 failure accounting 条件中检查 !listenerInstance.isStopRequested()；
+4. 只有条件成立才 recordFailure()。
+
+因为步骤 1 已经由自身 cleanup 将 stopRequested 设为 true，步骤 3 对普通 receive/bind/Lease failure 也为 false，导致 failureCount 不增长。当前 nextDelayMs() 因此反复返回初始 5s；虽有 handler.postDelayed，但 backoff 永远不会指数增长，且没有 max attempts。
+
+CrossPlatform candidate 虽新增 MAX_CONSECUTIVE_FAILURES=5、NO_RETRY 和 shouldRetry()，但 finally 仍在 revoke 后检查 listenerInstance.isStopRequested()，所以普通失败同样无法增加计数；五次失败硬上限实际上不可达。P0 的修正是先捕获 stopRequestedBeforeCleanup，再 revoke，然后使用快照判断是否属于 external stop。
+
+吸收不能只复制 P0 的一行快照。为避免旧 Listener failure tail 污染新 Listener retry budget，建议组合：
+- cleanup 前 snapshot external stop intent；
+- Path Write 下 revoke exact Owner/Lease/socket；
+- 在 rescueLock 内复核 captured generation 仍 current、Service 未销毁、active Primary slot 仍为空、旧 failure 属于当前 Listener；
+- 只有 genuine failure 且 no replacement owner 时 recordFailure；
+- retry count 达 5 时 NO_RETRY，等待新 Path Event/user refresh；Path Change reset；
+- single pending retry Runnable 的 identity/replace/cancel；旧已出队 Runnable 不得重新 admission。
+
+必需测试：
+1. 正常 recv/bind/Lease failure：cleanup 前 stopRequested=false，cleanup 后仍记录一次 failure；
+2. Service destroy/intentional handoff：cleanup 前 stopRequested=true 或 generation changed，不记 failure；
+3. old Listener delayed finally 在 replacement READY 后恢复：不能增加 replacement failureCount；
+4. 五次连续真实失败后达到 NO_RETRY，不再安排 retry；
+5. 新 Path Generation 或成功捕获 exact ingress Lease 按定义 reset budget；
+6. retry Runnable 已 dequeue 后被新 admission/destroy cancel，旧 Runnable identity check no-op；
+7. 失败后只存在一个 replaceable retry，不能产生多个 Handler callback。
+
+处置：F51 / CURRENT_AND_CROSSPLATFORM_BUG / MEDIUM-HIGH。必须修正 stop-intent snapshot 与 owner/generation serialization 后，CrossPlatform 的 max-attempt budget 才有意义。
+
+### 4.19.2 MulticastLock 应在当前 ingress Lease 捕获后 acquire（F50）
+
+P0 contract test test_multicast_lock_is_acquired_only_after_ingress_lease_capture 明确要求：
+- LanChatDispatchContext.capture() 成功；
+- primaryIngressContext.isCurrent() 仍 true；
+- 然后才 acquire MulticastLock；
+- Acquire 仍发生在 listenerThread.start() 前，确保真正开始 receive 前已持有锁。
+
+当前 integration TrackingService SHA 9a5cc907... 的 startRescueListener() 在 Instance admission 后很早就 acquire MulticastLock（method line 69），而 LanChatDispatchContext.capture() 位于之后（约 line 171）。CrossPlatform candidate 也是 acquire 在 capture 前（约 line 83 vs 185）。P0 SHA 42b94d5f... 则在 Context capture/currentness 检查后 acquire（约 line 176 vs 195）。
+
+当前顺序意味着在 Socket 创建、bind、Lease 注册、Context capture 之前就持有 MulticastLock；如果中途失败，锁会在 cleanup 时释放，但启动失败/阻塞窗口会无必要延长锁持有时间。它不是已证明的消息安全绕过，而是 Listener resource admission 与无线能耗边界问题。
+
+处置：F50 / SELECTIVE_ENERGY_CANDIDATE / LOW-MEDIUM。只调整 acquire 时点，不把 MulticastLock acquire 放进 Path Write Gate；要求 exact Listener Instance/Lease/Owner/DispatchContext current 后、Thread.start 前 acquire。测试：Admission rejected/Socket bind failure/Lease capture failure 不获取锁；正常启动只 acquire 一次；destroy/retire release exactly once；Path A handoff 不误释放 Path B/新 Instance 的锁。
+
+### 4.19.3 Single replaceable retry scheduler：当前主线仍是匿名 Handler Runnable
+
+当前 integration：
+- TrackingService 没有 scheduleLanChatListenerRetry()/cancelLanChatListenerRetry()；
+- 没有 pendingLanChatListenerRetry identity slot；
+- receive-loop finally 每次直接 handler.postDelayed(anonymous Runnable, retryDelayMs)；
+- onDestroy 依赖 removeCallbacksAndMessages(null)，无法对已出队 Runnable 做对象身份验证；
+- retry helper 没有与新 Listener admission 共用的单一取消入口。
+
+P0 与 CrossPlatform 候选均有 pendingLanChatListenerRetry、schedule/cancel helper；新 admission 先 cancel 旧 deadline；Runnable 执行时检查 pending identity；Service destroy 在 teardown 前取消。当前 LanChatListenerRetryBackoff 没有 max attempts/NO_RETRY/resetForPathChange，CrossPlatform 增加了这些 API，但由于 §4.19.1 的 stop-intent bug，failure count 目前仍不能正确增加。
+
+处置：与 F07/F46/F51 同批，不再新增重复 feature ID。保留当前 secondary listener role/path retry budgets；Primary retry scheduler 使用单一 replaceable slot、Service/Path/Generation/Instance identity checks 和 bounded attempt budget，不增加第二套周期 scheduler。
+
+### 4.19.4 P0 contract 6/7/8 的证据状态
+
+| Contract | 当前主线 | CrossPlatform | P0 |
+|---|---|---|---|
+| MulticastLock after ingress Lease | acquire 在 DispatchContext capture 前 | 同样在 capture 前 | capture/current 后 acquire |
+| Snapshot stop intent before cleanup | 缺失；cleanup 自己 set stopRequested 后再读 | 同样缺失；MAX_FAILURES 因而不能生效 | 有 snapshot；但需与 current-owner/generation guard 合并 |
+| Single replaceable retry | 匿名 postDelayed；无 pending identity slot | 有 pending identity slot/cancel helper | 有 pending identity slot/cancel helper |
 
 
 ## 8. 更正记录追加
