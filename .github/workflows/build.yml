@@ -541,6 +541,27 @@ jobs:
           capture_network_state "post-success sender" emulator-5554
           capture_network_state "post-success receiver" emulator-5556
 
+      - name: Snapshot stable Netsim diagnostics
+        if: always()
+        shell: bash
+        run: |
+          source_dir="$RUNNER_TEMP/android-tmp"
+          snapshot_dir="$RUNNER_TEMP/e4-netsim-snapshot"
+          mkdir -p "$snapshot_dir"
+          if [[ -d "$source_dir" ]]; then
+            while IFS= read -r -d '' source_file; do
+              relative_path="${source_file#"$source_dir"/}"
+              destination="$snapshot_dir/$relative_path"
+              mkdir -p "$(dirname "$destination")"
+              # Netsim may remove transient pcap files while artifact globbing runs.
+              # Copy only files that still exist; upload the stable snapshot, never the live tree.
+              if [[ -f "$source_file" ]]; then
+                cp -f -- "$source_file" "$destination" || true
+              fi
+            done < <(find "$source_dir" -type f -print0)
+          fi
+          find "$snapshot_dir" -type f -printf '%P %s bytes\n' | head -n 100 || true
+
       - name: Upload dual-AVD network diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -553,7 +574,7 @@ jobs:
             ${{ runner.temp }}/e4-sender-instrumentation.log
             ${{ runner.temp }}/e4-receiver-instrumentation.log
             ${{ runner.temp }}/e4-network-state.log
-            ${{ runner.temp }}/android-tmp/**
+            ${{ runner.temp }}/e4-netsim-snapshot/**
   build:
     needs: [detect-android-changes, validate-python, validate-windows-socket-binding, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
     if: needs.detect-android-changes.outputs.build_apk == 'true'
