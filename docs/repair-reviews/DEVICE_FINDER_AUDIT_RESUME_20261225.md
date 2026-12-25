@@ -8,15 +8,15 @@
 - Production authority: `feature/lan-p2p-v2-only`. Do not treat integration/test branches as production.
 - Long-term integration branch: `integration/device-finder-mainline`.
 - Runtime/source baseline: `69a035faad62d96dd06499d46d29d7de0b2d80d0`.
-- Cumulative audit ledger at this checkpoint: `docs/repair-reviews/DEVICE_FINDER_CUMULATIVE_AUDIT_LEDGER_20261225.md`, latest commit `fd3edf602ab9b54cff4b3ecdee9ed21663021da7`, blob `94630608a04d493b24534d2de48af15a1723c841` (updated through §5.1.4: PR19 173-path currentization plus U39/U28, U40, F46–F51, P0 queue/retry review, B12/F44, B01–B11/F45).
-- Integration branch HEAD at the previous checkpoint was `2c08f5a89d9ec285d9bde39e190511b8f54b7c90`; latest ledger update is docs-only through `fd3edf602ab9b54cff4b3ecdee9ed21663021da7`. Runtime baseline remains 69a.
+- Cumulative audit ledger at this checkpoint: `docs/repair-reviews/DEVICE_FINDER_CUMULATIVE_AUDIT_LEDGER_20261225.md`, latest commit `3c7163175667a24469cd46bca6dc4a63d6d12b7c`, blob `4c1b28cf2149f40ac8b947a4084b96abb0f48ae5` (updated through §14: PR19 173-path currentization, F01–F52/G-M19, U39/U28/U40, P0 retry/listener review, B12/F44, B01–B11/F45, evidence and absorption order).
+- Integration branch HEAD at the previous checkpoint was `95fe5356dca661e93830cab9fbc36dfce5089cdd`; latest ledger updates are docs-only through `3c7163175667a24469cd46bca6dc4a63d6d12b7c`. Runtime baseline remains 69a.
 - No runtime code, tests, workflows, production branch, deployments, devices, or PR merge has been changed in this audit. Docs-only commits are filtered from Actions; no CI was triggered by these ledger updates.
 
 ## 2. What is already complete — do not redo
 
 1. **44-branch inventory**: all 44 remote branch heads compared against runtime baseline 69a; ahead/behind, merge-base, changed-file count and disposition recorded in cumulative ledger §10.
 2. **PR19 currentization**: old 173-path inventory retained; 30 integration changes since old baseline mapped in §5.1. PR #19 remains Draft/Open/Unmerged.
-3. **Feature/gap/branch/CI indexes**: cumulative ledger §§10–14 contain BRANCH_DISPOSITION, FEATURE_ABSORPTION_LEDGER F01–F51, INTEGRATION_GAP_REGISTER, exact-SHA TEST_CI_EVIDENCE_INDEX and proposed absorption order.
+3. **Feature/gap/branch/CI indexes**: cumulative ledger §§10–14 contain BRANCH_DISPOSITION, FEATURE_ABSORPTION_LEDGER F01–F52, INTEGRATION_GAP_REGISTER, exact-SHA TEST_CI_EVIDENCE_INDEX and proposed absorption order.
 4. **U10**: current WindowBuilder and CrossPlatform WindowPolicy both fail the window-boundary partial-ACK case. Bitmap `1111111101000000` returns `[8,10,11,12,13,14,15]`; expected selective retry is `[8]`. Candidate policy is not ready. Also, duplicate fragment ACKs return true from Store and schedule another advance; no bitmap-progress dedupe exists (§4.12.7).
 5. **Path A→B**: current integration already has verified Path B continuation with identical encoded datagram bytes and no new retry epoch. Preserve it; do not replace it with the old CrossPlatform RetryDispatcher callsite.
 6. **U11**: markAttempt precedes final per-fragment ACK gate; a concurrent ACK can cause all datagrams to be skipped after attempt_count was charged. Preferred fix: charge-on-first-send inside Target Gate + Path Gate immediately before socket.send; CAS reservation release is fallback only.
@@ -34,7 +34,7 @@
 
 - **High**: U01 Android/Python canonical HMAC byte mismatch; U02 explicit target IP can widen to LAN broadcast; Primary Listener can start without verified LAN Path; Snapshot-only Path change does not invalidate old DispatchContext.
 - **Medium**: U03 Python Fragment TTL final ACK; U04/U12 global Fragment quota fairness; U06/U07/U28 Python recovery worker 1s polling/no Stop/non-atomic endpoint provenance; U08 hardcoded Android Peer type; U09 unbounded Rescue2 upload/gzip; U10 boundary selective retry; U11 attempt reservation refund; U27 Pairing ReplayGuard exhaustion.
-- **Conditional/low**: U13 lenient JSON parser; U16 storage error classification; U17 point-to-point OEM classification; U18/U31 log controls; U40 stale server2 READY during receive backoff; F46 Primary Thread.start recovery; F47 pre-start handoff re-trigger; F48 absent-primary event wake; F49 HTTP report failure/Listener coupling; F50 MulticastLock before Lease; F51 stop-intent read after self-revoke suppresses retry accounting; U15 multipath nonce semantics; remaining U14/U19/U20/U21/U22/U23/U24/U25/U29/U30/U33/U34/U35/U36/U37/U38 are bounded, unconfirmed, already covered, or test-only as documented in §4/§12.
+- **Conditional/low**: U13 lenient JSON parser; U16 storage error classification; U17 point-to-point OEM classification; U18/U31 log controls; U40 stale server2 READY during receive backoff; F46 Primary Thread.start recovery; F47 pre-start handoff re-trigger; F48 absent-primary event wake; F49 HTTP report failure/Listener coupling; F50 MulticastLock before Lease; F51 stop-intent read after self-revoke suppresses retry accounting; F52 stale server2 READY during receive backoff; U15 multipath nonce semantics; remaining U14/U19/U20/U21/U22/U23/U24/U25/U29/U30/U33/U34/U35/U36/U37/U38 are bounded, unconfirmed, already covered, or test-only as documented in §4/§12.
 
 ## 4. Current implementation strengths to preserve
 
@@ -152,3 +152,14 @@
 - D1 rows 20/62 implemented/current equivalent; D2 31/77 partial; D3 26/71 partial; R5 receive coordinator has a selective performance candidate; S2 structure superseded but U10 semantics still broken; P10 rows need the explicit F/U corrections; P6 Python runtime remains missing in current integration.
 - PR19 path statuses are now currentized; no merge/absorption performed.
 - Next: reconcile final Feature Absorption Ledger F01–F51 with current evidence index and ordered batch gates; prepare one consolidated review package for user approval. No runtime changes.
+
+
+## 16. New checkpoint — final feature/evidence/batch reconciliation (2026-12-25)
+
+- Latest cumulative ledger: commit 3c7163175667a24469cd46bca6dc4a63d6d12b7c, blob 4c1b28cf2149f40ac8b947a4084b96abb0f48ae5; sections F01–F52, G-M19, evidence index and batch order reconciled.
+- F52/U40: current server2 and CrossPlatform Stage0 both keep UDP ingress READY through retry sleep; readiness must clear immediately while process liveness remains true.
+- P0 final head 6fec8eb5b8198e57c8f9e1939436fe4f9cd16648 Run 47493794802: 6 checks success, validate-python failed, Android build skipped. Do not describe P0 final branch as green or Java-build verified.
+- CrossPlatform source-equivalent SHA da36a6bf371ea9db638de4d018b9bed48cb891fe: 10 successful, 1 skipped (Android Build); candidate Java runtime is not validated by that Android Build.
+- Current integration runtime baseline 69a035faad62d96dd06499d46d29d7de0b2d80d0: 10/10 checks success, including build and E4 dual-AVD tests. All later commits are docs-only.
+- PR19 remains Draft/Open/Unmerged, 173 paths. Old production 173/173 inventory untouched; integration cumulative ledger has currentization and semantic overrides.
+- Next: final audit consistency check (all 44 branches/173 PR paths/F52/gap/test evidence references), then prepare concise user review summary and wait for explicit approval before any absorption. No code changes.
