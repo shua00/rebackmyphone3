@@ -292,7 +292,9 @@ public final class E4DualAvdProductionDeliveryTest {
         String body = "E4 N4 ACK ingress captured before Wi-Fi Listener Lease revoke";
         boolean wifiDisabled = false;
         try {
-            Bundle held = request(sender, E4CrossProcessSessionHarness.BLOCK_ACK_WORKER, null);
+            Bundle holdRequest = new Bundle();
+            holdRequest.putString("messageId", messageId);
+            Bundle held = request(sender, E4CrossProcessSessionHarness.BLOCK_ACK_WORKER, holdRequest);
             assertTrue("ACK persistence executor must be held before sending", held.getBoolean("ackWorkerBlocked"));
 
             Bundle send = new Bundle();
