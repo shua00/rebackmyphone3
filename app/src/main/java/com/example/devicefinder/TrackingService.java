@@ -9463,7 +9463,7 @@ public class TrackingService extends Service implements LocationListener {
             boolean peerScopedBatch, Set<String> peerRecoveryEvents) {
         Set<String> due = new HashSet<>();
         if (peerIds == null || peerIds.isEmpty()) return java.util.Collections.unmodifiableSet(due);
-        final long now = System.currentTimeMillis();
+        final long nowElapsed = android.os.SystemClock.elapsedRealtime();
         synchronized (lanChatRouteProbeLock) {
             for (String peerId : peerIds) {
                 if (peerId == null || peerId.isEmpty()
@@ -9476,9 +9476,9 @@ public class TrackingService extends Service implements LocationListener {
                     if (peerRecoveryEvents != null && peerRecoveryEvents.contains(peerId)) due.add(peerId);
                     continue;
                 }
-                Long lastProbeAtMs = lanChatRouteProbeLastAtElapsedMs.get(peerId);
-                if (lastProbeAtMs != null
-                        && LanChatOutboxWakePlanner.shouldProbePeerNow(lastProbeAtMs, now)) {
+                Long lastProbeAtElapsedMs = lanChatRouteProbeLastAtElapsedMs.get(peerId);
+                if (lastProbeAtElapsedMs != null
+                        && LanChatOutboxWakePlanner.shouldProbePeerNow(lastProbeAtElapsedMs, nowElapsed)) {
                     due.add(peerId);
                 }
             }
