@@ -121,6 +121,10 @@ final class E4CrossProcessSessionHarness {
                 signature == null ? "" : signature.toString());
         result.putBoolean("networkCallbacksRegistered",
                 Boolean.TRUE.equals(field("networkCallbacksRegistered")));
+        LanNetworkEventFilter eventFilter =
+                (LanNetworkEventFilter) field("lanNetworkEventFilter");
+        result.putInt("trackedNetworkCount",
+                eventFilter == null ? 0 : eventFilter.trackedNetworkCountForTest());
 
         Object fingerprint = field("wifiLanFingerprint");
         result.putString("wifiLanFingerprint",

@@ -634,6 +634,32 @@ jobs:
             > "$RUNNER_TEMP/e4-gate1-network-switch-logcat.txt" || true
           capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-network-switch-after.txt"
 
+          # AVD-N2: three real Wi-Fi Network replacement epochs. Each enable
+          # emits a framework callback burst; assert stable Path/Listener state
+          # after those callbacks and maintenance work have drained.
+          capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-network-storm-before.txt"
+          "$ADB" -s emulator-5556 logcat -c
+          set +e
+          timeout --signal=TERM --kill-after=5s 360 "$ADB" -s emulator-5556 shell am instrument -w -r \
+            -e class "com.example.devicefinder.E4NetworkSwitchIntegrationTest#wifiCallbackBurstsKeepListenerStateBounded" \
+            -e e4PeerIp "$SENDER_IP" "$PACKAGE" \
+            | tee "$RUNNER_TEMP/e4-gate1-network-storm-instrumentation.log"
+          NETWORK_STORM_STATUS=${PIPESTATUS[0]}
+          set -e
+          if [[ "$NETWORK_STORM_STATUS" -ne 0 ]] || \
+             ! grep -Fq "OK (1 test)" "$RUNNER_TEMP/e4-gate1-network-storm-instrumentation.log" || \
+             grep -Fq "FAILURES!!!" "$RUNNER_TEMP/e4-gate1-network-storm-instrumentation.log"; then
+            echo "AVD-N2 real NetworkCallback burst/Listener stability test failed."
+            bounded_logcat emulator-5556 -s E4NetworkSwitch:I TrackingService:D LanChat*:D \
+              > "$RUNNER_TEMP/e4-gate1-network-storm-logcat.txt" || true
+            capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-network-storm-failure.txt"
+            cat "$RUNNER_TEMP/e4-gate1-network-storm-logcat.txt" || true
+            exit 1
+          fi
+          bounded_logcat emulator-5556 -s E4NetworkSwitch:I TrackingService:D LanChat*:D \
+            > "$RUNNER_TEMP/e4-gate1-network-storm-logcat.txt" || true
+          capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-network-storm-after.txt"
+
       - name: Upload Gate 1 diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -645,4 +671,5 @@ jobs:
             ${{ runner.temp }}/e4-gate1-*-instrumentation.log
             ${{ runner.temp }}/e4-gate1-*-network*.txt
             ${{ runner.temp }}/e4-gate1-network-switch-*.txt
+            ${{ runner.temp }}/e4-gate1-network-storm-*.txt
             ${{ runner.temp }}/e4-gate1-*-process-baseline.txt

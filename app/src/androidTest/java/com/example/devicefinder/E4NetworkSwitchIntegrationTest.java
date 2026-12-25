@@ -175,6 +175,157 @@ public final class E4NetworkSwitchIntegrationTest {
         }
     }
 
+    /**
+     * AVD-N2: repeated real Wi-Fi Network transitions generate bursts of
+     * onAvailable/onCapabilitiesChanged/onLinkPropertiesChanged/onLost callbacks.
+     * Verify stable epochs do not keep reconciling or leak Listener instances/leases.
+     */
+    @Test
+    public void wifiCallbackBurstsKeepListenerStateBounded() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Bundle args = InstrumentationRegistry.getArguments();
+        String peerIp = args.getString("e4PeerIp", "");
+        Assume.assumeTrue(
+                "AVD-N2 is invoked only by the dual-AVD workflow with e4PeerIp",
+                !peerIp.isEmpty());
+
+        Bound bound = bind(context, E4RemoteProcessService.class);
+        boolean receiverConfigured = false;
+        try {
+            Bundle initial = awaitStatus(bound.messenger, "N2 initial Wi-Fi",
+                    45L, status -> "WIFI".equals(status.getString("snapshotTransport"))
+                            && status.getBoolean("networkCallbacksRegistered")
+                            && status.getBoolean("snapshotComplete"));
+            String ownIp = initial.getString("snapshotLocalIp", "");
+            assertFalse("N2 requires an initial Wi-Fi IPv4 address", ownIp.isEmpty());
+
+            Bundle configure = new Bundle();
+            configure.putString("e4PeerIp", peerIp);
+            Bundle configured = request(bound.messenger,
+                    E4CrossProcessSessionHarness.CONFIGURE_RECEIVER, configure);
+            assertTrue(configured.getString("error", ""), configured.getBoolean("ok"));
+            assertEquals(8888, configured.getInt("listenerPort"));
+            receiverConfigured = true;
+
+            Bundle baseline = awaitStatus(bound.messenger, "N2 baseline Listener",
+                    30L, status -> "WIFI".equals(status.getString("snapshotTransport"))
+                            && status.getBoolean("activeListenerPresent")
+                            && status.getBoolean("activeListenerSocketOpen")
+                            && status.getBoolean("activeListenerPathCurrent")
+                            && status.getBoolean("activeListenerOwnerActive")
+                            && !status.getBoolean("activeListenerStopRequested")
+                            && status.getInt("listenerInstanceCount") == 1
+                            && status.getInt("listenerLeaseCount") == 1
+                            && status.getInt("listenerPlanCount") == 1);
+            long previousNetworkGeneration =
+                    baseline.getLong("publishedNetworkGeneration");
+            long previousPathRevision = baseline.getLong("pathRevision");
+            long previousLeaseId = baseline.getLong("activeListenerResourceLeaseId");
+            assertTrue("baseline must expose an active resource lease", previousLeaseId > 0L);
+
+            for (int cycle = 1; cycle <= 3; cycle++) {
+                String disabled = executeShellCommand("svc wifi disable");
+                Log.i(TAG, "N2_CYCLE_" + cycle + " WIFI_DISABLE " + disabled);
+                Bundle offline = awaitStatus(bound.messenger, "N2 Wi-Fi loss cycle " + cycle,
+                        45L, status -> "OFFLINE".equals(status.getString("snapshotTransport"))
+                                && status.getBoolean("snapshotComplete")
+                                && "NO_WIFI".equals(status.getString("wifiLanFingerprint"))
+                                && status.getLong("publishedNetworkGeneration")
+                                        > previousNetworkGeneration
+                                && status.getLong("pathRevision") > previousPathRevision);
+                assertFalse("the retired Wi-Fi listener path must not remain current",
+                        offline.getBoolean("activeListenerPathCurrent"));
+
+                String enabled = executeShellCommand("svc wifi enable");
+                Log.i(TAG, "N2_CYCLE_" + cycle + " WIFI_ENABLE " + enabled);
+                Bundle restored = awaitStatus(bound.messenger, "N2 Wi-Fi recovery cycle " + cycle,
+                        60L, status -> "WIFI".equals(status.getString("snapshotTransport"))
+                                && status.getBoolean("snapshotComplete")
+                                && "wlan0".equals(status.getString("snapshotInterfaceName"))
+                                && !"NO_WIFI".equals(status.getString("wifiLanFingerprint"))
+                                && status.getLong("publishedNetworkGeneration")
+                                        > offline.getLong("publishedNetworkGeneration")
+                                && status.getLong("pathRevision") > offline.getLong("pathRevision")
+                                && status.getBoolean("activeListenerPresent")
+                                && status.getBoolean("activeListenerSocketOpen")
+                                && status.getBoolean("activeListenerPathCurrent")
+                                && status.getBoolean("activeListenerOwnerActive")
+                                && !status.getBoolean("activeListenerStopRequested")
+                                && status.getInt("listenerInstanceCount") == 1
+                                && status.getInt("listenerLeaseCount") == 1
+                                && status.getInt("listenerPlanCount") == 1);
+                String kernelRoute = awaitKernelPeerRoute(peerIp, 30L);
+
+                // Allow late duplicate framework notifications and maintenance work to drain.
+                Thread.sleep(5_000L);
+                Bundle settled = request(bound.messenger,
+                        E4CrossProcessSessionHarness.NETWORK_STATUS, null);
+                assertTrue(settled.getString("error", ""), settled.getBoolean("ok"));
+                assertEquals("stable callback burst must not keep advancing Network Generation",
+                        restored.getLong("publishedNetworkGeneration"),
+                        settled.getLong("publishedNetworkGeneration"));
+                assertEquals("stable callback burst must not keep reconciling the Path Set",
+                        restored.getLong("pathRevision"), settled.getLong("pathRevision"));
+                assertEquals("one Wi-Fi path should own one listener plan",
+                        1, settled.getInt("listenerPlanCount"));
+                assertEquals("one active path must not accumulate Listener instances",
+                        1, settled.getInt("listenerInstanceCount"));
+                assertEquals("one active path must not accumulate Resource Leases",
+                        1, settled.getInt("listenerLeaseCount"));
+                assertTrue("callback tracking must remain bounded",
+                        settled.getInt("trackedNetworkCount") <= 8);
+                assertTrue("the current Listener must retain a live socket and PathVersion",
+                        settled.getBoolean("activeListenerSocketOpen")
+                                && settled.getBoolean("activeListenerPathCurrent")
+                                && settled.getBoolean("activeListenerOwnerActive"));
+                assertEquals("the settled Listener lease must not change after duplicate callbacks",
+                        restored.getLong("activeListenerResourceLeaseId"),
+                        settled.getLong("activeListenerResourceLeaseId"));
+                assertEquals("the settled Listener path must not churn after duplicate callbacks",
+                        restored.getString("activeListenerPathFingerprint"),
+                        settled.getString("activeListenerPathFingerprint"));
+                assertTrue("each real Wi-Fi replacement must allocate a newer Listener lease",
+                        settled.getLong("activeListenerResourceLeaseId") > previousLeaseId);
+                Log.i(TAG, "N2_CYCLE_" + cycle
+                        + " networkGeneration=" + settled.getLong("publishedNetworkGeneration")
+                        + " pathRevision=" + settled.getLong("pathRevision")
+                        + " listenerInstances=" + settled.getInt("listenerInstanceCount")
+                        + " listenerLeases=" + settled.getInt("listenerLeaseCount")
+                        + " trackedNetworks=" + settled.getInt("trackedNetworkCount")
+                        + " leaseId=" + settled.getLong("activeListenerResourceLeaseId")
+                        + " kernelRoute=" + kernelRoute.replace('\n', ';'));
+
+                previousNetworkGeneration = settled.getLong("publishedNetworkGeneration");
+                previousPathRevision = settled.getLong("pathRevision");
+                previousLeaseId = settled.getLong("activeListenerResourceLeaseId");
+            }
+        } finally {
+            try { executeShellCommand("svc wifi enable"); } catch (Exception ignored) { }
+            if (receiverConfigured) {
+                try { request(bound.messenger, E4CrossProcessSessionHarness.STOP_SESSION, null); }
+                catch (Exception ignored) { }
+            }
+            context.unbindService(bound.connection);
+            context.stopService(new Intent(context, E4RemoteProcessService.class));
+        }
+    }
+
+    private static String awaitKernelPeerRoute(String peerIp, long timeoutSeconds)
+            throws Exception {
+        String[] octets = peerIp.split("\\.");
+        assertEquals("AVD peer IPv4 must have four octets", 4, octets.length);
+        String peerSubnet = octets[0] + "." + octets[1] + "." + octets[2] + ".0/24";
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+        String lastRoutes = "";
+        while (System.nanoTime() < deadline) {
+            lastRoutes = executeShellCommand("ip route show table wlan0");
+            if (lastRoutes.contains(peerSubnet + " dev wlan0")) return lastRoutes.trim();
+            Thread.sleep(250L);
+        }
+        throw new AssertionError("Wi-Fi Network did not install kernel peer route "
+                + peerSubnet + " in table wlan0; last routes=" + lastRoutes);
+    }
+
     private interface StatusCondition {
         boolean matches(Bundle status);
     }
