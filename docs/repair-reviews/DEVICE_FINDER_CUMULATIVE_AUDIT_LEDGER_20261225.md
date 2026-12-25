@@ -1036,7 +1036,7 @@ Cross-Platform 新增 `LanChatRecoveryConcurrencyIntegrationTest.java` SHA `de72
   1. `test_android_and_python_share_worst_case_recipient_preflight`：当前已有 `test_peer_id_limit_and_worst_case_json_budget_probe` 等等价预算测试，判 `DUPLICATE_INTENT`。
   2. `test_already_running_primary_listener_does_not_schedule_recurring_wakeup`：当前真实 Listener idle blocking/no-polling 测试与 CrossPlatform indefinite event wait 覆盖，判 `COVERED_BY_EQUIVALENT`。
   3. `test_real_listener_retains_old_socket_until_backoff_finishes_then_rebinds`：旧 Socket 保留策略与当前 Listener Lease/Generation retire-before-close 不同；不照搬，需先明确失败 Listener 是否仍有发送资格。
-  4. `test_p0_1_real_dispatcher_endpoint_overwrite_race_all_services`：测试期望一个先收到、后延迟持久化的 authenticated chat.message source endpoint 覆盖随后到达的 challenge-only peer.hello endpoint；这是“消息来源证明 vs 更新事件顺序”的 trust precedence 问题，不能仅按时间先后决定。列 `PEER_ENDPOINT_EVIDENCE_PRECEDENCE / SEMANTICS_REVIEW`。
+  4. `test_p0_1_real_dispatcher_endpoint_overwrite_race_all_services`：测试让先收到的 chat.message 延迟写库，后到的 challenge-only peer.hello 先写入，随后断言旧 message task 覆盖新 HELLO endpoint。当前两类事件都以 `status=suspect` 写入，`record_peer()` 用处理时 `time.time()` 无条件覆盖 endpoint/last_seen_at，没有 arrival timestamp/evidence rank。该测试的预期结果不能直接采纳；列为新缺口 `U39 / ENDPOINT_OBSERVATION_ORDER_RACE`。
   5. `test_p0_2_server2_health_reports_ready_during_real_listener_backoff`：CrossPlatform `test_python_services_expose_distinct_liveness_and_readiness` 已覆盖同类概念；当前 server2 readiness endpoint 仍需确认是否区分服务健康与 UDP listener 可用性。
   6. `test_p0_3_real_send_entries_use_old_socket_during_backoff`：与保留旧 Socket 发送策略绑定；当前 Path/Lease 退休后不应允许旧 Listener 继续发送，暂不吸收。
   7. `test_p0_4_old_dispatcher_tasks_finish_persistence_after_listener_rebind`：旧任务可完成 durable Inbox claim，但不能通过 retired Socket 发 ACK；与 ACK Receipt“持久化权利与发送授权分离”一致，保留为跨 Python 服务的 test-only 候选，需动态端口化。
@@ -1129,6 +1129,7 @@ R-Discovery 最终处置：
 | F40 | E4 dual-AVD integration gate | Current integration | dual-AVD delivery/UDP topology/network switch/cross-process harness already present | `CURRENT_ACCEPTANCE_CAPABILITY` | retain; does not replace Stage0 three-service E2E |
 | F41 | Rescue2 Fragment 899 regression | PR #21 `bed89f22bcc8` | test-only branch one commit ahead of current base; 10/10 checks | `TEST_ONLY_PRIORITY_CANDIDATE` | user review/merge approval; no runtime change |
 | F42 | Dialer recovery UX | CrossPlatform | current 5678 Elder Mode/4321 Self Check; candidate 8866 Recovery Mode + Device Admin return handling | `OPTIONAL_UX_CANDIDATE` | separate product approval, not core runtime |
+| F43 | Endpoint observation order/provenance（U39） | P0_1 test + current Python `record_peer` | 当前 suspect peer upsert uses handler completion time and unconditional endpoint overwrite | `MEDIUM_CURRENT_GAP` | capture ingress timestamp/sequence + evidence kind; per-Peer×Path candidate routes; combine with U28 atomic worker snapshot |
 
 ### 11.1 已有能力明确不重复吸收
 
@@ -1167,6 +1168,7 @@ R-Discovery 最终处置：
 | G-M09 | Medium | Startup Ready/Listener lifecycle state ownership incomplete | CrossPlatform lifecycle | P1 lifecycle |
 | G-M10 | Medium | Python Stage0 port isolation/process Stop/deadline worker absent | PR19 P6 | P1 deployment/runtime |
 | G-M11 | Medium | Build identity/provenance absent across Android + three Python services | Fix RS | P2 reproducibility |
+| G-M12 | Medium | Delayed chat.message persistence can overwrite newer HELLO endpoint by DB completion time | U39/P0_1 | P1 endpoint provenance with U28 |
 | G-L01 | Low | Lenient Android JSON parser | U13 | Hardening |
 | G-L02 | Low | Storage errors collapsed into False | U16 | Observability |
 | G-L03 | Low | Message/log control characters | U18/U31 | Log/protocol hygiene |
@@ -1371,3 +1373,41 @@ U10 仍为 `MEDIUM / CURRENT_SOURCE_CONFIRMED / CANDIDATE_POLICY_INCOMPLETE`；�
 - 双 Path 并发：同一 Target Gate 不会因两个 endpoint 同时开始而重复 charge 同一 endpoint attempt；Path B 的不同 endpoint 是否独立 charge 按明确策略测试。
 
 U11 当前结论：`MEDIUM / CURRENT_SOURCE_CONFIRMED / DESIGN_REFINED_NOT_IMPLEMENTED`。优先尝试双 Gate 内 charge-on-first-send；只有实现边界证明不可行时，才增加 reservation CAS schema。
+
+
+---
+
+## 4.14 U39 — Python endpoint observation order race（P0_1）
+
+<badge>MEDIUM</badge> <badge color="warning">CURRENT SOURCE CONFIRMED</badge>
+
+当前 integration:
+- `lan_p2p_core.py` SHA `0d947c83e3eb334c735b4c14506799d3bf06334d`，`record_peer()` lines 128–187；
+- `server2.py` SHA `72b4709d5a78583af022e0e034a161dc44978d91`，authenticated `peer.hello` lines 1680–1710、`chat.message` lines 1830–1860。
+
+机制：
+1. `peer.hello`（包含 `challenge_only`）先调用 `record_peer(..., status="suspect")`；
+2. `chat.message` 在 Inbox claim 后也调用 `record_peer(..., status="suspect")`；
+3. `record_peer()` 在 SQL upsert 中无条件更新 `endpoint_ip/endpoint_port/last_seen_at`，而 `last_seen_at` 是 handler 执行时的 `time.time()`，不是 UDP ingress 时的观察时间；
+4. 若较早到达的 chat.message 被 Inbox/Dispatcher 延迟处理，较新的 HELLO 先写库，旧消息任务随后仍会覆盖较新的 endpoint，并把旧 endpoint 记成更新观察；
+5. 该行状态仍是 suspect，但当前 Recovery Worker 的 known-peer snapshot 包含非 active/lease 过期行，后续可能把这个旧 endpoint 当作恢复目标（与 U28 叠加）。
+
+P0 测试 `test_p0_1_real_dispatcher_endpoint_overwrite_race_all_services`（P0 branch `6fec8eb5...`）当前断言旧 chat.message task 应覆盖新 challenge-only HELLO endpoint。这个预期没有被当前数据模型的 evidence rank 支持：两种事件都写 suspect，不能因为消息处理更晚就推断它的 endpoint 更新。该测试证明了可控并发写入顺序，但其期望值需要重新定义。
+
+修复/设计方向：
+- UDP ingress 时立即捕获 `observed_at_ms` 或单调 ingress sequence，并把它传给异步持久化；禁止使用处理完成时间代表收包时间。
+- 最小兼容方案：`record_peer(..., observed_at, evidence_kind)`，SQL 只允许较新的 observation 更新单行兼容 endpoint；如确实需要 message evidence 优先于 challenge-only HELLO，必须显式定义 evidence rank，不能依赖线程完成顺序。
+- 更符合多路径模型的方案：按 Peer×Path/Endpoint 保存多个 suspect candidates；各自 challenge 验证后晋升 active route；legacy `lan_peers` endpoint 只作为兼容摘要。
+- Recovery Worker 不得把任意 suspect/expired row 直接当作可发送 endpoint；历史 last-success endpoint 与新变化未验证 endpoint 必须分开。
+- 与 U28 同批处理：atomic Peer×Path×Lease snapshot 和 endpoint provenance。
+
+必需测试：
+1. t1 chat.message ingress at A，阻塞 persistence；t2>t1 challenge_only HELLO ingress at B，先提交；释放 A；最终 endpoint selection 必须按显式 observation/evidence policy 决定，不能按 DB write completion order。
+2. 同 Peer A/B 两条 Path 同时存在时，两条候选都保留或按已定义优先级选择，不覆盖身份。
+3. stale A delayed task 不得把 B 的 newer active lease 撤销或改成 suspect。
+4. Recovery Worker 不得向未经验证的新 endpoint 发送；允许的历史 last-success recovery 必须有独立有界规则。
+5. 三服务 server2/rescue2/chat 使用相同语义，动态端口、独立 DB scope 测试。
+
+## 8. 更正记录追加
+
+- **C-037 / P0_1 endpoint race**：P0_1 测试的断言“旧 chat.message 任务应覆盖较新的 challenge-only HELLO endpoint”不能直接作为正确协议语义。当前两者都写 `suspect`，且 record_peer 用 handler completion time 更新 last_seen_at。新增 U39：Ingress observation order/evidence provenance race；与 U28 合并设计，但保留独立测试和处置。
