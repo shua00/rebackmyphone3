@@ -2431,3 +2431,18 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - 证据边界：当前 AVD 真实 adapter 验收覆盖 API30 Wi-Fi；不代表 VPN、移动网络、Hotspot/STA+AP 或 OEM 真实无线验收完成。后续按专项推进。
 - 本批仅修改长期集成分支 runtime/test；生产分支只记录决策与证据，没有生产 runtime 变更，也未合并 PR #19。
 - 下一批按既有授权推进 `P19-OUTBOX-ELIGIBILITY`，不重开已完成的 Outbox 方案比选。
+
+
+### 3.114 P19 Peer Discovery/backoff 审计与推进顺序校准（2026-12-25）
+
+专项报告：`docs/repair-reviews/P19_PEER_DISCOVERY_BACKOFF_AUDIT_DESIGN_20261225.md`。
+
+- 用户确认的新顺序：`P19-PEER-BACKOFF` → `P19-HOTSPOT-LISTENER-FENCE` → `P19-OUTBOX-ELIGIBILITY-ACCEPTANCE`。旧 §3.113 中“下一批 Outbox eligibility”作为当时计划保留历史，不再作为当前执行顺序。
+- 集成主线当前已有固定 60 秒 per-peer probe timestamp、单一 Outbox wake timer、peer/global recovery reset 和 directed challenge queue reservation；但没有 60/300/900 秒 confirmed-miss 状态。worker 在 executor 接纳后因 stale path/route/ACK 等提前退出时没有统一 reservation rollback；当前 timestamp 使用 wall clock。
+- PR #19 的 60/300/900 helper、原子 peer miss 去重、单 peer success reset 可作为语义参考；来源 TrackingService 不整文件吸收。来源 challenge-window miss 结算缺少实际 dispatch/expected-peer snapshot 约束，global miss 也未使用原子去重，必须修正后才能实现。
+- 本轮确认 Outbox eligibility 已在 integration branch 有独立策略类、测试和 TrackingService 调用点，基于完整 200-row snapshot、bulk target snapshot、eligibility 后最多 9 条；纠正旧状态“未集成”。本次未重新核验其完整 CI，因此后续只列为验收复核与缺口收尾，不预设重新实现。
+- Peer 实施契约已明确：单一状态 owner；reservation 与 confirmed miss 分离；elapsedRealtime；60/300/900 秒封顶；仅对当前 Path/Listener 上实际 dispatch 且 challenge window 有效结束的 expected peer 记 miss；同 peer broadcast/directed 原子去重；认证 route 只 reset 单 peer；真实 path trust invalidation 才清空全体；保留唯一 Outbox wake timer。
+- Peer 测试矩阵包括纯策略、真实 TrackingService challenge lifecycle、双 AVD 自然发现/恢复和 CI 确定性故障注入；OEM/Hotspot/STA+AP/VPN/多 Network 仍需真机专项。
+- 本轮只读审计和文档记录；没有 runtime/test/workflow/schema/build 修改，没有 CI/AVD/真机验收声明，没有生产 runtime 修改，也未合并 PR #19。
+
+**状态：** `PEER_AUDIT_COMPLETE / IMPLEMENTATION_CONTRACT_READY / PEER_RUNTIME_NOT_IMPLEMENTED / OUTBOX_POLICY_PRESENT_CI_RECHECK_PENDING / PRODUCTION_RUNTIME_UNCHANGED`。
