@@ -616,3 +616,30 @@ Cross-Platform 还新增 `LanMultiNetworkLifecycleStressTest`（当前 integrati
 - **C-016 / Candidate test count**：Cross-Platform `TrackingServiceLifecycleTest` 82 个方法、当前同名文件 14 个方法；大量测试已分散到当前其他专用类，不能把差值直接算成缺失。
 - **C-017 / Dialer state**：当前 5678 Elder Mode、4321 Self Check 已存在；候选独有的是 8866 Recovery Mode 与 MainActivity Device Admin 返回流程。
 - **C-018 / Network Snapshot test split**：当前已有 NetworkSnapshotProvider 6 项、PathSet 约 11 项、TrackingService Snapshot Integration 4 项；候选 12 项 Builder test 是额外组合覆盖，不是当前完全没有 Network Snapshot 测试。
+
+
+### 4.11.9 TrackingServiceLifecycleTest 跨文件去重结果（第一轮）
+
+候选 Cross-Platform `TrackingServiceLifecycleTest` 有 82 个测试方法，当前 integration 同名文件只有 14 个；但当前测试不是集中在一个文件，不能按文件内方法数差直接判定缺失。已核实当前 integration 的专用测试覆盖：
+
+- `TrackingServicePrimaryListenerUdpLoopIntegrationTest`（SHA `220390f1c384a032846032ed2b606496e86f77cd`）：真实 Primary Listener 接收 ACK；空闲 Listener 阻塞等待且没有轮询，Socket close 唤醒重启。
+- `TrackingServiceLanFallbackIntegrationTest`（SHA `cd8c8a2000c4a51bdcdccd6c19dcb2b08c3f2a6a`）：固定目标 Path A→B fallback、长消息 Fragment Window fallback、部分发送后相同 Datagram bytes 走 Path B、Outbox 窗口推进/完成探测/最终 ACK、单一 deadline WakeTimer、Service destroy 关闭 timer。
+- `TrackingServiceAuthenticatedAckUdpIntegrationTest`（SHA `aaa218f134cca250dd5073fbc641dbdf1930f2da`）：真实 UDP ACK、错误 Peer/Source Endpoint 拒绝、Lease revoke 后 ACK 处理、Fragment ACK durable mutation 与 continuation 授权边界。
+- `TrackingServiceTwoInstanceUdpSessionIntegrationTest`（SHA `9eea744ac3bdfdf34280863584b98d2e82084b37`）：两个独立 Service 双向 durable UDP/ACK 和长 Fragment Outbox/Inbox。
+- 当前 `TrackingServiceLifecycleTest`（SHA `c957452422e7cdd16f0a89399b06e6281a207e46`）：Destroy/Worker/Registration 关闭、服务实例身份、注册入口拒绝、live Listener 不创建周期 no-op retry 等。
+
+因此，候选 LifecycleTest 中关于真实 ACK、固定目标、长消息、Path A→B、Outbox deadline 和大部分 teardown 的方法有明显跨文件覆盖；不重复吸收整套候选测试文件。
+
+仍需单独核对/保留的差异：
+- startupReady/Startup State Owner/foreground promotion/observer pair/selfHeal defer-and-replay（当前没有等价 startupReady state machine）；
+- `LanChatDispatchContextTest` 的 3 项 Snapshot-only/Path A-B/route guard 测试；
+- `LanPathLifecycleTest.wiredApRoamWithSameIpv4TupleReplacesNetworkBoundPathIdentity`；
+- `LanChatListenerRuntimeTest.retiringBroadcastIngressRolePreservesSamePathUnicastPeerRoute`；
+- `TrackingServiceNetworkCallbackRegistrationRollbackTest.processOwnerAutomaticallyRetriesUnregisterOnMainLooper`；
+- `TrackingServiceNetworkCallbackLifecycleTest.callbacksFromDestroyedServiceCannotAffectReplacementService`；
+- `LanMultiNetworkLifecycleStressTest` 3 项；
+- `LanNetworkSnapshotBuilderTest` 12 项组合 PathSet/Primary selection 测试。
+
+当前同名 `LanChatAckIngressReceiptTest` 与候选方法集合相同；`LanChatListenerRuntime.java`、`LanDispatchGate.java` 与候选代码 Blob 相同。这些均不作为 runtime 吸收项。
+
+处置：`TRACKING_SERVICE_LIFECYCLE_TEST_DEDUP / PARTIAL`。后续应继续把候选测试名映射到当前所有专用测试类，而不是仅比较同名文件。
