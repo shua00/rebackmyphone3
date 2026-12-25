@@ -44,6 +44,9 @@ Artifacts/logs and hashes:
 Blockers/dependencies:
 Next single action:
 Authorization:
+Architecture invariants checked (GOVERNANCE_MASTER §1 / §3.67):
+Cross-workstream impact / shared owner-scheduler-lifecycle conflicts:
+Deviation or NEEDS_RECONCILIATION / correction status:
 Explicitly prohibited:
 Documents updated:
 Need new conversation: YES/NO

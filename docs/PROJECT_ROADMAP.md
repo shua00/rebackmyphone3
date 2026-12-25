@@ -15,6 +15,7 @@
 - 自动化/仿真前置发现问题；真机验证 OEM、firmware、radio、power、真实 RF 等不可完全模拟的边界。
 - 每阶段有进入条件、交付物、退出条件和残余风险；未达到退出条件不得越级。
 - 路线图是规划，不是当前状态证明；恢复时对照总控和工作线登记册。
+- 所有工作线的设计、实现、吸收、集成和验收均受 `GOVERNANCE_MASTER.md` §1 的跨工作线架构不变量约束；详细资源效率审计按 §3.67 执行。跨线冲突未完成裁决前，不并行叠加相互竞争的 scheduler/state owner。
 
 ## 3. 阶段路线图
 
@@ -336,3 +337,14 @@ INIT-04/Stage-0 由内部 PR #19 继续审查；ZL-03 A–D 由内部 PR #17 继
 - #4553/#4554 旧 Python contract failure 已修正；#4555 topology smoke attempt 1 failure、attempt 2 success；后续 #4556/#4557 topology smoke success。失败证据保留。
 - 覆盖范围仅为 API30 AVD Wi-Fi；VPN/mobile/Hotspot/STA+AP/OEM 仍是独立后续专项。无生产 runtime 修改，无 PR #19 merge。
 - 下一批：`P19-OUTBOX-ELIGIBILITY`，严格按已接受的消息级 eligibility + 目标级 admission 最小方案实施。
+
+
+## 24.4 执行顺序纠偏（2026-12-25；替代 §24.3 的历史下一步）
+
+§24.3 中“下一批 P19-OUTBOX-ELIGIBILITY”是当时记录的计划，现已由更新后的权威决定替代，不再代表当前下一步。当前 P19 顺序以 `GOVERNANCE_MASTER.md` §3.114 和 `WORKSTREAM_REGISTER.md` §72 为准：
+
+1. `P19-PEER-BACKOFF`
+2. `P19-HOTSPOT-LISTENER-FENCE`
+3. `P19-OUTBOX-ELIGIBILITY-ACCEPTANCE`
+
+本路线图保留历史阶段记录，不覆盖原文；恢复时不得从 §24.3 的历史“下一批”直接启动工作。
