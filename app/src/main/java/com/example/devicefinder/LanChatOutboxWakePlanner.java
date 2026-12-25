@@ -34,6 +34,11 @@ final class LanChatOutboxWakePlanner {
     }
     static long earliestRouteProbeAtMs(List<LanChatStore.Target> targets, Set<String> fresh,
             java.util.Map<String, Long> lastProbeAtMs, long now) {
+        return earliestRouteProbeAtMs(targets, fresh, lastProbeAtMs, now, null, 0L);
+    }
+    static long earliestRouteProbeAtMs(List<LanChatStore.Target> targets, Set<String> fresh,
+            java.util.Map<String, Long> lastProbeAtMs, long now,
+            LanPeerDiscoveryBackoff backoff, long nowElapsedMs) {
         if (targets == null || targets.isEmpty()) return Long.MAX_VALUE;
         long earliest = Long.MAX_VALUE;
         for (LanChatStore.Target target : targets) {
@@ -44,6 +49,13 @@ final class LanChatOutboxWakePlanner {
             Long last = lastProbeAtMs == null ? null : lastProbeAtMs.get(target.peerId);
             long baseline = last == null || last <= 0L ? now : last;
             long deadline = safeAdd(baseline, LanChatRetryPolicy.OUTBOX_ROUTE_PROBE_INTERVAL_MS);
+            if (backoff != null) {
+                long backoffDeadlineElapsed = backoff.deadlineElapsedMs(target.peerId);
+                if (backoffDeadlineElapsed > 0L) {
+                    long remaining = Math.max(0L, backoffDeadlineElapsed - nowElapsedMs);
+                    deadline = Math.max(deadline, safeAdd(now, remaining));
+                }
+            }
             // A due peer behind the bounded 3x3 batch waits one short continuation slice,
             // not a 1ms overdue-timer loop; its challenge gate still allows it immediately.
             if (deadline <= now) deadline = safeAdd(now, LanChatRetryPolicy.OUTBOX_RETRY_FIRST_DELAY_MS);
