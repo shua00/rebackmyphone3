@@ -543,7 +543,7 @@
 - **Build #4565：** Run `51700013533`，提交 `709b052ac5b32092ea3a22aa03a507ad06d4b13a`，9/10 Jobs success；唯一失败为 `Android E4 dual-AVD direct UDP topology smoke`（Job `159818895959`）。失败发生在 `E4DualAvdUdpTopologySmokeTest.directGuestToGuestUdpEcho()` 的 `DatagramSocket.send()`，立即返回 `ENETUNREACH`。两台AVD已启动，均有Wi-Fi Network 100、各自wlan0地址及同一 `10.0.2.0/24` 路由；Netsim统计 `device_count=2`、`peak_concurrent_devices=2`，两端Wi-Fi pcap均已生成。现有证据尚不能区分Android per-app network binding/routing问题与Netsim guest dataplane问题，不得直接归因为生产LAN P2P缺陷或简单归因为随机模拟器故障。诊断Artifact：`17815036057`。
 - **E4 Gate 1 #75：** Run `51700013539`，同一提交 `709b052a`，1/1 Job success。独立双AVD的真实 `TrackingService` 生产UDP路径交付两条2700字符消息；每条 `bitmap=111111111`、`targetStatus=acked`，接收端均 `RECEIVER_INBOX_COMMITTED`、`partialFragments=0`；Sender/Receiver使用独立Debug进程和SQLite文件。
 - **证据解读：** #4565的基础UDP拓扑smoke失败，与同提交E4 Gate 1生产消息交付成功必须并列保留。Gate 1成功不能抹掉基础网络探针失败；基础探针失败也不能推翻生产消息交付证据。两者测试层次和Socket/Network绑定路径不同。
-- **本轮NSP-02：** 提交 `2e23487d` 提取report network object组装入口；提交 `709b052a` 增加VPN快照经过report对象组装及JSON序列化后仍保持空 `local_ip` 的测试。Build #4565的Android Debug process/SQLite isolation及其他非AVD Jobs成功；Build总体仍因上述AVD topology smoke失败，故不得记为全绿。
+- **本轮NSP-02：** 提交 `2e23487d` 提取report network object组装入口；提交 `709b052a` 增加VPN快照经过report对象组装及JSON序列化后仍保持空 `local_ip` 的测试。Build #4565 Build Job成功；下载Artifact `17814693579` 并解析XML，确认635 tests、0 failures、0 errors、0 skipped，`TrackingServiceNetworkSnapshotIntegrationTest` 4/4。Android Debug process/SQLite isolation及其他非AVD Jobs成功；Build总体仍因上述AVD topology smoke失败，故不得记为全绿。
 
 ### 26.2 当前AVD验收覆盖的真实边界
 
