@@ -69,7 +69,7 @@
 | `test/r-ack-receipt-race`、`test/r-ack-retry-gate-cleanup` | ACK Receipt 核心类/测试与当前主线匹配或被更新实现替代 | 合并为历史证据，不重复排批 |
 | `fix/ci-test-lifecycle-races` | DiagnosticExecutor 测试已在当前主线；生命周期测试更完整 | `ALREADY_PRESENT_OR_SUPERSEDED` |
 | `test/fragment-build-observability-20261222` @ `0acdc263e3ca` | 16 commits / 4 net paths vs CrossPlatform; Run 51036379229 10/10 incl Android Build | `TIMING_DIAGNOSTIC_SELECTIVE / WAKELOCK_DEFERRED`；WakeLock 当前覆盖每次消息预检，需当前 PayloadCache/Builder 适配与能耗证据 |
-| `test/rescue2-fragment-diagnostics-20261222` | PR #16 closed; runtime diagnostics already present in current integration; 9 test cases in new files reviewed | No runtime absorption; retain only 7 unique test intentions after dedupe; privacy/latency risk recorded as current gap |
+| `test/rescue2-fragment-diagnostics-20261222` | PR #16 closed; runtime diagnostics already present; all 5 new test files exact-Blob present in current integration; branch-only diagnostic tests moved to `test_lan_p2p_fragment_diagnostics.py`; production docs same/newer | `NO_ABSORPTION`; only current runtime logging risk F59/G-M24 remains |
 | `fix/rs-ch-minimal-packages-20261213` + `fix/source-identity-header-safety-20261213` | 逻辑连续的 Build Identity/最小包/Header Tool 工作线 | 合并为一个逻辑审查单元，四个独立功能批次 |
 | `archive/rescue2-diagnostics-2026-11-27` | 历史归档 | 不吸收 |
 
@@ -982,7 +982,7 @@ Cross-Platform 新增 `LanChatRecoveryConcurrencyIntegrationTest.java` SHA `de72
 | 31 | `test/r-ack-receipt-race-20261210` @ `bbf019c8798e` | 13/777 | 599b8588 | 12 | `ALREADY_PRESENT_OR_SUPERSEDED`；ACK Receipt/RetryProbe 核心 Blob 与当前主线相同 |
 | 32 | `test/r-ack-retry-gate-cleanup-20261210` @ `727e6cd84c7d` | 7/777 | 599b8588 | 11 | `OVERLAPPING_HISTORICAL_CANDIDATE`；与 r-ack-receipt-race 重叠，不独立排批 |
 | 33 | `test/r-discovery-resource-characterization-20261210` @ `9ad1fa201d3c` | 210/773 | 3f48995e | 27 | `PARALLEL_AUDIT_COMPLETE / NO_DIRECT_ABSORPTION`；对 Unified Repair 有 8 个独有 commits；runtime 与全部新增测试语义已在 CrossPlatform 演进版复现；当前 integration 仍缺该能力 |
-| 34 | `test/rescue2-fragment-diagnostics-20261222` @ `a9f2658d8d97` | 29/606 | 9d2a27c0 | 11 | `RUNTIME_ALREADY_INTEGRATED / SELECTIVE_TEST_ONLY`；诊断事件/拒绝原因已在当前 integration；PR #16 Closed/Unmerged；只保留 7 个未覆盖测试用例（归为 5 类测试意图） |
+| 34 | `test/rescue2-fragment-diagnostics-20261222` @ `a9f2658d8d97` | 29/606 | 9d2a27c0 | 11 | `RUNTIME_AND_TESTS_ALREADY_INTEGRATED / NO_ABSORPTION`；5 个新测试文件与当前 integration Blob 完全相同；诊断 reason tests 已迁入专用文件；PR #16 Closed/Unmerged |
 | 35 | `test/stage0-cross-platform-faults-20261218` @ `4331df018530` | 1407/773 | 3f48995e | 173 | `PR19_PRIORITY_SELECTIVE_CANDIDATE`；PR #19 Draft/Open/Unmerged，逐功能审查，不整分支 merge |
 | 36 | `test/stage0-three-service-e2e-20261218` @ `4ac2c6e5b750` | 1368/773 | 3f48995e | 169 | `INIT04_STAGE0_LINEAGE_PREDECESSOR`；CrossPlatform 后继 +39 commits |
 | 37 | `test/startup-ready-instance-isolation-20261212` @ `6ee49c9a822b` | 560/773 | 3f48995e | 61 | `LINEAGE_PREDECESSOR`；Startup Ready 状态机通过 CrossPlatform 最终入口审查 |
@@ -1175,46 +1175,42 @@ Rescue2 ADB batch（与 Build Identity/Package 分离）：
 
 
 
-### 10.2.5 Rescue2 Fragment Diagnostics / fault-test branch（完成最终树审计）
+### 10.2.5 Rescue2 Fragment Diagnostics / fault-test branch（完成最终树与测试 Blob 审计）
 
 分支关系与 CI：
-- Branch `test/rescue2-fragment-diagnostics-20261222` HEAD `a9f2658d8d97df2260a9ef65907be15e0d91f212`；相对当前 integration 29 branch-only / 606 integration-only，merge-base `9d2a27c068e888d2a39b80596b9c784640a17e1e`，11 changed paths。它不是 INIT-04 后代；PR #16 Closed/Unmerged，head 与最终分支一致。
-- Final HEAD Run `51054382293` conclusion success：7 checks success，Android Build skipped（Python-only change）。不是生产分支合并证据。
-- Candidate new test files：fragment fault injection 2 tests、real UDP fragments 1、receiver process restart 1、UDP queue overflow 1、dispatcher restart 4；另有 `tests/test_rescue2_udp_listener_integration.py` 1 test 和 `tests/test_lan_p2p_core.py` 315 tests。
+- Branch `test/rescue2-fragment-diagnostics-20261222` HEAD `a9f2658d8d97df2260a9ef65907be15e0d91f212`；相对当前 integration 29 branch-only / 606 integration-only，merge-base `9d2a27c068e888d2a39b80596b9c784640a17e1e`，11 changed paths。它不是 INIT-04 后代；PR #16 Closed/Unmerged。
+- Final HEAD Run `51054382293` conclusion success：7 checks success，Android Build skipped（Python-only change）。
+- 这条 branch 不需要 merge，也不需要 cherry-pick；以下核验显示其运行时/测试/文档资产已分别进入当前 integration 或生产权威文档。
 
 Runtime source dedupe：
-- Branch `rescue2.py` SHA `4818ed9e...` 的 23 个 fragment/ACK/reassembly event names 在当前 integration `rescue2.py` SHA `018cb187a811c0ffe89ed58e1fec23bf09648ed4` 全部存在；`_diag_event`、reason classifier、rotating logger、source endpoint/peer/message fields 也已存在。
-- Branch `lan_p2p_core.py` 增加的 `chat_fragment_rejection_reason()` 和 `store_incoming_chat_fragment(..., diagnostic_callback=...)` 在当前 integration core SHA `0d947c83e3eb334c735b4c14506799d3bf06334d` 已存在。当前 handler 对 callback failure 也做隔离。
-- 所以 branch 的 runtime diagnostic code 不再是待吸收项；不复制 `rescue2.py` 或 `lan_p2p_core.py`，避免覆盖当前 U39 endpoint ordering、Recovery、ACK 和最新 listener 行为。
+- Branch `rescue2.py` 的 23 个 fragment/ACK/reassembly event names 在当前 integration `rescue2.py` SHA `018cb187a811c0ffe89ed58e1fec23bf09648ed4` 全部存在；`_diag_event`、reason classifier、rotating logger、source endpoint/peer/message fields 也已存在。
+- Branch `lan_p2p_core.py` 的 `chat_fragment_rejection_reason()` 和 `store_incoming_chat_fragment(..., diagnostic_callback=...)` 在当前 integration core SHA `0d947c83e3eb334c735b4c14506799d3bf06334d` 已存在。当前 handler 对 callback failure 也做隔离。
+- 不复制 `rescue2.py` 或 `lan_p2p_core.py`，避免覆盖当前 U39 endpoint ordering、Recovery、ACK 和最新 listener 行为。
 
-测试去重：
-- Branch `tests/test_rescue2_udp_listener_integration.py` 唯一 test `test_real_listener_dispatches_378_fragments_and_rejects_bad_899_byte_packet` 与当前同名测试完全重复；当前版本另有 `test_packet_rejection_reason_maps_decoder_errors_to_stable_codes`，保留当前文件，不覆盖。
-- Branch `tests/test_lan_p2p_core.py` 315 tests；当前 319 tests。Branch-only names:
-  - `test_android_and_python_share_worst_case_recipient_preflight` 已被当前 `test_android_and_python_share_peer_budget_while_ui_uses_cheap_body_admission` 取代，当前还断言 UI 只做 cheap body admission；不吸收旧测试。
-  - `test_fragment_rejection_reason_classifies_metadata_encoding_and_length`：当前 runtime helper 存在，但尚未在当前 test_lan_p2p_core 中找到等价测试；保留。
-  - `test_fragment_storage_rejection_reasons_are_specific_and_non_mutating`：验证 metadata/content/session/cache rejection 的稳定 reason 和无副作用；当前 test_lan_p2p_core 未找到同等测试；保留。
-- Branch `test_rescue2_udp_listener_integration` 的 378-fragment/899-byte test 已覆盖；当前核心测试另有 long-message out-of-order、missing/duplicate/tampered、real UDP delivery、receiver process restart、final ACK probe、three-service production entrypoint restart 等更广覆盖。
-- `test_rescue2_udp_receiver_process_restart` 的单服务进程重启场景被当前 `test_real_service_listener_dispatches_fragments_and_returns_durable_final_ack`（真实生产 Listener、跨三服务、接收端进程重启）覆盖；`test_partial_fragments_and_final_ack_recover_across_dispatcher_restarts` 被当前 receiver partial persistence/final ACK probe + production listener restart 覆盖。
-- `test_message_queue_full_rejects_without_blocking_ack_lane` 被当前 `test_bounded_packet_dispatcher_keeps_ack_lane_live_during_peer_and_message_work` 覆盖。
-- 仍有 5 个独立测试意图：
-  1. 378-fragment out-of-order/missing/duplicate 下的 fragment ACK loss + final ACK loss，并验证只提交一次 Inbox；
-  2. 真实 UDP Listener 的 message queue 满时不 ACK，释放容量后相同 Message ID retry 能被存储并 ACK；
-  3. ACK queue 满时 message lane 仍可独立处理；
-  4. dispatcher handler exception 被上报后 worker 继续处理后续消息；
-  5. storage rejection reason 的 metadata/encoding/length 分类与 callback failure/non-mutation 测试（上述两项 branch-only core tests）。
-- 实际 UDP queue overflow test 使用 sender 固定 source port 8887；适配当前主线时需使用隔离端口/可控端口分配，避免与其他并行测试冲突；还应验证 Inbox 只有一条相同 Message ID 记录。
-- 不吸收旧 dispatcher/receiver test file 整体；把上述唯一意图适配到当前 `BoundedPacketDispatcher`、`udp_listener()`、durable Inbox 和 ACK path。
+测试 Blob 核验：
+- 以下五个新增测试文件在 branch 与当前 integration 的 Blob SHA **完全一致**，所有 9 个 test methods 已经在当前主线，不是待吸收资产：
+  - `tests/test_rescue2_fragment_fault_injection.py` — `b5b56144e2b7ec15de4c109b1866e98a600dd952`（2 tests：378-fragment fault/ACK loss、899-byte auth rejection）。
+  - `tests/test_rescue2_real_udp_fragments.py` — `d3b28e1d0b64ed527d3444fe0e83f4a5e2d98288`（1 test：378 fragments real UDP/retransmission/final ACK loss）。
+  - `tests/test_rescue2_udp_receiver_process_restart.py` — `7be663759f4409b649512cb6684801bb800ee2f9`（1 test：receiver process restart resumes partial fragments）。
+  - `tests/test_rescue2_udp_queue_overflow.py` — `9ee38863820003c313a8c60a9bd9889e4d8ebc3c`（1 test：real listener message queue overflow + same-ID retry）。
+  - `tests/test_rescue2_dispatcher_restart.py` — `cde4ad63cdb61439a040f0bedd99b1e89f46e614`（4 tests：two independent bounded lanes, worker exception continuation, dispatcher restart/final ACK）。
+- Branch `tests/test_lan_p2p_core.py` has 315 tests; current has 319. The two branch-only diagnostic reason tests were moved to current `tests/test_lan_p2p_fragment_diagnostics.py` SHA `2536e80c20c6f399149e1ec03b91c46f72d9ad3c` under names `test_rejection_reason_classifies_metadata_encoding_and_length` and `test_storage_rejection_callback_reports_stable_reasons` with equivalent assertions. The third branch-only worst-case preflight assertion is superseded by current `test_android_and_python_share_peer_budget_while_ui_uses_cheap_body_admission`.
+- Branch `tests/test_rescue2_udp_listener_integration.py` 378-fragment/899-byte listener test is present in current under same test name; current version adds decoder rejection reason coverage. PR #21 separately adds the missing 899-byte chat.fragment variant (F61).
+- Therefore all branch test intents are already represented in current integration. No F58 test-only candidates remain.
 
-当前诊断日志风险（runtime 已在 integration，不是分支新缺口）：
-- `_DIAG_LOGGER` 使用同步 `RotatingFileHandler`，日志容量 4 MiB × 4 backups。每个 Fragment store/ACK/reassembly 会产生多个事件；`chat_fragment_store_result` 在 Fragment ACK 发送前写日志，磁盘 I/O 可能延迟 ACK、占用 message worker 并造成 bounded queue pressure。
-- 事件字段含 peer_id、message_id、source_ip、source_port、fragment_index；field sanitizer 会屏蔽 secret/token/password/body/content/payload/raw/auth 等键，但不会屏蔽 Peer/Message ID 或 endpoint IP/port。未记录 message body 是正确边界；若日志被导出/上传，必须增加脱敏/用户授权策略。
-- 当前测试只证明 rotating file 有界和 traceback hooks；没有 378-fragment 下 diagnostics on/off ACK latency、queue pressure 或字段 redaction 测试。列 F59/G-M24，需测量后决定是否改成 bounded async logging、采样或聚合。
+Documentation dedupe:
+- Branch governance/workstream/roadmap/asset/events, ZTE issue register, ZL-03/ZL-05B audit/review, standards and knowledge docs are present in production authoritative branch `feature/lan-p2p-v2-only` at identical or newer versions. No docs absorption.
 
-最终处置：
-- Runtime: `ALREADY_INTEGRATED / NO_RUNTIME_ABSORPTION`。
-- Tests: `SELECTIVE_TEST_ONLY`；保留上述 5 个独立意图，其他测试标为 duplicate/superseded。
-- Privacy/performance: 当前 runtime risk，记录 F59/G-M24；不因 branch 已 closed 就默认无风险。
-- 不合并 PR #16，不覆盖当前 `tests/test_rescue2_udp_listener_integration.py`，不整体移植该 branch。
+Current runtime risk (not a branch delta):
+- `_DIAG_LOGGER` uses synchronous `RotatingFileHandler`, bounded at 4 MiB × 4 backups. `chat_fragment_store_result` is logged before Fragment ACK; disk I/O can delay ACK, occupy message worker and contribute to bounded queue pressure.
+- Fields include peer_id, message_id, source_ip, source_port and fragment_index. Sanitizer filters secret/token/password/body/content/payload/raw/auth keys but does not redact Peer/Message IDs or endpoint IP/port. No message body is logged. If exported, add redaction and consent.
+- Current tests prove rotating-file bounds but do not measure diagnostics-on/off ACK latency or redaction. Keep F59/G-M24 as current runtime risk; it is not a reason to absorb this branch.
+
+Final disposition:
+- Runtime: `ALREADY_INTEGRATED / NO_RUNTIME_ABSORPTION`.
+- Tests: `ALL_PRESENT_IN_CURRENT_INTEGRATION / NO_TEST_ABSORPTION` (five exact Blob files + two moved diagnostic tests + one superseded preflight assertion).
+- Docs: `ALREADY_PRESENT_IN_PRODUCTION_AUTHORITY / NO_DOC_ABSORPTION`.
+- Whole branch: `NO_BRANCH_MERGE`; PR #16 remains Closed/Unmerged. Do not copy tests or overwrite current service files.
 
 
 ### 10.2.6 ZL03 Batch A parallel branch（完成最终树与文档审计）
@@ -1341,7 +1337,7 @@ Workflow 变更：
 | F51 | Listener failure stop-intent snapshot before self-revoke | P0 contract a2eb86dd14a8 / P0 TrackingService 42b94d5f778d; current 9a5cc9075b8c; CrossPlatform 8aeaad3e9481 | current 与 CrossPlatform finally 都先 revokeLanChatListenerResource()（内部 requestStop），之后才读 isStopRequested()；P0 已在 revoke 前 snapshot stopRequestedBeforeCleanup，普通失败才 recordFailure | P0_SELECTIVE_FIX_CANDIDATE / MEDIUM-HIGH | Snapshot stop intent before revoke；再在 rescueLock 下验证 same generation/no replacement owner/not destroyed 后记失败；结合 MAX_CONSECUTIVE_FAILURES/NO_RETRY 与单一 pending retry；intentional stop 不计数，stale failure 不污染 replacement |
 | F52 | Python server2 liveness/readiness during UDP receive backoff (U40) | current server2 72b4709d5a78; CrossPlatform Stage0 server2 a03c8ee79e9c; P0 test branch 6fec8eb5b819 | UDP_LISTENING / _V2_LISTENER_READY_EVENT remain true during exception sleep and are cleared only in finally; /ready can report ready while receive loop has exited | CURRENT_SOURCE_CONFIRMED / MEDIUM | Immediately publish ingress-not-ready before retry delay; keep process liveness true; if old Socket may still send outbound, expose separate send capability; add real subprocess recvfrom fault test |
 | F53 | Fragment build timing diagnostics and per-build CPU WakeLock | `test/fragment-build-observability-20261222` HEAD `0acdc263e3ca`; Guard `3e4aa30caa7c`; TrackingService `cdcee2df5137`; Test `c7b853247e51` | Current has no timing helper/Guard and uses PayloadCache + WindowBuilder; candidate times every build but acquires a partial WakeLock even for every single-message enqueue preflight; powerStart/end cpuWakeLockHeld reads the service-level lock, not the local build lock | `SELECTIVE_DIAGNOSTIC_CANDIDATE / WAKELOCK_DEFERRED` | Port timing only after adapting to current cache/builder; correct approximate metric labels and per-build lock telemetry; do not acquire on single-fragment preflight; require API21/30/35 screen-off/Doze latency and incremental energy evidence before any WakeLock policy |
-| F58 | Rescue2 fragment diagnostics/fault-injection test intake | branch HEAD `a9f2658d8d97`; fault tests `b5b56144e2b7`; real UDP `d3b28e1d0b64`; process restart `7be663759f44`; queue overflow `9ee388638200`; dispatcher restart `cde4ad63cdb6` | Runtime diagnostic callbacks, rejection reason classifier and 23 fragment/ACK/reassembly event names are already present in current rescue2.py/lan_p2p_core.py; current 319 core tests and current listener integration supersede most branch tests; unique gaps: ACK-loss injection, actual UDP listener queue overflow + same-ID retry, ACK-lane-full reverse isolation, dispatcher worker exception recovery, storage rejection callback non-mutation | `SELECTIVE_TEST_ONLY / NO_RUNTIME_ABSORPTION` | Adapt only unique tests to current code: 378-fragment per-fragment/final ACK loss; actual UDP receive queue overflow retry; ACK queue full while message lane works; worker exception then continues; rejection callback reason/non-mutation. Do not copy old integration test file or service source |
+| F58 | Rescue2 fragment diagnostics branch asset deduplication | branch HEAD `a9f2658d8d97`; five test files: fault `b5b56144e2b7`, real UDP `d3b28e1d0b64`, process restart `7be663759f44`, queue overflow `9ee388638200`, dispatcher `cde4ad63cdb6` | All five file Blob SHAs are exactly identical in current integration; all 9 test cases are already present. Two diagnostic-reason tests from branch core file are moved to current `tests/test_lan_p2p_fragment_diagnostics.py` SHA `2536e80c20c6`; old worst-case preflight assertion is superseded by current cheap-admission test. Runtime events/callbacks also present; docs in production are same/newer | `ALREADY_INTEGRATED / NO_ABSORPTION` | Do not port tests or runtime. Preserve only audit evidence; F59/G-M24 track current synchronous logging privacy/latency risk separately |
 | F59 | Synchronous Rescue2 fragment diagnostics logging privacy/latency | current rescue2.py `018cb187a811`; core `0d947c83e3eb`; branch diagnostic event design `4818ed…` | RotatingFileHandler writes synchronously on dispatcher worker; fragment store result is logged before fragment ACK; fields include peer_id/message_id/source_ip/source_port/fragment_index; key filter removes body/payload/token/auth but does not redact IDs/IP; log size bounded 4MB×4 but no per-fragment latency or redaction test | `CURRENT_RUNTIME_RISK / MEDIUM` | Measure ACK p50/p95 with diagnostics on/off under 378 fragments and queue pressure; consider bounded async logger/coalescing; redact or pseudonymize endpoint/peer/message identifiers before export; never log body; add no-blocking/field-redaction tests |
 | F60 | ACK arrives after target packet build but before attempt reservation | branch `test/zl03-batch-a-20261223` HEAD `bd45f12aa404`; test `LanChatStorePersistenceTest` `e559a286a7fb`; current Store `615a6415b1be` | Current Store has transactional `markAttempt` recheck and current DispatchGate test covers ACK before send; current Store test covers ACK after reservation; no direct current test found for the interval between build admission and reservation | `TEST_ONLY_SELECTIVE_CANDIDATE / MEDIUM-HIGH` | Adapt `ackBetweenBuildAdmissionAndAttemptReservationRejectsNewDispatch` to current Store API; assert reservation rejected, attempt count remains zero, no datagram dispatch; keep complementary after-reservation test |
 | F61 | Exact 899-byte authenticated chat.fragment UDP receive/reject regression | PR #21 head `bed89f22bcc8`; test file `1032a7cf8f14`; current listener test `4493fa201d47` | Current test already proves 899-byte chat.message accepted, bad HMAC rejected, and next valid fragment delivered; PR adds schema-valid 899-byte chat.fragment (300-byte payload) accepted with fragment + final ACK, then same-size bad-HMAC fragment rejected and listener remains healthy | `TEST_ONLY_SELECTIVE_CANDIDATE / CI_GREEN` | Selectively add test-only delta; keep branch-specific build.yml trigger out; strengthen invalid packet assertion with unique message_id + no ACK/no Inbox row; clarify 899 is a tested wire size, not MAX_DATAGRAM_BYTES (1200) |
@@ -2394,11 +2390,11 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
   2. R-Discovery：相对 Unified Repair 8 个独有提交、7 个净变化文件；Snapshot fingerprint/rebind 语义和全部测试意图由 CrossPlatform 演进版覆盖；R 分支不直接吸收，当前 integration 仍有 F03/F04 缺口。
   3. Fragment Build Observability：16 个独有提交、4 个净变化文件；Timing 诊断选择性候选，WakeLock 暂缓；最终 HEAD 10/10 CI。
   4. Build Identity/Header Safety 逻辑线：Header predecessor +45 commits 到 RS/CH final；分别审查 21-path 与增量 7-path，身份、包、Header Tool、ADB batch 均有独立 disposition；整分支不合并，F54–F57 未决风险已登记。
-  5. Rescue2 Fragment Diagnostics：29 个独有提交、11 个净变化路径；诊断运行时已在当前 integration，5 类/7 个独立测试用例已逐项去重，F59/G-M24 当前日志风险已登记。
+  5. Rescue2 Fragment Diagnostics：29 个独有提交、11 个净变化路径；诊断运行时已在当前 integration，5 个新增测试文件 Blob 与当前主线完全相同，诊断 reason tests 已迁移到专用文件；PR16 整分支无吸收项，F59/G-M24 仅记录当前日志风险。
   6. ZL03 Batch A：180/584 commits vs current integration、34 net paths；运行时/大部分测试已被 current integration 演进版覆盖，17 项候选文档在生产权威分支已有相同或更新版本；只保留 F60 一项 Store race test。
   7. PR #21：单提交/2 paths（workflow branch filter + 899-byte fragment test），精确 head Run 51759581004 10/10；只保留测试文件增量，不吸收 workflow branch filter。
 - 仍待完成的分支/PR 专题审计：
-  1. Rescue2 branch audit 已完成（§10.2.5）；不再列为待审分支。统一测试批次仍需适配 F58 的 5 类/7 个测试用例，并处理 F59/G-M24 同步日志延迟与标识符隐私风险。
+  1. Rescue2 branch audit 已完成（§10.2.5）；运行时、5 个测试文件和文档均已在当前 integration/生产权威文档中，**没有待吸收测试**。仅 F59/G-M24 是当前 runtime 日志性能/隐私风险，不属于分支吸收项。
   2. ZL03 Batch A branch audit 已完成（§10.2.6）；不再列为待审分支。统一测试批次仅保留 F60 ACK-after-build/before-reservation Store race test。
   3. PR #21 已在 §10.2.7 完成审计：10/10 CI、mergeable=true、仅测试增量；不再列为待审 PR。F61 保留为测试候选，G-M26 为合并前的小幅断言加强；等待用户批准，不自动合并。
   4. INIT-04 Stage0 线性谱系：CrossPlatform 的三服务 E2E 仍缺 proxy/shared DB/long fragments/rescue2 reverse send/all-service graceful drain；不得将 predecessor 的主要入口审过误说成所有独有测试均已结案。
