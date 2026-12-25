@@ -1479,3 +1479,25 @@ CrossPlatform 候选 `TrackingService.java` SHA `8aeaad3e948101b33b96a433397d3ed
 
 验收：FAILED/INTERRUPTED/ABORTED 各自的 retry eligibility、max attempts、backoff、event reset、duplicate selfHeal coalescing、stale owner no-op、READY 不重复初始化、永久失败降级、Service destroy 立即停止。
 
+
+
+## 4.15.2 F45 触发时机：候选 retry 只从 selfHeal 入口检查，不由失败终态主动安排
+
+当前和 CrossPlatform 的 `startWatchdog()` 都是 10 分钟 sleep loop，主要检查 `PREF_LAST_SUCCESS_REPORT_TIME` 并调用 `sendReport()`；它不是 Listener/Startup recovery worker，也不应被扩展成新恢复轮询。
+
+CrossPlatform `retryFailedStartupInitialization()` 的调用点在 `selfHeal()`：
+- `selfHeal()` 先检查 startup worker 是否仍运行；若运行则设置 `selfHealPendingDuringStartup`，worker 结束后合并一次 selfHeal；
+- 若 Startup 未 READY 且 worker 已结束，再检查 FAILED/INTERRUPTED/ABORTED，满足时重新启动 worker；
+- Startup Worker catch/finally 记录 terminal outcome，但没有发现失败终态本身立即安排下一次 retry 的独立调度器。
+
+因此 candidate 能在**下一次 selfHeal 事件**到达时恢复，但如果 Startup worker 失败后没有新的 selfHeal/network/permission/foreground event，它不会立即重试。当前 selfHeal 由多类事件调度，不应把 10 分钟 report watchdog 当作唯一来源。
+
+F45 推荐策略：
+1. Worker 失败终态本身是一次真实事件；按错误分类决定是否安排一个 one-shot retry。
+2. 采用 bounded retry budget（例如有限次数，具体次数需结合错误分类/设备证据确定）和 bounded exponential delay；每个 Service Instance 只有一个可替换的 pending retry Runnable。
+3. 网络、权限、Foreground/notification、Network observer 等真实状态变化可以取消延迟并立即 re-evaluate；不能靠每秒/每分钟扫描。
+4. READY、RUNNING、NOT_STARTED、UNKNOWN、DESTROYED 不重试；FAILED/INTERRUPTED/ABORTED 也必须先检查 error class、remaining budget、current owner。
+5. 连续失败达到上限后进入明确 DEGRADED terminal state；只由新的明确恢复条件或用户/系统 Service restart 重开预算。
+6. SelfHeal 与 startup retry 共用一个 scheduler/ownership gate，不并行启动第二个初始化线程；startup 中到达的多个 selfHeal 事件合并一个 pending bit。
+7. 不新增 10-minute watchdog；现有 report watchdog保持原职责，startup retry 不能依赖它。
+
