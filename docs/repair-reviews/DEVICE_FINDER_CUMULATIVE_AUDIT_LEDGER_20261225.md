@@ -981,7 +981,7 @@ Cross-Platform 新增 `LanChatRecoveryConcurrencyIntegrationTest.java` SHA `de72
 | 30 | `test/primary-snapshot-base-20261210` @ `84bb5b17a482` | 202/773 | 3f48995e | 24 | `LINEAGE_BASE`；后续由 primary-snapshot-dispatch 等分支演进 |
 | 31 | `test/r-ack-receipt-race-20261210` @ `bbf019c8798e` | 13/777 | 599b8588 | 12 | `ALREADY_PRESENT_OR_SUPERSEDED`；ACK Receipt/RetryProbe 核心 Blob 与当前主线相同 |
 | 32 | `test/r-ack-retry-gate-cleanup-20261210` @ `727e6cd84c7d` | 7/777 | 599b8588 | 11 | `OVERLAPPING_HISTORICAL_CANDIDATE`；与 r-ack-receipt-race 重叠，不独立排批 |
-| 33 | `test/r-discovery-resource-characterization-20261210` @ `9ad1fa201d3c` | 210/773 | 3f48995e | 27 | `PARALLEL_CANDIDATE`；不是 Unified Repair 祖先，有 8 个独有 commits；CrossPlatform 重实现相似 Snapshot stale/Primary mismatch 语义，但独有测试仍待核对 |
+| 33 | `test/r-discovery-resource-characterization-20261210` @ `9ad1fa201d3c` | 210/773 | 3f48995e | 27 | `PARALLEL_AUDIT_COMPLETE / NO_DIRECT_ABSORPTION`；对 Unified Repair 有 8 个独有 commits；runtime 与全部新增测试语义已在 CrossPlatform 演进版复现；当前 integration 仍缺该能力 |
 | 34 | `test/rescue2-fragment-diagnostics-20261222` @ `a9f2658d8d97` | 29/536 | 9d2a27c0 | 11 | `TEST_ONLY_CANDIDATE`；PR #16 Closed/Unmerged，保留 378-fragment/UDP/process restart/queue overflow tests，不合并整分支 |
 | 35 | `test/stage0-cross-platform-faults-20261218` @ `4331df018530` | 1407/773 | 3f48995e | 173 | `PR19_PRIORITY_SELECTIVE_CANDIDATE`；PR #19 Draft/Open/Unmerged，逐功能审查，不整分支 merge |
 | 36 | `test/stage0-three-service-e2e-20261218` @ `4ac2c6e5b750` | 1368/773 | 3f48995e | 169 | `INIT04_STAGE0_LINEAGE_PREDECESSOR`；CrossPlatform 后继 +39 commits |
@@ -1061,28 +1061,47 @@ P0 最终处置（修正旧结论）：
 - Tests：`SELECTIVE_TEST_ONLY`。保留反转后的 U39、修正后的 U40/F52、F52 send-capability policy、P0_4 durable persistence；旧 Socket 测试需先定策略；Fragment continuation 测试按当前 Builder 重写。
 - 不把 P0 作为 CrossPlatform 历史前驱；保留平行候选关系。
 
-### 10.2.2 R-Discovery 分支（8 commits parallel delta）
+### 10.2.2 R-Discovery 分支（8 commits parallel delta；完成本轮文件/语义复核）
 
 精确关系：
-- R-Discovery HEAD `9ad1fa201d3cc84f9fd093b0b346d1fe80ee52d7` 对当前 integration：210 branch-only / 773 integration-only / 27 changed files，merge-base `3f48995e...`。
-- 对 Unified Repair：Unified 有 836 commits 不在 R-Discovery，R-Discovery 有 8 commits 不在 Unified；两者 diverged，不是祖先/后继。
+- Branch `test/r-discovery-resource-characterization-20261210` HEAD `9ad1fa201d3cc84f9fd093b0b346d1fe80ee52d7`；相对 Unified Repair `81404edc6b0be905a943d72bed38e48c9823b9c0`：8 branch-only / 836 Unified-only，merge-base `84bb5b17a482f31ac004af7833b4e6bb2554f8ce`，7 changed paths。
+- 相对当前 integration：210 branch-only / 773 integration-only，merge-base `3f48995e857212dd42b94063f9e2e398511f8161`，27 changed paths。相对 CrossPlatform 也非祖先/后继；属于平行候选。
+- 8 个独有提交：`42ab0c9cc6c9` exact listener fingerprint fix；`b491c5723ff3` consistency tests；`0a825a4b39ca`、`e29b1957aada`、`619815c3d153` audit/governance docs；`2cb98423bd6d` predicate tests；`9b001fb6bd68` snapshot-only rebind fix；`9ad1fa201d3c` snapshot-only rebind tests。
+- 7 个 net changed paths：`LanChatListenerPathFingerprintPolicy.java`、`TrackingService.java`、对应 Policy/PathPlan 两个 test files、`GOVERNANCE_MASTER.md`、`LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md`、`R_DISCOVERY_RESOURCE_AUDIT_2026-12-10.md`。无独立 Python/runtime 服务改动。
+- PR #8（head 曾指向中间 commit `619815c3...`）已 Closed/Unmerged；final branch head 之后还有测试/实现提交；当前没有可合并 PR。
 
-代码 Blob 对照：
-- R-Discovery `LanPathLifecycle.java` SHA `4aaecbc6948e56a11ed1954addeb3e48f97971f5`、`LanPathResourceOwner.java` SHA `5ab293933aad8bab9ec5933c6ad260bbb0c5b5e9`、`LanChatDispatchContext.java` SHA `817381be7232517b1ae14ea9023435533e969898` 与 CrossPlatform 对应文件 Blob 完全相同；当前 integration 缺少 per-path Snapshot Fingerprint/isCurrentSnapshot 语义。
-- R-Discovery `LanChatDispatchContextTest` SHA `d5e8527cc1c1369736a808dcc3f0120c565ad762` 的 snapshot-only invalidation / Path A retire-rebuild not affect Path B 两项测试，已包含在 CrossPlatform 同名测试的演进版（CrossPlatform 另加 peer-route guard）；不单独重复吸收。
-- R-Discovery `LanNetworkEventFilter.java` 的行为已在当前 integration/CrossPlatform 有相同实现；不重吸收。
-- R-Discovery `LanChatListenerPathFingerprintPolicy.requiresSnapshotRebind()` 的语义由 CrossPlatform `LanChatListenerPathPlan.primaryListenerSnapshotIsStale()` + TrackingService rebind path 实现；不复制旧 helper。
-- `DirectedChallengeAdmissionRegistry` 在 CrossPlatform 仍无 TrackingService callsite，保持 `UNUSED_CANDIDATE / DO_NOT_ABSORB_AS_RUNTIME`。
+代码差异与 CrossPlatform 等价实现：
+- R-Discovery Policy SHA `5b39b3bd0f2538481b4ede2c9262c3b49962c3d2` 增加 `requiresSnapshotRebind(hasActiveListener, pathGenerationCurrent, activeFingerprint, currentFingerprint)`。
+- R-Discovery TrackingService SHA `50d2048e2dc1c560ff2ee79573d6cc05b1a0a17c` 做两项实质修复：
+  1. active primary Listener fingerprint 与当前 Lifecycle Snapshot fingerprint 不同，即使 Path Generation 仍 current，也要撤销/重建该具体 Listener Lease/Owner/Socket；
+  2. 有 plannedPrimaryPath 时，Listener Lease 使用 `plannedPrimaryPath.snapshotFingerprint()`，不能使用 `wifiLanFingerprint` 这种 transport-change digest 充当授权凭据。
+- CrossPlatform 并非只“类名相似”，它已把这两项语义重构到 `LanChatListenerPathPlan`：
+  - `primaryListenerFingerprint(plannedPrimaryPath, legacyTransportFingerprint)`；
+  - `primaryListenerSnapshotIsStale(active, currentSnapshot)`；
+  - `primaryListenerPathDiffersFromPlan(active, plan)`；
+  - CrossPlatform TrackingService 实际调用这些方法，检测 Snapshot stale 和 Primary role mismatch 并重启资源。
+- CrossPlatform PathPlan SHA `0da63fc52939267cf20943be4c23c064193314f9`；TrackingService SHA `8aeaad3e948101b33b96a433397d3ed4d30f9d61`。CrossPlatform 将 R 的单一 Snapshot stale predicate 扩展为 Snapshot stale + selected Primary role mismatch + plan instance token 等统一协调。
+- 当前 integration PathPlan SHA `f7c11bd85cc537f153b96ada26b504aceee6c018`，TrackingService SHA `9a5cc9075b8cb39fc27b44c8a13276e505bd76b9`：没有上述三个 PathPlan helper，也没有 `activePrimarySnapshotStale` / `primary-path-snapshot-changed` 决策；startRescueListener 未使用 `primaryListenerFingerprint`。因此这不是“当前主线已吸收”，而是“CrossPlatform 候选已实现、当前 integration 尚缺”。
+- R-Discovery `LanPathLifecycle.java` SHA `4aaecbc6948e56a11ed1954addeb3e48f97971f5`、Owner SHA `5ab293933aad8bab9ec5933c6ad260bbb0c5b5e9`、DispatchContext SHA `817381be7232517b1ae14ea9023435533e969898` 与 CrossPlatform 对应文件 Blob 相同；当前 integration 仍有不同实现，需按 F03 选择性吸收 CrossPlatform 完整 Snapshot/Dispatch Gate，而非重复拿 R-Discovery 旧文件。
 
-测试/文档：
-- R-Discovery `tests/test_android_endpoint_provenance_contract.py` 的 CrossPlatform 后继版已扩展到 7 项 contract tests，作为 PR19 P10/P15 candidate；当前 integration 尚未实现对应 Snapshot dispatch guard，测试需随实现适配。
-- R-Discovery `LanChatDispatchContextTest`、`LanPathLifecycleTest` 的关键 Snapshot currentness 语义已在 CrossPlatform candidate 复现。
-- 其余 three-node simulator/network event tests 以 CrossPlatform 最终版本作为统一入口，不单独吸收 R-Discovery 旧版本。
+测试逐项去重：
+- R-Discovery `LanChatListenerPathFingerprintPolicyTest` SHA `585cceedc3304578408e213589cc85c16a9f0975`：6 tests；新增 snapshot rebind/unchanged snapshot/no listener/retired generation 四项。
+- R-Discovery `LanChatListenerPathPlanTest` SHA `73f0e2997262ee37c3ee0a1ad1d25b593c518ad0`：10 tests；新增 exact Lifecycle fingerprint、Snapshot-only replacement、Secondary Snapshot isolation 三项。
+- CrossPlatform `LanChatListenerPathPlanTest` SHA `3c72a9892114d6f4d5078017fe1a469af0e0c858`：16 tests，包含 R 的全部 10 个测试意图/名称，并额外覆盖 transport digest 与授权 fingerprint 区分、生产 Snapshot stale 决策、Primary switch、same-subnet 多 Network、secondary retention。
+- CrossPlatform Policy test SHA `ca0e9dc527c27f636efed3286d6db242068d6347` 保留 sentinel/ingress lease tests；Snapshot predicate 已移到 PathPlan，避免双重状态 helper。R 的新增测试无需整文件吸收。
+- 当前 integration PathPlan test SHA `4ed8597e3e48e4958493836d907f5be7d5adb71a` 没有 Snapshot-only/lease fingerprint 相关测试；这些测试仅在 CrossPlatform 候选中。
+
+CI 证据：
+- R-Discovery final HEAD `9ad1fa201d3cc84f9fd093b0b346d1fe80ee52d7`、核心 fix `9b001fb6bd687dcb43be576193c3397c8701ed6d`、`42ab0c9cc6c9` 均无 Check Runs。
+- 早期 ancestor `6389c6c4e5e5361a47f7b034e438ebd59d09aefa` Run #3030 有 8/8 success，但 final R-Discovery HEAD 比它多 12 commits，不能把该 Run 标成 final HEAD CI。
+- CrossPlatform 等价/演进源码 SHA `da36a6bf371ea9db638de4d018b9bed48cb891fe` 有 10 successful、1 skipped（Android Build）；证明候选 Java tests/源码在 CI 中执行，但不构成 Android APK/Java Build 证据。
 
 R-Discovery 最终处置：
-- Runtime：`PARALLEL_SOURCE_SEMANTICS_REIMPLEMENTED_IN_CROSSPLATFORM`。
-- Tests：`COVERED_BY_CROSSPLATFORM_CANDIDATE`；当前主线仍需按 §4.11 补齐 Snapshot-only dispatch authorization。
-- 不整分支 merge，不重复移植同一 Snapshot currentness 机制。
+- Branch：`PARALLEL_AUDIT_COMPLETE / NO_DIRECT_ABSORPTION`；不合并整分支。
+- Runtime：`REIMPLEMENTED_IN_CROSSPLATFORM_CANDIDATE`；优先按 CrossPlatform PathPlan + TrackingService 实现和测试，不再重复吸收 R 的旧 helper。
+- Current integration：仍是 F03/F04 高优先级缺口；CrossPlatform 不是生产权威分支，仍须经过统一吸收批次和 CI/AVD/设备验收。
+- Tests：`COVERED_BY_CROSSPLATFORM_CANDIDATE`；不重复搬运 R 的 6+10 测试，最终吸收时确认 CrossPlatform 16 PathPlan tests 全部进入候选集并在精确 SHA 通过。
+
 
 ## 8. 更正记录追加
 
@@ -1253,6 +1272,7 @@ R-Discovery 最终处置：
 
 | P0 final CI exact run | Run 47493794802 / validate-python check 145592223529 | 6 checks success, validate-python failed (629 tests: 4 failures, 1 skipped), Android Build skipped | 3 P0_1 service subcases timed out before endpoint assertion; P0_4 rescue2 failed because test TimeNamespace omitted strftime; 12 P0 static contract tests passed; Java runtime unbuilt/unverified |
 | P0 selective listener corrections | TrackingService 42b94d5f778d / contract tests a2eb86dd14a8 | Source review: F48 hotspot absent-primary wake; F49 HTTP failure isolation; F50 current Lease before MulticastLock; F51 stop-intent snapshot before self-revoke | Valid P0-only fixes; adapt selectively; no whole branch merge |
+| R-Discovery final HEAD | `9ad1fa201d3cc84f9fd093b0b346d1fe80ee52d7` / core fixes `9b001fb6bd68`, `42ab0c9cc6c9` | No Check Runs on final/fix SHAs; early ancestor `6389c6c4...` Run #3030 8/8 but final head is 12 commits later | Do not claim final R-Discovery head green; CrossPlatform equivalent tree `da36a6bf...` 10 success, 1 skipped (Android Build) |
 | P0 contract source | a2eb86dd14a804d4c10d04a8084828d1810f3b4d / P0 Python test file ae7e6b32e6a2c74771200b59c9d4de0d1f522640 | Source reviewed; final validate-python failed | Treat as test design evidence only until current integration adapted and green |
 | CrossPlatform pre-start handoff test | LifecycleTest 6daff31e137299e6f383c6e85f8c2854e63ad762 | Contains pathGenerationChangeBeforeWorkerAttachCompletesPrimaryHandoff | Candidate test exists; source-equivalent CI da36a6bf... skipped Android Build, so not current Android build evidence |
 | U39/U28 current Python regression | Current core 0d947c83e3eb334c735b4c14506799d3bf06334d; current tests f95f00d858bdf42855883b1fdceabce3e2ae2860 | Source-confirmed; no U39 delayed-handler or U28 due-worker route-auth test executed | New deterministic tests required |
