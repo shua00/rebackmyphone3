@@ -451,7 +451,7 @@ CI：
 - primary-snapshot-base → primary-snapshot-dispatch → network-refresh-idempotency → multipath B/C/D → unified repair → Cross-Platform 分支组的谱系与主要功能差异审查。
 
 ### 下一批继续
-1. 完成 B01-B12 / startup-ready 独有测试与当前分散测试类的跨文件去重；特别核对 B12 是否有明确覆盖，不能把候选 LifecycleTest 的 82 个方法直接算作 68 个主线缺失。
+1. 已确认 B12 是独立的 Startup Service Instance Ownership 测试组；剩余工作是将 B01-B12 候选 LifecycleTest 与当前分散测试类逐项去重，不能把候选 82 个方法直接算作 68 个主线缺失。
 2. 复核 `test/lan-p2p-log3776-recovery-20261215` 的 517-fragment、Outbox fairness、Path A→B、真实 UDP ACK 等测试资产；以 Cross-Platform 最终版本为入口，区分历史窗口算术测试与后续 selective-hole retry dispatcher。
 3. 复核 startup-ready 候选：保留 service-instance startup ownership/foreground+observer READY gate/启动失败一次重试/selfHeal defer-and-replay 语义；排除 10 分钟 `Thread.sleep` Watchdog，避免引入周期空闲唤醒；将逻辑评估为可抽取 coordinator，不把复杂度堆回 TrackingService。
 4. 单独处置 Dialer 8866 recovery-mode / MainActivity Device Admin 回归 UX；5678 Elder Mode 与 4321 Self Check 当前已存在，不重复吸收。
@@ -537,7 +537,7 @@ Cross-Platform `TrackingService.java` SHA `8aeaad3e948101b33b96a433397d3ed4d30f9
 
 **不吸收的周期 Watchdog：** 同一候选 `startWatchdog()` 创建线程后执行 `while (!serviceDestroyed) Thread.sleep(10 * 60 * 1000)`，每 10 分钟醒来检查上报时间，必要时强制 sendReport。这是周期空闲唤醒，与项目 near-zero-idle/event-driven 原则冲突；当前 integration 没有该 watchdogThread。Startup Ready 的实例归属/状态机可继续评估，但必须剔除该周期 Watchdog，优先复用已有 Alarm/Job/真实事件触发。
 - 候选 startup worker 是一次性后台初始化；stage 写入按变化发生，不是轮询。
-- `startupRecoveryDecisionMatrixCoversB01ThroughB11` 名称明确覆盖 B01–B11；B12 是否由其他测试覆盖尚未确认，列为待核对，不能宣称 B01–B12 全部通过。
+- `startupRecoveryDecisionMatrixCoversB01ThroughB11` 明确覆盖 B01–B11；B12 另由 `startupStateOwnershipRejectsLateOlderInstanceWrites`、`staleServiceCannotPublishReadyOrStartAnotherWorker`、`startupStateOwnerMustBeExactNonEmptyInstanceId` 三项测试覆盖。
 
 处置：`STARTUP_READY_INSTANCE_ISOLATION / SELECTIVE_CANDIDATE`；先提取小型 StartupReadinessCoordinator/StateOwner，不把更多状态机堆回 TrackingService；不吸收 10 分钟 Watchdog。
 
@@ -612,7 +612,7 @@ Cross-Platform 还新增 `LanMultiNetworkLifecycleStressTest`（当前 integrati
 
 - **C-013 / Snapshot-only send authorization**：当前 integration `LanPathLifecycle` 没有 per-path Snapshot Fingerprint map，`LanChatDispatchContext` 未在 Gate 内验证动态 Snapshot；Cross-Platform 增加 `isCurrentSnapshot` + ResourceOwner/Context 两阶段校验，列高优先级当前缺口。
 - **C-014 / Startup Ready 与 Watchdog 区分**：Cross-Platform 的 Startup Ready Instance Ownership 是一次性状态机；同一候选的 `startWatchdog()` 另有 10 分钟 Thread.sleep 循环，不能因 startup state 有价值就连同 Watchdog 吸收。
-- **C-015 / B01-B12 覆盖范围**：现有候选测试名 `startupRecoveryDecisionMatrixCoversB01ThroughB11` 只明确覆盖 B01–B11；B12 尚待证据，不得写成 12/12。
+- **C-015 / B01-B12 覆盖范围**：矩阵方法名只覆盖 B01–B11；B12 由三项独立的 Service Instance Ownership/late-write tests 覆盖，不应只搜索矩阵方法名。
 - **C-016 / Candidate test count**：Cross-Platform `TrackingServiceLifecycleTest` 82 个方法、当前同名文件 14 个方法；大量测试已分散到当前其他专用类，不能把差值直接算成缺失。
 - **C-017 / Dialer state**：当前 5678 Elder Mode、4321 Self Check 已存在；候选独有的是 8866 Recovery Mode 与 MainActivity Device Admin 返回流程。
 - **C-018 / Network Snapshot test split**：当前已有 NetworkSnapshotProvider 6 项、PathSet 约 11 项、TrackingService Snapshot Integration 4 项；候选 12 项 Builder test 是额外组合覆盖，不是当前完全没有 Network Snapshot 测试。
@@ -759,7 +759,7 @@ Dispatcher 的价值：每个 fragment callback 前检查 Currentness；Listener
 1. 设计并测试 U10 正确的窗口边界选择性重传策略，保留全窗口超时恢复。
 2. 为 U11 设计唯一 reservation token/compare-release，并补 ACK race、多 Path reservation、部分发送不退款测试。
 3. 将选择性洞策略与当前 Path A→B continuation 集成验收；旧 Candidate Dispatcher 不覆盖当前发送链。
-4. 完成 B01-B12 startup test cross-file 去重及 B12 证据核对。
+4. 完成 B01-B12 startup test cross-file 去重；B12 证据已找到，重点确认当前主线是否有其他类覆盖相同 stale-instance fence。
 5. 复核 Log3776 517-fragment/Outbox fairness/Path B 其余差异测试。
 6. PR #19 173 文件台账当前化；补齐 44 分支逐项处置。
 7. 所有吸收仍需用户复核/批准后统一组织。
@@ -970,7 +970,7 @@ Cross-Platform 新增 `LanChatRecoveryConcurrencyIntegrationTest.java` SHA `de72
 | 19 | `integration/zl03-a-d-20261223` @ `5cadabf54fd4` | 199/509 | 6d480106 | 45 | `PR17_SELECTIVE_CANDIDATE`；PR #17 Draft/Open，分叉且 base stale，按 A/B/C/D 功能台账处理 |
 | 20 | `main` @ `4235cdc258c7` | 15/4098 | 1dafa815 | 1 | `HISTORICAL_BASELINE / NO_ACTION` |
 | 21 | `test/fragment-build-observability-20261222` @ `0acdc263e3ca` | 1324/773 | 3f48995e | 161 | `SELECTIVE_TIMING_AND_WAKELOCK_CANDIDATE`；相对 CrossPlatform 只有 16 commits/4 files，Timing 可适配，WakeLock 需 API30/35 能耗测量 |
-| 22 | `test/init-b01-b12-fault-injection-20261212` @ `d805cc57508b` | 571/773 | 3f48995e | 61 | `LINEAGE_PREDECESSOR`；通过 Dialer/Startup/Snapshot/Log3776 线审查；B12 覆盖仍未证实 |
+| 22 | `test/init-b01-b12-fault-injection-20261212` @ `d805cc57508b` | 571/773 | 3f48995e | 61 | `LINEAGE_PREDECESSOR`；B12 ownership tests 已确认，当前主线缺同等 owner fence；通过后续 Startup/CrossPlatform 入口审查 |
 | 23 | `test/lan-ap-path-admission-d-20261213` @ `fade9842dba3` | 826/773 | 3f48995e | 88 | `LINEAGE_PREDECESSOR`；Unified Repair 的祖先，最终以 CrossPlatform 语义入口审查 |
 | 24 | `test/lan-multipath-acceptance-b-20261213` @ `631d9bddf76d` | 811/773 | 3f48995e | 86 | `LINEAGE_PREDECESSOR`；不独立合并 |
 | 25 | `test/lan-multipath-runtime-c-20261213` @ `63e4babc82f0` | 819/773 | 3f48995e | 87 | `LINEAGE_PREDECESSOR`；不独立合并 |
@@ -1075,7 +1075,7 @@ R-Discovery 最终处置：
 
 - **C-032 / P0 unique tests**：P0 Primary 分支并非全量被替代；其 317 项 Python core tests 与当前同名文件高度重合（当前 319），但保留若干 Listener backoff/endpoint precedence/process persistence test ideas。旧 Socket 继续发送与当前 Lease retire 语义冲突，不照搬。
 - **C-033 / R-Discovery unique delta**：R-Discovery 的 Snapshot Lifecycle/Owner/DispatchContext 核心 Blob 已在 CrossPlatform 完全复现；其独有历史提交不构成独立 runtime 吸收批次。
-- **C-034 / B12 coverage**：已检查 B01-B12 分支文档与 CrossPlatform LifecycleTest，明确命名的 decision matrix 只覆盖 B01–B11，未找到明确 B12 标签/测试映射；B12 继续 `UNVERIFIED`，不得写 12/12。
+- **C-034 / B12 correction**：后续检查 B01-B12 分支 commit history，找到 6b471322（B01–B12 ownership/retry tests）、9fbe7044（late stage write assertion）、649f98e8（field access correction）。B12 由三个独立 Service Instance Ownership tests 覆盖；final branch HEAD d805cc5 的 CI 10/10 success。此前“B12 UNVERIFIED”结论撤销。
 - **C-035 / ZL03 batch ancestry**：ZL03 A/B/C/D 四个 batch 分支均与 PR17 head diverged，不能说 PR17 是它们的完整线性后继；按 feature-level disposition 和当前主线等价实现处理。
 
 
@@ -1130,6 +1130,7 @@ R-Discovery 最终处置：
 | F41 | Rescue2 Fragment 899 regression | PR #21 `bed89f22bcc8` | test-only branch one commit ahead of current base; 10/10 checks | `TEST_ONLY_PRIORITY_CANDIDATE` | user review/merge approval; no runtime change |
 | F42 | Dialer recovery UX | CrossPlatform | current 5678 Elder Mode/4321 Self Check; candidate 8866 Recovery Mode + Device Admin return handling | `OPTIONAL_UX_CANDIDATE` | separate product approval, not core runtime |
 | F43 | Endpoint observation order/provenance（U39） | P0_1 test + current Python `record_peer` | 当前 suspect peer upsert uses handler completion time and unconditional endpoint overwrite | `MEDIUM_CURRENT_GAP` | capture ingress timestamp/sequence + evidence kind; per-Peer×Path candidate routes; combine with U28 atomic worker snapshot |
+| F44 | Startup Service Instance Ownership / B12 | B01-B12 branch `d805cc57508b`; CrossPlatform `8aeaad3e9481` | 当前 TrackingService `9a5cc9075b8c` 有 startupThread/serviceInstanceId，但无 activeStartupServiceInstanceId、startupOutcome/stage、ownsStartupState；onDestroy 较晚才置 serviceDestroyed | `MEDIUM_PRIORITY_SELECTIVE_CANDIDATE` | owner-fenced stage/terminal/READY writes；stale Service 不能 start worker/publish READY；onDestroy 早期 fence + DESTROYED；跨类去重后吸收 B12 tests |
 
 ### 11.1 已有能力明确不重复吸收
 
@@ -1169,6 +1170,7 @@ R-Discovery 最终处置：
 | G-M10 | Medium | Python Stage0 port isolation/process Stop/deadline worker absent | PR19 P6 | P1 deployment/runtime |
 | G-M11 | Medium | Build identity/provenance absent across Android + three Python services | Fix RS | P2 reproducibility |
 | G-M12 | Medium | Delayed chat.message persistence can overwrite newer HELLO endpoint by DB completion time | U39/P0_1 | P1 endpoint provenance with U28 |
+| G-M13 | Medium | Startup worker/stage/READY writes are not fenced by active Service instance; serviceDestroyed is published late in onDestroy | B12/CrossPlatform | P1 lifecycle ownership fence |
 | G-L01 | Low | Lenient Android JSON parser | U13 | Hardening |
 | G-L02 | Low | Storage errors collapsed into False | U16 | Observability |
 | G-L03 | Low | Message/log control characters | U18/U31 | Log/protocol hygiene |
@@ -1411,3 +1413,37 @@ P0 测试 `test_p0_1_real_dispatcher_endpoint_overwrite_race_all_services`（P0 
 ## 8. 更正记录追加
 
 - **C-037 / P0_1 endpoint race**：P0_1 测试的断言“旧 chat.message 任务应覆盖较新的 challenge-only HELLO endpoint”不能直接作为正确协议语义。当前两者都写 `suspect`，且 record_peer 用 handler completion time 更新 last_seen_at。新增 U39：Ingress observation order/evidence provenance race；与 U28 合并设计，但保留独立测试和处置。
+
+
+## 4.15 B12 — Startup Service Instance Ownership（已找到，不再标 UNVERIFIED）
+
+### 来源与证据
+- B01-B12 branch final HEAD：`d805cc57508b4d216bb98d0e6fc0d38cf638ecd3`。
+- B12 test commits：
+  - `6b471322d0179a56724b9818f3839a999633f8c0`：增加 `startupStateOwnershipRejectsLateOlderInstanceWrites`、`staleServiceCannotPublishReadyOrStartAnotherWorker`、`startupStateOwnerMustBeExactNonEmptyInstanceId`，以及 B01–B11 retry decision matrix。
+  - `9fbe704437085a6f4a9f7c0cd31bbf2039e686cb`：在 late old-instance test 中补 `recordStartupStage("READY")` 写入断言。
+  - `649f98e8774e2e108bccb8f87afc7f33f75effa6`：改为直接通过 TrackingService field access helper 读取旧实例字段。
+- Final B01-B12 HEAD `d805cc5...` Check Runs：Run `48920916654`，10/10 success，包含 Android Build。中间 commits `9fbe704...` Run `48920386700`、`649f98e...` Run `48920804612` 的 Android build 曾失败，后续 branch HEAD 修复并通过；保留这段历史，不只写最终绿灯。
+- CrossPlatform `TrackingService.java` SHA `8aeaad3e948101b33b96a433397d3ed4d30f9d61`、`TrackingServiceLifecycleTest.java` SHA `6daff31e137299e6f383c6e85f8c2854e63ad762` 包含这些实现/测试。
+
+### 当前 integration 对照
+- Current `TrackingService.java` SHA `9a5cc9075b8cb39fc27b44c8a13276e505bd76b9`：有 `startupThread` 和 `serviceInstanceId`，但无 `activeStartupServiceInstanceId`、`startupOutcome`、`startupStage`、`ownsStartupState()`、`recordStartupStage()`、`recordStartupTerminal()`、`publishStartupReady()`。
+- Current `TrackingServiceLifecycleTest.java` SHA `c957452422e7cdd16f0a89399b06e6281a207e46`：14 个 @Test；B01-B12 branch file `ef497a91b67a8860f06c5bc7631919987642506b` 有 52 个 @Test，CrossPlatform file `6daff31e...` 有 82 个 @Test。不能把数量差直接当成缺失数量；需要对当前所有 lifecycle/registration/maintenance test classes 跨文件去重。但上述三项 B12 test names 在当前同名 LifecycleTest 中确实不存在。
+- Current onCreate 直接创建并启动匿名 `TrackingService-Startup` thread；阶段只靠 `serviceDestroyed` / interrupt 检查，没有 active Service instance owner token。
+- Current onDestroy 先 close registrationGate、super/log，然后才在 `lanDispatchGate.closeService()` callback 中设置 `serviceDestroyed=true`；之后还要关闭 Transfer/Pairing resources 才 interrupt startupThread。存在 teardown 已开始但 startup worker 仍可能继续的窗口。
+- CrossPlatform onCreate 先设置 `activeStartupServiceInstanceId=serviceInstanceId`，所有 stage/terminal/READY writes 通过 `ownsStartupState()` 精确检查；worker start 也检查 owner。
+- CrossPlatform onDestroy 在 `super.onDestroy()` 前、`rescueLock` 下早期设置 `serviceDestroyed=true`，对当前 owner 发布 DESTROYED、取消 Listener retry、关闭 PathPlan admission；后续 `publishStartupReady(false)` 和 `recordStartupTerminal("DESTROYED")` 也受 owner fence 保护。
+
+### 处置
+`B12` 不是未验证项，而是 `STARTUP_SERVICE_INSTANCE_OWNERSHIP / MEDIUM_PRIORITY_SELECTIVE_CANDIDATE`。吸收重点是最小的 owner token + early destroy fence + READY/terminal/stage write gate，不是整份 TrackingService 替换。先将 52/82 项候选 LifecycleTest 与当前分散的 14 项同名测试及其他 lifecycle tests 跨文件去重，再决定新增测试集。
+
+必需测试：
+1. old instance late terminal write 被拒绝；
+2. old instance late stage READY write 被拒绝；
+3. stale instance 不能 publish startupReady=true；
+4. stale instance 不能启动第二个 startup worker；
+5. owner id 必须是精确且非空的 instance id；
+6. onDestroy 一开始就 fence callbacks/worker，再进行耗时 teardown；
+7. service restart 后新 owner 能正常完成 startup，不被旧 owner 阻塞；
+8. startup retry 只对 FAILED/INTERRUPTED/ABORTED terminal outcomes 触发，不重复 READY/RUNNING/NOT_STARTED。
+
