@@ -224,6 +224,8 @@ public final class E4NetworkSwitchIntegrationTest {
             assertTrue("baseline must expose an active resource lease", previousLeaseId > 0L);
 
             for (int cycle = 1; cycle <= 3; cycle++) {
+                final long cycleBaselineNetworkGeneration = previousNetworkGeneration;
+                final long cycleBaselinePathRevision = previousPathRevision;
                 String disabled = executeShellCommand("svc wifi disable");
                 Log.i(TAG, "N2_CYCLE_" + cycle + " WIFI_DISABLE " + disabled);
                 Bundle offline = awaitStatus(bound.messenger, "N2 Wi-Fi loss cycle " + cycle,
@@ -231,8 +233,8 @@ public final class E4NetworkSwitchIntegrationTest {
                                 && status.getBoolean("snapshotComplete")
                                 && "NO_WIFI".equals(status.getString("wifiLanFingerprint"))
                                 && status.getLong("publishedNetworkGeneration")
-                                        > previousNetworkGeneration
-                                && status.getLong("pathRevision") > previousPathRevision);
+                                        > cycleBaselineNetworkGeneration
+                                && status.getLong("pathRevision") > cycleBaselinePathRevision);
                 assertFalse("the retired Wi-Fi listener path must not remain current",
                         offline.getBoolean("activeListenerPathCurrent"));
 
