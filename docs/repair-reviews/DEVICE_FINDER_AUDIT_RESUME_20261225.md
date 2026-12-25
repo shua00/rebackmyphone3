@@ -8,15 +8,15 @@
 - Production authority: `feature/lan-p2p-v2-only`. Do not treat integration/test branches as production.
 - Long-term integration branch: `integration/device-finder-mainline`.
 - Runtime/source baseline: `69a035faad62d96dd06499d46d29d7de0b2d80d0`.
-- Cumulative audit ledger at this checkpoint: `docs/repair-reviews/DEVICE_FINDER_CUMULATIVE_AUDIT_LEDGER_20261225.md`, latest commit `071642264ad14cc697b59b03108284b3badf3fde`, blob `0d8f56137267bd47d7437733776f2232611bae9e` (updated through §4.18: U01, U39, U40, P0 Listener backoff/queued task review, F46–F49 Primary Listener start/handoff/event/report coupling, B12/F44, B01–B11/F45).
-- Integration branch HEAD at the previous checkpoint was `f3e1440eb009449dc7b00b9109e85621ae5b53f0`; latest ledger updates are docs-only through `071642264ad14cc697b59b03108284b3badf3fde`. Runtime baseline remains 69a.
+- Cumulative audit ledger at this checkpoint: `docs/repair-reviews/DEVICE_FINDER_CUMULATIVE_AUDIT_LEDGER_20261225.md`, latest commit `85b722a9e3eb0f1e7247bbb43574072dc06460cc`, blob `54dc6937ea231a21b6c623262bb0a11140a8805b` (updated through §4.19: U01/U39/U40, F46–F51 Primary Listener start/handoff/event/report/retry/lock findings, P0 queued task review, B12/F44, B01–B11/F45).
+- Integration branch HEAD at the previous checkpoint was `1ede7604a0f345410d60529449050430566acdcd`; latest ledger update is docs-only through `85b722a9e3eb0f1e7247bbb43574072dc06460cc`. Runtime baseline remains 69a.
 - No runtime code, tests, workflows, production branch, deployments, devices, or PR merge has been changed in this audit. Docs-only commits are filtered from Actions; no CI was triggered by these ledger updates.
 
 ## 2. What is already complete — do not redo
 
 1. **44-branch inventory**: all 44 remote branch heads compared against runtime baseline 69a; ahead/behind, merge-base, changed-file count and disposition recorded in cumulative ledger §10.
 2. **PR19 currentization**: old 173-path inventory retained; 30 integration changes since old baseline mapped in §5.1. PR #19 remains Draft/Open/Unmerged.
-3. **Feature/gap/branch/CI indexes**: cumulative ledger §§10–14 contain BRANCH_DISPOSITION, FEATURE_ABSORPTION_LEDGER F01–F49, INTEGRATION_GAP_REGISTER, exact-SHA TEST_CI_EVIDENCE_INDEX and proposed absorption order.
+3. **Feature/gap/branch/CI indexes**: cumulative ledger §§10–14 contain BRANCH_DISPOSITION, FEATURE_ABSORPTION_LEDGER F01–F51, INTEGRATION_GAP_REGISTER, exact-SHA TEST_CI_EVIDENCE_INDEX and proposed absorption order.
 4. **U10**: current WindowBuilder and CrossPlatform WindowPolicy both fail the window-boundary partial-ACK case. Bitmap `1111111101000000` returns `[8,10,11,12,13,14,15]`; expected selective retry is `[8]`. Candidate policy is not ready. Also, duplicate fragment ACKs return true from Store and schedule another advance; no bitmap-progress dedupe exists (§4.12.7).
 5. **Path A→B**: current integration already has verified Path B continuation with identical encoded datagram bytes and no new retry epoch. Preserve it; do not replace it with the old CrossPlatform RetryDispatcher callsite.
 6. **U11**: markAttempt precedes final per-fragment ACK gate; a concurrent ACK can cause all datagrams to be skipped after attempt_count was charged. Preferred fix: charge-on-first-send inside Target Gate + Path Gate immediately before socket.send; CAS reservation release is fallback only.
@@ -34,7 +34,7 @@
 
 - **High**: U01 Android/Python canonical HMAC byte mismatch; U02 explicit target IP can widen to LAN broadcast; Primary Listener can start without verified LAN Path; Snapshot-only Path change does not invalidate old DispatchContext.
 - **Medium**: U03 Python Fragment TTL final ACK; U04/U12 global Fragment quota fairness; U06/U07/U28 Python recovery worker 1s polling/no Stop/non-atomic endpoint provenance; U08 hardcoded Android Peer type; U09 unbounded Rescue2 upload/gzip; U10 boundary selective retry; U11 attempt reservation refund; U27 Pairing ReplayGuard exhaustion.
-- **Conditional/low**: U13 lenient JSON parser; U16 storage error classification; U17 point-to-point OEM classification; U18/U31 log controls; U40 stale server2 READY during receive backoff; F46 Primary Thread.start recovery; F47 pre-start handoff re-trigger; F48 absent-primary event wake; F49 HTTP report failure/Listener coupling; U15 multipath nonce semantics; remaining U14/U19/U20/U21/U22/U23/U24/U25/U29/U30/U33/U34/U35/U36/U37/U38 are bounded, unconfirmed, already covered, or test-only as documented in §4/§12.
+- **Conditional/low**: U13 lenient JSON parser; U16 storage error classification; U17 point-to-point OEM classification; U18/U31 log controls; U40 stale server2 READY during receive backoff; F46 Primary Thread.start recovery; F47 pre-start handoff re-trigger; F48 absent-primary event wake; F49 HTTP report failure/Listener coupling; F50 MulticastLock before Lease; F51 stop-intent read after self-revoke suppresses retry accounting; U15 multipath nonce semantics; remaining U14/U19/U20/U21/U22/U23/U24/U25/U29/U30/U33/U34/U35/U36/U37/U38 are bounded, unconfirmed, already covered, or test-only as documented in §4/§12.
 
 ## 4. Current implementation strengths to preserve
 
@@ -70,7 +70,7 @@
 2. Cumulative ledger §11 (Feature Absorption Ledger).
 3. Cumulative ledger §12 (Integration Gap Register).
 4. Cumulative ledger §13 (Test/CI Evidence Index).
-5. For next task, read §4.12 (U10/U11/Path A→B), §4.15 (B12/F45), §4.17 (P0 backoff/dispatcher/U40), §4.18 (P0 Primary Listener F46–F49), §10.2 (P0/R-Discovery) and §9 (next queue).
+5. For next task, read §4.12 (U10/U11/Path A→B), §4.15 (B12/F45), §4.17 (P0 backoff/dispatcher/U40), §4.18 (P0 Primary Listener F46–F49), §4.19 (F50/F51 lock/retry accounting), §10.2 (P0/R-Discovery) and §9 (next queue).
 
 
 
@@ -92,3 +92,12 @@
 - F49: current and CrossPlatform sendReport failure still call triggerRescueListener; P0 removes this unrelated HTTP→LAN coupling.
 - P0-4 old Dispatcher task persistence test is valuable test-only, but must use dynamic sender ports and assert no successful ACK after old Socket close. P0-2 ready=true during receive backoff is wrong; U40 says alive=true / ingress-ready=false.
 - Next: add detailed method-level mapping for the remaining P0 admission contract test ideas and reconcile F46–F49 with current test suite; then continue U39 endpoint provenance test plan and PR19 row-by-row update. No runtime changes or absorption.
+
+
+## 10. New checkpoint — Listener retry accounting and lock ordering (2026-12-25)
+
+- Latest cumulative ledger: §4.19, commit 85b722a9e3eb0f1e7247bbb43574072dc06460cc, blob 54dc6937ea231a21b6c623262bb0a11140a8805b.
+- F51 confirmed in both current and CrossPlatform: revokeLanChatListenerResource calls instance.requestStop(); finally then checks !instance.isStopRequested() before recordFailure. The cleanup itself set the flag, so ordinary receive/bind failures do not increment the budget. CrossPlatform MAX_CONSECUTIVE_FAILURES=5 is therefore ineffective until stop intent is snapshotted before revoke and failure publication is serialized against replacement owner/generation.
+- F50: current and CrossPlatform acquire MulticastLock before exact DispatchContext/ingress Lease capture; P0 moves acquisition after capture/currentness and before Thread.start. Selective energy candidate; keep acquire outside Path Write Gate.
+- Current Primary retry has no pendingLanChatListenerRetry identity slot; it posts anonymous handler Runnable. P0/CrossPlatform have a single replaceable slot with cancel/identity checks. Keep this in F07/F46/F51 batch.
+- Next: finish remaining P0 contract mapping; then U39 endpoint provenance/worker snapshot tests and PR19 path-level status. No code changes.
