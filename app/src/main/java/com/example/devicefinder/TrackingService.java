@@ -7696,6 +7696,7 @@ public class TrackingService extends Service implements LocationListener {
         // 先清理过期租约；同一网络内仍有已验证成员时直接复用单播路由，
         // 不再让每条聊天消息都额外等待一次 500ms 广播发现窗口。
         long now = System.currentTimeMillis();
+        final long discoveryNowElapsed = android.os.SystemClock.elapsedRealtime();
         boolean expiredPeerRouteRemoved = false;
         for (java.util.Map.Entry<String, Long> e : verifiedChatPeerSeen.entrySet()) {
             if (now - e.getValue() > 120_000L) {
@@ -7839,7 +7840,7 @@ public class TrackingService extends Service implements LocationListener {
         }
         // Only genuine path invalidation clears lastPeerDiscoveryAt; ACK grace cannot bypass cooldown.
         boolean discoveryDue = LanChatRetryPolicy.shouldRunPeerDiscovery(
-                now, lastPeerDiscoveryAt, discoveryNeeded);
+                discoveryNowElapsed, lastPeerDiscoveryAt, discoveryNeeded);
         boolean shouldDiscoverPeers = discoveryDue
                 && peerDiscoveryInFlight.compareAndSet(false, true);
         String globalReservationToken = null;
@@ -7866,7 +7867,7 @@ public class TrackingService extends Service implements LocationListener {
                 ? new String[]{preparedBroadcastAddress} : new String[0];
 
         if (shouldDiscoverPeers) {
-            lastPeerDiscoveryAt = now;
+            lastPeerDiscoveryAt = discoveryNowElapsed;
             String nonce = java.util.UUID.randomUUID().toString();
             java.util.concurrent.CountDownLatch peerLatch = new java.util.concurrent.CountDownLatch(1);
             pendingPeerChallenges.put(nonce, peerLatch);
