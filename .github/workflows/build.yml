@@ -377,6 +377,20 @@ jobs:
             "$ADB" -s "$serial" shell cmd wifi status || true
             return 1
           }
+          capture_network_state() {
+            local label="$1"
+            local serial="$2"
+            {
+              echo "===== $label ($serial) ====="
+              "$ADB" -s "$serial" shell cmd wifi status || true
+              "$ADB" -s "$serial" shell dumpsys wifi || true
+              "$ADB" -s "$serial" shell dumpsys connectivity || true
+              "$ADB" -s "$serial" shell ip -4 addr show dev wlan0 || true
+              "$ADB" -s "$serial" shell ip rule show || true
+              "$ADB" -s "$serial" shell ip route show table all || true
+              "$ADB" -s "$serial" shell ip neigh show || true
+            } >> "$RUNNER_TEMP/e4-network-state.log" 2>&1
+          }
           SENDER_IP="$(wait_wlan_ip emulator-5554)"
           RECEIVER_IP="$(wait_wlan_ip emulator-5556)"
           echo "Sender AVD: serial=emulator-5554 wlan0=$SENDER_IP"
@@ -399,6 +413,8 @@ jobs:
           "$ADB" -s emulator-5556 shell ip rule show || true
           "$ADB" -s emulator-5556 shell ip route show table all || true
           "$ADB" -s emulator-5556 shell ip route get "$SENDER_IP" from "$RECEIVER_IP" || true
+          capture_network_state "pre-instrumentation sender" emulator-5554
+          capture_network_state "pre-instrumentation receiver" emulator-5556
           "$ADB" -s emulator-5554 install -r app/build/outputs/apk/debug/app-debug.apk
           "$ADB" -s emulator-5554 install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           "$ADB" -s emulator-5556 install -r app/build/outputs/apk/debug/app-debug.apk
@@ -456,6 +472,8 @@ jobs:
             "$ADB" -s emulator-5554 shell ip route get "$RECEIVER_IP" from "$SENDER_IP" || true
             "$ADB" -s emulator-5554 shell ip neigh show "$RECEIVER_IP" || true
             "$ADB" -s emulator-5554 shell ping -c 1 -W 5 -I wlan0 "$RECEIVER_IP" || true
+            capture_network_state "sender after UDP failure" emulator-5554
+            capture_network_state "receiver after UDP failure" emulator-5556
             exit "$SENDER_STATUS"
           fi
           if ! wait "$RECEIVER_TEST_PID"; then
@@ -469,6 +487,8 @@ jobs:
           grep -F "OK (1 test)" "$RUNNER_TEMP/e4-receiver-instrumentation.log"
           "$ADB" -s emulator-5554 logcat -d -s E4DualAvdUdpSmoke:I
           "$ADB" -s emulator-5556 logcat -d -s E4DualAvdUdpSmoke:I
+          capture_network_state "post-success sender" emulator-5554
+          capture_network_state "post-success receiver" emulator-5556
       - name: Upload dual-AVD network diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -480,6 +500,7 @@ jobs:
             ${{ runner.temp }}/e4-receiver-emulator.log
             ${{ runner.temp }}/e4-sender-instrumentation.log
             ${{ runner.temp }}/e4-receiver-instrumentation.log
+            ${{ runner.temp }}/e4-network-state.log
             ${{ runner.temp }}/android-tmp/**
   build:
     needs: [detect-android-changes, validate-python, validate-windows-socket-binding, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
