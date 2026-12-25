@@ -1577,3 +1577,93 @@ Current blobs:
 
 结论：`U01 / HIGH / CURRENT_SOURCE_CONFIRMED / CROSS_LANGUAGE_GOLDEN_TEST_MISSING`。这是协议兼容/消息可靠性问题，不是已证明的 HMAC authentication bypass。
 
+
+---
+
+## 4.17 P0 Listener Backoff / queued Dispatcher task continuation（2026-12-25）
+
+### 4.17.1 当前三服务的 Listener socket 与 Dispatcher worker 生命周期
+
+当前 integration runtime baseline 69a035fa... 的相关 Blob：
+
+| 文件 | 当前 integration SHA | P0 Primary branch SHA | 结论 |
+|---|---|---|---|
+| server2.py | 72b4709d5a78583af022e0e034a161dc44978d91 | 同 SHA | 完全相同 |
+| chat.py | a52f3fec6ee8e3d13955513bd99b5cc168c4c87c | 同 SHA | 完全相同 |
+| rescue2.py | 018cb187a811c0ffe89ed58e1fec23bf09648ed4 | 80817b4dfb5b5e39d197c0d627440f62950abaab | 当前版本有后续诊断增量，不能覆盖 |
+| lan_p2p_core.py | 0d947c83e3eb334c735b4c14506799d3bf06334d | 4a88d97316b09e64662001592de1b902d457549c | 当前版本有后续存储/端口等增量，不能覆盖 |
+| tests/test_lan_p2p_core.py | f95f00d858bdf42855883b1fdceabce3e2ae2860 | ae7e6b32e6a2c74771200b59c9d4de0d1f522640 | P0 测试集不在当前主线；逐项选取 |
+
+当前三服务都使用共享的 BoundedPacketDispatcher，每个进程内 ACK、Peer、Message 三个有界 Worker Lane 在首次提交时启动。UDP Listener socket 失败并重绑定时，不会关闭整个 Dispatcher；已提交的 durable Message task 可以继续运行。这是有价值的职责隔离：Listener socket 生命周期不应取消已经接收并进入有界队列的 Inbox 持久化任务。
+
+### 4.17.2 P0-4：旧 Listener 重绑定后，旧 Message task 仍完成 Inbox 持久化
+
+P0 测试 test_p0_4_old_dispatcher_tasks_finish_persistence_after_listener_rebind 位于 P0 branch fix/p0-ts-net-01-primary-ingress-lease-20261203 的 tests/test_lan_p2p_core.py，Blob ae7e6b32e6a2c74771200b59c9d4de0d1f522640，约 lines 9080–9148。当前同名测试文件 Blob f95f00d858bdf42855883b1fdceabce3e2ae2860 没有该测试。
+
+测试场景：
+1. 第一个 chat.message 进入 Message Lane；_claim_chat_message 已完成 durable Inbox claim 后，测试 Barrier 暂停 Handler。
+2. 第二个消息进入同一有界 Message Lane 的队列。
+3. 注入 Listener recvfrom 失败；Listener 退出接收循环、等待 backoff、在 finally 关闭旧 Socket，再绑定并发布新 Socket。
+4. 新 Listener 已重绑定后，释放第一个 Handler；两个 queued Message task 都完成 Inbox 持久化。
+5. 两个 Handler 仍持有旧 Socket 引用，尝试通过已关闭的旧 Socket 发 ACK；OS send 失败，服务 Handler 捕获 OSError。测试通过 .closed-send marker 观察到调用发生。
+
+正确结论：该测试证明旧 Listener 代际的 durable Inbox work 不因 Socket 重绑定而被取消；它不证明旧 Socket 仍有发送授权，也不证明 ACK 成功送达。旧 Socket 已关闭，测试观察到的只是一次失败的 sendto 尝试。不要把它描述为“旧 Listener 可以在新 Listener 启动后继续发送”。
+
+候选价值：TEST_ONLY_SELECTIVE_CANDIDATE，建议适配到当前三服务代码，保留“重绑定后 Inbox claim 仍完成”的行为。适配时必须：
+- 把测试发送端固定绑定的 UDP 8887/8888/8889 改为动态端口（此场景发送的是 chat.message，当前 Handler 不要求源端口属于 Discovery port allowlist）。
+- 用动态 Listener bind port 和独立临时 SQLite；不要依赖宿主机固定端口。
+- 明确记录旧 Socket 已关闭，再释放被阻塞 Handler。
+- 精确断言两个 Inbox row 均 durable；旧 Socket ACK 不得到达发送端；允许记录旧 Socket 上的失败发送尝试，但不能把该尝试当成功。
+- tracked_submit 应在确认原始 submit() 成功后才发布 queued marker，避免测试在队列拒绝时误报。
+- 保留当前 rescue2.py 诊断行为，不用 P0 旧文件覆盖。
+- 运行在当前 integration 精确 SHA；P0 分支最终 CI 曾有 validate-python failure，不能将其写成最终全绿证据。
+
+### 4.17.3 P0-3：Receive backoff 期间旧 Socket 仍可能提供 outbound send 能力
+
+P0 测试 test_p0_3_real_send_entries_use_old_socket_during_backoff 覆盖 chat.py/rescue2/server2 的 v2 send，以及 server2 legacy send。当前三服务源码仍保留 UDP_LISTENER_SOCKET 引用；在 Listener 捕获 receive error 后，异常处理先执行 5s/10s backoff sleep，之后才进入 finally 清理：
+- UDP_LISTENER_SOCKET 在 sleep 期间仍指向旧 Socket；
+- UDP_LISTENING/UDP_OK 也在 finally 才变 false；
+- send entry 可以在 backoff 窗口内取得旧 Socket 并完成一次实际 UDP send（前提是该 Socket 的 send 方向仍可用）；
+- 进入 finally 后 Socket 才关闭，下一代 Listener 才能绑定并发布。
+
+这与 Android Path/Listener Lease 语义不同，不能直接移植成“旧 Listener Lease 在撤销后仍可发送”。对 Python 服务而言，receive failure 后 Socket 可能仍具备 outbound send 能力，但接收就绪和发送 Socket 可用是两个不同状态。处置：CONDITIONAL_TEST_ONLY / SEMANTICS_REVIEW。若保留旧 Socket outbound send，需要独立的 send_socket_available/generation capability；不得继续把 receive-ready 报告为 true。
+
+### 4.17.4 P0-2 readiness 断言需要反转：当前 server2 在 Listener backoff 窗口报告 stale READY（新增 U40）
+
+当前 integration server2.py SHA 72b4709d5a78583af022e0e034a161dc44978d91：
+- udp_listener() bind 后设置 UDP_LISTENING=True；
+- recvfrom 失败后进入外层 except，先 time.sleep(5)；
+- 只有异常 sleep 完成后才执行 finally，将 UDP_LISTENING=False 并关闭 Socket；
+- health_server() 在 sleep 期间读取到 UDP_LISTENING=True，因此只要 DB 查询成功，仍返回 HTTP 200 / ready=true。
+
+CrossPlatform Stage0 server2 SHA a03c8ee79e9cd2dba1c37073ffc55c1619ca239f 也有相同时间窗口：异常分支先 sleep，再到 finally 设置 UDP_LISTENING=False 并清除 _V2_LISTENER_READY_EVENT。它增加了 /health liveness 与 /ready readiness 分离及 Dispatcher readiness，但静态测试 test_python_services_expose_distinct_liveness_and_readiness 只检查源码中存在两个 endpoint 和 dispatcher.is_ready，没有验证真实 receive failure/backoff 窗口；所以不能认为它已修复 stale READY。
+
+P0 test_p0_2_server2_health_reports_ready_during_real_listener_backoff 把 backoff 期间仍返回 ready=true 当作正确行为。这个断言应反转：进程/HTTP liveness 应保持 alive=true；UDP ingress readiness 应立即变为 false，而不是等 backoff sleep 结束。若旧 Socket 仍允许 outbound send，应单独报告 send capability，不能把它混成 Listener ingress readiness。
+
+新增发现：U40 / SERVER2_STALE_READINESS_DURING_RECEIVE_BACKOFF / MEDIUM / CURRENT_SOURCE_CONFIRMED。
+
+建议修复/测试：
+1. receive loop 发现不可恢复错误时，先发布 ingress-not-ready（并清除 Listener Ready Event），再进入 retry delay；不能等 finally。
+2. liveness endpoint 仍报告进程 alive，HTTP health server 继续响应。
+3. readiness endpoint 返回 not-ready/503，明确 udp_ingress_status=retrying 或 not_listening。
+4. 若决定允许旧 Socket 在 backoff 中继续 outbound send，独立暴露其 generation/availability；重绑定后旧代 Socket 绝不能被新发送入口获取。
+5. 通过真实 subprocess + injected recvfrom failure 验证 failure→backoff→rebind 全过程；HTTP health port 与 UDP Listener port 都使用动态端口，避免固定 8081/8888 冲突。
+6. 验证 finally/Stop Event/启动失败/端口占用分支均正确清理 Ready Event 和 Socket owner。
+7. 对 chat.py/rescue2.py 做同样的 liveness/readiness 状态审查；不能因 server2 的 /health 修复就宣称三服务一致。
+
+### 4.17.5 P0 Listener Admission contract tests 的处置补充
+
+P0 独有静态文件 tests/test_ts_net_01_primary_listener_admission_contract.py SHA a2eb86dd14a804d4c10d04a8084828d1810f3b4d 有 12 项。此前已确认 PathPlan admission、no-path/no-polling、Generation-before-owner-revoke、Primary admission、multicast Lease ordering 与 CrossPlatform 候选重叠；不整文件复制。
+
+本轮确定：
+- test_no_path_returns_before_start_and_live_listener_does_not_poll 的“不轮询”原则与当前真实 Primary Listener idle-blocking test 一致；Path admission 语义仍需 F02 吸收。
+- test_thread_start_failure_has_recovery_without_receive_loop_finally、test_prestart_handoff_cannot_drop_the_only_primary_restart_trigger、test_http_report_failure_does_not_restart_udp_listener、test_hotspot_and_network_path_events_can_wake_an_absent_primary 是需要继续跨文件映射的独立测试意图；本轮未将它们标成已覆盖。
+- P0 旧 Listener Socket 在 backoff 期间发送的策略与 Android Listener Lease 退休语义不同；只可作为 Python 三服务独立状态模型候选。
+- P0-2 readiness test 的断言方向错误，必须按 U40 重新设计，不能原样吸收。
+
+## 8. 更正记录追加
+
+- C-040 / P0-4 interpretation：旧 Dispatcher task 在 Listener rebind 后完成 Inbox 持久化是有效语义；其旧 Socket ACK send 在已关闭 Socket 上失败。该测试不是旧 Socket 发送授权证明。
+- C-041 / P0-2 readiness：P0-2 将 receive-backoff 中 stale ready=true 当作预期；当前 server2 和 Stage0 candidate 都先 sleep 后清理 Ready flag/event。新增 U40；应保持 liveness true、ingress readiness false。
+- C-042 / Python Listener backoff split：P0-3 旧 Socket outbound send 与 ingress readiness 必须分离；不能把 Android Lease retire semantics 直接套到 Python，也不能以 outbound socket 可用证明 Listener ready。
+
