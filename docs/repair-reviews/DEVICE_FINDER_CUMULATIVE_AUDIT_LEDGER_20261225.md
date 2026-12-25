@@ -1131,6 +1131,7 @@ R-Discovery 最终处置：
 | F42 | Dialer recovery UX | CrossPlatform | current 5678 Elder Mode/4321 Self Check; candidate 8866 Recovery Mode + Device Admin return handling | `OPTIONAL_UX_CANDIDATE` | separate product approval, not core runtime |
 | F43 | Endpoint observation order/provenance（U39） | P0_1 test + current Python `record_peer` | 当前 suspect peer upsert uses handler completion time and unconditional endpoint overwrite | `MEDIUM_CURRENT_GAP` | capture ingress timestamp/sequence + evidence kind; per-Peer×Path candidate routes; combine with U28 atomic worker snapshot |
 | F44 | Startup Service Instance Ownership / B12 | B01-B12 branch `d805cc57508b`; CrossPlatform `8aeaad3e9481` | 当前 TrackingService `9a5cc9075b8c` 有 startupThread/serviceInstanceId，但无 activeStartupServiceInstanceId、startupOutcome/stage、ownsStartupState；onDestroy 较晚才置 serviceDestroyed | `MEDIUM_PRIORITY_SELECTIVE_CANDIDATE` | owner-fenced stage/terminal/READY writes；stale Service 不能 start worker/publish READY；onDestroy 早期 fence + DESTROYED；跨类去重后吸收 B12 tests |
+| F45 | Startup failure recovery / B01–B11 | B01-B12 branch `d805cc57508b`; CrossPlatform `8aeaad3e9481` | 当前 startup worker catch 只记录异常后退出；无统一 terminal outcome/retry decision/restart worker；候选 selfHeal 可按 FAILED/INTERRUPTED/ABORTED 重启，但没有 retry count/backoff budget | `PARTIAL_CANDIDATE / NEEDS_BOUNDED_POLICY` | 有界 event-driven retry count/backoff；不增加 10min polling Watchdog；只在 worker terminal + Service owner current + not READY 时重试；并发 selfHeal coalesce；明确永久失败条件 |
 
 ### 11.1 已有能力明确不重复吸收
 
@@ -1171,6 +1172,7 @@ R-Discovery 最终处置：
 | G-M11 | Medium | Build identity/provenance absent across Android + three Python services | Fix RS | P2 reproducibility |
 | G-M12 | Medium | Delayed chat.message persistence can overwrite newer HELLO endpoint by DB completion time | U39/P0_1 | P1 endpoint provenance with U28 |
 | G-M13 | Medium | Startup worker/stage/READY writes are not fenced by active Service instance; serviceDestroyed is published late in onDestroy | B12/CrossPlatform | P1 lifecycle ownership fence |
+| G-M14 | Medium | Startup worker failure has no unified terminal state/retry decision; candidate retry is not budgeted | B01-B11/CrossPlatform | P1 bounded event-driven startup recovery |
 | G-L01 | Low | Lenient Android JSON parser | U13 | Hardening |
 | G-L02 | Low | Storage errors collapsed into False | U16 | Observability |
 | G-L03 | Low | Message/log control characters | U18/U31 | Log/protocol hygiene |
@@ -1446,4 +1448,34 @@ P0 测试 `test_p0_1_real_dispatcher_endpoint_overwrite_race_all_services`（P0 
 6. onDestroy 一开始就 fence callbacks/worker，再进行耗时 teardown；
 7. service restart 后新 owner 能正常完成 startup，不被旧 owner 阻塞；
 8. startup retry 只对 FAILED/INTERRUPTED/ABORTED terminal outcomes 触发，不重复 READY/RUNNING/NOT_STARTED。
+
+
+
+## 4.15.1 B01–B11 — Startup failure recovery decision matrix（候选部分实现，需补预算）
+
+当前 integration `TrackingService.java` SHA `9a5cc9075b8cb39fc27b44c8a13276e505bd76b9`：
+- onCreate 创建一次性 `startupThread`；
+- 每个阶段检查 `serviceDestroyed` / interrupt；
+- catch 只记录异常，worker 退出；
+- 没有 `startupOutcome`、`shouldRetryStartupInitialization()`、`retryFailedStartupInitialization()`，也没有统一 READY gate；
+- 后续 selfHeal 主要修 Listener/Network，不会重启失败的完整 Startup Worker。
+
+CrossPlatform 候选 `TrackingService.java` SHA `8aeaad3e948101b33b96a433397d3ed4d30f9d61`：
+- `shouldRetryStartupInitialization(ready,workerAlive,destroyed,outcome)` 只允许 terminal `FAILED/INTERRUPTED/ABORTED` 重试；
+- `selfHeal()` 先 defer startup worker still running 的请求；worker 结束后只 replay 一个 pending self-heal；
+- `retryFailedStartupInitialization()` 在 READY=false、worker 已结束、Service 未销毁、terminal outcome 可重试时重启原初始化顺序；
+- B01–B11 decision matrix test 验证 READY/RUNNING/NOT_STARTED/UNKNOWN/null 不重试，FAILED/INTERRUPTED/ABORTED 可重试。
+
+**缺口：**候选没有 per-Service retry count/max attempts/explicit backoff budget。若每次后续 selfHeal 都可重新启动 worker，持续失败时可能反复初始化。不能把候选当前逻辑直接判为完整有界恢复。
+
+建议修复：
+1. Startup Retry Budget 独立组件，按 Service Instance/Startup Epoch 记录连续失败次数；
+2. 只由真实失败终态和有效恢复事件触发，不周期扫描；
+3. bounded exponential backoff + max attempts；新的有效 Network/Permission/Foreground state change 可按策略重置或重新开放；
+4. 同一时间最多一个 startup worker；startup worker 运行期间的 selfHeal 只 coalesce 一个 pending event；
+5. READY 必须同时满足 foreground promotion、Network observers、Service owner current；
+6. 达到 max attempts 后记录明确 terminal/degraded 状态，不无限重启；用户主动重启或新的明确恢复条件才重新开放预算；
+7. 10-minute report watchdog 不得成为启动恢复的唯一触发源，也不得新增 10-minute listener/startup polling。
+
+验收：FAILED/INTERRUPTED/ABORTED 各自的 retry eligibility、max attempts、backoff、event reset、duplicate selfHeal coalescing、stale owner no-op、READY 不重复初始化、永久失败降级、Service destroy 立即停止。
 
