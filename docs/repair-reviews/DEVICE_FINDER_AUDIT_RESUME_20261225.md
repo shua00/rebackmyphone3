@@ -163,3 +163,13 @@
 - Current integration runtime baseline 69a035faad62d96dd06499d46d29d7de0b2d80d0: 10/10 checks success, including build and E4 dual-AVD tests. All later commits are docs-only.
 - PR19 remains Draft/Open/Unmerged, 173 paths. Old production 173/173 inventory untouched; integration cumulative ledger has currentization and semantic overrides.
 - Next: final audit consistency check (all 44 branches/173 PR paths/F52/gap/test evidence references), then prepare concise user review summary and wait for explicit approval before any absorption. No code changes.
+
+
+## 17. Explicit completeness status — do not restart or overclaim (2026-12-25)
+
+- Current remote branch inventory: 44; §10 has 44 branch rows. All 44 have relationship snapshot and initial disposition. This means branch inventory/lineage registration is complete, not all unique commits/files have been audited.
+- The cumulative ledger §10.2 now explicitly lists remaining file-level review: P0 primary-ingress parallel branch; R-discovery 8 unique commits; fragment-build observability 16 commits/4 files; RS/CH build identity and header safety candidates; Rescue2 fragment diagnostics test-by-test adaptation; ZL03 Batch A test-only gap; PR21 final review; Stage0 E2E missing scenarios; and full 173-row PR19 currentization.
+- Corrected §10 row 19: integration/zl03-a-d-20261223 head 5cadabf54fd4 is already an ancestor of integration 69a035fa; PR17's original 45-file delta is already in mainline. No merge action. A/B/D retain only semantic/test review; C is not absorbed.
+- PR19: all 173 path names inventoried; currentization is 30-path baseline delta plus semantic overrides, not yet a fresh source/blob/disposition re-review of every one of the 173 rows.
+- Latest ledger update commit: 4d988083a016b0776672b9d3493aff4cfcc2f4d9; blob 5a488a0e00eded1093d00b6339cd094053c46d75.
+- Next work must start from §10.2, not rescan all 44 branches. No code changes, no merge, no absorption.
