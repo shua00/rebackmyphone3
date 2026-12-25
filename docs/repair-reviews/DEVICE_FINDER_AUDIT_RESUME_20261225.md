@@ -167,13 +167,15 @@
 
 ## 17. Explicit completeness status — do not restart or overclaim (2026-12-25)
 
-- Current remote branch inventory: 44; §10 has 44 branch rows. All 44 have relationship snapshot and initial disposition. This means branch inventory/lineage registration is complete, not all unique commits/files have been audited.
-- The cumulative ledger §10.2 now explicitly lists remaining file-level review: P0 primary-ingress parallel branch; R-discovery 8 unique commits; fragment-build observability 16 commits/4 files; RS/CH build identity and header safety candidates; Rescue2 fragment diagnostics test-by-test adaptation; ZL03 Batch A test-only gap; PR21 final review; Stage0 E2E missing scenarios; and full 173-row PR19 currentization.
-- Corrected §10 row 19: integration/zl03-a-d-20261223 head 5cadabf54fd4 is already an ancestor of integration 69a035fa; PR17's original 45-file delta is already in mainline. No merge action. A/B/D retain only semantic/test review; C is not absorbed.
-- PR19: all 173 path names inventoried; currentization is 30-path baseline delta plus semantic overrides, not yet a fresh source/blob/disposition re-review of every one of the 173 rows.
-- Latest ledger update commit: 4d988083a016b0776672b9d3493aff4cfcc2f4d9; blob 5a488a0e00eded1093d00b6339cd094053c46d75.
-- Next work must start from §10.2, not rescan all 44 branches. No code changes, no merge, no absorption.
-
+- Current remote branch inventory: 44; cumulative ledger §10 has 44 branch rows. All 44 have relationship snapshot and initial disposition. This is inventory/lineage registration, not proof that all 44 unique commit/file deltas have been audited.
+- Detailed final-tree/unique-increment audits completed and checkpointed: P0 Primary Listener (146 commits/17 net paths); R-Discovery (8 commits/7 paths); Fragment Build Observability (16 commits/4 paths); Build Identity/Header Safety lineage (Header predecessor +45 commits to RS/CH final, 21-path + 7-path delta). See ledger §10.2.1–§10.2.4 and F48–F57.
+- P0 is no whole-branch merge; F48–F51 are P0-only selective fixes. R-Discovery semantics/tests are represented by CrossPlatform candidate, not current integration. Fragment timing is selective; WakeLock deferred. Build Identity/package/header tools have F54–F56 blockers; ADB batch F57 is separate and blocked by token/ZIP security.
+- Remaining branch/PR work: Rescue2 Fragment Diagnostics test-by-test audit; ZL03 Batch A test-only gap; PR #21 final test review/user approval; Stage0 three-service E2E missing proxy/shared DB/long fragments/rescue2 reverse send/all-service graceful drain; and PR19 173-row current Blob/disposition currentization.
+- PR19: 173/173 path names are inventoried; currentization has mapped 30 changed paths and key semantic overrides, but is not a fresh source/blob/disposition review of every row.
+- Corrected ZL03 row 19: head 5cadabf54fd4 is already an ancestor of integration 69a035fa; PR17 original 45-file delta is already in mainline; no merge action. A/B/D retain semantic/test review; C is not absorbed.
+- Current total status: 44/44 inventory/relationship/initial disposition complete; 4 focused branch-line audits complete with selective candidates/blockers; overall unique-delta audit and PR19 currentization remain in progress; no absorption authorized or executed.
+- Latest cumulative ledger: commit 0d1e8b97e899033903204f7dca3a061026239c06; blob 804dddbaa8bc1542d08eb3c607df912383d3370a.
+- Next work starts at `test/rescue2-fragment-diagnostics-20261222`, not from a fresh branch scan. No code changes, no merge, no absorption.
 
 ## 18. P0 Primary parallel-branch audit completed and corrected (2026-12-25)
 
@@ -238,7 +240,7 @@ Continue with `fix/rs-ch-minimal-packages-20261213` and `fix/source-identity-hea
 - Minimal SV/RS/CH packages have exact file lists, deterministic ZIP, checksums, README, and isolated startup/health/identity/shutdown tests. No real peer message/ACK or DB integrity test; Armbian internal SHA256SUMS omits manifest/README. F55.
 - Current integration `unify_headers.py` defaults to writing all configured files and restores by basename; candidate improves default read-only, explicit apply, per-file manifest and exact path restore. But `.header_backup` symlink root can escape repository, and mid-batch write failure does not rollback earlier files. 12 tests miss both. F56.
 - RS final branch also adds 26-test ADB batch console (not required for package). It uses bounded concurrency and explicit confirmations, but `download_and_install_apk` sends Bearer token whenever URL contains substring 'github', not host-validated; downloads/ZIP expansion have no byte/file caps. Do not absorb until security fixes and separate user approval. F57.
-- Latest cumulative ledger commit: af7c9b978071443564270ae655b01469607e3402; blob 067e26e352abeb18abaa049d383a27b09fabc882.
+- Latest cumulative ledger commit: 0d1e8b97e899033903204f7dca3a061026239c06; blob 804dddbaa8bc1542d08eb3c607df912383d3370a.
 - No runtime changes, no merge, no build triggered by this documentation update.
 
 ### Next audit
