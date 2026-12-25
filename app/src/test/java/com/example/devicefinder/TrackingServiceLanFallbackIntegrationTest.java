@@ -226,13 +226,12 @@ public class TrackingServiceLanFallbackIntegrationTest {
         assertNotNull("fallback Listener must expose a current dispatch lease", context);
         assertTrue(context.isCurrent());
 
-        Method send = TrackingService.class.getDeclaredMethod("sendPeerHello",
-                LanChatDispatchContext.class, DatagramSocket.class, String.class, int[].class,
-                boolean.class, String.class, InetSocketAddress.class, String.class);
+        Method send = TrackingService.class.getDeclaredMethod("sendDirectedPeerChallenge",
+                LanChatDispatchContext.class, DatagramSocket.class, String.class,
+                InetAddress.class, int.class, String.class);
         send.setAccessible(true);
         InetAddress peerAddress = InetAddress.getByName("192.168.50.11");
-        send.invoke(service, context, fallbackSocket, peerAddress.getHostAddress(),
-                new int[]{8888}, true, PEER_ID, new InetSocketAddress(peerAddress, 8888), token);
+        send.invoke(service, context, fallbackSocket, PEER_ID, peerAddress, 8888, token);
 
         receiver.setSoTimeout(10_000);
         DatagramPacket challenge = new DatagramPacket(new byte[4096], 4096);
@@ -241,10 +240,6 @@ public class TrackingServiceLanFallbackIntegrationTest {
                 challenge.getLength(), StandardCharsets.UTF_8);
         assertTrue("the production Service must really dispatch peer.hello", wire.contains("peer.hello"));
 
-        @SuppressWarnings("unchecked")
-        java.util.Set<String> dispatchedTokens =
-                (java.util.Set<String>) getField(service, "activeDispatchedPeerProbeTokens");
-        dispatchedTokens.remove(token); // This test invokes the post-queue seam directly.
         long deadline = android.os.SystemClock.elapsedRealtime()
                 + LanChatRetryPolicy.PEER_CHALLENGE_TIMEOUT_MS + 3_000L;
         while (backoff.consecutiveMisses(PEER_ID) == 0
@@ -271,13 +266,12 @@ public class TrackingServiceLanFallbackIntegrationTest {
         LanChatDispatchContext context = (LanChatDispatchContext) capture.invoke(service, primarySocket);
         assertNotNull("Path A test Listener must expose a current dispatch lease", context);
 
-        Method send = TrackingService.class.getDeclaredMethod("sendPeerHello",
-                LanChatDispatchContext.class, DatagramSocket.class, String.class, int[].class,
-                boolean.class, String.class, InetSocketAddress.class, String.class);
+        Method send = TrackingService.class.getDeclaredMethod("sendDirectedPeerChallenge",
+                LanChatDispatchContext.class, DatagramSocket.class, String.class,
+                InetAddress.class, int.class, String.class);
         send.setAccessible(true);
         InetAddress peerAddress = InetAddress.getByName("192.168.50.11");
-        send.invoke(service, context, primarySocket, peerAddress.getHostAddress(),
-                new int[]{8888}, true, PEER_ID, new InetSocketAddress(peerAddress, 8888), token);
+        send.invoke(service, context, primarySocket, PEER_ID, peerAddress, 8888, token);
 
         assertEquals("a failed socket send is not a peer miss", 0, backoff.consecutiveMisses(PEER_ID));
         assertTrue("failed dispatch must release its reservation", backoff.isDue(

@@ -425,9 +425,6 @@ public class TrackingService extends Service implements LocationListener {
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Set<String> pendingPeerChallengeGlobalDispatchedNonces =
             java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
-    // Temporary handoff marker prevents a fast ACK/timeout from being mistaken for pre-dispatch abort.
-    private final java.util.Set<String> activeDispatchedPeerProbeTokens =
-            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
     // Coalesce delayed/outstanding Outbox planning requests across all message IDs.
     private final java.util.concurrent.atomic.AtomicBoolean lanChatRetryPlanPending =
             new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -608,7 +605,6 @@ public class TrackingService extends Service implements LocationListener {
         pendingPeerChallengeReservationTokens.clear();
         pendingPeerChallengeGlobalReservationTokens.clear();
         pendingPeerChallengeGlobalDispatchedNonces.clear();
-        activeDispatchedPeerProbeTokens.clear();
         lanPeerDiscoveryBackoff.clear();
         FileLogger.log(this, "CHAT", "LAN P2P peer 路由已失效，等待重新发现: " + reason);
     }
@@ -7785,8 +7781,7 @@ public class TrackingService extends Service implements LocationListener {
                                 + challengePeerId + " reason=" + staleEndpoint.getClass().getSimpleName());
                     } finally {
                         pendingPeerChallengeDispatches.remove(challengePeerId, challengeDispatchToken);
-                        boolean dispatched = activeDispatchedPeerProbeTokens.remove(challengeReservationToken);
-                        if (!dispatched && !pendingPeerChallengeReservationTokens.containsValue(challengeReservationToken)) {
+                        if (!pendingPeerChallengeReservationTokens.containsValue(challengeReservationToken)) {
                             lanPeerDiscoveryBackoff.release(challengePeerId, challengeReservationToken);
                             if (isCurrentLanChatSocket(socket, socketGeneration)
                                     && !hasFreshLanChatPeerRoute(challengePeerId)) {
@@ -7908,7 +7903,8 @@ public class TrackingService extends Service implements LocationListener {
                 lanChatProbeExecutor.execute(() -> {
                     long dispatchStartedAt = android.os.SystemClock.elapsedRealtime();
                     try {
-                        if (serviceDestroyed || !isCurrentLanChatSocket(socket, socketGeneration)) return;
+                        if (serviceDestroyed || !isCurrentLanChatSocket(socket, socketGeneration)
+                                || pendingPeerChallenges.get(nonce) != peerLatch) return;
                         long broadcastLookupStartedAt = android.os.SystemClock.elapsedRealtime();
                         String fallbackBroadcast = broadcasts.length > 0
                                 ? broadcasts[0] : getWifiBroadcastAddress();
@@ -7928,14 +7924,20 @@ public class TrackingService extends Service implements LocationListener {
                         byte[] hello = LanP2pProtocol.encode(helloPacket, RESCUE_SECRET);
                         int broadcastSentCount = 0;
                         for (String target : discoveryBroadcasts) {
-                            if (!isCurrentLanChatSocket(socket, socketGeneration)) break;
+                            if (pendingPeerChallenges.get(nonce) != peerLatch
+                                    || !isCurrentLanChatSocket(socket, socketGeneration)) break;
                             for (int peerPort : new int[]{8888, 8887, 8889, 8890}) {
-                                if (!isCurrentLanChatSocket(socket, socketGeneration)) break;
+                                if (pendingPeerChallenges.get(nonce) != peerLatch
+                                        || !isCurrentLanChatSocket(socket, socketGeneration)) break;
                                 try {
                                     DatagramPacket packet = new DatagramPacket(hello, hello.length,
                                             java.net.InetAddress.getByName(target), peerPort);
                                     sendLanUdpPacket(socketDispatchContext, packet, "PEER_HELLO_" + peerPort);
                                     broadcastSentCount++;
+                                    if (emptyRecipientReservationToken != null
+                                            && pendingPeerChallengeGlobalReservationTokens.containsKey(nonce)) {
+                                        pendingPeerChallengeGlobalDispatchedNonces.add(nonce);
+                                    }
                                 } catch (Exception e) {
                                     FileLogger.log(this, "CHAT", "⚠️ P2P 发现广播失败 port="
                                             + peerPort + ": " + e.getClass().getSimpleName());
@@ -8775,7 +8777,6 @@ public class TrackingService extends Service implements LocationListener {
             clearPendingPeerChallenge(nonce);
             return;
         }
-        if (reservationToken != null) activeDispatchedPeerProbeTokens.add(reservationToken);
         if (!scheduleLanChatTask("peer-challenge-timeout", () -> {
             if (pendingPeerChallenges.get(nonce) == challengeLatch) {
                 if (challengeLatch.getCount() > 0L) {
@@ -11683,7 +11684,6 @@ public class TrackingService extends Service implements LocationListener {
         pendingPeerChallengeReservationTokens.clear();
         pendingPeerChallengeGlobalReservationTokens.clear();
         pendingPeerChallengeGlobalDispatchedNonces.clear();
-        activeDispatchedPeerProbeTokens.clear();
         lanPeerDiscoveryBackoff.clear();
 
         if (startupThread != null) {

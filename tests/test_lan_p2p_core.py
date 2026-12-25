@@ -2015,7 +2015,7 @@ class LanP2PCoreTests(unittest.TestCase):
             retry.index("lanChatRetryInFlight.compareAndSet(false, true)"),
         )
         self.assertIn("lanChatRecoveryEventPending.set(true)", retry)
-        self.assertIn("lanChatRouteProbeLastAtMs.clear()", retry)
+        self.assertIn("lanChatRouteProbeLastAtElapsedMs.clear()", retry)
         self.assertIn("lanChatRecoveryEventPending.getAndSet(false)", retry)
         self.assertIn("resumeExhaustedRetriesForRecoveryEvent(System.currentTimeMillis())", retry)
 
@@ -3358,7 +3358,7 @@ class LanP2PCoreTests(unittest.TestCase):
         retry = source[start:end]
         self.assertIn("if (recoveryEvent) {", retry)
         self.assertIn("lanChatRecoveryEventPending.set(true)", retry)
-        self.assertIn("lanChatRouteProbeLastAtMs.clear()", retry)
+        self.assertIn("lanChatRouteProbeLastAtElapsedMs.clear()", retry)
         self.assertIn("lanChatRecoveryEventPending.getAndSet(false)", retry)
         self.assertIn("LanChatRetryPolicy.shouldImmediatelyRetryForRecovery(", retry)
         self.assertIn("retryPendingLanChatMessages(lanChatRecoveryEventPending.get())", retry)
@@ -5069,10 +5069,12 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         self.assertIn("shouldProbePeerNow", planner)
         challenge_flow = extract_java_method(tracking, "private void transmitLocalUdpMessageInternal(")
         self.assertIn("LanChatOutboxWakePlanner.shouldProbePeerNow", challenge_flow)
-        self.assertIn("lanChatRouteProbeLastAtMs.put(challengePeerId, challengeProbeAtMs)", challenge_flow)
-        self.assertIn("lanChatRouteProbeLastAtMs.clear()", tracking)
-        self.assertIn("lanChatRouteProbeLastAtMs.remove(peerId)", tracking)
+        self.assertIn("lanChatRouteProbeLastAtElapsedMs.put(challengePeerId, challengeProbeAtElapsedMs)", challenge_flow)
+        self.assertIn("lanChatRouteProbeLastAtElapsedMs.clear()", tracking)
+        self.assertIn("lanChatRouteProbeLastAtElapsedMs.remove(peerId)", tracking)
         self.assertIn("OUTBOX_RETRY_FIRST_DELAY_MS", planner)
+        self.assertIn("pendingPeerChallenges.get(nonce) != peerLatch", challenge_flow)
+        self.assertIn("pendingPeerChallengeGlobalDispatchedNonces.add(nonce)", challenge_flow)
         self.assertIn("deadline <= now", planner)
 
     def test_outbox_message_eligibility_filters_before_cap_and_uses_bulk_target_snapshot(self):
