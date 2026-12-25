@@ -121,9 +121,11 @@ public final class E4DualAvdUdpTopologySmokeTest {
                 WifiInfo wifiInfo = wifiManager.getConnectionInfo();
                 SupplicantState supplicantState = wifiInfo == null
                         ? null : wifiInfo.getSupplicantState();
+                // Android may redact networkId/BSSID for the instrumentation UID even
+                // while the system Wi-Fi service reports an associated, completed supplicant.
+                // Association readiness therefore depends on the supplicant state, not identity metadata.
                 boolean wifiAssociated = wifiManager.isWifiEnabled()
                         && wifiInfo != null
-                        && wifiInfo.getNetworkId() >= 0
                         && supplicantState == SupplicantState.COMPLETED;
                 String wifiAssociation = "wifiEnabled=" + wifiManager.isWifiEnabled()
                         + " networkId=" + (wifiInfo == null ? "null" : wifiInfo.getNetworkId())
