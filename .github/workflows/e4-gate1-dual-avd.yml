@@ -294,30 +294,34 @@ jobs:
             fi
           done
 
-          # Wait for Wi-Fi to be the active default Network, but do not require
-          # Internet validation: LAN transport readiness is proven by the following
-          # direct guest-to-guest UDP preflight, not by NET_CAPABILITY_VALIDATED.
-          wait_wifi_default() {
+          # Wait for Wi-Fi to be the active default Network and for the IPv4
+          # peer route to exist in the kernel table selected by Network.bindSocket.
+          # Do not require Internet validation: the following UDP preflight is the
+          # authoritative data-plane check.
+          wait_wifi_peer_route() {
             local serial="$1"
-            local snapshot active active_line
+            local peer_subnet="$2"
+            local own_ip peer_ip snapshot active active_line route_table
+            if [[ "$serial" == "emulator-5554" ]]; then own_ip="$SENDER_IP"; peer_ip="$RECEIVER_IP"; else own_ip="$RECEIVER_IP"; peer_ip="$SENDER_IP"; fi
             for _ in $(seq 1 60); do
               snapshot="$("$ADB" -s "$serial" shell dumpsys connectivity | tr -d '\r')"
               active="$(awk '/Active default network:/ {print $4; exit}' <<< "$snapshot")"
               active_line="$(grep -F "network{$active}" <<< "$snapshot" | head -n 1 || true)"
-              if [[ -n "$active" && "$active_line" == *"Transports: WIFI"* ]]; then
-                echo "$serial active default Network=$active is Wi-Fi"
+              route_table="$("$ADB" -s "$serial" shell ip route show table wlan0 2>&1 | tr -d '\r' || true)"
+              if [[ -n "$active" && "$active_line" == *"Transports: WIFI"* ]] && \
+                 grep -Fq "$peer_subnet dev wlan0" <<< "$route_table"; then
+                echo "$serial active Wi-Fi Network=$active has kernel wlan0 route to $peer_subnet"
                 return 0
               fi
               sleep 1
             done
-            echo "FATAL_TOPOLOGY: $serial did not obtain a Wi-Fi default Network." >&2
-            local own_ip peer_ip
-            if [[ "$serial" == "emulator-5554" ]]; then own_ip="$SENDER_IP"; peer_ip="$RECEIVER_IP"; else own_ip="$RECEIVER_IP"; peer_ip="$SENDER_IP"; fi
-            capture_network_state "$serial" "$own_ip" "$peer_ip" "$RUNNER_TEMP/e4-gate1-$serial-wifi-default-failure.txt"
+            echo "FATAL_TOPOLOGY: $serial Wi-Fi Network did not install peer IPv4 route $peer_subnet in table wlan0." >&2
+            echo "$route_table" >&2
+            capture_network_state "$serial" "$own_ip" "$peer_ip" "$RUNNER_TEMP/e4-gate1-$serial-peer-route-failure.txt"
             return 1
           }
-          wait_wifi_default emulator-5554
-          wait_wifi_default emulator-5556
+          wait_wifi_peer_route emulator-5554 "$RECEIVER_SUBNET"
+          wait_wifi_peer_route emulator-5556 "$SENDER_SUBNET"
           capture_network_state emulator-5554 "$SENDER_IP" "$RECEIVER_IP" "$RUNNER_TEMP/e4-gate1-sender-network.txt"
           capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-receiver-network.txt"
           # Android policy routing may return ENETUNREACH for an unmarked root

@@ -426,25 +426,30 @@ jobs:
           RECEIVER_SUBNET="$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]+"/24").network)' "$RECEIVER_IP")"
           test "$SENDER_IP" != "$RECEIVER_IP"
           test "$SENDER_SUBNET" = "$RECEIVER_SUBNET"
-          wait_wifi_default() {
+          wait_wifi_peer_route() {
             local serial="$1"
-            local snapshot active
-            for _ in $(seq 1 30); do
+            local peer_subnet="$2"
+            local snapshot active active_line route_table
+            for _ in $(seq 1 60); do
               snapshot="$("$ADB" -s "$serial" shell dumpsys connectivity | tr -d '\r')"
               active="$(awk '/Active default network:/ {print $4; exit}' <<< "$snapshot")"
               active_line="$(grep -F "network{$active}" <<< "$snapshot" | head -n 1 || true)"
-              if [[ -n "$active" && "$active_line" == *"Transports: WIFI"* ]]; then
-                echo "$serial active default Network=$active is Wi-Fi"
+              route_table="$("$ADB" -s "$serial" shell ip route show table wlan0 2>&1 | tr -d '\r' || true)"
+              if [[ -n "$active" && "$active_line" == *"Transports: WIFI"* ]] && \
+                 grep -Fq "$peer_subnet dev wlan0" <<< "$route_table"; then
+                echo "$serial active Wi-Fi Network=$active has kernel wlan0 route to $peer_subnet"
                 return 0
               fi
               sleep 1
             done
-            echo "FATAL_TOPOLOGY: $serial did not settle on a Wi-Fi default Network after eth0 isolation." >&2
+            echo "FATAL_TOPOLOGY: $serial Wi-Fi Network did not install peer IPv4 route $peer_subnet in table wlan0." >&2
+            echo "$route_table" >&2
             "$ADB" -s "$serial" shell dumpsys connectivity || true
+            capture_network_state "Wi-Fi peer route not ready ($serial)" "$serial"
             return 1
           }
-          wait_wifi_default emulator-5554
-          wait_wifi_default emulator-5556
+          wait_wifi_peer_route emulator-5554 "$RECEIVER_SUBNET"
+          wait_wifi_peer_route emulator-5556 "$SENDER_SUBNET"
           "$ADB" -s emulator-5554 shell ip route
           "$ADB" -s emulator-5556 shell ip route
           # Record the guest routing tables; the instrumentation test binds sockets to
