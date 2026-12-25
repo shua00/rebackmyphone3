@@ -1294,3 +1294,44 @@ R-Discovery 最终处置：
 10. timeout tail：最后片无后续 ACK时，timeout 必须再次尝试，不能被 ACK continuation no-op 永久压住。
 
 此策略是设计/测试方案，不是已实现修复；在当前 integration 完成 deterministic tests 和精确 SHA CI 前，U10 仍保持 Open。
+
+
+## 4.12.7 U10 补充：重复 ACK 也会重新排队，当前/候选都缺 bitmap-progress dedupe
+
+当前主线进一步核对：
+- `LanChatStore.acknowledgeTargetFragment()` 在 bitmap bit 已为 `1` 时仍返回 `true`（valid/duplicate 均视为 saved）。
+- `processAuthenticatedLanChatFragmentAck()` 只判断 `saved`，不区分 ACK bit 是否发生 0→1 变化；随后总是调用 `scheduleLanChatFragmentWindowAdvance()`。
+- `scheduleLanChatFragmentWindowAdvance()` 的 active key 是 Message×Peer×PathFingerprint×ListenerGeneration×Lease；worker active 时 duplicate ACK 置 pending，worker 完成后会再跑一次；worker 已完成后到达的 duplicate ACK 会重新建立任务。
+- `advanceLanChatFragmentWindow()` 当前使用 `buildAckWindow()`，把当前 8-fragment window 的全部 missing 片发送出去。
+
+因此当前行为不只是“部分 ACK 后立即重发尾部”，还包括：同一 bitmap 的重复 ACK 可在每个 worker 结束后再次触发同一窗口发送。Active/pending coalescing 限制了并发任务数量，但没有记住“该 bitmap 在该 Path/Lease 上已成功处理过”。
+
+CrossPlatform candidate 同样没有 durable/process-local bitmap progress dedupe；它的 selective policy 在 interior hole 时可返回 no-op，但在窗口边界 partial ACK 时仍会全量重发；若窗口内没有 ACK，则把它视为新窗口 initial send。重复上一窗口 ACK 在新窗口已经发送后仍可能触发该 initial-send 分支，除非外层 ACK scheduler 明确去重。
+
+### 修正后的 U10 实现约束
+
+1. Store ACK API 应区分 `ACK_CHANGED`、`ACK_DUPLICATE`、`ACK_INVALID`，不能让 valid duplicate 等同于 progress。
+2. ACK_CHANGED 才推进 bitmap-based selective continuation；ACK_DUPLICATE 默认不重发。
+3. 若 bitmap 已全 1、target 尚未收到 final `chat.ack`，ACK_DUPLICATE 仍可触发/重试 final completion probe；这条路径必须有独立的 bounded dedupe/backoff。
+4. continuation scheduler 应记录已处理 bitmap/progress version；worker active 时只在 bitmap version 真正变化时置 pending。相同 bitmap 在 worker 完成后再次到达，不得再次发同一窗口。
+5. Executor rejected / Path A+Path B 都失败时，不得把该 bitmap 标记为成功处理；保留 durable ACK bitmap，让下一新 ACK 或 Outbox timeout 重新尝试。
+6. 进程重启后 process-local dedupe 清空是允许的；Outbox timeout 是持久化恢复路径，不要求周期性全局扫描。
+7. 若两条 Path 同时为同一 Message×Peer×bitmap 排队，必须评估是否允许并行重复发送；优先一个 logical continuation admission，Path B 仅作为 Path A dispatch failure fallback。不要把每条 Path 都变成独立 retry timer。
+8. 完整保留 Path A→B exact-byte fallback、fixed recipient snapshot、Listener Lease/PathVersion currentness。
+
+### U10 新增确定性测试
+
+- ACK_CHANGED 触发一次 continuation；ACK_DUPLICATE 在 worker 完成后不再发送同一 bitmap。
+- ACK_DUPLICATE 在 worker active 时不创建无意义 pending pass。
+- ACK_CHANGED 在 worker final bitmap read 后到达时只保留一个 follow-up。
+- Executor reject 时不记 processed bitmap；下一次有效事件可恢复。
+- Path A send success 后 Path B duplicate ACK 不重复发同一窗口。
+- Path A send failure 后只允许一个 Path B fallback，复用相同 datagram bytes。
+- all-fragment ACK bitmap + final chat.ack 丢失时，duplicate fragment ACK 仍可触发 bounded completion probe。
+- service restart 后 durable bitmap 保留；首次 recovery event 可恢复一次，不周期扫描。
+
+U10 仍为 `MEDIUM / CURRENT_SOURCE_CONFIRMED / CANDIDATE_POLICY_INCOMPLETE`；当前与候选都未达到可吸收状态。
+
+## 8. 更正记录追加
+
+- **C-036 / U10 duplicate ACK scheduling**：当前 `acknowledgeTargetFragment()` 对重复 bit 仍返回 true，ACK handler 每次都会 schedule Fragment Window Advance；active/pending coalescing 不记录已处理 bitmap，worker 完成后的 duplicate ACK 可再次触发同窗口发送。U10 修复必须加入 ACK_CHANGED/ACK_DUPLICATE 语义和 bitmap-progress dedupe，同时保留 all-ACK completion probe 与 timeout recovery。
