@@ -9888,6 +9888,9 @@ public class TrackingService extends Service implements LocationListener {
         boolean persistedAck = runLanChatTargetAckMutation(messageId, senderId,
                 () -> store.acknowledge(messageId, senderId));
         if (persistedAck) {
+            // A current, authenticated durable ACK is also proof of a working peer route.
+            synchronized (lanChatRouteProbeLock) { lanChatRouteProbeLastAtElapsedMs.remove(senderId); }
+            lanPeerDiscoveryBackoff.recordVerified(senderId);
             boolean wasExpected = expected != null && expected.remove(senderId);
             // ACK acceptance is path-scoped; do not refresh the peer-wide compatibility cache.
             boolean discoveryBroadcastAck = !wasExpected && expected != null && expected.isEmpty()
