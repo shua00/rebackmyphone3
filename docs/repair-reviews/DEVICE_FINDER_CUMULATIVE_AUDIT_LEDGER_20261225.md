@@ -1939,7 +1939,7 @@ P0 与 CrossPlatform 候选均有 pendingLanChatListenerRetry、schedule/cancel 
 
 这些查询不在同一 SQLite transaction/一致性快照内。两个明确风险：
 - due scan 时 P 的 Endpoint A 是 active；scan 后 P 的 Endpoint 变为 B/suspect/expired；known snapshot 或 pending loader 读到 B；Worker 仍根据 A 时刻的 due ID 对 B 发送。
-- list_due_outgoing_peers() 的 fragment_count>1 分支只要求 t.last_endpoint 非空，不要求 Peer 当前 active/lease valid；但 load_pending_outgoing_for_peer() 最后 JOIN 当前 lan_peers 行，读取当前 Endpoint B，而不是明确使用此前成功发送的 t.last_endpoint A。它没有 p.status='active' 或 p.lease_expires_at>now 条件。
+- list_due_outgoing_peers() 的 fragment_count>1 分支只要求 t.last_endpoint 非空，不要求 Peer 当前 active/lease valid；但 _resume_pending_v2_for_peer() 调用的 load_pending_outgoing_for_peer() 最后 JOIN 当前 lan_peers 行，读取当前 Endpoint B，而不是明确使用此前成功发送的 t.last_endpoint A。该 loader 没有 p.status='active' 或 p.lease_expires_at>now 条件。注意：另一条 ACK-driven helper load_outgoing_fragment_targets_for_peer() 已实现更安全的选择——当前 Peer route active 且 lease 未过期时用当前 Endpoint，否则用该 Message 的 last_endpoint；现有 test_python_broadcast_fragment_target_retries_without_active_peer_lease 覆盖了这一策略。不能误删这个历史 Endpoint 有界恢复能力；缺口在于 Worker due-scan 路径仍通过 load_pending_outgoing_for_peer() 绕过它。
 
 这与 U39 形成闭环：旧观察可把 Peer 行改成 suspect/new endpoint；U28 Worker 随后跨查询读取新 Endpoint，并可能把它当作恢复目的地。
 
@@ -1958,14 +1958,30 @@ P0 与 CrossPlatform 候选均有 pendingLanChatListenerRetry、schedule/cancel 
 - 不能把历史成功 Endpoint 写回 Peer 当前 active route；
 - 当前 active route 变更时，必须明确决定是沿用历史 Endpoint 做有限补发，还是等待新 nonce verification；不能由 JOIN 当前 lan_peers endpoint 隐式决定。
 
-必需测试：
-1. Due scan 捕获 A active/version 7；随后 B suspect/version 8；Worker 不得向 B 发送。
+现有覆盖必须保留：test_python_broadcast_fragment_target_retries_without_active_peer_lease 已验证 ACK-driven helper 在无 active lease 时沿用 last_endpoint；test_python_peer_endpoint_change_bypasses_stale_retry_backoff 已验证新 verified endpoint 可绕过旧 target backoff。这两项都没有覆盖 _retry_deferred_v2_peer_recoveries → _resume_pending_v2_for_peer 的 due-scan 路径。
+
+必需新增测试：
+1. Due scan 捕获 A active/version 7；随后 B suspect/version 8；Worker 不得向 B 发送。对短消息可 defer；对 Fragment 只能按现有 last_endpoint 明确的历史恢复策略选择 A，不能悄悄改发 B。
 2. Due scan 后 A lease 过期；Worker 不得继续把 A 当 current active route。
-3. Fragment retry 的 last_successful_endpoint=A，current peer candidate=B suspect；只能按显式历史 Endpoint policy 使用 A，不能悄悄改发 B。
+3. Fragment retry 的 last_successful_endpoint=A，current peer candidate=B suspect；ACK-driven helper 沿用 A；若 B 变为 active/version 9，则新 snapshot 可按 policy 切换到 B。
 4. B 完成 nonce challenge/version 9 后，新 Recovery snapshot 可以向 B 发送。
 5. route version 在 snapshot capture 与 send admission 间变化时，compare-and-authorize 失败并 defer。
 6. 多个 Peer 的 due snapshot 不因单个 Peer endpoint update 交叉污染。
 7. Recovery worker 收到新的 route event 时 coalesce；不通过 1s polling 反复重查。
+
+
+### 4.20.7 当前测试覆盖矩阵（防止重复审计）
+
+| 当前测试 | 已证明 | 未证明 |
+|---|---|---|
+| test_same_endpoint_hello_keeps_verified_status_but_route_change_invalidates_it | 同 Endpoint suspect HELLO 不清除 active；新 IP/port 必须重新验证 | 观察时间与 Handler 完成顺序不同的并发 |
+| test_unverified_same_endpoint_hello_cannot_extend_verified_peer_lease | 同 Endpoint unverified HELLO 不延长 verified lease | 旧 Handler 不得覆盖较新 Endpoint |
+| test_ack_route_requires_active_peer_and_rejects_changed_suspect_endpoint | ACK route 只接受 active exact endpoint；新 suspect Endpoint 拒绝 | old observation rollback |
+| test_python_peer_endpoint_change_bypasses_stale_retry_backoff | 新 verified Endpoint 可绕过旧 target retry deadline | due scan 与后续 endpoint query 的原子性 |
+| test_python_broadcast_fragment_target_retries_without_active_peer_lease | ACK-driven fragment loader 在无 active lease 时沿用 target.last_endpoint；新 active route 可替代它 | due-scan Worker 是否绕过此 helper、改用 suspect current endpoint |
+| test_directed_peer_challenge_requires_matching_nonce_identity_and_endpoint | nonce、Peer、IP、port 绑定验证 | 两个 Endpoint/Handler completion order 与 route summary 关系 |
+
+本轮没有发现覆盖 U39-A/B/D 或 U28 due-scan→known snapshot→pending loader race 的当前真实 subprocess test。不得把以上现有单测误标成竞态已解决。
 
 ### 4.20.6 处置
 
