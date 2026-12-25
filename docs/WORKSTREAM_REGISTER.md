@@ -578,13 +578,13 @@
 
 ### 26.5 ENETUNREACH复核与AVD就绪门槛修正（2026-12-25）
 
-- **原始抓包对比：** Build #4563成功的Netsim抓包中可解出完整Guest-to-Guest UDP请求、Echo和结束包；#4565失败抓包没有测试UDP包，且Wi-Fi数据流量显著更低。#4565发送端在\`DatagramSocket.send()\`立即得到\`ENETUNREACH\`。这提示基础探针可能在无线数据面完全就绪前过早启动，但当时尚不能定论。
-- **第一次门槛增强：** 提交\`5c26eabd\`增加\`WifiManager\`关联状态判断；提交\`434edc8f\`增加双端\`dumpsys wifi\`、\`dumpsys connectivity\`、地址、策略路由、路由表、邻居表的前/后状态Artifact。Build #4566（Run \`51704177112\`）及Build #4567（Run \`51704181499\`）未通过；E4 Gate 1 #76（Run \`51704177168\`）也失败。
-- **失败归因已查实：** Build #4567 Artifact \`17816049811\`显示系统侧Wi-Fi已连接，\`Supplicant state: COMPLETED\`，Network 100具备本机地址及对端路由；但Instrumentation UID读取的\`WifiInfo.getNetworkId()\`为\`-1\`，BSSID也被脱敏（\`02:00:00:00:00:00\`）。系统\`dumpsys wifi\`同时显示Net ID 0、Supplicant COMPLETED。故\`networkId >= 0\`不是可靠的关联条件，是本轮新增的测试门槛错误；Gate1 #76失败于Topology预检，没有进入生产消息交付阶段。不得把这次失败归因于生产LAN P2P。
-- **修正：** 提交\`28116095a7aab6394d2ef019cf9eddc9a0f2d67a\`移除\`networkId >= 0\`门槛，保留networkId/BSSID作诊断字段；Wi-Fi关联判断只要求Wi-Fi启用、WifiInfo可读且\`SupplicantState.COMPLETED\`。不要求\`NET_CAPABILITY_VALIDATED\`或Internet可达，避免把上网能力误作LAN前提。
-- **Build #4568：** Run \`51704962803\`，提交\`28116095\`，10/10 Jobs success。双AVD基础Guest-to-Guest UDP topology smoke中Sender和Receiver各自\`OK (1 test)\`；新增Artifact \`17816527167\`保留前置及成功后的网络状态。该结果证明修正后的关联门槛没有再因隐私脱敏误拒绝，并且真实Guest UDP Echo成功。
-- **E4 Gate 1 #77：** Run \`51704962875\`，同一提交，1/1 Job success。Artifact \`17816962703\`中Topology Sender/Receiver和生产\`E4DualAvdProductionDeliveryTest\` Sender/Receiver四份Instrumentation日志均为\`OK (1 test)\`；生产Service独立双进程UDP长消息交付路径通过。
-- **结论与边界：** 本轮证据支持将#4565的\`ENETUNREACH\`优先按AVD网络就绪时序/观测不足方向处理，而不是生产LAN P2P缺陷；但不能据此声称已覆盖Network切换、多路径回退、Callback storm或ACK/Lease撤销竞态。基础Wi-Fi拓扑基线恢复通过，AVD-N1/N2仍是后续独立风险场景批次。
-- **变更范围：** 仅修改\`E4DualAvdUdpTopologySmokeTest.java\`及\`.github/workflows/build.yml\`；没有生产运行时逻辑修改。仍只在\`integration/device-finder-mainline\`，PR #19未合并，生产权威分支未修改。
+- **原始抓包对比：** Build #4563成功的Netsim抓包中可解出完整Guest-to-Guest UDP请求、Echo和结束包；#4565失败抓包没有测试UDP包，且Wi-Fi数据流量显著更低。#4565发送端在`DatagramSocket.send()`立即得到`ENETUNREACH`。这提示基础探针可能在无线数据面完全就绪前过早启动，但当时尚不能定论。
+- **第一次门槛增强：** 提交`5c26eabd`增加`WifiManager`关联状态判断；提交`434edc8f`增加双端`dumpsys wifi`、`dumpsys connectivity`、地址、策略路由、路由表、邻居表的前/后状态Artifact。Build #4566（Run `51704177112`）及Build #4567（Run `51704181499`）未通过；E4 Gate 1 #76（Run `51704177168`）也失败。
+- **失败归因已查实：** Build #4567 Artifact `17816049811`显示系统侧Wi-Fi已连接，`Supplicant state: COMPLETED`，Network 100具备本机地址及对端路由；但Instrumentation UID读取的`WifiInfo.getNetworkId()`为`-1`，BSSID也被脱敏（`02:00:00:00:00:00`）。系统`dumpsys wifi`同时显示Net ID 0、Supplicant COMPLETED。故`networkId >= 0`不是可靠的关联条件，是本轮新增的测试门槛错误；Gate1 #76失败于Topology预检，没有进入生产消息交付阶段。不得把这次失败归因于生产LAN P2P。
+- **修正：** 提交`28116095a7aab6394d2ef019cf9eddc9a0f2d67a`移除`networkId >= 0`门槛，保留networkId/BSSID作诊断字段；Wi-Fi关联判断只要求Wi-Fi启用、WifiInfo可读且`SupplicantState.COMPLETED`。不要求`NET_CAPABILITY_VALIDATED`或Internet可达，避免把上网能力误作LAN前提。
+- **Build #4568：** Run `51704962803`，提交`28116095`，10/10 Jobs success。双AVD基础Guest-to-Guest UDP topology smoke中Sender和Receiver各自`OK (1 test)`；新增Artifact `17816527167`保留前置及成功后的网络状态。该结果证明修正后的关联门槛没有再因隐私脱敏误拒绝，并且真实Guest UDP Echo成功。
+- **E4 Gate 1 #77：** Run `51704962875`，同一提交，1/1 Job success。Artifact `17816962703`中Topology Sender/Receiver和生产`E4DualAvdProductionDeliveryTest` Sender/Receiver四份Instrumentation日志均为`OK (1 test)`；生产Service独立双进程UDP长消息交付路径通过。
+- **结论与边界：** 本轮证据支持将#4565的`ENETUNREACH`优先按AVD网络就绪时序/观测不足方向处理，而不是生产LAN P2P缺陷；但不能据此声称已覆盖Network切换、多路径回退、Callback storm或ACK/Lease撤销竞态。基础Wi-Fi拓扑基线恢复通过，AVD-N1/N2仍是后续独立风险场景批次。
+- **变更范围：** 仅修改`E4DualAvdUdpTopologySmokeTest.java`及`.github/workflows/build.yml`；没有生产运行时逻辑修改。仍只在`integration/device-finder-mainline`，PR #19未合并，生产权威分支未修改。
 
-**状态：** \`AVD_WIFI_ASSOCIATION_GATE_CORRECTED / BUILD_4568_10_OF_10_PASSED / E4_GATE1_77_PASSED / NETWORK_DIAGNOSTICS_ARTIFACT_RETAINED / NO_PRODUCTION_RUNTIME_CHANGE / NEXT_AVD_N1_N2\`
+**状态：** `AVD_WIFI_ASSOCIATION_GATE_CORRECTED / BUILD_4568_10_OF_10_PASSED / E4_GATE1_77_PASSED / NETWORK_DIAGNOSTICS_ARTIFACT_RETAINED / NO_PRODUCTION_RUNTIME_CHANGE / NEXT_AVD_N1_N2`
