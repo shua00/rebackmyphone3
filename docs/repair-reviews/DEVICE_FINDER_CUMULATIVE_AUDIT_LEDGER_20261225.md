@@ -1535,3 +1535,45 @@ CrossPlatform 候选 `persistStartupStateLocked()`：
 结论：B12 三项 owner-fence tests 在当前分散测试类中没有找到等价覆盖。保留这些现有测试，不要把候选 82 项全部搬进同名文件；只适配 B12 三项和必要的 startup retry budget tests，并在双 Service integration test 中增加“旧 Service worker 被新 owner 替换后不能继续发布/启动”的真实实例场景。
 
 - **C-039 / B12 cross-file dedupe**：当前 TwoInstance UDP test 只在两个 Service 各自 startup 完成后才建立拓扑，不等于 B12 的 overlapping/stale startup owner test；不可把它标为 B12 已覆盖。
+
+
+## 4.16 U01 — Android/Python canonical JSON byte parity（当前源码精确对照）
+
+Current blobs:
+- Android `LanP2pProtocol.java` SHA `e453ba0574dd23b85d4b01756e89372da0c3eda5`：
+  - `canonical(JSONObject)` 用 `Collections.sort(keys)`；
+  - key/value string 都用 `JSONObject.quote()`；
+  - arrays preserve order；
+  - integer-only number validation 已存在。
+- Python `lan_p2p_core.py` SHA `0d947c83e3eb334c735b4c14506799d3bf06334d`：
+  - `json.dumps(fields, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`；
+  - integer-only canonical number validation 已存在。
+
+确定差异：
+1. Android API30/34 `JSONObject.quote()/JSONStringer` 会对字符串中的正斜杠 `/` 做反斜杠转义；Python `json.dumps(... ensure_ascii=False)` 不转义 `/`。例如字符串 `https://host/a` 的 canonical UTF-8 字节不同。
+2. Java `String.compareTo/Collections.sort` 按 UTF-16 code unit 排序；Python 字符串排序按 Unicode code point。含非 BMP key 与 BMP 私用区 key 混排时，排序顺序可能不同。
+3. 两端对 fractional/NaN/Infinity/out-of-range integer 已有拒绝策略；不要把 U01 误写成所有数字都不一致。
+
+当前测试覆盖边界：
+- `tests/test_lan_p2p_core.py` `LanP2PUnicodeEnvelopeParityTests` 只验证 Python 拒绝 unpaired surrogate、Android 源码存在递归 Unicode scalar validation；没有实际 Android HMAC canonical byte golden vector。
+- `LanP2pProtocolAdmissionTest.java` 覆盖 peer/message id Unicode admission，不覆盖 slash escaping 或非 BMP object-key sorting。
+- Audit U30 六种 packet type 的 codec tests 可作为扩展向量基础，但需检查其是否真正覆盖 slash/non-BMP key；不能把 packet-type coverage 当作 canonical-byte parity proof。
+- 当前尚无 API30/API35 Android runtime ↔ Python 双向 HMAC golden-vector 测试。
+
+建议修复：
+- Android 不再调用 `JSONObject.quote` 作为 canonical string writer；实现小型 canonical JSON writer，严格匹配 Python当前格式：不 escape slash、escape quote/backslash/control chars、非 ASCII scalar 直接 UTF-8、对象 key 按 Unicode code point 排序、数组顺序不变、整数十进制、bool/null 小写。
+- Python保留现有 `json.dumps` 作为 reference encoder，或两端共同切换到明确标准；不要只改一侧。
+- 若未来允许 float，必须先定义两端统一 number canonicalization；当前 integer-only boundary 应保留。
+- 不改变 HMAC key derivation/domain separation、packet schema、fixed target semantics。
+
+必需测试向量：
+1. URL/path slash：`https://example.test/a/b?q=x/y`。
+2. quote/backslash/control chars：`"\\\n\t\u0001`。
+3. non-BMP value（emoji）与 BMP U+E000 + U+10000 两个 object keys 的排序。
+4. nested object/array、null/bool/int、unknown extension fields。
+5. 六类 packet：peer.hello、peer.ack、chat.message、chat.ack、chat.fragment、chat.fragment.ack。
+6. Android API30 + API35 实际运行时和 Python 互相 encode/decode，逐字节 canonical bytes 与 HMAC 都一致。
+7. 负向：unpaired surrogate、fractional/NaN/Infinity/out-of-range number、malformed UTF-8、duplicate keys policy。
+
+结论：`U01 / HIGH / CURRENT_SOURCE_CONFIRMED / CROSS_LANGUAGE_GOLDEN_TEST_MISSING`。这是协议兼容/消息可靠性问题，不是已证明的 HMAC authentication bypass。
+
