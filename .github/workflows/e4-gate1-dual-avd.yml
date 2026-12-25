@@ -294,32 +294,30 @@ jobs:
             fi
           done
 
-          # The Emulator shared virtual AP can report an associated Wi-Fi
-          # Network before its guest data plane is usable. For this online AVD
-          # baseline only, wait for Wi-Fi to become the validated default before
-          # production UDP delivery. This is not a Device Finder runtime rule;
-          # unvalidated/offline LAN behavior remains a separate acceptance case.
-          wait_wifi_default_validated() {
+          # Wait for Wi-Fi to be the active default Network, but do not require
+          # Internet validation: LAN transport readiness is proven by the following
+          # direct guest-to-guest UDP preflight, not by NET_CAPABILITY_VALIDATED.
+          wait_wifi_default() {
             local serial="$1"
             local snapshot active active_line
-            for _ in $(seq 1 90); do
+            for _ in $(seq 1 60); do
               snapshot="$("$ADB" -s "$serial" shell dumpsys connectivity | tr -d '\r')"
               active="$(awk '/Active default network:/ {print $4; exit}' <<< "$snapshot")"
               active_line="$(grep -F "network{$active}" <<< "$snapshot" | head -n 1 || true)"
-              if [[ -n "$active" && "$active_line" == *"Transports: WIFI"* && "$active_line" == *"VALIDATED"* ]]; then
-                echo "$serial active default Network=$active is validated Wi-Fi"
+              if [[ -n "$active" && "$active_line" == *"Transports: WIFI"* ]]; then
+                echo "$serial active default Network=$active is Wi-Fi"
                 return 0
               fi
               sleep 1
             done
-            echo "FATAL_TOPOLOGY: $serial did not obtain a validated Wi-Fi default Network." >&2
+            echo "FATAL_TOPOLOGY: $serial did not obtain a Wi-Fi default Network." >&2
             local own_ip peer_ip
             if [[ "$serial" == "emulator-5554" ]]; then own_ip="$SENDER_IP"; peer_ip="$RECEIVER_IP"; else own_ip="$RECEIVER_IP"; peer_ip="$SENDER_IP"; fi
-            capture_network_state "$serial" "$own_ip" "$peer_ip" "$RUNNER_TEMP/e4-gate1-$serial-wifi-validation-failure.txt"
+            capture_network_state "$serial" "$own_ip" "$peer_ip" "$RUNNER_TEMP/e4-gate1-$serial-wifi-default-failure.txt"
             return 1
           }
-          wait_wifi_default_validated emulator-5554
-          wait_wifi_default_validated emulator-5556
+          wait_wifi_default emulator-5554
+          wait_wifi_default emulator-5556
           capture_network_state emulator-5554 "$SENDER_IP" "$RECEIVER_IP" "$RUNNER_TEMP/e4-gate1-sender-network.txt"
           capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-receiver-network.txt"
           # Android policy routing may return ENETUNREACH for an unmarked root
@@ -378,16 +376,28 @@ jobs:
             cat "$RUNNER_TEMP/e4-gate1-topology-receiver-instrumentation.log"
             exit 1
           fi
-          if ! timeout --signal=TERM --kill-after=3s 30 "$ADB" -s emulator-5554 shell am instrument -w -r \
-              -e class "$TOPOLOGY_TEST_CLASS" -e e4Role sender -e e4Nonce "$TOPOLOGY_NONCE" \
-              -e e4OwnIp "$SENDER_IP" -e e4ReceiverIp "$RECEIVER_IP" "$PACKAGE" \
-              | tee "$RUNNER_TEMP/e4-gate1-topology-sender-instrumentation.log"; then
-            echo "FATAL_TOPOLOGY: Gate 0 direct guest UDP preflight failed."
+          set +e
+          timeout --signal=TERM --kill-after=3s 30 "$ADB" -s emulator-5554 shell am instrument -w -r \
+            -e class "$TOPOLOGY_TEST_CLASS" -e e4Role sender -e e4Nonce "$TOPOLOGY_NONCE" \
+            -e e4OwnIp "$SENDER_IP" -e e4ReceiverIp "$RECEIVER_IP" "$PACKAGE" \
+            | tee "$RUNNER_TEMP/e4-gate1-topology-sender-instrumentation.log"
+          TOPOLOGY_SENDER_STATUS=${PIPESTATUS[0]}
+          set -e
+          if [[ "$TOPOLOGY_SENDER_STATUS" -ne 0 ]] || \
+             ! grep -Fq "OK (1 test)" "$RUNNER_TEMP/e4-gate1-topology-sender-instrumentation.log" || \
+             grep -Fq "FAILURES!!!" "$RUNNER_TEMP/e4-gate1-topology-sender-instrumentation.log"; then
+            echo "FATAL_TOPOLOGY: Gate 0 direct guest UDP preflight failed (adb_status=$TOPOLOGY_SENDER_STATUS)."
             cat "$RUNNER_TEMP/e4-gate1-topology-receiver-instrumentation.log"
             exit 1
           fi
-          if ! wait "$TOPOLOGY_RECEIVER_PID"; then
-            echo "FATAL_TOPOLOGY: Gate 0 receiver role failed."
+          set +e
+          wait "$TOPOLOGY_RECEIVER_PID"
+          TOPOLOGY_RECEIVER_STATUS=$?
+          set -e
+          if [[ "$TOPOLOGY_RECEIVER_STATUS" -ne 0 ]] || \
+             ! grep -Fq "OK (1 test)" "$RUNNER_TEMP/e4-gate1-topology-receiver-instrumentation.log" || \
+             grep -Fq "FAILURES!!!" "$RUNNER_TEMP/e4-gate1-topology-receiver-instrumentation.log"; then
+            echo "FATAL_TOPOLOGY: Gate 0 receiver role failed (adb_status=$TOPOLOGY_RECEIVER_STATUS)."
             cat "$RUNNER_TEMP/e4-gate1-topology-receiver-instrumentation.log"
             exit 1
           fi
