@@ -8,8 +8,8 @@
 - Production authority: `feature/lan-p2p-v2-only`. Do not treat integration/test branches as production.
 - Long-term integration branch: `integration/device-finder-mainline`.
 - Runtime/source baseline: `69a035faad62d96dd06499d46d29d7de0b2d80d0`.
-- Cumulative audit ledger at this checkpoint: `docs/repair-reviews/DEVICE_FINDER_CUMULATIVE_AUDIT_LEDGER_20261225.md`, latest commit `ce649b17512376a10563c8c1e1ded581e1cd7cdb`, blob `77dec80cd39f5ea55dee8bbcbceca2da6c864d5a` (updated through §4.19: U01/U39/U40, F46–F51 Primary Listener start/handoff/event/report/retry/lock findings, P0 queued task review, B12/F44, B01–B11/F45).
-- Integration branch HEAD at the previous checkpoint was `e4fbd6c451fcbcf71676c05148f939286e76fb89`; latest ledger update is docs-only through `ce649b17512376a10563c8c1e1ded581e1cd7cdb`. Runtime baseline remains 69a.
+- Cumulative audit ledger at this checkpoint: `docs/repair-reviews/DEVICE_FINDER_CUMULATIVE_AUDIT_LEDGER_20261225.md`, latest commit `f01122db3bac3d7e45fa19da4c67153009d848f8`, blob `dd5a4657644f8d14a68b7b9fc50fa6fc612c882b` (updated through §4.20: U39/U28 endpoint provenance and atomic recovery snapshot, U40, F46–F51, P0 queued task review, B12/F44, B01–B11/F45).
+- Integration branch HEAD at the previous checkpoint was `28a60058625ae885e97c3a51a45d9208f06296db`; latest ledger update is docs-only through `f01122db3bac3d7e45fa19da4c67153009d848f8`. Runtime baseline remains 69a.
 - No runtime code, tests, workflows, production branch, deployments, devices, or PR merge has been changed in this audit. Docs-only commits are filtered from Actions; no CI was triggered by these ledger updates.
 
 ## 2. What is already complete — do not redo
@@ -111,3 +111,13 @@
 - P0 contract 8: current has anonymous handler.postDelayed retry and no pending identity slot; P0/CrossPlatform have one replaceable pending retry Runnable with identity checks. Track with F07/F46/F51, do not create another retry scheduler.
 - Remaining P0 contract intents are now mapped in §4.18.5 and §4.19.4; do not re-open the 12-test inventory from scratch.
 - Next task: continue U39 endpoint provenance and U28 recovery worker atomic snapshot design; then rebase PR19 path rows to current integration baseline. 
+
+
+## 12. New checkpoint — U39/U28 provenance test plan (2026-12-25)
+
+- Latest ledger: §4.20, commit f01122db3bac3d7e45fa19da4c67153009d848f8, blob dd5a4657644f8d14a68b7b9fc50fa6fc612c882b.
+- Current tests already assert that a genuinely newer IP/port change invalidates the previous verified route; preserve this behavior. U39 is specifically about an older ingress observation whose Handler completes later, not about preventing all endpoint changes.
+- Current record_peer() uses Handler completion time and single row per receiver_scope/peer_id; old delayed chat.message can overwrite a newer verified route and reset it to suspect.
+- Capture observed_at at UDP recvfrom before Dispatcher submit; propagate through BoundedPacketDispatcher to record_peer/complete_peer_challenge. Compare observation/evidence order, not Handler completion/SQL commit order.
+- U28 worker currently does due Peer IDs, known Peer snapshot, then pending row endpoint as separate DB reads; fragment due can be selected by historical last_endpoint but pending loader JOINs current lan_peers endpoint without active/lease filter.
+- Next: build current test coverage matrix around U39-A/B/D and U28 atomic snapshot; then update PR19 173-file path rows. Do not change code.
