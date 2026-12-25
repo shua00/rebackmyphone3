@@ -51,7 +51,7 @@
 2. **U11**: add beforeSendAdmission inside Target Gate + Path Gate; charge only the first actual datagram; distinguish ACK skip/stale path/budget denial/I/O failure; preserve Path A→B endpoint charge semantics. Use token CAS only if the dual-Gate placement is infeasible.
 3. **P0 unique tests**: resolve endpoint evidence precedence; evaluate old Listener socket during backoff against Lease/Generation rules; adapt old-task durable persistence-after-rebind test with dynamic ports.
 4. **U39/P0_1**: P0 test expects older delayed chat.message task to overwrite newer challenge-only HELLO endpoint; current record_peer writes both as suspect and uses handler completion time. Define observation/evidence precedence before adapting test.
-5. **B12 found**: three separate Service Instance Ownership tests cover late old-instance stage/terminal writes, stale READY/worker start, and exact non-empty owner id. Current TrackingService lacks activeStartupServiceInstanceId/ownsStartupState and publishes serviceDestroyed late in onDestroy. See ledger §4.15.
+5. **B12/B01–B11**: B12 has three separate Service Instance Ownership tests; current TrackingService lacks activeStartupServiceInstanceId/ownsStartupState and publishes serviceDestroyed late. B01–B11 candidate retry matrix exists, but current mainline has no startup retry and candidate has no max-attempt/backoff budget. See ledger §4.15–4.15.1.
 5. **PR19 path rows**: old 173-path ledger is historical inventory; D1 now implemented, D2/D3 partial, P6 missing, P8 partial. Do not merge PR19.
 6. **Final user review**: present the cumulative ledger and ask for explicit approval before any absorption.
 
