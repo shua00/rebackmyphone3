@@ -841,3 +841,96 @@ Cross-Platform 新增 `LanChatRecoveryConcurrencyIntegrationTest.java` SHA `de72
 - **C-022 / Fragment receive 517 performance**：当前 Coordinator 每片 arrival 都读取完整 Session；Cross-Platform 新增 scalar completeness query，只在完整后 materialize rows。它是 runtime 性能候选，不是单纯 test-only。
 - **C-023 / 517 Path B evidence boundary**：候选 Path A final ACK lost → Path B completion probe 是 SQLite ledger model，不是真实 UDP ingress；需要与当前真实 Listener/ACK 测试组合。
 - **C-024 / U03/U12 boundary**：Fragment receive scalar completeness query 不修复 Python TTL tombstone，也不修复 Android 全局 Fragment quota fairness。
+
+
+---
+
+## 5.1 PR #19 173-file Ledger 当前 integration HEAD 重算（2026-12-25）
+
+### 5.1.1 精确基线关系
+
+- PR #19 source branch/head：`test/stage0-cross-platform-faults-20261218` @ `4331df0185300fc3ccc3e00cb03c8de0e6f03a29`。
+- 当前 integration runtime/source baseline：`69a035faad62d96dd06499d46d29d7de0b2d80d0`；后续 `80039818...` 是本台账 docs-only 提交，不改变 runtime tree。
+- PR #19 与当前 integration：`diverged`；共同祖先 `3f48995e857212dd42b94063f9e2e398511f8161`；PR source ahead 1407 / integration ahead 773；compare 仍返回 173 changed files。
+- 生产权威分支仍是 `feature/lan-p2p-v2-only`；PR #19 仍 Draft/Open/Unmerged。
+- 旧 PR19 Full Ledger 的 integration baseline `a5dda4174f0ca779728ca1deaf7e092f70313d0a` 相对当前 69a 前进 96 commits / 30 changed paths。旧 173-path inventory 仍保留；本节把这 30 个当前主线变化映射回旧 disposition，不把旧表当成当前状态。
+- 旧生产分支 ledger 文件 Blob `514079224156b294a45e732071908a5ed8436d73` 未修改；本次只在 integration 累计审计台账中记录 currentization，避免改写生产权威分支。
+
+### 5.1.2 30 个当前主线变化路径映射
+
+| 当前 integration 自 a5dda 后变化路径 | 当前状态 | PR19 disposition 更新 |
+|---|---|---|
+| `.github/workflows/build.yml` | 已扩展当前 integration 的 E4/dual-AVD gates | W1 部分实现；保留当前 workflow，不复制 Stage-0 workflow |
+| `.github/workflows/e4-gate1-dual-avd.yml` | 当前新增 E4 dual-AVD gate | 当前主线验收能力；不等于 Stage-0 三服务进程 E2E |
+| `E4DualAvdProductionDeliveryTest.java` | 当前 dual-AVD 真实生产发送/接收测试已更新 | P8 部分覆盖 |
+| `E4DualAvdUdpTopologySmokeTest.java` | 当前 dual-AVD UDP topology smoke 已更新 | P8 部分覆盖 |
+| `E4NetworkSwitchIntegrationTest.java` | 当前新增 Network switch integration test | P8/P13 部分覆盖；不等于三节点 Path migration 全覆盖 |
+| `E4CrossProcessSessionHarness.java` | 当前 dual-AVD cross-process session harness 已更新 | P8 部分覆盖 |
+| `LanChatBroadcastIngressPolicy.java` | 当前仍要求 active tether interface；不含 alternate port policy | P11 仍待选择性审查 |
+| `LanChatListenerPathPlan.java` | 当前已更新，但仍缺 Cross-Platform snapshot-stale/primary-mismatch/instanceToken 完整语义 | P10 部分，不关闭 |
+| `LanChatOutboxEligibilityPolicy.java` | 当前新增并接入 TrackingService；SHA `2f95d0cb9e166dcad0a2a89b4100c3999dd78f02` | D1 从 pending 更新为 `IMPLEMENTED / CURRENT_EQUIVALENT` |
+| `LanChatOutboxWakePlanner.java` | 当前演进版与 PeerDiscoveryBackoff/单一 WakeTimer 集成 | D2 Android scheduler 部分实现 |
+| `LanChatStore.java` | 当前演进 Store 保留 Outbox/Fragment ledger/ACK 语义 | R4 保留当前版本；U11 reservation refund 仍缺 |
+| `LanHotspotInterfaceRegistry.java` | 当前新增并接入 tether interface snapshot；SHA `aa8f93defd81b14f97083f4a010504f71d05d7fd` | D3 部分实现，不等于完整 Soft AP state machine/Listener role fence |
+| `LanPeerDiscoveryBackoff.java` | 当前新增并接入 TrackingService；SHA `7a7a91b4646beb5166c203d163ad7d217385a3f4` | D2 Android 部分实现；内存/重启持久化语义仍待核查 |
+| `LanSocketBinding.java` | 当前 AP wildcard ingress 仍使用 UDP/8888；无 8887/8889/8890 port ownership policy | P1/P11 仍待审查 |
+| `TrackingService.java` | 当前已选择性演进，整文件替换仍拒绝；SHA `9a5cc9075b8cb39fc27b44c8a13276e505bd76b9` | R2 继续保持 selective semantics only |
+| `LanChatBroadcastIngressPolicyTest.java` | 当前 active-tether/subnet/source policy 测试已扩展 | P11 现有策略有测试；alternate-port/primary AP/多 wildcard port 测试仍缺 |
+| `LanChatListenerPathPlanTest.java` | 当前计划/路径测试已扩展 | P10 部分；snapshot-only stale/primary mismatch 专项仍缺 |
+| `LanChatOutboxEligibilityPolicyTest.java` | 当前新增并与 policy 一起运行 | D1 测试已实现 |
+| `LanChatOutboxWakePlannerTest.java` | 当前 WakePlanner 测试已扩展，10 项 | D2 Android scheduler 测试部分实现 |
+| `LanChatStorePersistenceTest.java` | 当前持久化测试已扩展 | R4 当前版本保留；U11 unique reservation token/refund 仍缺 |
+| `LanHotspotInterfaceRegistryTest.java` | 当前新增 Registry tests | D3 registry 层已测试；Soft AP transitional state filter/Registration Fence 仍缺 |
+| `LanPeerDiscoveryBackoffTest.java` | 当前新增 Backoff tests | D2 Android helper 已测试；持久化/重启/跨服务 scope 仍需核查 |
+| `TrackingServiceLanFallbackIntegrationTest.java` | 当前 Path A→B/长 Fragment continuation 真实集成测试已扩展 | P13/P14 部分覆盖；保留 current Path B implementation |
+| `TrackingServiceNetworkSnapshotIntegrationTest.java` | 当前新增 Snapshot/Service integration tests | NSP-02 current integration evidence；P13 部分覆盖 |
+| `docs/WORKSTREAM_REGISTER.md` | integration branch 内文档变化 | 仅作为 integration 记录；生产权威文档仍在生产分支 |
+| `PR19_STAGE0_SELECTIVE_ABSORPTION_AUDIT_20261225.md` | integration branch 新增审计记录并追加 current-head 勘误 | 作为历史审计入口；本累计台账是当前恢复入口 |
+| `tests/test_lan_hotspot_event_contract.py` | 当前 Python hotspot contract 测试扩展 | D3 test contract 部分覆盖；不代表 Android Soft AP state machine 已完成 |
+| `tests/test_lan_p2p_core.py` | 当前 Python core 测试扩展，保留当前 8 项 current-only tests | P8 部分；28 项候选 Stage-0 tests 仍需匹配 runtime 后选择性适配 |
+| `tests/test_lan_secondary_listener_contract.py` | 当前 secondary listener contract tests 扩展 | P2 部分；候选 AP readiness/alternate-port/revoke-before-close/bind retry 场景仍需映射 |
+| `tests/test_rescue2_udp_listener_integration.py` | 当前 PR #20 receive regression 已合并；PR #21 又增加 899-byte/auth tests 但尚未合并 | P8/P13 部分；PR #21 仍是独立 test-only candidate |
+
+### 5.1.3 旧 disposition 的当前校准
+
+| 旧代码 | 旧结论 | 当前结论 |
+|---|---|---|
+| D1 Outbox Eligibility | Accepted design / implementation pending | `IMPLEMENTED / CURRENT_EQUIVALENT`；当前 policy + tests 已接入 TrackingService，不再列待吸收 |
+| D2 Peer Miss/Backoff | Implementation pending | `PARTIAL`；Android Backoff + WakePlanner 已有，内存态/持久化/重启与 Python deadline worker 未完成 |
+| D3 Hotspot State/Registration Fence | Design accepted / pending | `PARTIAL`；HotspotInterfaceRegistry 已有，Soft AP transitional-state filter、完整 Listener role/Registration fence 仍缺 |
+| P1 AP broadcast ingress ports | Pending | `CURRENT_GAP`；当前仍以 8888 wildcard ingress 为主，alternate port ownership 未吸收 |
+| P2 Listener path admission/readiness | Pending | `CURRENT_GAP`；当前缺完整 PathPlan admission/Instance ingressReady |
+| P3 Fragment retry dispatcher | Pending | `NOT_READY / CANDIDATE_INCOMPLETE`；候选 boundary bitmap policy 仍错误，候选 TrackingService continuation 也不保留当前 Path B fallback |
+| P4 Transmit-order gate | Pending | `NOT_JUSTIFIED`；当前已有 fair ReentrantLock，无性能证据证明需要额外 Gate |
+| P5 Build Identity | Pending | `CURRENT_GAP`；当前 integration 仍无统一 Android/Python Build Identity |
+| P6 Python Stage-0 runtime | Pending | `CURRENT_GAP_CONFIRMED`；当前三服务固定端口、无 Stop Event、server2 1 秒扫描 |
+| P7 point-to-point/VPN interface filter | Pending | `CONDITIONAL / DEVICE_CLASSIFICATION_PENDING`；当前无 isPointToPoint filter，不能误过滤 Wi-Fi Direct |
+| P8 Stage-0 tests | Pending | `PARTIAL`；E4 dual-AVD/network-switch/UDP topology 已进入当前 integration；Stage-0 三服务独立进程 E2E 的 proxy/shared DB/长分片/三服务 graceful shutdown 仍缺 |
+| P9 INIT-04 wake/re-entry/receiver lifecycle | Pending | `PARTIAL / SEMANTIC_MAPPING_REQUIRED`；当前有 lifecycle/ACK/Service tests，Startup Ready Instance state machine 仍缺 |
+| P10 Path/Listener/Route snapshot currentness | Pending | `CURRENT_GAP`；当前 Path Plan 已演进，但 Snapshot-only Context invalidation/plan instance token/primary mismatch 仍缺 |
+| P11 BroadcastIngressPolicy | Pending | `PARTIAL`；当前 active tether/source/subnet policy 已有；alternate ports/primary AP ingress/多路径端口容量未解决 |
+| P12 Build Identity/diagnostic metadata | Pending | `CURRENT_GAP / DEFERRED`；Build Identity 未实现，Diagnostic Bundle 仍需隐私/尺寸/内存审核 |
+| P13 Android Service integration/race/stress/receive tests | Pending | `PARTIAL`；当前 E4/Path A→B/Network Snapshot tests 已扩展，跨 Path/517-fragment/Listener stale context 仍有候选 |
+| P14 three-node migration/retired-path ACK recovery | Pending | `PARTIAL`；当前有 dual-AVD switch 和 Path A→B，真实三节点多路径/退休 ACK recovery 仍缺 |
+| P15 ACK ingress ownership vs peer marker | Pending | `CURRENT_SEMANTIC_GAP`；当前 marker CAS 失败仍可能丢弃 current Peer×Path route，需选择性修正 |
+| D4 Diagnostic Bundle | Deferred | `DEFERRED_SECURITY_REVIEW`；无完整 ZIP exporter，隐私/尺寸/上传内存边界未闭合 |
+| W1 workflow | Keep current workflow | `PARTIAL / CURRENT_E4_GATES_PRESENT`；当前已有 E4 dual-AVD gate，不复制 Stage-0 workflow |
+| R2 TrackingService whole-file | Reject | 继续拒绝整文件替换，只吸收窄职责语义/测试 |
+| R4 Store | Keep current evolved store | 继续保留当前 Store；另审 U11 reservation 和 U12 quota |
+| R5 Receive coordinator | Keep current receive coordinator | 保留当前 ACK/Inbox/Lease 语义；候选 `hasCompleteIncomingFragmentSession` 是独立性能优化，不因旧 loader seam 记录而拒绝 |
+
+### 5.1.4 当前结论
+
+1. 旧 173 文件清单仍是 PR #19 source branch 的完整历史 inventory；本节将当前 30 个 integration 变化路径映射回 disposition，不重新命名或删除旧路径。
+2. D1 已在当前 integration 实现；不能再按“pending”排入吸收批次。
+3. D2/D3 部分实现；不得把一个 helper/Registry 说成完整 Recovery/Hotspot 状态机。
+4. P6 Python Stage-0 runtime 仍缺失；PR19 旧概述中“当前 Python 已有端口隔离/生命周期”已在 PR19 selective audit 文档追加正式勘误。
+5. E4 dual-AVD gates 是当前 integration 的验收增强，但不是完整 Stage-0 三服务独立进程验收。
+6. PR #19 仍 173 files / Draft/Open / Unmerged；不得据此直接合并。下一步应将本节状态同步到完整 FEATURE_ABSORPTION_LEDGER 的每个 PR19 path row，再由用户复核。
+
+## 8. 更正记录追加
+
+- **C-025 / PR19 D1 更正**：旧 173-file ledger 将 Outbox Eligibility 标为 pending；当前 integration 已新增并接入 `LanChatOutboxEligibilityPolicy` 与测试，D1 更新为 implemented/current equivalent。
+- **C-026 / PR19 D2/D3 更正**：当前 integration 已有 `LanPeerDiscoveryBackoff`、`LanChatOutboxWakePlanner`、`LanHotspotInterfaceRegistry`；D2/D3 应为 partial，而不是全未实现。
+- **C-027 / PR19 E4/P8 更正**：当前 integration 已增加 E4 dual-AVD、UDP topology、Network switch、cross-process session tests/workflow；P8 为 partial，不再写成完全未集成。
+- **C-028 / PR19 173 paths count**：当前 integration 与 PR19 Cross-Platform source 的精确 compare 仍是 173 changed files；旧 173-path inventory 数量不变，但 disposition 必须按当前 69a 主线状态重算。
