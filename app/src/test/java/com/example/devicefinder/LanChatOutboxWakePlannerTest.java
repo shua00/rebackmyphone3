@@ -49,4 +49,24 @@ public class LanChatOutboxWakePlannerTest {
   long probe=LanChatOutboxWakePlanner.earliestRouteProbeAtMs(Arrays.asList(offline,healthy),Collections.singleton("healthy"),probes,now);
   assertEquals(100_150L,target); assertEquals(160_000L,probe); assertEquals(100_150L,Math.min(target,probe));
  }
+
+ @Test public void confirmedPeerMissDeadlineIsComposedIntoTheSingleWakeDeadline() {
+  LanChatStore.Target offline=new LanChatStore.Target("offline","pending",2,"192.168.1.7",8888,"",1_000L);
+  LanPeerDiscoveryBackoff backoff=new LanPeerDiscoveryBackoff();
+  assertTrue(backoff.recordMissIfDue("offline",50_000L));
+  long deadline=LanChatOutboxWakePlanner.earliestRouteProbeAtMs(
+    Collections.singletonList(offline),Collections.emptySet(),Collections.singletonMap("offline",50_000L),
+    60_000L,backoff,60_000L);
+  assertEquals(350_000L,deadline);
+ }
+ @Test public void healthyPeerRemainsEarlierThanOfflinePeerBackoffDeadline() {
+  LanChatStore.Target offline=new LanChatStore.Target("offline","pending",2,"192.168.1.7",8888,"",1_000L);
+  LanChatStore.Target healthy=new LanChatStore.Target("healthy","pending",1,"192.168.1.8",8888,"",1_000L);
+  LanPeerDiscoveryBackoff backoff=new LanPeerDiscoveryBackoff();
+  assertTrue(backoff.recordMissIfDue("offline",50_000L));
+  long deadline=LanChatOutboxWakePlanner.earliestRouteProbeAtMs(
+    Arrays.asList(offline,healthy),Collections.emptySet(),Collections.singletonMap("offline",50_000L),
+    60_000L,backoff,60_000L);
+  assertEquals(60_000L+LanChatRetryPolicy.OUTBOX_ROUTE_PROBE_INTERVAL_MS,deadline);
+ }
 }
