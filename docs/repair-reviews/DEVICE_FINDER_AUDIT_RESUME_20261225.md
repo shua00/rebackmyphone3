@@ -170,12 +170,12 @@
 - Current remote branch inventory: 44; cumulative ledger §10 has 44 branch rows. All 44 have relationship snapshot and initial disposition. This is inventory/lineage registration, not proof that all 44 unique commit/file deltas have been audited.
 - Detailed final-tree/unique-increment audits completed and checkpointed: P0 Primary Listener (146 commits/17 net paths); R-Discovery (8 commits/7 paths); Fragment Build Observability (16 commits/4 paths); Build Identity/Header Safety lineage (Header predecessor +45 commits to RS/CH final, 21-path + 7-path delta); Rescue2 Fragment Diagnostics (29 commits/11 paths); ZL03 Batch A parallel branch (180/584 vs current, 34 paths). See ledger §10.2.1–§10.2.7 and F48–F61.
 - P0 is no whole-branch merge; F48–F51 are P0-only selective fixes. R-Discovery semantics/tests are represented by CrossPlatform candidate, not current integration. Fragment timing is selective; WakeLock deferred. Build Identity/package/header tools have F54–F56 blockers; ADB batch F57 is separate and blocked by token/ZIP security.
-- Rescue2 diagnostics runtime events and rejection callbacks are already present in current integration; no runtime absorption. Five unique test intentions remain under F58 (ACK loss, real UDP queue overflow/retry, reverse ACK-lane backpressure, dispatcher worker exception, storage rejection reason/non-mutation). Current synchronous per-fragment logging has privacy/latency review F59/G-M24.
+- Rescue2 diagnostics runtime events and rejection callbacks are already present in current integration; all five new test files are exact-Blob identical in current integration, and the two diagnostic reason tests moved to `test_lan_p2p_fragment_diagnostics.py`; no runtime/test absorption. Current synchronous per-fragment logging has privacy/latency review F59/G-M24.
 - Remaining branch/PR work: PR #21 audit complete, F61 test-only candidate awaiting user approval and G-M26 minor hardening; ZL03 Batch A audit complete with F60 one test-only candidate; Stage0 three-service E2E missing proxy/shared DB/long fragments/rescue2 reverse send/all-service graceful drain; and PR19 173-row current Blob/disposition currentization.
 - PR19: 173/173 path names are inventoried; currentization has mapped 30 changed paths and key semantic overrides, but is not a fresh source/blob/disposition review of every row.
 - Corrected ZL03 row 19: head 5cadabf54fd4 is already an ancestor of integration 69a035fa; PR17 original 45-file delta is already in mainline; no merge action. A/B/D retain semantic/test review; C is not absorbed.
 - Current total status: 44/44 inventory/relationship/initial disposition complete; 6 focused branch-line audits complete with selective candidates/blockers; overall unique-delta audit and PR19 currentization remain in progress; no absorption authorized or executed.
-- Latest cumulative ledger: commit ce681ebc1859f192f664b30a4d386384f4c1c70e; blob bc19be00604b91f5ec6ab3f4682e447ba0299096.
+- Latest cumulative ledger: commit 6142ce7b2ca6cd16690c2b1f32794ffa0650e008; blob 8a070bc93b373bcdddb279f53da8635e7c73cbd4.
 - Next work starts at Stage0 three-service E2E gap closure and PR19 173-row currentization, not from a fresh branch scan. No code changes, no merge, no absorption.
 
 ## 18. P0 Primary parallel-branch audit completed and corrected (2026-12-25)
@@ -252,14 +252,14 @@ Rescue2 Fragment Diagnostics completed in §10.2.5; continue with `test/zl03-bat
 - Branch `test/rescue2-fragment-diagnostics-20261222` HEAD `a9f2658d8d97df2260a9ef65907be15e0d91f212`; 29 branch-only / 606 integration-only, merge-base `9d2a27c068e888d2a39b80596b9c784640a17e1e`, 11 paths. PR #16 closed/unmerged.
 - Final HEAD Run 51054382293 conclusion success: 7 checks success, Android Build skipped.
 - The 23 fragment/ACK/reassembly diagnostic event names, `chat_fragment_rejection_reason`, diagnostic callback, and rotating logger are already in current integration `rescue2.py`/`lan_p2p_core.py`; no runtime absorption and no whole-file replacement.
-- Current tests already cover same 378-fragment/899-byte listener integration, real production listener/process restart across services, durable partial fragments/final ACK probe, bounded message queue and ACK-lane priority, and most rejection reasons. Candidate process-restart/listener integration/message-overflow one-lane tests are duplicates or superseded.
-- Keep 5 categories / 7 test cases: 378-fragment per-fragment/final ACK loss; actual UDP listener message queue overflow + same-ID retry; ACK queue full while message lane remains independent; dispatcher worker exception then continues; rejection reason metadata/encoding/length and storage non-mutation/callback isolation. Adapt to current APIs; use isolated ports and assert one durable Inbox row.
+- Current tests include exact same five test-file Blob SHAs as the branch, plus current listener integration and dedicated diagnostic-reason tests. All branch test assets are already present; no test-only absorption remains.
+- The five new test files are exact Blob matches in current integration (fault injection, real UDP, receiver process restart, queue overflow, dispatcher restart): all 9 test methods already run from current mainline. Two diagnostic reason tests were moved to `tests/test_lan_p2p_fragment_diagnostics.py`; the old preflight assertion was superseded. No test-only absorption remains.
 - Candidate diagnostics are synchronous RotatingFileHandler writes before some ACKs; bounded 4 MiB × 4 but no per-fragment latency/redaction test. Peer ID, message ID, source IP/port, fragment index are not redacted. Track F59/G-M24; do not log body; any export needs redaction/consent.
-- Latest cumulative ledger commit: 9d1fa174b3ea7b29a0452a0bf0ec0015160615f9; blob a7298768818f88a77960d624c52cbe33af7c269e.
+- Latest cumulative ledger commit: 6142ce7b2ca6cd16690c2b1f32794ffa0650e008; blob 8a070bc93b373bcdddb279f53da8635e7c73cbd4.
 - No runtime changes, no merge, no build triggered by documentation update.
 
 ### Next audit
-ZL03 Batch A completed in §10.2.6; runtime/tests/docs are superseded by current integration/production authority, with only F60 ACK-before-reservation Store race test retained. Continue with PR #21 `integration/rescue2-fragment-899-regression-20261225` on its exact current head. After that finish Stage0 E2E missing scenarios and PR19 173-row currentization.
+ZL03 Batch A completed in §10.2.6; runtime/tests/docs are superseded by current integration/production authority, with only F60 ACK-before-reservation Store race test retained. PR #21 completed in §10.2.7; F61 is a test-only candidate awaiting user approval. Continue with Stage0 E2E gap review, then PR19 173-row currentization.
 
 ## 23. ZL03 Batch A branch audit completed (2026-12-25)
 
