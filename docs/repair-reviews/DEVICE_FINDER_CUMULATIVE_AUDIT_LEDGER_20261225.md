@@ -1521,3 +1521,17 @@ CrossPlatform 候选 `persistStartupStateLocked()`：
 3. 保留只写 stage transition、无周期任务；可用 apply/后台单线程串行写入，但要保证 retry 决策读到正确 terminal outcome。
 4. 增加慢磁盘/commit false/Preferences unavailable 时 owner fence 仍正确、onDestroy 不长时间阻塞的测试。
 
+
+
+## 4.15.4 B12 与当前分散测试类的第一轮跨文件去重
+
+当前 integration 的相关测试文件已检查：
+- `TrackingServiceLifecycleTest.java` SHA `c957452422e7cdd16f0a89399b06e6281a207e46`：14 项 @Test；覆盖 destroy closes ingress/interrupts owned workers、recreated service gets fresh instance identity，但没有 active startup owner / late old-instance stage-terminal-READY write fence。
+- `TrackingServiceNetworkCallbackLifecycleTest.java` SHA `4f41ecf9f05f257d53b60875aab9713f22d560aa`：3 项测试，覆盖 callback registration/teardown lifecycle，不覆盖 startup state owner。
+- `TrackingServiceNetworkCallbackRegistrationRollbackTest.java` SHA `1f155e47fae9aaac06753cd0d607adc803730e2f`：11 项，覆盖 callback pair registration rollback/retry，不覆盖 startup owner.
+- `TrackingServiceTwoInstanceUdpSessionIntegrationTest.java` SHA `9eea744ac3bdfdf34280863584b98d2e82084b37`：2 项 API34 real UDP + isolated SQLite tests；创建两个独立 Service，等待各自 startup worker 完成后主动 quiesce callback/listener，再构造 synthetic two-node topology。它证明双 Service 身份/DB/UDP session 隔离，但没有重叠 startup worker、old owner late write、stale READY 或 stale worker restart。
+- `TrackingServicePrimaryListenerUdpLoopIntegrationTest`、`TrackingServiceNetworkSnapshotIntegrationTest` 覆盖 Listener/Network snapshot 真实集成，不覆盖 Startup owner token。
+
+结论：B12 三项 owner-fence tests 在当前分散测试类中没有找到等价覆盖。保留这些现有测试，不要把候选 82 项全部搬进同名文件；只适配 B12 三项和必要的 startup retry budget tests，并在双 Service integration test 中增加“旧 Service worker 被新 owner 替换后不能继续发布/启动”的真实实例场景。
+
+- **C-039 / B12 cross-file dedupe**：当前 TwoInstance UDP test 只在两个 Service 各自 startup 完成后才建立拓扑，不等于 B12 的 overlapping/stale startup owner test；不可把它标为 B12 已覆盖。
