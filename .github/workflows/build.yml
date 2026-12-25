@@ -316,6 +316,8 @@ jobs:
         run: |
           set -euo pipefail
           export ANDROID_AVD_HOME="$RUNNER_TEMP/e4-avds"
+          export ANDROID_TMP="$RUNNER_TEMP/android-tmp"
+          mkdir -p "$ANDROID_TMP"
           EMULATOR="$ANDROID_HOME/emulator/emulator"
           ADB="$ANDROID_HOME/platform-tools/adb"
           RECEIVER_PID=""
@@ -331,11 +333,12 @@ jobs:
             wait "$SENDER_PID" "$RECEIVER_PID" 2>/dev/null
           }
           trap cleanup EXIT
-          "$EMULATOR" -avd e4_sender -port 5554 -no-window -no-audio -no-boot-anim \
+          "$EMULATOR" -verbose -avd e4_sender -port 5554 -no-window -no-audio -no-boot-anim \
             -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect \
-            -cores 2 -memory 1536 > "$RUNNER_TEMP/e4-sender-emulator.log" 2>&1 &
+            -cores 2 -memory 1536 -netsim-args="--logtostderr --verbose --pcap" \
+            > "$RUNNER_TEMP/e4-sender-emulator.log" 2>&1 &
           SENDER_PID=$!
-          "$EMULATOR" -avd e4_receiver -port 5556 -no-window -no-audio -no-boot-anim \
+          "$EMULATOR" -verbose -avd e4_receiver -port 5556 -no-window -no-audio -no-boot-anim \
             -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect \
             -cores 2 -memory 1536 > "$RUNNER_TEMP/e4-receiver-emulator.log" 2>&1 &
           RECEIVER_PID=$!
@@ -388,6 +391,14 @@ jobs:
           # Android's TRANSPORT_WIFI Network and the corresponding wlan0 local address.
           "$ADB" -s emulator-5554 shell cmd wifi status || true
           "$ADB" -s emulator-5556 shell cmd wifi status || true
+          echo "Sender policy routing and peer route:"
+          "$ADB" -s emulator-5554 shell ip rule show || true
+          "$ADB" -s emulator-5554 shell ip route show table all || true
+          "$ADB" -s emulator-5554 shell ip route get "$RECEIVER_IP" from "$SENDER_IP" || true
+          echo "Receiver policy routing and peer route:"
+          "$ADB" -s emulator-5556 shell ip rule show || true
+          "$ADB" -s emulator-5556 shell ip route show table all || true
+          "$ADB" -s emulator-5556 shell ip route get "$SENDER_IP" from "$RECEIVER_IP" || true
           "$ADB" -s emulator-5554 install -r app/build/outputs/apk/debug/app-debug.apk
           "$ADB" -s emulator-5554 install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           "$ADB" -s emulator-5556 install -r app/build/outputs/apk/debug/app-debug.apk
@@ -414,6 +425,12 @@ jobs:
           test "$READY" = "1"
           echo "Receiver ready; instrumentation log:"
           "$ADB" -s emulator-5556 logcat -d -s E4DualAvdUdpSmoke:I
+          echo "Direct guest ICMP preflight (diagnostic only):"
+          "$ADB" -s emulator-5554 shell ping -c 1 -W 3 -I wlan0 "$RECEIVER_IP" || true
+          "$ADB" -s emulator-5556 shell ping -c 1 -W 3 -I wlan0 "$SENDER_IP" || true
+          echo "Sender route policy immediately before UDP:"
+          "$ADB" -s emulator-5554 shell ip rule show || true
+          "$ADB" -s emulator-5554 shell ip route get "$RECEIVER_IP" from "$SENDER_IP" || true
           if "$ADB" -s emulator-5554 shell am instrument -w -r \
               -e class "$TEST_CLASS" -e e4Role sender -e e4Nonce "$NONCE" \
               -e e4ReceiverIp "$RECEIVER_IP" -e e4OwnIp "$SENDER_IP" "$PACKAGE" \
@@ -452,6 +469,18 @@ jobs:
           grep -F "OK (1 test)" "$RUNNER_TEMP/e4-receiver-instrumentation.log"
           "$ADB" -s emulator-5554 logcat -d -s E4DualAvdUdpSmoke:I
           "$ADB" -s emulator-5556 logcat -d -s E4DualAvdUdpSmoke:I
+      - name: Upload dual-AVD network diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e4-dual-avd-network-diagnostics
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/e4-sender-emulator.log
+            ${{ runner.temp }}/e4-receiver-emulator.log
+            ${{ runner.temp }}/e4-sender-instrumentation.log
+            ${{ runner.temp }}/e4-receiver-instrumentation.log
+            ${{ runner.temp }}/android-tmp/**
   build:
     needs: [detect-android-changes, validate-python, validate-windows-socket-binding, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
     if: needs.detect-android-changes.outputs.build_apk == 'true'
