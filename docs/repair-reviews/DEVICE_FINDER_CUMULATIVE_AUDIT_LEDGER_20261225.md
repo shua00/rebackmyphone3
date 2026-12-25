@@ -33,7 +33,7 @@
 | Cross-Platform | `test/stage0-cross-platform-faults-20261218` @ `4331df0185300fc3ccc3e00cb03c8de0e6f03a29` | INIT-04 Stage-0 主要候选审查入口 |
 | Audit | `audit/lan-p2p-third-party-package-20261217` @ `068261cc057d0b38012531e5df53e87a7f907a23` | U01-U38 独立审计资产 |
 | ZL-03 | `integration/zl03-a-d-20261223` @ `5cadabf54fd4ae5dcb345bb9dcf2f920298570b1` | 与当前 integration 分叉 |
-| PR #21 | `integration/rescue2-fragment-899-regression-20261225` @ `bed89f22bcc81a6adc2afbd64d3766f8c92dd866` | 当前 integration 上的测试候选 |
+| PR #21 | `integration/rescue2-fragment-899-regression-20261225` @ `bed89f22bcc81a6adc2afbd64d3766f8c92dd866` | `TEST_ONLY_SELECTIVE_CANDIDATE / REVIEWED / AWAIT_USER_APPROVAL`；+35/-4 test lines add valid 899-byte chat.fragment + bad-HMAC same-size case; 10/10 CI; base 69a is 81 commits behind current but only docs changed; mergeable=true |
 
 ### 1.2 谱系结论
 
@@ -1246,6 +1246,32 @@ Runtime code 与测试覆盖：
 - Whole branch: `NO_BRANCH_MERGE`；不 cherry-pick 180 commits，不合并 branch，不覆盖 TrackingService/Store/Protocol/Fragments 或生产文档。
 
 
+### 10.2.7 PR #21 — exact 899-byte chat.fragment regression（PR 级审计完成）
+
+PR/分支与基线：
+- PR #21 `integration/rescue2-fragment-899-regression-20261225` head `bed89f22bcc81a6adc2afbd64d3766f8c92dd866`，base snapshot `69a035faad62d96dd06499d46d29d7de0b2d80d0`；Open、非 Draft、未合并，GitHub mergeable=true。相对 base 1 commit ahead / 0 behind，2 files changed：`.github/workflows/build.yml` +1、`tests/test_rescue2_udp_listener_integration.py` +35/-4。
+- PR exact head Run `51759581004`：10/10 checks success，包含 build、validate-python、Windows/Linux simulator、E4 dual-AVD direct UDP topology smoke、E4 Debug process/SQLite isolation、Windows socket binding。
+- 当前 integration HEAD `bac503c216f89ef9a620dee41149ad8e702af45b` 相对 PR base 69a 有 81 commits ahead / 0 behind；compare 只有 3 个 docs paths changed（累计审计恢复文档、累计台账、PR19 selective audit 文档），无 runtime/test/workflow changes。因此 PR base 虽旧，测试 patch 与当前主线仍可应用；GitHub 标记 mergeable=true。
+
+测试增量：
+- 当前 integration test 已有 899-byte `chat.message` 成功、同长度 bad-HMAC `chat.message` 拒绝，以及拒绝后继续成功处理下一条合法 fragment。
+- PR #21 把 bad-HMAC 测试对象从 valid 899-byte chat.message 改为 valid 899-byte `chat.fragment`；新建 300-byte fragment body，通过 display_name padding 生成恰好 899 bytes 的合法编码包，断言收到 `chat.fragment.ack` 和最终 `chat.ack`；随后同样长度的 HMAC-invalid fragment 应在 dispatcher 前被拒绝，并确认 Listener 仍可处理后续合法 fragment。
+- 这补上了当前缺失的“899-byte chat.fragment 类型路径”测试；当前 `MAX_DATAGRAM_BYTES=1200`，所以 899 是特定历史回归 wire size，不是协议最大 datagram limit。
+
+需要的小幅测试强化：
+- 当前 PR 测试把 invalid HMAC packet 复制自刚刚成功处理的 valid fragment，因此沿用同一 message_id；它断言拒绝诊断事件，但没有直接断言 invalid packet 不产生 ACK，也无法用 Inbox 查询证明 invalid packet 没有新建记录（因为同 ID 已有 valid row）。
+- 建议在最终吸收前将 invalid fragment 改用同长度但唯一的 message_id，并显式断言：限定时间内没有 fragment/message ACK；该 invalid message_id 没有 Inbox row；紧接着的 post-reject valid fragment仍成功 ACK/持久化。此项列 G-M26，属于测试加强，不阻断当前 PR 的主要价值。
+- Test harness 复用固定 sender source port 8887，receiver ephemeral port 通过 probe bind 后 close 再由 Listener bind，存在小 TOCTOU；这是现有测试 harness 的继承风险，不是本 PR 新增 runtime 风险。
+
+Workflow 变更：
+- `.github/workflows/build.yml` 只增加 PR 专属 branch name 到触发过滤列表；它是让该测试分支运行 CI 的配置，不是产品功能。统一吸收时不带入这条 branch-specific trigger。
+
+最终处置：
+- `TEST_ONLY_SELECTIVE_CANDIDATE / CI_GREEN / AWAIT_USER_APPROVAL`。
+- 只保留 `tests/test_rescue2_udp_listener_integration.py` 的 899-byte chat.fragment 增量；不吸收 branch-specific workflow filter，不改 runtime。
+- PR #21 不自动合并；用户批准统一吸收后，可 cherry-pick test-only commit 或把测试 patch 选择性落到当前主线，并补 G-M26 断言。
+
+
 ## 8. 更正记录追加
 
 - **C-032 / P0 unique tests**：P0 Primary 分支并非全量被替代；其 317 项 Python core tests 与当前同名文件高度重合（当前 319），但保留若干 Listener backoff/endpoint precedence/process persistence test ideas。旧 Socket 继续发送与当前 Lease retire 语义冲突，不照搬。
@@ -1318,6 +1344,7 @@ Runtime code 与测试覆盖：
 | F58 | Rescue2 fragment diagnostics/fault-injection test intake | branch HEAD `a9f2658d8d97`; fault tests `b5b56144e2b7`; real UDP `d3b28e1d0b64`; process restart `7be663759f44`; queue overflow `9ee388638200`; dispatcher restart `cde4ad63cdb6` | Runtime diagnostic callbacks, rejection reason classifier and 23 fragment/ACK/reassembly event names are already present in current rescue2.py/lan_p2p_core.py; current 319 core tests and current listener integration supersede most branch tests; unique gaps: ACK-loss injection, actual UDP listener queue overflow + same-ID retry, ACK-lane-full reverse isolation, dispatcher worker exception recovery, storage rejection callback non-mutation | `SELECTIVE_TEST_ONLY / NO_RUNTIME_ABSORPTION` | Adapt only unique tests to current code: 378-fragment per-fragment/final ACK loss; actual UDP receive queue overflow retry; ACK queue full while message lane works; worker exception then continues; rejection callback reason/non-mutation. Do not copy old integration test file or service source |
 | F59 | Synchronous Rescue2 fragment diagnostics logging privacy/latency | current rescue2.py `018cb187a811`; core `0d947c83e3eb`; branch diagnostic event design `4818ed…` | RotatingFileHandler writes synchronously on dispatcher worker; fragment store result is logged before fragment ACK; fields include peer_id/message_id/source_ip/source_port/fragment_index; key filter removes body/payload/token/auth but does not redact IDs/IP; log size bounded 4MB×4 but no per-fragment latency or redaction test | `CURRENT_RUNTIME_RISK / MEDIUM` | Measure ACK p50/p95 with diagnostics on/off under 378 fragments and queue pressure; consider bounded async logger/coalescing; redact or pseudonymize endpoint/peer/message identifiers before export; never log body; add no-blocking/field-redaction tests |
 | F60 | ACK arrives after target packet build but before attempt reservation | branch `test/zl03-batch-a-20261223` HEAD `bd45f12aa404`; test `LanChatStorePersistenceTest` `e559a286a7fb`; current Store `615a6415b1be` | Current Store has transactional `markAttempt` recheck and current DispatchGate test covers ACK before send; current Store test covers ACK after reservation; no direct current test found for the interval between build admission and reservation | `TEST_ONLY_SELECTIVE_CANDIDATE / MEDIUM-HIGH` | Adapt `ackBetweenBuildAdmissionAndAttemptReservationRejectsNewDispatch` to current Store API; assert reservation rejected, attempt count remains zero, no datagram dispatch; keep complementary after-reservation test |
+| F61 | Exact 899-byte authenticated chat.fragment UDP receive/reject regression | PR #21 head `bed89f22bcc8`; test file `1032a7cf8f14`; current listener test `4493fa201d47` | Current test already proves 899-byte chat.message accepted, bad HMAC rejected, and next valid fragment delivered; PR adds schema-valid 899-byte chat.fragment (300-byte payload) accepted with fragment + final ACK, then same-size bad-HMAC fragment rejected and listener remains healthy | `TEST_ONLY_SELECTIVE_CANDIDATE / CI_GREEN` | Selectively add test-only delta; keep branch-specific build.yml trigger out; strengthen invalid packet assertion with unique message_id + no ACK/no Inbox row; clarify 899 is a tested wire size, not MAX_DATAGRAM_BYTES (1200) |
 | F54 | Build identity runtime dependency closure and package path integrity | `build_identity.py` `56c5a3b9f76d`; generator `aaa39c110a2d`; RS/CH package tool `7349860b8258`; Armbian package tool `a4920bb33172` | Manifest contains runtime_files hashes, but load_build_identity verifies only current component script; package builders follow symlinked runtime files; generator output Path.resolve can follow build_identity.json symlink; runtime does not verify shared modules/SHA256SUMS | `PROVENANCE_PARTIAL / HIGH` | Verify every packaged runtime dependency against manifest at startup or clearly label component-only verification; reject symlink/escape paths for source files and identity output; test tampered lan_p2p_core/network_paths and symlinked inputs/output |
 | F55 | Minimal SV/RS/CH reproducible packages and isolated startup | `tools/package_server2_deploy.py` `a4920bb33172`; `tools/package_python_component.py` `7349860b8258`; package tests `a5ddca013335`, `20c602d8b091`; isolated startup `30554c10a2b5` | Exact minimal runtime file lists, deterministic ZIP, SHA256SUMS/sidecar, no DB/logs/uploads/credentials; RS excludes DPAPI admin identity and optional psutil degrades network enumeration; isolated tests prove startup/ready/identity/shutdown/port release but not actual message flow; Armbian sums omit manifest/README | `SELECTIVE_PACKAGE_CANDIDATE / NEEDS_CLOSURE_HARDENING` | Preserve independent SV/RS/CH versions and minimal package boundaries; runtime closure/hash verification before deployment; include manifest/readme in internal sums; add network smoke and DB integrity; keep service code/data directories separate; no package deployment without separate approval |
 | F56 | Header Tool safe audit/apply/restore | candidate `unify_headers.py` `1a197616f142`; tests `5535fb6d0586`; current tool `14aea535cce5` | Current tool defaults to writing all configured files and restore by basename may match multiple; candidate defaults read-only, requires explicit --apply + per-file manifest, exact relative restore, preflight and atomic per-file writes; but backup root symlink is not rejected and a mid-batch write failure leaves earlier files modified without rollback | `SECURITY_HARDENING_CANDIDATE / NOT_READY_TO_APPLY` | Keep read-only default, explicit manifest and exact restore; validate backup root and every ancestor against symlinks/escape; transactional rollback or explicit partial-state recovery; add symlink-root and injected mid-write failure tests; keep backups private |
@@ -1372,6 +1399,7 @@ Runtime code 与测试覆盖：
 | G-M19 | Medium | server2 UDP receive loop exits but readiness flag/event remains true through retry sleep | U40 | P1 liveness/readiness separation |
 | G-M24 | Medium | Rescue2 per-fragment diagnostic file writes are synchronous before ACK; peer/message IDs and endpoint IP/port are not redacted | F59 | P1 latency/privacy review; bounded async or coalesced diagnostics and export redaction |
 | G-M25 | Medium-High | ACK-before-attempt-reservation interleave is not directly asserted in current LanChatStorePersistenceTest; existing tests cover ACK before send and ACK after reservation, leaving this exact transaction boundary unpinned | F60 | P1 test-only regression: ACK after build admission but before reservation must reject reservation and consume zero attempt |
+| G-M26 | Low-Medium | PR21 899-byte invalid-HMAC fragment reuses the already-valid fragment message_id and does not explicitly assert no fragment/message ACK or no new Inbox row; current code rejects before dispatcher but regression assertion can be stronger | F61 | Test hardening: unique invalid message_id of same encoded length; assert no ACK and no persisted Inbox row, then valid post-reject fragment still succeeds |
 | G-M20 | High | Build identity status verifies component script only; shared runtime dependency hashes in package manifest are not enforced; symlinked package inputs/output may escape source root | F54 | P1 runtime provenance closure and symlink tests |
 | G-M21 | Medium-High | Header Tool backup root may be symlinked outside repository; apply has no rollback after partial multi-file write | F56 | P1 harden before any --apply run |
 | G-M22 | High | Rescue2 ADB download can send GitHub Bearer token to arbitrary host when URL merely contains 'github'; unbounded download/ZIP expansion | F57 | P0 security fix before ADB feature absorption |
@@ -1432,6 +1460,7 @@ Runtime code 与测试覆盖：
 | R-Discovery final HEAD | `9ad1fa201d3cc84f9fd093b0b346d1fe80ee52d7` / core fixes `9b001fb6bd68`, `42ab0c9cc6c9` | No Check Runs on final/fix SHAs; early ancestor `6389c6c4...` Run #3030 8/8 but final head is 12 commits later | Do not claim final R-Discovery head green; CrossPlatform equivalent tree `da36a6bf...` 10 success, 1 skipped (Android Build) |
 | Rescue2 Fragment Diagnostics final HEAD | `a9f2658d8d97df2260a9ef65907be15e0d91f212` / Run `51054382293` | 7 checks success, Android Build skipped; final workflow conclusion success | Runtime diagnostics already exist in current integration; branch-specific test-only deltas must be deduplicated; no code merge |
 | ZL03 Batch A final HEAD | `bd45f12aa40428142f24af1d430aad684cda1dbb` / Run `51261595705` | 8/8 checks success including Android Build | No PR; 34 paths vs current integration and 16 paths vs ZL03 A-D; runtime/test/docs already superseded except F60 test-only race |
+| PR #21 exact head | `bed89f22bcc81a6adc2afbd64d3766f8c92dd866` / Run `51759581004` | 10/10 checks success incl build + E4 dual-AVD + Windows/Linux simulators | +35/-4 test changes; 899-byte chat.fragment valid/HMAC-invalid regression; branch-specific workflow trigger excluded; PR open, mergeable, awaiting user approval |
 | Fragment Build Observability final HEAD | `0acdc263e3cab423dc3a4400c909a5f868e33bf6` / Run `51036379229` | 10/10 checks success incl Android Build and Armbian package | Unit tests validate fake WakeLock/timing only; no real device energy/Doze evidence; branch workflow filter is test-only |
 | Header Safety/Identity predecessor final HEAD | `6a927db839ac344a77f39b84e5241a68294ed364` / Run `49085054851` | 10/10 checks success including Android Build (debug tests + slim release build) | Exact predecessor SHA green; Header Tool 12 tests and Build Identity tests included |
 | RS/CH minimal package final HEAD | `6e5284898c7672e29bb70506da78d030725d33b6` / Run `49317220470` | 10 executed checks success; Android Build skipped; RS/CH package + Armbian package jobs completed | Final branch exact SHA green for Python/package; Android tree unchanged since predecessor SHA, but not exact final SHA Android build |
@@ -2367,6 +2396,7 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
   4. Build Identity/Header Safety 逻辑线：Header predecessor +45 commits 到 RS/CH final；分别审查 21-path 与增量 7-path，身份、包、Header Tool、ADB batch 均有独立 disposition；整分支不合并，F54–F57 未决风险已登记。
   5. Rescue2 Fragment Diagnostics：29 个独有提交、11 个净变化路径；诊断运行时已在当前 integration，5 类/7 个独立测试用例已逐项去重，F59/G-M24 当前日志风险已登记。
   6. ZL03 Batch A：180/584 commits vs current integration、34 net paths；运行时/大部分测试已被 current integration 演进版覆盖，17 项候选文档在生产权威分支已有相同或更新版本；只保留 F60 一项 Store race test。
+  7. PR #21：单提交/2 paths（workflow branch filter + 899-byte fragment test），精确 head Run 51759581004 10/10；只保留测试文件增量，不吸收 workflow branch filter。
 - 仍待完成的分支/PR 专题审计：
   1. Rescue2 branch audit 已完成（§10.2.5）；不再列为待审分支。统一测试批次仍需适配 F58 的 5 类/7 个测试用例，并处理 F59/G-M24 同步日志延迟与标识符隐私风险。
   2. ZL03 Batch A branch audit 已完成（§10.2.6）；不再列为待审分支。统一测试批次仅保留 F60 ACK-after-build/before-reservation Store race test。
@@ -2377,6 +2407,6 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 - PR #19 的 173/173 路径名称 inventory 已登记；旧 production ledger 的原始状态计数不能当作当前状态。integration cumulative ledger 已按旧基线与当前 integration 比较出 30 个变化路径并作关键语义覆盖；**173 个路径尚未全部在最新主线基线上重新核对 Blob、当前实现和最终吸收状态**。最终 review 前仍需逐行 currentize 173 行。
 - §10 row 19 更正：integration/zl03-a-d-20261223 head 5cadabf54fd4 已是当前 integration 69a035fa... 的祖先；PR #17 原45文件增量历史已进入当前主线，处置 ANCESTOR_ALREADY_INTEGRATED / NO_MERGE_ACTION；A/B/D 仅保留语义/测试差异，C 不吸收。
 
-**当前总状态：44/44 分支盘点、关系登记和初步处置完成；6 个独有增量专题分支组已完成详细审计并记录候选/阻断项；其他分支/PR 专题仍有待审；PR19 173/173 文件名清单完成但最新基线逐行 currentization 未完成；统一吸收尚未获批准、未执行。**
+**当前总状态：44/44 分支盘点、关系登记和初步处置完成；6 个独有增量专题分支组已完成详细审计，另 PR #21 测试候选已完成 PR 级审查；其他分支/PR 专题仍有待审；PR19 173/173 文件名清单完成但最新基线逐行 currentization 未完成；统一吸收尚未获批准、未执行。**
 
 后续按本节未完成项和 §9 恢复队列继续；每完成一项立即更新 §10/§11/§13 与恢复文档，记录精确 SHA、测试状态、语义处置和剩余风险。不要重新扫描已确认的 44 个分支谱系。
