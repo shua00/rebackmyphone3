@@ -1271,9 +1271,10 @@ R-Discovery 最终处置：
 
 例子：
 - `1111111101000000`：ACK_CONTINUATION => `[8]`；INITIAL_OR_TIMEOUT => 当前 window 的所有 missing（`[8,10,11,12,13,14,15]`）。
-- `1111111100000000`：ACK_CONTINUATION => `NO_OP`（无后续 ACK 证明洞）；INITIAL_OR_TIMEOUT => `[8,9,10,11,12,13,14,15]`。
+- `1100000000000000`：ACK_CONTINUATION => `NO_OP`（firstMissing=2，当前窗口没有后续 ACK 证明洞）；INITIAL_OR_TIMEOUT => 当前窗口全部 missing。
+- `1111111100000000`：上一窗口刚完成后首次进入新窗口，ACK_CONTINUATION => `[8,9,10,11,12,13,14,15]`；但同一旧窗口 ACK 的重复包不得在该窗口已发送后再次触发这次 initial send，需由 bitmap-progress dedupe 抑制。
 - `1111111111111111`：COMPLETION_PROBE，仅发送最后片。
-- `1111111011110000`：ACK_CONTINUATION 只发送 index 7 之前/之后被后续 ACK 证明的洞，不能发送 ACK 之后仍在途的尾部。
+- `1101011011110000`：当前窗口 [0,8)，firstMissing=2、lastAcked=6，ACK_CONTINUATION 只发送 `[2,4]`，不发送 7 及后续仍在途片。
 
 **与现有发送链的组合：**
 - Initial/Outbox timeout 继续走当前 PayloadCache + WindowBuilder，最多构建 8 个 missing packets，并正常使用 Outbox Attempt Reservation。
