@@ -1431,7 +1431,7 @@ Runtime source dedupe：
 5. **Batch E — Build Identity & packaging**：先修 F54 dependency closure/symlink integrity；再选择性吸收 Android/Python identity、RS/CH/Armbian minimal packages；Header Tool 先修 F56 backup-root symlink + transaction rollback；ADB batch F57 独立，不进入此批。
 6. **Batch F — Diagnostics**：只有在 Build Identity、redaction、strict archive/gzip caps、remote upload consent、failure isolation 完成后才考虑 Diagnostic Bundle。
 7. **Test-only intake**：PR21 899-byte/378-fragment UDP regression、Rescue2 378-fragment fault tests、CrossPlatform/Log3776 517-fragment/Path B tests、P0-4 durable queued task after Listener rebind；P0-2 readiness assertion必须反转；P0-3 old Socket send policy单独裁决。逐项适配，不整体合并。
-8. **No-absorption list**：ZL03 C packet cache、TransmitOrderGate（无性能证据）、旧 TrackingService/LanChatStore/NetworkSnapshotProvider 整文件替换、unused DirectedChallengeAdmissionRegistry、10-minute Watchdog、未脱敏 Diagnostic Bundle 现状、P0 whole branch、CrossPlatform whole branch、RS/CH whole branch、ADB batch until token/ZIP caps fixed、Header Tool until symlink/rollback fixed。
+8. **No-absorption list**：ZL03 C packet cache、TransmitOrderGate（无性能证据）、旧 TrackingService/LanChatStore/NetworkSnapshotProvider 整文件替换、unused DirectedChallengeAdmissionRegistry、10-minute Watchdog、未脱敏 Diagnostic Bundle 现状、P0 whole branch、CrossPlatform whole branch、RS/CH whole branch、Rescue2 PR16 whole branch、ADB batch until token/ZIP caps fixed、Header Tool until symlink/rollback fixed。
 
 每批必须先完成代码/测试适配、CI 精确 SHA 全绿、双 AVD 集成；真机仅用于 OEM/硬件/复杂网络风险和发布验收。所有批次由用户先复核本台账并明确批准后才能开始统一吸收。不要拆成反复 one-file commits；完成整批后一次性提交并跟踪 CI 到终态。
 
@@ -2343,6 +2343,6 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 - PR #19 的 173/173 路径名称 inventory 已登记；旧 production ledger 的原始状态计数不能当作当前状态。integration cumulative ledger 已按旧基线与当前 integration 比较出 30 个变化路径并作关键语义覆盖；**173 个路径尚未全部在最新主线基线上重新核对 Blob、当前实现和最终吸收状态**。最终 review 前仍需逐行 currentize 173 行。
 - §10 row 19 更正：integration/zl03-a-d-20261223 head 5cadabf54fd4 已是当前 integration 69a035fa... 的祖先；PR #17 原45文件增量历史已进入当前主线，处置 ANCESTOR_ALREADY_INTEGRATED / NO_MERGE_ACTION；A/B/D 仅保留语义/测试差异，C 不吸收。
 
-**当前总状态：44/44 分支盘点、关系登记和初步处置完成；4 个独有增量专题分支组已完成详细审计并记录候选/阻断项；其他分支/PR 专题仍有待审；PR19 173/173 文件名清单完成但最新基线逐行 currentization 未完成；统一吸收尚未获批准、未执行。**
+**当前总状态：44/44 分支盘点、关系登记和初步处置完成；5 个独有增量专题分支组已完成详细审计并记录候选/阻断项；其他分支/PR 专题仍有待审；PR19 173/173 文件名清单完成但最新基线逐行 currentization 未完成；统一吸收尚未获批准、未执行。**
 
 后续按本节未完成项和 §9 恢复队列继续；每完成一项立即更新 §10/§11/§13 与恢复文档，记录精确 SHA、测试状态、语义处置和剩余风险。不要重新扫描已确认的 44 个分支谱系。
