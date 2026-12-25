@@ -8,8 +8,8 @@
 - Production authority: `feature/lan-p2p-v2-only`. Do not treat integration/test branches as production.
 - Long-term integration branch: `integration/device-finder-mainline`.
 - Runtime/source baseline: `69a035faad62d96dd06499d46d29d7de0b2d80d0`.
-- Cumulative audit ledger at this checkpoint: `docs/repair-reviews/DEVICE_FINDER_CUMULATIVE_AUDIT_LEDGER_20261225.md`, commit `8d574fbbb6e2256cd61b176097f6318d38b71e0f` (107k chars; sections 4–14).
-- This resume file is a docs-only addition. Runtime baseline remains 69a. The next integration branch HEAD after creating this file is also docs-only.
+- Cumulative audit ledger at this checkpoint: `docs/repair-reviews/DEVICE_FINDER_CUMULATIVE_AUDIT_LEDGER_20261225.md`, latest commit `e0f9a3cc3bddea5c2a39c02994226a4860c1e1c3`, blob `9954e73be9187bcc0c006bfcc467c5c2faebfa80` (updated with U39, B12/F44, B01–B11/F45; sections 4–14).
+- Integration branch HEAD at the previous checkpoint was `b1d9566016047c6551672de6cf00bd62f550410a`; this resume update itself is docs-only. Runtime baseline remains 69a.
 - No runtime code, tests, workflows, production branch, deployments, devices, or PR merge has been changed in this audit. Docs-only commits are filtered from Actions; no CI was triggered by these ledger updates.
 
 ## 2. What is already complete — do not redo
