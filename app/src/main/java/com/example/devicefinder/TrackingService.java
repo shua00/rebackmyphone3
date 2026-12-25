@@ -540,9 +540,8 @@ public class TrackingService extends Service implements LocationListener {
     // Deduplicate directed challenges while they wait in the peer executor queue.
     private final java.util.concurrent.ConcurrentHashMap<String, Object> pendingPeerChallengeDispatches =
             new java.util.concurrent.ConcurrentHashMap<>();
-    // 有效 peer 存在时也定期重新发现，纳入后来上线/加入局域网的设备。
+    // Outgoing-message events may request discovery; cooldown coalesces bursts without idle polling.
     private volatile long lastPeerDiscoveryAt = 0L;
-    private static final long PEER_DISCOVERY_REFRESH_MS = 30_000L;
     // 多条消息并发到达时只允许一个线程执行广播发现，避免重复探测和额外等待。
     private final java.util.concurrent.atomic.AtomicBoolean peerDiscoveryInFlight =
             new java.util.concurrent.atomic.AtomicBoolean(false);
