@@ -432,13 +432,14 @@ jobs:
             for _ in $(seq 1 30); do
               snapshot="$("$ADB" -s "$serial" shell dumpsys connectivity | tr -d '\r')"
               active="$(awk '/Active default network:/ {print $4; exit}' <<< "$snapshot")"
-              if [[ -n "$active" ]] && grep -F "network{$active}" <<< "$snapshot" | grep -q 'Transports: WIFI'; then
-                echo "$serial active default Network=$active is Wi-Fi"
+              active_line="$(grep -F "network{$active}" <<< "$snapshot" | head -n 1 || true)"
+              if [[ -n "$active" && "$active_line" == *"Transports: WIFI"* && "$active_line" == *"VALIDATED"* ]]; then
+                echo "$serial active default Network=$active is Wi-Fi and VALIDATED (AVD shared-AP readiness only)"
                 return 0
               fi
               sleep 1
             done
-            echo "FATAL_TOPOLOGY: $serial did not settle on a Wi-Fi default Network after eth0 isolation." >&2
+            echo "FATAL_TOPOLOGY: $serial did not settle on a validated Wi-Fi default Network after eth0 isolation." >&2
             "$ADB" -s "$serial" shell dumpsys connectivity || true
             return 1
           }
