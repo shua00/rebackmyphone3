@@ -645,14 +645,15 @@
 - **边界：** 本测试验证“ACK先入站捕获、Lease后撤销、异步持久化再执行”的单消息最终ACK路径；它不等同于ACK分片窗口Continuation在撤销后恢复，也不覆盖多LAN Path A→B。后者继续按N3边界由CI确定性用例和真实STA+AP/热点设备验收承担。
 - **变更范围：** 新增的队列阻塞、ACK入站计数和竞态命令均在Debug E4 Harness；androidTest只操作测试AVD Wi-Fi。无生产Release运行时逻辑改动。工作仍在`integration/device-finder-mainline`，生产权威分支未改，PR #19未合并。
 
-**状态：** `AVD_N4_REAL_UDP_ACK_CAPTURE_BEFORE_WIFI_LEASE_REVOKE_PASSED / EXACT_ACK_RECEIPT_PERSISTED_AFTER_REVOKE / OLD_SOCKET_CONTEXT_PATHVERSION_OWNER_STAY_STALE / WIFI_RECOVERED / GATE1_88_PASSED / BUILD_4580_10_OF_10 / NO_RELEASE_RUNTIME_CHANGE / NEXT_AVD_MATRIX_REVIEW`
+
 
 
 - **测试稳定性迭代与失败归因：**
-  - Gate1 #89 首次尝试在Gate0前置阶段未等到发送端\`wlan0\`内核peer route；重跑后进入N4，暴露“全局ACK入站包计数”会把旧消息/非目标数据报误计入竞态窗口，并且同一消息可能因Outbox有界重试收到重复最终ACK。测试改为只计数\`type=chat.ack\`且\`message_id\`精确匹配本次race消息；重复ACK允许出现，但最终目标状态必须保持幂等。
+  - Gate1 #89 首次尝试在Gate0前置阶段未等到发送端`wlan0`内核peer route；重跑后进入N4，暴露“全局ACK入站包计数”会把旧消息/非目标数据报误计入竞态窗口，并且同一消息可能因Outbox有界重试收到重复最终ACK。测试改为只计数`type=chat.ack`且`message_id`精确匹配本次race消息；重复ACK允许出现，但最终目标状态必须保持幂等。
   - Gate1 #90（Build #4582对应提交）确认上述全局计数会导致过早撤销Wi-Fi，随后ACK未能落账；Build #4582自身的Build Job另有Maven Central HTTP 429依赖限流，属于外部基础设施失败。
-  - Gate1 #91暴露测试命令契约遗漏：Debug Harness要求\`BLOCK_ACK_WORKER\`携带本次\`messageId\`，Instrumentation调用未传入；已补齐。
-  - Gate1 #92（Run \`51717401981\`，提交\`36441f78\`）1/1 Job success；精确消息ACK计数后，日志确认\`ackPackets=1\`、Wi-Fi撤销后目标ACK成功落账、旧Socket/PathVersion仍失效。
-  - Gate1 #93（Run \`51718203974\`，提交\`bcdb5fbf\`）再次1/1 Job success；同时增强ACK worker阻塞器，使其在Executor线程带有预存interrupt状态时仍保持竞态窗口，直到显式释放或90秒安全超时。Build #4583、#4584、#4585均10/10 Jobs success；#4582仅因Maven Central 429未通过。
+  - Gate1 #91暴露测试命令契约遗漏：Debug Harness要求`BLOCK_ACK_WORKER`携带本次`messageId`，Instrumentation调用未传入；已补齐。
+  - Gate1 #92（Run `51717401981`，提交`36441f78`）1/1 Job success；精确消息ACK计数后，日志确认`ackPackets=1`、Wi-Fi撤销后目标ACK成功落账、旧Socket/PathVersion仍失效。
+  - Gate1 #93（Run `51718203974`，提交`bcdb5fbf`）再次1/1 Job success；同时增强ACK worker阻塞器，使其在Executor线程带有预存interrupt状态时仍保持竞态窗口，直到显式释放或90秒安全超时。Build #4583、#4584、#4585均10/10 Jobs success；#4582仅因Maven Central 429未通过。
 - **当前N4结论：** 以Gate1 #92和#93两轮独立成功作为验收证据；#89/#90/#91保留为测试探针迭代失败，不覆盖后续通过，也不归因于生产ACK/Lease逻辑缺陷。
 
+**状态：** `AVD_N4_REAL_UDP_ACK_CAPTURE_BEFORE_WIFI_LEASE_REVOKE_PASSED / EXACT_MESSAGE_ACK_RECEIPT_PERSISTED_AFTER_REVOKE / DUPLICATE_ACK_IDEMPOTENT / OLD_SOCKET_CONTEXT_PATHVERSION_OWNER_STAY_STALE / WIFI_RECOVERED / GATE1_92_AND_93_PASSED / BUILD_4584_AND_4585_10_OF_10 / NO_RELEASE_RUNTIME_CHANGE / NEXT_AVD_MATRIX_REVIEW`
