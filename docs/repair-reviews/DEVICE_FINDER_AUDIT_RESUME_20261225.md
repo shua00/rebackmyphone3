@@ -8,8 +8,8 @@
 - Production authority: `feature/lan-p2p-v2-only`. Do not treat integration/test branches as production.
 - Long-term integration branch: `integration/device-finder-mainline`.
 - Runtime/source baseline: `69a035faad62d96dd06499d46d29d7de0b2d80d0`.
-- Cumulative audit ledger at this checkpoint: `docs/repair-reviews/DEVICE_FINDER_CUMULATIVE_AUDIT_LEDGER_20261225.md`, latest commit `f01122db3bac3d7e45fa19da4c67153009d848f8`, blob `dd5a4657644f8d14a68b7b9fc50fa6fc612c882b` (updated through §4.20: U39/U28 endpoint provenance and atomic recovery snapshot, U40, F46–F51, P0 queued task review, B12/F44, B01–B11/F45).
-- Integration branch HEAD at the previous checkpoint was `28a60058625ae885e97c3a51a45d9208f06296db`; latest ledger update is docs-only through `f01122db3bac3d7e45fa19da4c67153009d848f8`. Runtime baseline remains 69a.
+- Cumulative audit ledger at this checkpoint: `docs/repair-reviews/DEVICE_FINDER_CUMULATIVE_AUDIT_LEDGER_20261225.md`, latest commit `8001cbdebac70644bfcfdf5a268f56cf3cce5de8`, blob `8b7ab2e46e2b664908b9acb2287c509841bdbd59` (updated through §4.20.7: U39/U28 endpoint provenance, worker atomicity and current test coverage; U40, F46–F51, P0 queued task review, B12/F44, B01–B11/F45).
+- Integration branch HEAD at the previous checkpoint was `21df1a6da301c3d5f5b42cb1a18301601ba49840`; latest ledger update is docs-only through `8001cbdebac70644bfcfdf5a268f56cf3cce5de8`. Runtime baseline remains 69a.
 - No runtime code, tests, workflows, production branch, deployments, devices, or PR merge has been changed in this audit. Docs-only commits are filtered from Actions; no CI was triggered by these ledger updates.
 
 ## 2. What is already complete — do not redo
@@ -121,3 +121,13 @@
 - Capture observed_at at UDP recvfrom before Dispatcher submit; propagate through BoundedPacketDispatcher to record_peer/complete_peer_challenge. Compare observation/evidence order, not Handler completion/SQL commit order.
 - U28 worker currently does due Peer IDs, known Peer snapshot, then pending row endpoint as separate DB reads; fragment due can be selected by historical last_endpoint but pending loader JOINs current lan_peers endpoint without active/lease filter.
 - Next: build current test coverage matrix around U39-A/B/D and U28 atomic snapshot; then update PR19 173-file path rows. Do not change code.
+
+
+## 13. New checkpoint — U39/U28 current-test coverage refined (2026-12-25)
+
+- Latest ledger: §4.20.7, commit 8001cbdebac70644bfcfdf5a268f56cf3cce5de8, blob 8b7ab2e46e2b664908b9acb2287c509841bdbd59.
+- Existing tests already protect intended newer route change: test_same_endpoint_hello_keeps_verified_status_but_route_change_invalidates_it; test_unverified_same_endpoint_hello_cannot_extend_verified_peer_lease; test_ack_route_requires_active_peer_and_rejects_changed_suspect_endpoint. Preserve these semantics.
+- test_python_peer_endpoint_change_bypasses_stale_retry_backoff proves a new verified endpoint can bypass old retry deadline.
+- test_python_broadcast_fragment_target_retries_without_active_peer_lease proves ACK-driven fragment loader uses target.last_endpoint when no active lease, then prefers new active route. Preserve this behavior.
+- Missing tests: delayed old chat.message Handler after newer active peer.ack (U39-A/B/D); due scan A active then route B suspect before known/pending reads; worker must not send B. Current ACK-driven fragment helper has safe last_endpoint policy, but due-scan worker path through _resume_pending_v2_for_peer/load_pending_outgoing_for_peer can bypass it.
+- Next: trace exact Dispatcher submit metadata and Worker scheduling to define timestamp propagation + atomic snapshot helper boundaries; then PR19 path rows.
