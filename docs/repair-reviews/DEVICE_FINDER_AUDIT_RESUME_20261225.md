@@ -227,3 +227,19 @@ Continue with `test/fragment-build-observability-20261222` (16 unique commits / 
 
 ### Next audit
 Continue with `fix/rs-ch-minimal-packages-20261213` and `fix/source-identity-header-safety-20261213` as a separate Build Identity/package provenance workstream. Verify exact branch ancestry, final source/manifest/runtime dependency closure, dirty-build policy, header tool behavior and CI; do not combine with Stage0 runtime or Diagnostic Bundle.
+
+## 21. Build Identity / minimal package / Header Tool workline audited (2026-12-25)
+
+- `fix/source-identity-header-safety-20261213` HEAD 6a927db839ac is an ancestor of `fix/rs-ch-minimal-packages-20261213` HEAD 6e5284898c76 by 45 commits; treat as one lineage, not two merge candidates.
+- Header predecessor vs CrossPlatform: 69 ahead/611 behind, merge-base 909f454d, 21 changed paths. RS final vs CrossPlatform: 114 ahead/611 behind, same merge-base, 24 changed paths. Current integration comparisons: Header 865/839, RS 910/839; no direct merge.
+- Header/Identity predecessor Run 49085054851: 10/10 including Android Build. RS final Run 49317220470: 10 executed checks success, Android Build skipped; final 45 commits did not change Android source paths, so predecessor Android build validates unchanged Android tree but is not final SHA Android evidence.
+- Android BuildInfo identity fields and Python SV/RS/CH identity reader/generator are selective candidates. Current Gradle already has diagnostics toggle and slim release build; do not re-add it. CONFIG_FINGERPRINT covers only appId/minSdk/targetSdk/diagnostics/protocol subset.
+- Runtime `build_identity.py` verifies only component source hash, not shared `lan_p2p_core.py`/`lan_p2p_network_paths.py`; package manifest hashes are not enforced at runtime. Generator and package builders follow symlinked source/output paths. F54.
+- Minimal SV/RS/CH packages have exact file lists, deterministic ZIP, checksums, README, and isolated startup/health/identity/shutdown tests. No real peer message/ACK or DB integrity test; Armbian internal SHA256SUMS omits manifest/README. F55.
+- Current integration `unify_headers.py` defaults to writing all configured files and restores by basename; candidate improves default read-only, explicit apply, per-file manifest and exact path restore. But `.header_backup` symlink root can escape repository, and mid-batch write failure does not rollback earlier files. 12 tests miss both. F56.
+- RS final branch also adds 26-test ADB batch console (not required for package). It uses bounded concurrency and explicit confirmations, but `download_and_install_apk` sends Bearer token whenever URL contains substring 'github', not host-validated; downloads/ZIP expansion have no byte/file caps. Do not absorb until security fixes and separate user approval. F57.
+- Latest cumulative ledger commit: af7c9b978071443564270ae655b01469607e3402; blob 067e26e352abeb18abaa049d383a27b09fabc882.
+- No runtime changes, no merge, no build triggered by this documentation update.
+
+### Next audit
+Continue with `test/rescue2-fragment-diagnostics-20261222`: review each fault-injection/real-UDP/restart/queue-overflow/dispatcher test against current integration, check exact head/CI, and classify test-only vs runtime instrumentation. Keep diagnostics privacy/redaction and bounded resources separate from fragment correctness.
