@@ -427,76 +427,6 @@ CI：
 - 暂缓/需裁决：activeTether 准入范围扩大、point-to-point/virtual interface 分类、5 次失败硬停止的自愈策略、最多 3 条 AP wildcard ingress 的容量边界。
 - 本批仅源码/测试/CI 静态复核；未修改 runtime、未运行候选测试、未合并分支。
 
-### 10.2.3 Fragment Build Observability 分支（16 commits / 4 net changed paths；完成本轮源码审计）
-
-精确关系与 CI：
-- Branch `test/fragment-build-observability-20261222` HEAD `0acdc263e3cab423dc3a4400c909a5f868e33bf6`；相对 CrossPlatform `4331df0185300fc3ccc3e00cb03c8de0e6f03a29`：16 branch-only / 99 CrossPlatform-only，merge-base `6bd346eb9cbd642e920212b5c62a048d19ce18f4`，4 net changed paths。
-- 16 commits：fragment build timing、timing tests、branch CI enable/restore、diagnostic guard tests、per-build CPU WakeLock、WakeLock lifecycle tests、minSdk21 compatibility、concurrency/failure test fixes。
-- 4 paths：`.github/workflows/build.yml`（+2/-1）、新增 `LanChatBuildWakeLockGuard.java`、`TrackingService.java`（+122/-18）、新增 `FragmentBuildTimingTest.java`。
-- Final HEAD Run `51036379229`：10/10 checks success，包含 Android `build`、Python、Windows/Linux simulators、Rescue2、Windows socket binding、Armbian package。该 Run 是最终 HEAD 精确 SHA 的完整成功证据。
-- Workflow diff 仅把该实验分支加入 branch filter，并在 detect-android-changes 中强制 build；这是候选分支的 CI enablement，不应把该 branch name 过滤条件带入生产 workflow。
-- 未找到关联 PR。该分支相对当前 integration 是旧基线分叉（1324 ahead / 837 behind），不能直接 merge。
-
-源码行为：
-- Guard SHA `3e4aa30caa7c72f50ac5a0e904a046ee402509e8`：每次调用创建独立 PARTIAL_WAKE_LOCK，reference-counted=false，60s timeout；Operation 成功/异常均 finally release；factory/acquire/release/diagnostic 异常被隔离，不阻断 Fragment build。
-- TrackingService SHA `cdcee2df51375d62013422e9a3e00c5538b250b0`：计时记录 elapsedRealtime、uptimeMillis、current-thread CPU nanos、线程名/ID、前后 PowerManager 状态；成功/失败均记录 Fragment build event。
-- Timing 公式：threadCpuMs = CPU counter delta；sleepApproxMs = elapsed - uptime（近似设备 deep-sleep 时间，不是线程 sleep）；awakeNonCurrentThreadMs = uptime - current-thread CPU（近似当前线程未运行时间，不等于其他线程 CPU 精确用量）。字段名称/说明应保持“approximate”，不可当作精确功耗或 CPU attribution。
-- **WakeLock 使用范围过宽**：`sendLocalUdpMessage()` 每条消息在 durable enqueue 前都会调用 `buildAuthenticatedLanChatFragmentPacketsWithDiagnostics(..., "enqueue-validation")`；该方法无论最终是单包还是多片，都会先获取 WakeLock。因此不是“仅长消息/实际重分片时才获取”，而是每条出站消息预检都获取一次。其他调用点还包括 broadcast/target prebuild（大包路径）和 ACK-window continuation（每次 continuation 重新 build 时）。
-- **Power telemetry 不能证明该局部 WakeLock 状态**：`buildLanPowerDiagnosticSnapshot()` 中的 `cpuWakeLockHeld` 读取 TrackingService 的成员 `wakeLock`，不是 `LanChatBuildWakeLockGuard` 此次创建的局部 WakeLock；所以 powerStart/powerEnd 的该字段不能用来判断本次 Fragment-build WakeLock 是否 held。应增加明确的 per-build lock state/diagnostic，或去掉误导字段。
-- 60s 是硬上限而不是正常持锁时长；finally 会在 build 返回后及时释放。Guard 对异常/并发隔离设计合理，但没有真实 Android PowerManager 生命周期测试或电量测量。
-- 当前 integration TrackingService SHA `9a5cc9075b8cb39fc27b44c8a13276e505bd76b9` 没有 Guard、Timing helper 或该 build wrapper；当前使用 `LanChatFragmentPayloadCache` + `LanChatFragmentWindowBuilder`，而候选每次 continuation 会重新构建完整 packet list。不能把候选 TrackingService 方法直接复制到当前架构。
-- Candidate `FragmentBuildTimingTest` SHA `c7b853247e51b73dad2b8380f7c5ee83df1f28b8` 共 12 tests：CPU/sleep/awake timing、无效/倒退 counter、异常 power snapshot、log contract、成功/失败 acquire-release、acquire failure、并发独立 lock、timeout 后不 double-release、missing lock/diagnostic failure。全部为 JVM fake lock/计算测试；不覆盖真实 PowerManager、API21/30/35、OEM Doze、电池消耗或发送延迟。
-- Candidate branch 的 Android Build 成功，证明编译/单元测试可通过；不证明 WakeLock 具有净收益。
-
-最终处置：
-- Timing/diagnostic：`SELECTIVE_DIAGNOSTIC_CANDIDATE`。若吸收，应把 timing helper 与当前 `LanP2pFragments.PreparedMessage` / PayloadCache / WindowBuilder 接口对接；日志需考虑采样/限频，避免每个 ACK continuation 高频记录。保留 elapsed/uptime/thread CPU 三种不同维度，但把 sleep/awake 指标标为近似值。
-- WakeLock runtime：`DEFERRED_PENDING_MEASURED_BENEFIT`。当前“每条消息预检都获取”不符合近零空闲能耗/最小额外开销原则；在证明 screen-off/Doze 下 Fragment build 确有 suspend/延迟问题之前，不吸收该策略。若有证据，再评估只在真实多片构建且超过阈值时 acquire，缩短 timeout，并保持 per-invocation独立锁/异常隔离。
-- 验收门槛：API21/30/35 真机或等效 Android runtime；单片预检不持锁；多片 build 的 acquire/release 成对；异常/Service destroy/并发无泄漏；屏幕亮/灭、Doze、battery optimization 下的构建时延、消息到达时延和增量电量对照；当前 PayloadCache 命中时不重复创建/持锁。
-- 不吸收 TrackingService 整文件，不合并该分支，不把 branch-specific workflow filter 带入生产。
-
-### 10.2.4 Build Identity / package / Header Tool / ADB 工作线（最终树审计完成）
-
-分支关系：
-- `fix/source-identity-header-safety-20261213` HEAD `6a927db839ac344a77f39b84e5241a68294ed364` 是 `fix/rs-ch-minimal-packages-20261213` HEAD `6e5284898c7672e29bb70506da78d030725d33b6` 的祖先；RS/CH final 比 Header predecessor 多 45 commits、0 behind。按一条逻辑工作线审查，Header branch 不单独合并。
-- Header predecessor 相对 CrossPlatform：69 ahead / 611 behind，merge-base `909f454d02095236f4b276ae276db234464d4dbd`，21 changed paths。RS/CH final 相对 CrossPlatform：114 ahead / 611 behind，同一 merge-base，24 changed paths。与当前 integration 分别 865/839、910/839 ahead/behind，merge-base `3f48995e...`；不适合直接 merge。
-- Header predecessor CI Run `49085054851`：10/10 success，包含 Android Build。RS/CH final CI Run `49317220470`：10 executed checks success、Android Build skipped；final 45 commits 未改 Android source paths，因此 Header SHA 的 Android Build 对该 Android tree 等价，但不是 RS final exact-SHA Build。两个分支均无关联 PR。
-
-Build Identity：
-- 当前 integration `BuildInfo.java` 只有 BUILD_VERSION/COMPONENT/PROTOCOL_VERSION；没有 GIT_COMMIT、BUILD_DIRTY、BUILD_TIME_GMT8、CONFIG_FINGERPRINT。当前三 Python services 无 `build_identity.py` import/identity startup event；仓库无 build_identity.py、Python package tools。
-- Candidate Android BuildInfo/Gradle 注入 Git commit、dirty、GMT+8 build time 和 config fingerprint；Python SV/RS/CH 使用独立 BUILD_VERSION，共享同一次源码 commit/time/dirty，服务启动时输出 identity fields。
-- Android `CONFIG_FINGERPRINT` 仅对 `applicationId|minSdk|targetSdk|includeDiagnostics|protocol-v2` 做 SHA-256，不是完整 source/dependency/build configuration fingerprint；命名和文档应明确它是 selected-config fingerprint。
-- Python `build_identity.py` SHA `56c5a3b9f76d` reader 检查 schema、commit、GMT+8 time、dirty flag、当前 component BUILD_VERSION 和当前 component source SHA；missing/mismatch 返回 unavailable/invalid，不从环境变量拼凑身份。它**没有**验证 `lan_p2p_core.py`、`lan_p2p_network_paths.py`、`build_identity.py` 等共享 runtime dependency bytes。
-- Generator SHA `aaa39c110a2d` 计算 SV/RS/CH 三个 service script hash、commit/time/dirty；不生成 dependency closure hashes。Package manifests 虽然列出 runtime_files SHA256，但运行时 reader 不检查这些字段；因此 `build_identity_status=verified` 只能解释为 component source verified，不是 package/runtime dependency closure verified。
-- Generator `write_build_identity()` 对 output_path 调用 Path.resolve 后写入；若 `build_identity.json` 本身是 symlink，可能跟随到 root 外写入。Package builders 对 runtime path 只用 `is_file()/read_bytes()`，会跟随 symlink；需要 root containment + symlink rejection。
-- Build identity 是 provenance metadata，不是数字签名；SHA256SUMS/sidecar 能检测意外损坏，但不能单独证明包来自可信发布者。
-
-SV/RS/CH 与 Armbian minimal packages：
-- RS/CH package builder SHA `7349860b8258`，SV/Armbian package builder SHA `a4920bb33172`。RS 包含 rescue2.py + build_identity.py + lan_p2p_core.py + lan_p2p_network_paths.py；CH 包含 chat.py + 同三共享文件。SV 包含 server2.py + 同三共享文件 + requirements-lan-p2p.txt + read-only preflight tool。均生成 build_identity.json、README、manifest、SHA256SUMS 和 ZIP sidecar SHA256；固定 ZIP 时间戳，可复现。
-- 包明确不包含 SQLite DB、日志、uploads、credentials、systemd unit；RS 不含 `rescue2_admin_identity.py`/cryptography，Windows DPAPI administrator identity 功能在该 minimal package 中不可用；psutil 不随包携带，缺失时接口枚举/定向广播能力降低；CH 独立运行需 `DF_CHAT_MODE=standalone`。这些限制在 README 中已披露。
-- `test_python_component_package.py` 3 tests 检查 RS/CH exact file closure、组件身份、SHA256SUMS、可复现 ZIP、未知组件/缺文件/无 BUILD_VERSION；`test_server2_deploy_package.py` 2 tests 检查 SV package 内容/身份与可复现性。
-- `tools/test_rs_ch_isolated_startup.py` 在独立临时目录/DB/端口启动 RS 与 CH，检查 ready、build_identity_status=verified、DB/log 创建、SIGTERM 停止和端口释放；不验证真实 peer challenge/message/ACK，也不检查 SQLite integrity。free port socket 在启动子进程前关闭，有小 TOCTOU；测试工具直接 `zipfile.extractall`，未对输入 archive 做 path containment。
-- Armbian package 的 SHA256SUMS 覆盖 runtime files/preflight/build_identity.json/build_identity.py，但不含 manifest.json/README；外部 ZIP sidecar SHA 覆盖整包，但内部清单不完整。
-- 当前 integration 的 `app/build.gradle` 已有 `includeDiagnostics`、diagnostics source exclude 和 `assembleRelease -PincludeDiagnostics=false` 支持；当前 workflow 也已执行 slim release build。该能力不是这条 branch 新增，不要重复吸收。候选分支额外把 Git identity 绑定到 Debug/Slim APK SHA 和构建 metadata，可选择性审查。
-
-Header Tool Safety：
-- 当前 integration `unify_headers.py` SHA `14aea535cce5`：默认执行批量写入；restore 接受 basename 并遍历备份目录，可能命中多个文件；写入前只做较弱备份处理。
-- Candidate `unify_headers.py` SHA `1a197616f142`：默认只读 AUDIT；dry-run/apply 互斥；apply 要求 build-batch + 每文件 change-manifest；路径拒绝绝对路径/..；目标路径做 realpath containment；manifest 拒绝重复键/未知目标/非 GMT+8；先完成 preflight 与备份，再 atomic replace；restore 要精确 repo-relative path。
-- Candidate 12 tests 覆盖 LF/CRLF、相对路径、精确 restore、dry-run 不写、备份冲突阻止批次、默认只读、显式 manifest、GMT+8、只更新选择文件和 history parse。
-- **仍未达到可安全 apply**：apply 创建 `.header_backup` 时没有验证 backup root/父目录不是 symlink；restore 先把 backup root realpath 当作信任边界，没有验证其仍位于 repo root，因此 symlinked backup root 可把备份读写导向 root 外。多文件写入若中途失败，代码直接退出，不自动回滚已写入的前序文件；只留下备份供人工恢复。缺 symlink backup root、mid-write fault/rollback tests。应保留候选安全改进，但修完后再启用 apply。
-
-Rescue2 ADB batch（与 Build Identity/Package 分离）：
-- RS final branch 的 `rescue2.py` SHA `3ba7bdf8510e` 新增多设备选择、最多 8 worker 并发、逐设备结果、唯一 artifact 名、APK 安装/权限/截图/录屏/日志/系统信息等操作；26 tests 覆盖选择/取消/设备隔离/部分成功/清理/显式清除数据和签名冲突卸载确认。强制停止、清数据、签名冲突卸载均有显式用户确认；未确认时不自动卸载/清数据。
-- **安全阻断**：`download_and_install_apk()` 仅用 `"github" in url.lower()` 判断是否提示 GitHub Token，然后把 Bearer token 放入任意输入 URL 的 Authorization header；攻击者可让用户输入 `https://evil.example/path/github/file.apk`，令 token 发往非 GitHub host。未验证 HTTPS scheme/hostname/redirect target。另下载和 ZIP 解压无总字节/展开字节/文件数上限；`_safe_extract_zip` 只防路径穿越，不防 ZIP bomb。26 tests 未覆盖 token host/redirect 和 ZIP bomb。
-- 该 ADB console 是独立用户功能，不是 minimal package 必需内容；不与 Build Identity 一起吸收。需先修 token host allowlist/redirect auth stripping、bounded streaming download/zip expansion，再单独用户批准。
-
-最终处置：
-- Build Identity：`SELECTIVE_PROVENANCE_CANDIDATE`；先补 runtime dependency closure/symlink integrity，再进入统一吸收批次。
-- SV/RS/CH packages：`SELECTIVE_PACKAGE_CANDIDATE`；包边界与隔离启动有价值，补完整运行时哈希校验、symlink rejection、message-flow/DB integrity tests。
-- Header Tool：`SECURITY_HARDENING_CANDIDATE / NOT_READY_TO_APPLY`；先修 backup root symlink 与 mid-batch rollback。
-- ADB batch：`SEPARATE_OPTIONAL_FEATURE / SECURITY_FIX_REQUIRED`；token leak/ZIP resource caps 修复并单独批准前不吸收。
-- 整条分支：`NO_BRANCH_MERGE`；不把 TrackingService、rescue2.py 或 build.yml 整文件覆盖到当前 integration。
-
-
 ## 8. 更正记录追加
 
 - **C-007 / Multipath 谱系更正**：Unified Repair HEAD `81404edc...` 是 Cross-Platform HEAD `4331df...` 的祖先，Cross-Platform 前进 369 commits；本组以 Cross-Platform 为最终审查入口。
@@ -1086,7 +1016,7 @@ Cross-Platform 新增 `LanChatRecoveryConcurrencyIntegrationTest.java` SHA `de72
 
 ---
 
-## 10.2 P0 Primary 与 R-Discovery 两条平行候选的独有增量结论（2026-12-25）
+## 10.2 已审计平行/选择性候选分支组的独有增量结论（2026-12-25）
 
 ### 10.2.1 P0 Primary Listener 分支（146 commits parallel delta；完成本轮文件/语义复核）
 
@@ -1171,6 +1101,78 @@ R-Discovery 最终处置：
 - Runtime：`REIMPLEMENTED_IN_CROSSPLATFORM_CANDIDATE`；优先按 CrossPlatform PathPlan + TrackingService 实现和测试，不再重复吸收 R 的旧 helper。
 - Current integration：仍是 F03/F04 高优先级缺口；CrossPlatform 不是生产权威分支，仍须经过统一吸收批次和 CI/AVD/设备验收。
 - Tests：`COVERED_BY_CROSSPLATFORM_CANDIDATE`；不重复搬运 R 的 6+10 测试，最终吸收时确认 CrossPlatform 16 PathPlan tests 全部进入候选集并在精确 SHA 通过。
+
+
+### 10.2.3 Fragment Build Observability 分支（16 commits / 4 net changed paths；完成本轮源码审计）
+
+精确关系与 CI：
+- Branch `test/fragment-build-observability-20261222` HEAD `0acdc263e3cab423dc3a4400c909a5f868e33bf6`；相对 CrossPlatform `4331df0185300fc3ccc3e00cb03c8de0e6f03a29`：16 branch-only / 99 CrossPlatform-only，merge-base `6bd346eb9cbd642e920212b5c62a048d19ce18f4`，4 net changed paths。
+- 16 commits：fragment build timing、timing tests、branch CI enable/restore、diagnostic guard tests、per-build CPU WakeLock、WakeLock lifecycle tests、minSdk21 compatibility、concurrency/failure test fixes。
+- 4 paths：`.github/workflows/build.yml`（+2/-1）、新增 `LanChatBuildWakeLockGuard.java`、`TrackingService.java`（+122/-18）、新增 `FragmentBuildTimingTest.java`。
+- Final HEAD Run `51036379229`：10/10 checks success，包含 Android `build`、Python、Windows/Linux simulators、Rescue2、Windows socket binding、Armbian package。该 Run 是最终 HEAD 精确 SHA 的完整成功证据。
+- Workflow diff 仅把该实验分支加入 branch filter，并在 detect-android-changes 中强制 build；这是候选分支的 CI enablement，不应把该 branch name 过滤条件带入生产 workflow。
+- 未找到关联 PR。该分支相对当前 integration 是旧基线分叉（1324 ahead / 837 behind），不能直接 merge。
+
+源码行为：
+- Guard SHA `3e4aa30caa7c72f50ac5a0e904a046ee402509e8`：每次调用创建独立 PARTIAL_WAKE_LOCK，reference-counted=false，60s timeout；Operation 成功/异常均 finally release；factory/acquire/release/diagnostic 异常被隔离，不阻断 Fragment build。
+- TrackingService SHA `cdcee2df51375d62013422e9a3e00c5538b250b0`：计时记录 elapsedRealtime、uptimeMillis、current-thread CPU nanos、线程名/ID、前后 PowerManager 状态；成功/失败均记录 Fragment build event。
+- Timing 公式：threadCpuMs = CPU counter delta；sleepApproxMs = elapsed - uptime（近似设备 deep-sleep 时间，不是线程 sleep）；awakeNonCurrentThreadMs = uptime - current-thread CPU（近似当前线程未运行时间，不等于其他线程 CPU 精确用量）。字段名称/说明应保持“approximate”，不可当作精确功耗或 CPU attribution。
+- **WakeLock 使用范围过宽**：`sendLocalUdpMessage()` 每条消息在 durable enqueue 前都会调用 `buildAuthenticatedLanChatFragmentPacketsWithDiagnostics(..., "enqueue-validation")`；该方法无论最终是单包还是多片，都会先获取 WakeLock。因此不是“仅长消息/实际重分片时才获取”，而是每条出站消息预检都获取一次。其他调用点还包括 broadcast/target prebuild（大包路径）和 ACK-window continuation（每次 continuation 重新 build 时）。
+- **Power telemetry 不能证明该局部 WakeLock 状态**：`buildLanPowerDiagnosticSnapshot()` 中的 `cpuWakeLockHeld` 读取 TrackingService 的成员 `wakeLock`，不是 `LanChatBuildWakeLockGuard` 此次创建的局部 WakeLock；所以 powerStart/powerEnd 的该字段不能用来判断本次 Fragment-build WakeLock 是否 held。应增加明确的 per-build lock state/diagnostic，或去掉误导字段。
+- 60s 是硬上限而不是正常持锁时长；finally 会在 build 返回后及时释放。Guard 对异常/并发隔离设计合理，但没有真实 Android PowerManager 生命周期测试或电量测量。
+- 当前 integration TrackingService SHA `9a5cc9075b8cb39fc27b44c8a13276e505bd76b9` 没有 Guard、Timing helper 或该 build wrapper；当前使用 `LanChatFragmentPayloadCache` + `LanChatFragmentWindowBuilder`，而候选每次 continuation 会重新构建完整 packet list。不能把候选 TrackingService 方法直接复制到当前架构。
+- Candidate `FragmentBuildTimingTest` SHA `c7b853247e51b73dad2b8380f7c5ee83df1f28b8` 共 12 tests：CPU/sleep/awake timing、无效/倒退 counter、异常 power snapshot、log contract、成功/失败 acquire-release、acquire failure、并发独立 lock、timeout 后不 double-release、missing lock/diagnostic failure。全部为 JVM fake lock/计算测试；不覆盖真实 PowerManager、API21/30/35、OEM Doze、电池消耗或发送延迟。
+- Candidate branch 的 Android Build 成功，证明编译/单元测试可通过；不证明 WakeLock 具有净收益。
+
+最终处置：
+- Timing/diagnostic：`SELECTIVE_DIAGNOSTIC_CANDIDATE`。若吸收，应把 timing helper 与当前 `LanP2pFragments.PreparedMessage` / PayloadCache / WindowBuilder 接口对接；日志需考虑采样/限频，避免每个 ACK continuation 高频记录。保留 elapsed/uptime/thread CPU 三种不同维度，但把 sleep/awake 指标标为近似值。
+- WakeLock runtime：`DEFERRED_PENDING_MEASURED_BENEFIT`。当前“每条消息预检都获取”不符合近零空闲能耗/最小额外开销原则；在证明 screen-off/Doze 下 Fragment build 确有 suspend/延迟问题之前，不吸收该策略。若有证据，再评估只在真实多片构建且超过阈值时 acquire，缩短 timeout，并保持 per-invocation独立锁/异常隔离。
+- 验收门槛：API21/30/35 真机或等效 Android runtime；单片预检不持锁；多片 build 的 acquire/release 成对；异常/Service destroy/并发无泄漏；屏幕亮/灭、Doze、battery optimization 下的构建时延、消息到达时延和增量电量对照；当前 PayloadCache 命中时不重复创建/持锁。
+- 不吸收 TrackingService 整文件，不合并该分支，不把 branch-specific workflow filter 带入生产。
+
+### 10.2.4 Build Identity / package / Header Tool / ADB 工作线（最终树审计完成）
+
+分支关系：
+- `fix/source-identity-header-safety-20261213` HEAD `6a927db839ac344a77f39b84e5241a68294ed364` 是 `fix/rs-ch-minimal-packages-20261213` HEAD `6e5284898c7672e29bb70506da78d030725d33b6` 的祖先；RS/CH final 比 Header predecessor 多 45 commits、0 behind。按一条逻辑工作线审查，Header branch 不单独合并。
+- Header predecessor 相对 CrossPlatform：69 ahead / 611 behind，merge-base `909f454d02095236f4b276ae276db234464d4dbd`，21 changed paths。RS/CH final 相对 CrossPlatform：114 ahead / 611 behind，同一 merge-base，24 changed paths。与当前 integration 分别 865/839、910/839 ahead/behind，merge-base `3f48995e...`；不适合直接 merge。
+- Header predecessor CI Run `49085054851`：10/10 success，包含 Android Build。RS/CH final CI Run `49317220470`：10 executed checks success、Android Build skipped；final 45 commits 未改 Android source paths，因此 Header SHA 的 Android Build 对该 Android tree 等价，但不是 RS final exact-SHA Build。两个分支均无关联 PR。
+
+Build Identity：
+- 当前 integration `BuildInfo.java` 只有 BUILD_VERSION/COMPONENT/PROTOCOL_VERSION；没有 GIT_COMMIT、BUILD_DIRTY、BUILD_TIME_GMT8、CONFIG_FINGERPRINT。当前三 Python services 无 `build_identity.py` import/identity startup event；仓库无 build_identity.py、Python package tools。
+- Candidate Android BuildInfo/Gradle 注入 Git commit、dirty、GMT+8 build time 和 config fingerprint；Python SV/RS/CH 使用独立 BUILD_VERSION，共享同一次源码 commit/time/dirty，服务启动时输出 identity fields。
+- Android `CONFIG_FINGERPRINT` 仅对 `applicationId|minSdk|targetSdk|includeDiagnostics|protocol-v2` 做 SHA-256，不是完整 source/dependency/build configuration fingerprint；命名和文档应明确它是 selected-config fingerprint。
+- Python `build_identity.py` SHA `56c5a3b9f76d` reader 检查 schema、commit、GMT+8 time、dirty flag、当前 component BUILD_VERSION 和当前 component source SHA；missing/mismatch 返回 unavailable/invalid，不从环境变量拼凑身份。它**没有**验证 `lan_p2p_core.py`、`lan_p2p_network_paths.py`、`build_identity.py` 等共享 runtime dependency bytes。
+- Generator SHA `aaa39c110a2d` 计算 SV/RS/CH 三个 service script hash、commit/time/dirty；不生成 dependency closure hashes。Package manifests 虽然列出 runtime_files SHA256，但运行时 reader 不检查这些字段；因此 `build_identity_status=verified` 只能解释为 component source verified，不是 package/runtime dependency closure verified。
+- Generator `write_build_identity()` 对 output_path 调用 Path.resolve 后写入；若 `build_identity.json` 本身是 symlink，可能跟随到 root 外写入。Package builders 对 runtime path 只用 `is_file()/read_bytes()`，会跟随 symlink；需要 root containment + symlink rejection。
+- Build identity 是 provenance metadata，不是数字签名；SHA256SUMS/sidecar 能检测意外损坏，但不能单独证明包来自可信发布者。
+
+SV/RS/CH 与 Armbian minimal packages：
+- RS/CH package builder SHA `7349860b8258`，SV/Armbian package builder SHA `a4920bb33172`。RS 包含 rescue2.py + build_identity.py + lan_p2p_core.py + lan_p2p_network_paths.py；CH 包含 chat.py + 同三共享文件。SV 包含 server2.py + 同三共享文件 + requirements-lan-p2p.txt + read-only preflight tool。均生成 build_identity.json、README、manifest、SHA256SUMS 和 ZIP sidecar SHA256；固定 ZIP 时间戳，可复现。
+- 包明确不包含 SQLite DB、日志、uploads、credentials、systemd unit；RS 不含 `rescue2_admin_identity.py`/cryptography，Windows DPAPI administrator identity 功能在该 minimal package 中不可用；psutil 不随包携带，缺失时接口枚举/定向广播能力降低；CH 独立运行需 `DF_CHAT_MODE=standalone`。这些限制在 README 中已披露。
+- `test_python_component_package.py` 3 tests 检查 RS/CH exact file closure、组件身份、SHA256SUMS、可复现 ZIP、未知组件/缺文件/无 BUILD_VERSION；`test_server2_deploy_package.py` 2 tests 检查 SV package 内容/身份与可复现性。
+- `tools/test_rs_ch_isolated_startup.py` 在独立临时目录/DB/端口启动 RS 与 CH，检查 ready、build_identity_status=verified、DB/log 创建、SIGTERM 停止和端口释放；不验证真实 peer challenge/message/ACK，也不检查 SQLite integrity。free port socket 在启动子进程前关闭，有小 TOCTOU；测试工具直接 `zipfile.extractall`，未对输入 archive 做 path containment。
+- Armbian package 的 SHA256SUMS 覆盖 runtime files/preflight/build_identity.json/build_identity.py，但不含 manifest.json/README；外部 ZIP sidecar SHA 覆盖整包，但内部清单不完整。
+- 当前 integration 的 `app/build.gradle` 已有 `includeDiagnostics`、diagnostics source exclude 和 `assembleRelease -PincludeDiagnostics=false` 支持；当前 workflow 也已执行 slim release build。该能力不是这条 branch 新增，不要重复吸收。候选分支额外把 Git identity 绑定到 Debug/Slim APK SHA 和构建 metadata，可选择性审查。
+
+Header Tool Safety：
+- 当前 integration `unify_headers.py` SHA `14aea535cce5`：默认执行批量写入；restore 接受 basename 并遍历备份目录，可能命中多个文件；写入前只做较弱备份处理。
+- Candidate `unify_headers.py` SHA `1a197616f142`：默认只读 AUDIT；dry-run/apply 互斥；apply 要求 build-batch + 每文件 change-manifest；路径拒绝绝对路径/..；目标路径做 realpath containment；manifest 拒绝重复键/未知目标/非 GMT+8；先完成 preflight 与备份，再 atomic replace；restore 要精确 repo-relative path。
+- Candidate 12 tests 覆盖 LF/CRLF、相对路径、精确 restore、dry-run 不写、备份冲突阻止批次、默认只读、显式 manifest、GMT+8、只更新选择文件和 history parse。
+- **仍未达到可安全 apply**：apply 创建 `.header_backup` 时没有验证 backup root/父目录不是 symlink；restore 先把 backup root realpath 当作信任边界，没有验证其仍位于 repo root，因此 symlinked backup root 可把备份读写导向 root 外。多文件写入若中途失败，代码直接退出，不自动回滚已写入的前序文件；只留下备份供人工恢复。缺 symlink backup root、mid-write fault/rollback tests。应保留候选安全改进，但修完后再启用 apply。
+
+Rescue2 ADB batch（与 Build Identity/Package 分离）：
+- RS final branch 的 `rescue2.py` SHA `3ba7bdf8510e` 新增多设备选择、最多 8 worker 并发、逐设备结果、唯一 artifact 名、APK 安装/权限/截图/录屏/日志/系统信息等操作；26 tests 覆盖选择/取消/设备隔离/部分成功/清理/显式清除数据和签名冲突卸载确认。强制停止、清数据、签名冲突卸载均有显式用户确认；未确认时不自动卸载/清数据。
+- **安全阻断**：`download_and_install_apk()` 仅用 `"github" in url.lower()` 判断是否提示 GitHub Token，然后把 Bearer token 放入任意输入 URL 的 Authorization header；攻击者可让用户输入 `https://evil.example/path/github/file.apk`，令 token 发往非 GitHub host。未验证 HTTPS scheme/hostname/redirect target。另下载和 ZIP 解压无总字节/展开字节/文件数上限；`_safe_extract_zip` 只防路径穿越，不防 ZIP bomb。26 tests 未覆盖 token host/redirect 和 ZIP bomb。
+- 该 ADB console 是独立用户功能，不是 minimal package 必需内容；不与 Build Identity 一起吸收。需先修 token host allowlist/redirect auth stripping、bounded streaming download/zip expansion，再单独用户批准。
+
+最终处置：
+- Build Identity：`SELECTIVE_PROVENANCE_CANDIDATE`；先补 runtime dependency closure/symlink integrity，再进入统一吸收批次。
+- SV/RS/CH packages：`SELECTIVE_PACKAGE_CANDIDATE`；包边界与隔离启动有价值，补完整运行时哈希校验、symlink rejection、message-flow/DB integrity tests。
+- Header Tool：`SECURITY_HARDENING_CANDIDATE / NOT_READY_TO_APPLY`；先修 backup root symlink 与 mid-batch rollback。
+- ADB batch：`SEPARATE_OPTIONAL_FEATURE / SECURITY_FIX_REQUIRED`；token leak/ZIP resource caps 修复并单独批准前不吸收。
+- 整条分支：`NO_BRANCH_MERGE`；不把 TrackingService、rescue2.py 或 build.yml 整文件覆盖到当前 integration。
+
+
 
 
 ## 8. 更正记录追加
@@ -2278,21 +2280,23 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 
 **审计口径必须区分：分支盘点、关系/谱系分类、独有增量文件级审计、吸收决策。四者不是同一件事。**
 
-- 远端分支盘点：本次 GitHub API 实时返回 44 个分支；§10 有 44 条分支记录，名称逐一对应。此项完成。
-- 关系/谱系初步分类：44 个分支均有 merge-base/ahead-behind 快照及初步 disposition。此项完成到“关系登记”层面；它不等于每个分支的全部独有提交已审完。
-- 独有增量逐项审计：**未完成**。以下是台账中明确仍需单独核对的候选，不能把它们标成已完成：
-  1. fix/p0-ts-net-01-primary-ingress-lease-20261203：与 CrossPlatform 非祖先平行线；146 个相对分叉独有提交的语义/文件级去重仍需完成。
-  2. test/r-discovery-resource-characterization-20261210：有 8 个独有 commits；独有测试与当前 Path/DispatchContext 机制仍需逐项核对。
-  3. test/fragment-build-observability-20261222：相对 CrossPlatform 有 16 commits/4 files；Timing 可适配，WakeLock 需 API30/35 能耗证据后决策。
-  4. fix/rs-ch-minimal-packages-20261213 与 fix/source-identity-header-safety-20261213：Build Identity、runtime dependency closure、包清单、Header Tool 安全性需独立审查；前者是后者的较新审查入口，但不能据此宣称两个候选的每个独有语义都已结案。
-  5. test/rescue2-fragment-diagnostics-20261222：已识别主要测试资产，但逐测试适配/去重和诊断隐私边界尚未验收。
-  6. test/zl03-batch-a-20261223：TargetBuildAdmission 运行时已存在，但 changed-verified-endpoint bypass cooldown 测试候选尚待主线适配验收。
-  7. integration/rescue2-fragment-899-regression-20261225：PR #21 当前精确 SHA CI 通过，但尚未合并；需要按当前主线语义做最终测试审查/用户批准。
-  8. INIT-04 Stage0 线性谱系虽以 CrossPlatform 为最终审查入口，但 CrossPlatform 的三服务 E2E 缺口（proxy/shared DB/long fragments/rescue2 reverse send/all-service graceful drain）仍需补齐；不能将“谱系入口审过”误说成所有 predecessor 的每个独有测试都已逐项结案。
-- 已按继承关系归并而不逐分支合并的 predecessor（Recovery、Three-Service、Unified Repair、Network Snapshot、Startup 等）已做谱系归属和主要功能入口审查；仍需在最终 Feature Ledger 中确认每项独有测试/行为有明确 disposition，不能只凭祖先关系自动判定吸收。
-- PR #19 的 173/173 路径名称 inventory 已登记；但生产旧 ledger 的原始状态计数不能当作当前状态。integration cumulative ledger 已做 30-path currentization 和关键语义行覆盖；**不应表述为 173 个路径全部已在最新主线基线上重新完成独立源码审查**。最终 review 前还需逐行对照旧 inventory、当前 Blob、F01–F52 和吸收状态，完成 173 行的当前化。
-- §10 row 19 更正：integration/zl03-a-d-20261223 head 5cadabf54fd4 已是当前 integration 69a035fa... 的祖先；PR #17 原45文件增量已进入当前主线，状态改为 ANCESTOR_ALREADY_INTEGRATED / NO_MERGE_ACTION。A/B/D 只保留语义/测试差异审查，C 不吸收。
+- 远端分支盘点：GitHub API 当前返回 44 个远端分支；§10 有 44 条对应记录。此项完成。
+- 关系/谱系登记：44/44 分支均有 HEAD、merge-base/ahead-behind 快照和初步 disposition。此项完成到“关系登记”层面，不等于 44 个分支的每个独有提交都已逐项审完。
+- 已完成独有增量/文件级审计的专题分支组：
+  1. P0 Primary Listener：146 个独有提交、17 个净变化文件；完成最终树/核心测试语义复核。整分支不合并，F48–F51 选择性候选，P0_1/2 测试断言反转，P0_4 test-only 适配。
+  2. R-Discovery：相对 Unified Repair 8 个独有提交、7 个净变化文件；Snapshot fingerprint/rebind 语义和全部测试意图由 CrossPlatform 演进版覆盖；R 分支不直接吸收，当前 integration 仍有 F03/F04 缺口。
+  3. Fragment Build Observability：16 个独有提交、4 个净变化文件；Timing 诊断选择性候选，WakeLock 暂缓；最终 HEAD 10/10 CI。
+  4. Build Identity/Header Safety 逻辑线：Header predecessor +45 commits 到 RS/CH final；分别审查 21-path 与增量 7-path，身份、包、Header Tool、ADB batch 均有独立 disposition；整分支不合并，F54–F57 未决风险已登记。
+- 仍待完成的分支/PR 专题审计：
+  1. test/rescue2-fragment-diagnostics-20261222：已识别主要测试资产；逐测试适配/去重、当前主线真实 UDP/重启/队列行为及诊断隐私边界尚未结案。
+  2. test/zl03-batch-a-20261223：TargetBuildAdmission 运行时已存在；changed-verified-endpoint bypass cooldown 的独有测试候选尚待主线适配验收。
+  3. integration/rescue2-fragment-899-regression-20261225（PR #21）：精确 head CI 通过但尚未合并；仍需按当前主线语义做最终测试审查与用户批准。
+  4. INIT-04 Stage0 线性谱系：CrossPlatform 的三服务 E2E 仍缺 proxy/shared DB/long fragments/rescue2 reverse send/all-service graceful drain；不得将 predecessor 的主要入口审过误说成所有独有测试均已结案。
+  5. 其他尚未逐项核验的远端分支独有提交/测试差异：需继续按 §10 BRANCH_DISPOSITION 的 PENDING/SELECTIVE 标记核对，不重新盘点全部分支。
+- 已按继承关系归并而不逐分支合并的 predecessor（Recovery、Three-Service、Unified Repair、Network Snapshot、Startup 等）已有谱系归属和主要功能入口审查；最终仍要确保每项独有测试/行为有明确 disposition，不能仅凭祖先关系自动判定吸收。
+- PR #19 的 173/173 路径名称 inventory 已登记；旧 production ledger 的原始状态计数不能当作当前状态。integration cumulative ledger 已按旧基线与当前 integration 比较出 30 个变化路径并作关键语义覆盖；**173 个路径尚未全部在最新主线基线上重新核对 Blob、当前实现和最终吸收状态**。最终 review 前仍需逐行 currentize 173 行。
+- §10 row 19 更正：integration/zl03-a-d-20261223 head 5cadabf54fd4 已是当前 integration 69a035fa... 的祖先；PR #17 原45文件增量历史已进入当前主线，处置 ANCESTOR_ALREADY_INTEGRATED / NO_MERGE_ACTION；A/B/D 仅保留语义/测试差异，C 不吸收。
 
-**因此当前总状态：44/44 分支盘点和关系登记完成；44/44 初步处置有记录；独有增量文件级审计未全部完成；PR19 173/173 文件名清单完成但最新基线逐行当前化未完成；统一吸收尚未获批准、未执行。**
+**当前总状态：44/44 分支盘点、关系登记和初步处置完成；4 个独有增量专题分支组已完成详细审计并记录候选/阻断项；其他分支/PR 专题仍有待审；PR19 173/173 文件名清单完成但最新基线逐行 currentization 未完成；统一吸收尚未获批准、未执行。**
 
-后续继续时先处理本节列出的平行候选和 173 行当前化，不重新扫描已确认的祖先谱系；每完成一项立即更新 §10/§11/§13 和恢复文档，并写明证据 SHA、测试状态与未决项。
+后续按本节未完成项和 §9 恢复队列继续；每完成一项立即更新 §10/§11/§13 与恢复文档，记录精确 SHA、测试状态、语义处置和剩余风险。不要重新扫描已确认的 44 个分支谱系。
