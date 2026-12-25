@@ -198,3 +198,18 @@ Continue from §10.2 remaining list:
 6. Finish PR19 173-row current Blob/status currentization.
 7. Stage0 E2E remaining scenarios: proxy/shared DB/long fragments/rescue2 reverse send/all-service graceful drain.
 Each item must be checkpointed in this resume file and cumulative ledger immediately after completion. Do not rescan all 44 branches; do not start absorption without explicit user approval.
+
+## 19. R-Discovery parallel branch audit completed (2026-12-25)
+
+- Branch `test/r-discovery-resource-characterization-20261210` final HEAD `9ad1fa201d3cc84f9fd093b0b346d1fe80ee52d7`; 8 unique commits vs Unified Repair `81404edc...` (merge-base `84bb5b17...`), 7 net changed paths; 210 branch-only / 773 integration-only vs current integration (merge-base `3f48995e...`).
+- 8 unique commits: 42ab0c9 exact snapshot fingerprint; b491c57 tests; 0a825a4/e29b195/619815c docs; 2cb9842 predicate tests; 9b001fb snapshot-only rebind; 9ad1fa2 tests.
+- Runtime changes: use Path Snapshot fingerprint rather than transport digest for primary Listener Lease; rebuild Listener resource on Snapshot-only change while Path Generation remains current.
+- CrossPlatform has evolved equivalent methods in LanChatListenerPathPlan (`primaryListenerFingerprint`, `primaryListenerSnapshotIsStale`, `primaryListenerPathDiffersFromPlan`) and TrackingService actively calls them. CrossPlatform PathPlan SHA 0da63fc5; TrackingService 8aeaad3e. CrossPlatform PathPlan tests 16 include all R-Discovery's 10 test intents plus expanded cases.
+- Current integration does not yet have these helpers or TrackingService decisions; F03/F04 remain gaps. Therefore R branch is not production absorbed, but its unique behavior/tests are represented by CrossPlatform candidate.
+- PR #8 closed/unmerged. Final R-Discovery HEAD and its two key fix commits have no Check Runs. Earlier ancestor 6389c6c4 Run #3030 8/8 is not final-head evidence (final head is 12 commits later). CrossPlatform equivalent SHA da36a6bf has 10 success/1 skipped (Android Build).
+- Final disposition: `PARALLEL_AUDIT_COMPLETE / NO_DIRECT_ABSORPTION`; runtime `REIMPLEMENTED_IN_CROSSPLATFORM_CANDIDATE`; tests `COVERED_BY_CROSSPLATFORM_CANDIDATE`.
+- Latest cumulative ledger commit: 6fac9619a617b0493c4e8daac817335db4b2c1d8; blob 3afcdcbfe31954067646d9e9ad409214da08f8d1.
+- No runtime changes, no merge, no build triggered.
+
+### Next audit
+Continue with `test/fragment-build-observability-20261222` (16 unique commits / 4 files): inspect final source diff, determine whether timing instrumentation is behavior-neutral, whether WakeLock changes affect idle energy or lock lifetime, compare to current/CrossPlatform and CI evidence, then checkpoint. After that: RS/CH Build Identity/Header Safety, Rescue2 diagnostics test assets, ZL03 Batch A/PR21, PR19 173-row currentization, Stage0 E2E missing scenarios.
