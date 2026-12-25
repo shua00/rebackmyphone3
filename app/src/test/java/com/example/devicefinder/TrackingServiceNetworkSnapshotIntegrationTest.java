@@ -147,6 +147,30 @@ public class TrackingServiceNetworkSnapshotIntegrationTest {
     }
 
     @Test
+    public void vpnSnapshotRemainsIsolatedInSerializedReportNetworkObject() throws Exception {
+        ServiceController<TrackingService> controller = createService();
+        try {
+            TrackingService service = controller.get();
+            FakeReader reader = new FakeReader(8106, "tun-report", null);
+            addTransport(reader.capabilities, NetworkCapabilities.TRANSPORT_VPN);
+
+            JSONObject snapshot = capture(service, reader);
+            JSONObject reportNetwork = TrackingService.buildReportNetworkObject(
+                    snapshot, new String[] {"test-ssid", "02:00:00:00:00:01", "-48"});
+            JSONObject serialized = new JSONObject(reportNetwork.toString());
+
+            assertEquals("VPN", serialized.getString("transport"));
+            assertEquals("", serialized.getString("local_ip"));
+            assertEquals("tun-report", serialized.getString("interface_name"));
+            assertEquals("test-ssid", serialized.getString("wifi_ssid"));
+            assertEquals("02:00:00:00:00:01", serialized.getString("ap_bssid"));
+            assertEquals(-48, serialized.getInt("wifi_rssi"));
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
     public void incompleteCaptureDoesNotAdvanceGenerationOrChangedAt() throws Exception {
         ServiceController<TrackingService> controller = createService();
         try {
