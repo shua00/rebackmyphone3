@@ -426,7 +426,7 @@ final class E4CrossProcessSessionHarness {
             ackWorkerBlocked = true;
             started.countDown();
             try {
-                release.await(45L, TimeUnit.SECONDS);
+                release.await(90L, TimeUnit.SECONDS);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
             } finally {
