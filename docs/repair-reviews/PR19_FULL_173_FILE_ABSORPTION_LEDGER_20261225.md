@@ -58,7 +58,7 @@ Important: tree comparison is only a path/blob inventory. A different or missing
 | Code | Disposition |
 |---|---|
 | A1 | Exact blob already present; no re-absorption. |
-| A2 | NSP-01 semantically represented; NSP-02 service wiring remains pending. |
+| A2 | NSP-01 and NSP-02 integrated; Service publication gate and real Android adapter verified on dual AVDs. |
 | R2 | TrackingService whole-file replacement rejected; selective semantics only. |
 | S1 | Source FileLogger superseded by mainline batched logger; ZL-03 D already landed. |
 | S2 | FragmentWindowPolicy superseded by mainline Builder and payload cache. |
@@ -100,7 +100,7 @@ Important: tree comparison is only a path/blob inventory. A different or missing
 | Domain | Final disposition | Integration mapping / remaining boundary |
 |---|---|---|
 | Wi-Fi NetworkCallback filter | Exact absorbed | `LanNetworkEventFilter.java` and its test have exact blobs; TrackingService callback hookup is a separately fused mainline change. Build #4541 Attempt 3 and E4 #55 were recorded as passing. |
-| NetworkSnapshotProvider | NSP-01 absorbed semantically | Provider capture/assembly is implemented through the current `NetworkReader` seam. Provider unit tests 6/6 and Android suite 619 tests passed in the recorded NSP-01 batch. `TrackingService.buildNetworkSnapshot()` wiring is NSP-02 and remains the next authorized batch. |
+| NetworkSnapshotProvider | NSP-01 + NSP-02 absorbed and verified | Provider capture/assembly remains on the current `NetworkReader` seam. NSP-02 wires `TrackingService.buildNetworkSnapshot()` through Provider, serializes capture-sequence allocation/publication under `NETWORK_STATE_LOCK`, publishes Generation only for the latest complete capture, and removes process-wide IP backfill from report construction. Three Service integration tests pass; dual-AVD API30 real `AndroidNetworkReader` reports WIFI/wlan0 and the exact guest IPv4 on both devices. |
 | Hotspot | Design accepted, implementation pending | Preserve source state-machine plus registration-fence direction. Do not copy whole TrackingService; complete bounded state/lease/receiver slice and validate on AVD/OEM. |
 | Fragment window | Source policy rejected/superseded | Keep `LanChatFragmentWindowBuilder` and payload cache. Do not add `LanChatFragmentWindowPolicy` in parallel. `LanChatFragmentRetryDispatcher` is a separate unreviewed delta and remains pending. |
 | Outbox eligibility | Design accepted, implementation pending | Complete 200-row bounded snapshot; message-level eligibility after snapshot; target-level admission owns route/ACK/attempt/endpoint; max 9 messages per pass; no keyset paging. Default TTL 7 days; terminal-history retention separate; reuse existing manual cleanup entry; capacity pools/fairness remain deferred. |
@@ -129,7 +129,7 @@ Important: tree comparison is only a path/blob inventory. A different or missing
 
 ## 6. AVD batch evidence on the audited integration SHA
 
-> **Numbering correction (2026-12-25):** Run ID `51685111361` is GitHub Build **#4552**, not #4553. The previous #4553 label in this ledger was a documentation error. The run completed successfully with all 10 jobs successful. The matching E4 Gate 1 run `51685111266` is workflow run #65 and also completed successfully.
+> **Numbering correction (2026-12-25):** Run ID `51685111361` is GitHub Build **#4552**, not #4553. The previous #4553 label in this ledger was a documentation error. The run completed successfully with all 10 jobs successful. The matching E4 Gate 1 run `51685111266` is workflow run #65 and also completed successfully. This correction is scoped to that historical Run ID only: the later, distinct Run ID `51689603108` is a real Build **#4553** for the NSP-02 implementation batch.
 
 - Final tested integration SHA: `a5dda4174f0ca779728ca1deaf7e092f70313d0a`.
 - Build #4552 / Run `51685111361`: 10/10 Jobs success.
@@ -140,14 +140,25 @@ Important: tree comparison is only a path/blob inventory. A different or missing
 - Coverage boundary: fixed Wi-Fi/API 30 dual-AVD delivery does not establish VPN, hotspot/STA+AP, active network switching, system Path-A-to-B fallback, natural discovery end-to-end, or Listener ACK-revoke race coverage.
 - No production runtime change was made in BATCH-AVD-01. No PR #19 merge was performed.
 
+## 6.1 P19-NSP-02 final evidence (2026-12-25)
+
+- Final integration SHA: `bdb9549ca8eeaf8ae31ef5758bc5518e352d28ba`.
+- Build #4556 / Run `51690112082` on SHA `6b241cb7cdf3c1f2dbc8d0598db3b25243e7daeb`: 10/10 Jobs success; E4 Gate 1 #68 / Run `51690112028`: success.
+- Build #4557 / Run `51690329842` on final SHA `bdb9549...`: 10/10 Jobs success; E4 Gate 1 #69 / Run `51690329886`: success.
+- Unit-test artifact `17810781548`: 96 suites, 623 tests, 0 failures, 0 errors; `TrackingServiceNetworkSnapshotIntegrationTest` 3/3 passed. Build #4556 artifact `17811320237` independently reported the same 623/0/0.
+- Real Android adapter on Gate 1 #69: receiver `WIFI / wlan0 / 10.0.2.17`, sender `WIFI / wlan0 / 10.0.2.16`, gateway `10.0.2.2`; both values matched the actual AVD guest `wlan0` IPv4. Sender `validated=false`, receiver `validated=true`; both snapshots complete.
+- Gate 1 #69 delivered two 2700-character messages per direction/role test, each 9 fragments with ACK bitmap `111111111`; sender Outbox status `acked`, receiver Inbox committed. Process isolation and SQLite ledgers passed.
+- Failure history retained: #4553 and #4554 failed the obsolete Python source contract; contract updated to Provider ownership and passed in #4555 onward. #4555 attempt 1 topology UDP echo failed; attempt 2 passed. Build #4556 and #4557 topology smoke passed. No failure was hidden or deleted.
+- Coverage boundary: AVD validates API30 Wi-Fi adapter and Service publication behavior, not VPN/mobile/Hotspot/OEM network behavior. Those remain separate NET-CB/Hotspot/real-device work.
+- No production runtime change; no PR #19 merge.
+
 ## 7. Next execution order
 
-1. `P19-NSP-02`: wire the accepted Provider into TrackingService under the existing reconcile/write gate; add adapter/system-facing tests before declaring it complete.
-2. `P19-OUTBOX-ELIGIBILITY`: implement only the accepted minimum message-level eligibility + target-level admission contract; do not reopen capacity pools or keyset paging.
-3. `P19-PEER-DISCOVERY-RECOVERY`: implement the already reviewed unified peer-state/backoff fusion; do not add a second timer or standalone competing owner.
-4. `P19-HOTSPOT-LISTENER-FENCE`: implement the accepted source state-machine/registration-fence direction with AVD and OEM acceptance.
-5. `P19-STAGE0-CROSSPLATFORM`: integrate real-socket E2E, recovery scan, listener process isolation, and Windows/POSIX server2 lifecycle tests with their runtime changes.
-6. Review remaining path-snapshot/instance-token/fresh-route, broadcast-port, fragment-retry, transmit-order, INIT-04 and build-identity deltas only as bounded batches. Diagnostics bundle and Armbian packaging remain deferred.
+1. `P19-OUTBOX-ELIGIBILITY`: implement only the accepted minimum message-level eligibility + target-level admission contract; no capacity pools or keyset paging.
+2. `P19-PEER-DISCOVERY-RECOVERY`: implement the already reviewed unified peer-state/backoff fusion; no second timer or standalone competing owner.
+3. `P19-HOTSPOT-LISTENER-FENCE`: implement the accepted source state-machine/registration-fence direction with AVD and OEM acceptance.
+4. `P19-STAGE0-CROSSPLATFORM`: integrate real-socket E2E, recovery scan, listener process isolation, and Windows/POSIX server2 lifecycle tests with their runtime changes.
+5. Review remaining path-snapshot/instance-token/fresh-route, broadcast-port, fragment-retry, transmit-order, INIT-04 and build-identity deltas only as bounded batches. Diagnostics bundle and Armbian packaging remain deferred.
 
 ## 8. Complete file-level register (173/173)
 
@@ -193,9 +204,9 @@ Tree comparison values: `EXACT` = same blob; `DIFFERENT` = same path exists but 
 | 36 | `app/src/main/java/com/example/devicefinder/LanTransferPathSet.java` | `c947c3b05c82` | `a4791169baf9` | DIFFERENT | P10 | Source primaryWifiNetwork/route fingerprint delta pending. |
 | 37 | `app/src/main/java/com/example/devicefinder/MainActivity.java` | `a11ecb076fdd` | `673f43c3b6d2` | DIFFERENT | P9 | INIT-04 UI/re-entry delta not finally disposed. |
 | 38 | `app/src/main/java/com/example/devicefinder/MyAccessibilityService.java` | `6522ddf5c6e2` | `2c283cff15eb` | DIFFERENT | P9 | INIT-04 wake/re-entry delta not finally disposed. |
-| 39 | `app/src/main/java/com/example/devicefinder/NetworkSnapshotProvider.java` | `f400285175d0` | `cab86e138943` | DIFFERENT | A2 | NSP-01 semantically integrated; NSP-02 TrackingService wiring pending. |
+| 39 | `app/src/main/java/com/example/devicefinder/NetworkSnapshotProvider.java` | `f400285175d0` | `cab86e138943` | DIFFERENT | A2 | NSP-01/02 integrated; real Android adapter exercised on both API30 AVDs; Provider seam retained. |
 | 40 | `app/src/main/java/com/example/devicefinder/SmsReceiver.java` | `a778496c0b50` | `6efd51f4bf47` | DIFFERENT | P9 | INIT-04 SMS wake/re-entry delta not finally disposed. |
-| 41 | `app/src/main/java/com/example/devicefinder/TrackingService.java` | `8aeaad3e9481` | `b3002c4393d2` | DIFFERENT | R2 | Whole-file source replacement explicitly rejected; selected semantics only. |
+| 41 | `app/src/main/java/com/example/devicefinder/TrackingService.java` | `8aeaad3e9481` | `b3002c4393d2` | DIFFERENT | R2 | Whole-file source replacement rejected; NSP-02 Provider-backed snapshot, serialized latest-complete Generation publication and no global IP backfill selectively integrated. |
 | 42 | `app/src/main/java/com/example/devicefinder/diagnostics/DiagnosticBundleExporter.java` | `67ebb09e87e8` | — | MISSING | D4 | Bundle exporter absent; defer until a concrete diagnostic need. |
 | 43 | `app/src/main/java/com/example/devicefinder/diagnostics/DiagnosticHistoryActivity.java` | `1579083e376b` | `0078042d8d63` | DIFFERENT | P12 | Keep current diagnostic UI; source metadata additions pending. |
 | 44 | `app/src/main/java/com/example/devicefinder/diagnostics/DiagnosticJsonReport.java` | `fff81474fddc` | `ef3678b86e11` | DIFFERENT | P12 | Keep current report model; source build-identity metadata pending. |
@@ -229,7 +240,7 @@ Tree comparison values: `EXACT` = same blob; `DIFFERENT` = same path exists but 
 | 72 | `app/src/test/java/com/example/devicefinder/LanMultiNetworkLifecycleStressTest.java` | `45957d0016a3` | — | MISSING | P13 | Source multi-network stress test has no exact current equivalent. |
 | 73 | `app/src/test/java/com/example/devicefinder/LanNetworkEventFilterTest.java` | `04a80dae46d8` | `04a80dae46d8` | EXACT | A1 | Exact source blob already present. |
 | 74 | `app/src/test/java/com/example/devicefinder/LanNetworkPathTest.java` | `ac835853f6b9` | `eb922aa3a365` | DIFFERENT | P10 | Source path-role classification delta pending. |
-| 75 | `app/src/test/java/com/example/devicefinder/LanNetworkSnapshotBuilderTest.java` | `92af5e952dbd` | — | MISSING | A2 | Covered by current Provider capture/assembly tests; NSP-02 remains pending. |
+| 75 | `app/src/test/java/com/example/devicefinder/LanNetworkSnapshotBuilderTest.java` | `92af5e952dbd` | — | MISSING | A2 | Source test file not copied; its capture/assembly semantics map to current Provider tests plus the new Service publication tests and Gate 1 real-adapter smoke. |
 | 76 | `app/src/test/java/com/example/devicefinder/LanPathLifecycleTest.java` | `7fd4fd1375cb` | `ad1d57fdd396` | DIFFERENT | P10 | Source path-snapshot fingerprint delta pending. |
 | 77 | `app/src/test/java/com/example/devicefinder/LanPeerDiscoveryBackoffTest.java` | `e388347b0f38` | — | MISSING | D2 | Backoff test pending with the accepted unified peer-state implementation. |
 | 78 | `app/src/test/java/com/example/devicefinder/LanPeerHelloDeduplicatorTest.java` | `574cd8a942d2` | — | MISSING | F1 | Map dedupe semantics to the existing peer-state owner. |
@@ -308,7 +319,7 @@ Tree comparison values: `EXACT` = same blob; `DIFFERENT` = same path exists but 
 | 151 | `tests/test_lan_multi_peer_acceptance.py` | `8766cd2ac5ff` | `44067974f35a` | DIFFERENT | T1 | Current and source test method names match; retain current integration test. |
 | 152 | `tests/test_lan_network_event_filter_contract.py` | `6a67e26dc38f` | — | MISSING | T2 | Covered by current Android NetworkEventFilter tests; no duplicate static contract. |
 | 153 | `tests/test_lan_p2p_acceptance_gate.py` | `dc1e0c3646e0` | — | MISSING | T2 | Superseded by Build workflow and E4 Gate 0/1; no duplicate top-level gate. |
-| 154 | `tests/test_lan_p2p_core.py` | `12234cca60bc` | `964675e81d84` | DIFFERENT | P8 | Keep larger current suite; 28 source-only Stage-0 lifecycle/recovery tests need matching runtime and CI. |
+| 154 | `tests/test_lan_p2p_core.py` | `12234cca60bc` | `964675e81d84` | DIFFERENT | P8 | Keep larger current suite; 28 source-only Stage-0 lifecycle/recovery tests still need matching runtime and CI. Python contract was updated to assert Provider-owned pre-M DHCP identity and Service Provider wiring. |
 | 155 | `tests/test_lan_p2p_network_paths.py` | `767fa1818864` | `54f27f847b51` | DIFFERENT | P7 | One source-only point-to-point tunnel exclusion test remains. |
 | 156 | `tests/test_lan_p2p_real_socket_e2e.py` | `22bb45fa630f` | — | MISSING | P8 | Accepted cross-platform real-socket Stage-0 test, not yet integrated. |
 | 157 | `tests/test_lan_p2p_recovery_scan.py` | `167b7c1d18ab` | — | MISSING | P8 | Accepted recovery-scan Stage-0 test, not yet integrated. |

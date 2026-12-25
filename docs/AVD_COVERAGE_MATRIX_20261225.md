@@ -69,3 +69,15 @@ VPN 与底层 Wi-Fi/移动网络并存、Hotspot/AP/STA+AP、AP roaming、多接
 
 
 **编号勘误：** 本矩阵中原写 Build #4553 / Build #4553 topology job，正确均为 Build **#4552**（Run ID `51685111361`）。该 run 的 topology smoke job 已完成且成功。
+
+
+## 8. NET-SNAP-01 / P19-NSP-02 最新覆盖状态（2026-12-25）
+
+| 项目 | 状态 | 最终证据 | 仍未覆盖 |
+|---|---|---|---|
+| Provider capture/assembly（FakeReader seam） | PASS | NSP-01 Provider unit tests；Build #4556/#4557 单测套件 | 真实系统接口仍需以 AVD/实机验证，不把 FakeReader 等同真实 adapter |
+| TrackingService Provider 接入与 Generation 发布 | PASS | `TrackingServiceNetworkSnapshotIntegrationTest` 3/3；Build #4557 artifact `17810781548` | 多 Service 实际并发/系统回调顺序另属 NET-CB-01 / SERVICE-RECOVERY-01 |
+| AndroidNetworkReader 真机系统 API adapter | PASS（API30 Wi-Fi AVD） | E4 Gate 1 #69 Run `51690329886`，artifact `17810432337`；sender `10.0.2.16/wlan0`、receiver `10.0.2.17/wlan0`，Transport WIFI，IP 与 wlan0 一致 | VPN、mobile-only、Hotspot/STA+AP、VPN+Wi-Fi coexistence、OEM 行为 |
+| E4 Gate 1 production delivery | PASS | Build #4557 10/10；Gate 1 #69 success；两条 2700-char / 9-fragment / final ACK / Inbox commit | 不代表自然发现、Path A→B、ACK revoke race 全部覆盖 |
+
+**CI 收敛：** Build #4556 Run `51690112082` 和 #4557 Run `51690329842` 均 10/10 Jobs success；Gate 1 #68/#69 均 success。Build #4555 首次 topology smoke failure 已在 attempt 2 成功，且后续 #4556/#4557 再次通过。旧 Python contract 失败在 Provider 归属契约修正后通过。生产 runtime 未改。

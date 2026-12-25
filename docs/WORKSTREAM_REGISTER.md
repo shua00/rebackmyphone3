@@ -1170,3 +1170,14 @@ BATCH-AVD-01 最终集成 SHA `a5dda4174f0ca779728ca1deaf7e092f70313d0a`：Build
 
 
 **编号勘误：** 本节原写 Build #4553，正确编号为 Build **#4552**（Run ID `51685111361`）；10/10 Jobs success。E4 Gate 1 #65 编号正确。
+
+
+### 71. P19-NSP-02 Service 接入完成
+
+**状态：DONE / integration only / no production runtime change.** 最终 tested SHA `bdb9549ca8eeaf8ae31ef5758bc5518e352d28ba`。TrackingService 现经 NetworkSnapshotProvider 生成网络快照；最新采集序列分配与 Generation 发布在同一 `NETWORK_STATE_LOCK` 下，只有最新完整快照可推进 Generation；不完整快照不会触发网络切换副作用，report 不再用全局 IP 扫描补当前网络地址。
+
+Build #4556 `51690112082` 和 #4557 `51690329842` 均 10/10 Jobs success；E4 Gate 1 #68 `51690112028` 与 #69 `51690329886` 均 success。最终 SHA 单测报告 96 suites / 623 tests / 0 failures / 0 errors，新增 Service 集成测试 3/3。Gate 1 #69 在两台 API30 AVD 上真实验证 `AndroidNetworkReader`：sender `10.0.2.16/wlan0`、receiver `10.0.2.17/wlan0`，并完成双向长消息 9-fragment ACK 和 Inbox 持久化。
+
+#4553/#4554 的旧 Python contract 失败已由更新后的 Provider 归属契约修复并在后续 CI 通过；#4555 topology smoke 首次失败，attempt 2 成功，后续 #4556/#4557 也成功。失败历史保留。覆盖边界仍不包含 VPN、移动网络、Hotspot/STA+AP/OEM。
+
+下一批：`P19-OUTBOX-ELIGIBILITY`，严格按已接受的最小方案实施，不扩展容量分池、公平调度或 keyset paging。

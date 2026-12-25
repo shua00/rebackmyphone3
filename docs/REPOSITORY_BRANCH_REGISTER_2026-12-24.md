@@ -236,3 +236,11 @@ ZL-03 A/B/D 与 ZL-04 已从待吸收队列移除；ZL-03 C 的 full per-peer pa
 
 
 > **编号勘误：** 本登记 §9.5 / §10 原写 Build #4553；正确为 Build **#4552**，Run ID `51685111361`。Gate 1 #65（Run ID `51685111266`）编号正确。
+
+
+## 10.2 P19-NSP-02 与 Actions 编号后续核对（2026-12-25）
+
+- 本分支仍是生产文档权威；NSP-02 runtime/test 只进入 `integration/device-finder-mainline`，最终 SHA `bdb9549ca8eeaf8ae31ef5758bc5518e352d28ba`。
+- Build #4556 `51690112082`、Build #4557 `51690329842` 均 10/10 Jobs success；E4 Gate 1 #68 `51690112028`、#69 `51690329886` 均 success。Build #4557 对应真实 Android adapter dual-AVD test；623 unit tests 0 failures/errors。
+- **编号区分：** Run `51685111361` 实际为 #4552（此前误标 #4553）；新发生的真实 Build #4553 是 Run `51689603108`，#4554 是 `51689690809`。两者因旧 Python contract fail，修订后 #4555+ 通过。#4555 `51689900303` attempt 1 topology failure，attempt 2 success。
+- 旧 Build #4553 错标的更正不代表禁止后续真实 run 使用编号 #4553；所有后续编号以 GitHub run metadata 为准。

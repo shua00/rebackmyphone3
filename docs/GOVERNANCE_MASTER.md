@@ -2419,3 +2419,15 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 
 
 **Actions 编号勘误（2026-12-25）：** 原 §3.112 所称 Build #4553 应为 **Build #4552**（Run ID `51685111361`）；GitHub 实际记录为 10/10 Jobs success。E4 Gate 1 #65（Run ID `51685111266`）success。原编号属于文档误记，不是另一轮运行。
+
+
+### 3.113 P19-NSP-02 Service 接入与真实 Android adapter 验收完成（2026-12-25）
+
+- 集成分支最终 tested SHA：`bdb9549ca8eeaf8ae31ef5758bc5518e352d28ba`。`TrackingService.buildNetworkSnapshot()` 已接入 `NetworkSnapshotProvider`；capture sequence 分配与 Generation 发布共用 `NETWORK_STATE_LOCK`，仅 latest complete capture 可更新 signature/Generation；不完整快照不触发网络切换副作用；report 不再使用全局 `DeviceInfoUtils.getLocalIpAddress()` 回填当前 Network 的空地址。
+- Service 集成测试 3/3：VPN 地址不跨接口回填、不完整快照不推进 Generation、旧并发采集不能覆盖新采集。Build #4556/#4557 的 Android 单测报告均为 96 suites、623 tests、0 failures、0 errors。
+- Build #4556 Run `51690112082` 10/10 Jobs success；E4 Gate 1 #68 Run `51690112028` success。Build #4557 Run `51690329842` 10/10 Jobs success；E4 Gate 1 #69 Run `51690329886` success。
+- Gate 1 #69 在两台 API30 AVD 上真实执行 Android adapter：sender `WIFI/wlan0/10.0.2.16`，receiver `WIFI/wlan0/10.0.2.17`，gateway `10.0.2.2`；与各自 wlan0 地址一致。两条 2700 字符消息各 9 fragments、ACK bitmap `111111111`、Outbox acked、Inbox committed；独立进程和 SQLite 验收通过。
+- 失败处理记录：#4553/#4554 旧 Python 契约失败后更新测试归属并在后续 CI 通过；#4555 首次 topology smoke 失败，attempt 2 成功；#4556/#4557 topology smoke 成功。保留所有失败证据。
+- 证据边界：当前 AVD 真实 adapter 验收覆盖 API30 Wi-Fi；不代表 VPN、移动网络、Hotspot/STA+AP 或 OEM 真实无线验收完成。后续按专项推进。
+- 本批仅修改长期集成分支 runtime/test；生产分支只记录决策与证据，没有生产 runtime 变更，也未合并 PR #19。
+- 下一批按既有授权推进 `P19-OUTBOX-ELIGIBILITY`，不重开已完成的 Outbox 方案比选。

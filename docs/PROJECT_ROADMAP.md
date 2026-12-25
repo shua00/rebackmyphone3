@@ -326,3 +326,13 @@ INIT-04/Stage-0 由内部 PR #19 继续审查；ZL-03 A–D 由内部 PR #17 继
 
 
 **编号勘误（2026-12-25）：** 本节原写 Build #4553，正确编号为 **#4552**（Run ID `51685111361`）；该 run 10/10 Jobs success。
+
+
+## 24.3 P19-NSP-02 完成与下一批（2026-12-25）
+
+- `P19-NSP-02` 已完成：`TrackingService.buildNetworkSnapshot()` 接入 Provider；最新采集序列与 Generation 发布在同一锁内，只有最新完整快照推进 Generation；不完整快照不触发网络切换副作用；移除 report 的全局 IP 回填。
+- 最终集成 SHA：`bdb9549ca8eeaf8ae31ef5758bc5518e352d28ba`。Build #4557 `51690329842` 10/10 Jobs success；E4 Gate 1 #69 `51690329886` success。Build #4556 `51690112082` 10/10、Gate 1 #68 `51690112028` success。
+- 单测 623/623，失败 0、错误 0；Service 专项 3/3。Gate 1 #69 两端真实 adapter 均为 WIFI/wlan0，IP 与 guest wlan0 一致；双向长消息 9-fragment ACK 和 Inbox 持久化成功。
+- #4553/#4554 旧 Python contract failure 已修正；#4555 topology smoke attempt 1 failure、attempt 2 success；后续 #4556/#4557 topology smoke success。失败证据保留。
+- 覆盖范围仅为 API30 AVD Wi-Fi；VPN/mobile/Hotspot/STA+AP/OEM 仍是独立后续专项。无生产 runtime 修改，无 PR #19 merge。
+- 下一批：`P19-OUTBOX-ELIGIBILITY`，严格按已接受的消息级 eligibility + 目标级 admission 最小方案实施。

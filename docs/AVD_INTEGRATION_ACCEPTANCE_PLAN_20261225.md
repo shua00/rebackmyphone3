@@ -154,3 +154,14 @@ Skill/模板只负责流程和判定；测试代码负责断言；AVD Harness �
 
 
 **编号勘误：** 本计划 §9 原写 Build #4553；正确编号为 Build **#4552**（Run ID `51685111361`），10/10 Jobs success。E4 Gate 1 #65（Run ID `51685111266`）success。
+
+
+## 10. P19-NSP-02 最终验收（2026-12-25）
+
+- Integration tested SHA：`bdb9549ca8eeaf8ae31ef5758bc5518e352d28ba`。
+- Build #4556 `51690112082` 与 #4557 `51690329842`：均 10/10 Jobs success；E4 Gate 1 #68 `51690112028` 与 #69 `51690329886`：均 success。
+- `TrackingServiceNetworkSnapshotIntegrationTest` 3/3：VPN 空 IPv4 不跨接口回填；不完整快照不推进 Generation/changed_at；旧 in-flight capture 不覆盖更新 capture。Build #4557 单测 artifact `17810781548`：96 suites、623 tests、0 failures、0 errors。
+- Gate 1 #69 在两台独立 API30 AVD 上真实执行 AndroidNetworkReader：sender `WIFI/wlan0/10.0.2.16`、receiver `WIFI/wlan0/10.0.2.17`、gateway `10.0.2.2`；两端地址均与各自 guest wlan0 相符。Gate 1 两条 2700 字符消息各 9 fragments，ACK bitmap `111111111`，Outbox acked，Inbox committed；进程/SQLite 隔离通过。
+- Gate 0 dual-AVD direct UDP topology smoke：#4556、#4557 success。#4555 attempt 1 failure、attempt 2 success，保留为环境瞬时失败及重测记录。
+- 证据边界：本次真实 adapter 覆盖 API30 Wi-Fi；VPN、移动网络、Hotspot/STA+AP、活动网络切换、OEM 系统仍未由本批 AVD 证明。
+- 生产 runtime 未修改；不等于整个 LAN P2P 全部验收完成。
