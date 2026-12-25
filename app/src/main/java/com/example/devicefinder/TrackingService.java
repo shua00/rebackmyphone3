@@ -11596,6 +11596,8 @@ public class TrackingService extends Service implements LocationListener {
         // Permanently revoke this Service instance's wake timer before scheduler shutdown.
         lanChatOutboxWakeTimer.close();
         synchronized (lanChatRouteProbeLock) { lanChatRouteProbeLastAtMs.clear(); }
+        pendingPeerChallengeReservationTokens.clear();
+        lanPeerDiscoveryBackoff.clear();
 
         if (startupThread != null) {
             startupThread.interrupt();
