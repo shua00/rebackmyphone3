@@ -1,0 +1,330 @@
+# Device Finder 累计分支审计与选择性吸收台账
+
+> 文档类型：持续审计检查点（非吸收授权）
+> 日期：2026-12-25
+> 仓库：`shua00/rebackmyphone3`
+> 当前审计主线：`integration/device-finder-mainline`
+> 固定源码基线：`69a035faad62d96dd06499d46d29d7de0b2d80d0`
+> 生产权威分支：`feature/lan-p2p-v2-only`
+> 状态：`AUDIT_IN_PROGRESS / READ_ONLY_SOURCE_REVIEW / NO_RUNTIME_ABSORPTION`
+
+## 0. 恢复入口与硬性规则
+
+本文件是本轮分支审计的累计检查点。对话中断后，先读本节、§1、§2、§9，再按“下一步”继续；不要重新执行已经完成的分支谱系盘点或重复审查已标记完成的功能。
+
+1. 当前 integration HEAD 必须先从 GitHub 重新读取；若变化，记录新 HEAD，并只复核受影响差异，不覆盖历史基线。
+2. 生产权威仍是 `feature/lan-p2p-v2-only`。integration、test、audit 分支的代码/CI不能描述成生产已同步或生产已验证。
+3. 当前工作只做审计和文档记录；不改 runtime、不合并 PR、不部署、不安装 APK、不启动真机测试。后续若需实现或吸收，必须按专题取得明确授权。
+4. 不整分支合并；按功能/文件/语义选择性吸收。旧分支中的同名文件不等于当前缺失；不同文件名也不等于功能缺失。
+5. CI 证据绑定精确 tested SHA、Run ID 和 Job 终态。测试分支通过不等于当前 integration 或生产通过；当前源码静态相似也不能替代当前 HEAD 复测。
+6. 保持项目不变量：即时可靠通信、项目感知、事件驱动、近零空闲能耗。不得用 1 秒轮询、重复 timer 或全局扫描掩盖调度缺陷；不得增加 TrackingService 的无边界复杂度，优先抽取内聚职责和窄接口。
+7. 重要更正追加到 §8；不得静默覆盖旧结论。所有候选最终进入 FEATURE_ABSORPTION_LEDGER、INTEGRATION_GAP_REGISTER、BRANCH_DISPOSITION 和 CI_EVIDENCE_INDEX。
+
+## 1. 固定基线与分支治理
+
+### 1.1 当前固定 HEAD
+
+| 对象 | 分支/提交 | 说明 |
+|---|---|---|
+| integration | `69a035faad62d96dd06499d46d29d7de0b2d80d0` | 本轮代码审计基线 |
+| INIT-04 | `test/zte-init04-ready-gate-20261216` @ `4d0e0a512aff9a8e9eef5051eeaed264c15ad0aa` | READY Gate 基线 |
+| Recovery | `test/lan-p2p-recovery-init04-integration-20261217` @ `e2e72ea1e1b509f35fbc48379a6ec61fa4576908` | INIT-04 后继 |
+| Three-Service | `test/stage0-three-service-e2e-20261218` @ `4ac2c6e5b750335f7d2c6c67927da5df53e23819` | 三服务进程测试历史节点 |
+| Cross-Platform | `test/stage0-cross-platform-faults-20261218` @ `4331df0185300fc3ccc3e00cb03c8de0e6f03a29` | INIT-04 Stage-0 主要候选审查入口 |
+| Audit | `audit/lan-p2p-third-party-package-20261217` @ `068261cc057d0b38012531e5df53e87a7f907a23` | U01-U38 独立审计资产 |
+| ZL-03 | `integration/zl03-a-d-20261223` @ `5cadabf54fd4ae5dcb345bb9dcf2f920298570b1` | 与当前 integration 分叉 |
+| PR #21 | `integration/rescue2-fragment-899-regression-20261225` @ `bed89f22bcc81a6adc2afbd64d3766f8c92dd866` | 当前 integration 上的测试候选 |
+
+### 1.2 谱系结论
+
+- INIT-04 → Recovery：54 commits ahead / 0 behind。
+- INIT-04 → Three-Service：56 ahead / 0 behind。
+- INIT-04 → Cross-Platform：95 ahead / 0 behind。
+- Recovery → Three-Service：2 ahead / 0 behind。
+- Three-Service → Cross-Platform：39 ahead / 0 behind。
+- 以上是 Stage-0 内部继承关系，不代表它们是当前 integration 的祖先。
+- INIT-04、Recovery、Three-Service、Cross-Platform、Audit 相对当前 integration 均为分叉审查对象；Audit 分支不整体吸收。
+- 当前 integration 与生产权威分支也处于 diverged 状态；不可把 commit ahead 数量当成“待生产吸收功能数”。
+
+### 1.3 44 分支盘点边界
+
+44 个远端分支的第一轮 HEAD/merge-base/ahead-behind/文件差异规模盘点已完成。此项只是谱系清点，不代表 44 个分支均完成逐文件/行为审计。下一轮按功能重叠和历史来源分组，避免同一成果在多个旧分支重复排批。
+
+## 2. 统一分支与 PR 处置
+
+| 来源 | 当前状态/事实 | 处置 |
+|---|---|---|
+| PR #11 INIT-04 READY | Open；后续已由 PR #12 合入 Recovery | 历史验证入口，不作为当前 integration 吸收入口 |
+| PR #12 INIT-04 → Recovery | 已合并到 Recovery | 谱系证据 |
+| PR #14 Recovery → Three-Service | Draft/Open | Stage-0 内部历史节点 |
+| PR #15 Three-Service → Cross-Platform | Draft/Open | 以 Cross-Platform 为最终审查入口 |
+| PR #16 Rescue2 diagnostics | Closed/unmerged | 只提取差异化测试和诊断资产 |
+| PR #17 ZL-03 A-D | Draft/Open，45 files，base stale | 按功能选择性审查，不整分支合并 |
+| PR #19 Stage-0 | Draft/Open，173 files，base stale | 173 文件旧清单需以当前 69a HEAD 重新映射 |
+| PR #20 Rescue2 receive regression | 已合并，merge commit `69a035fa...` | 已在当前 integration；不重复吸收 |
+| PR #21 Rescue2 fragment 899 regression | Open；base 正是 `69a035fa...`；head `bed89f22...` | `TEST_ONLY_PRIORITY_CANDIDATE`；10/10 checks success；未合并 |
+| `fix/p0-ts-net-01-primary-ingress-lease` | 旧版 P0 前驱 | 由 Cross-Platform 演进版统一审查，不单独排批 |
+| `fix/p0-no-wifi-lease` | 关键语义已在当前主线 | `ALREADY_PRESENT`，不重吸收 |
+| `integration/ts-lc-listener-ack-gate`、`integration/ts-reg-03-unregister-cleanup` | ServiceRegistrationGate/测试 Blob 与当前主线匹配 | `ALREADY_PRESENT` |
+| `test/r-ack-receipt-race`、`test/r-ack-retry-gate-cleanup` | ACK Receipt 核心类/测试与当前主线匹配或被更新实现替代 | 合并为历史证据，不重复排批 |
+| `fix/ci-test-lifecycle-races` | DiagnosticExecutor 测试已在当前主线；生命周期测试更完整 | `ALREADY_PRESENT_OR_SUPERSEDED` |
+| `test/fragment-build-observability-20261222` | 独立 16 commits；最终 HEAD 10/10 checks | Timing/diagnostic 选择性候选；WakeLock 待性能/能耗测量 |
+| `test/rescue2-fragment-diagnostics-20261222` | 独立测试/诊断资产；PR #16 closed | 不整体吸收，保留差异化故障注入测试 |
+| `fix/rs-ch-minimal-packages-20261213` + `fix/source-identity-header-safety-20261213` | 逻辑连续的 Build Identity/最小包/Header Tool 工作线 | 合并为一个逻辑审查单元，四个独立功能批次 |
+| `archive/rescue2-diagnostics-2026-11-27` | 历史归档 | 不吸收 |
+
+### 2.1 PR #17 ZL-03 A-D 的当前语义状态
+
+- **A Target Build Admission**：当前已有 `LanChatTargetBuildAdmission`（SHA `32e1424478bfc204fb57814f83e67304859b3feb`）并接入 TrackingService；候选独有测试“changed verified endpoint bypasses same-endpoint cooldown without resetting budget”当前测试中缺失，列为 test-only coverage candidate。
+- **B Outbox Wake Planner**：当前已有演进版 `LanChatOutboxWakePlanner`（SHA `342900b407a8ee94be6182dc96657bb6f4b9d600`），并组合 PeerDiscoveryBackoff/单一 WakeTimer；不复制旧 helper。
+- **C Fragment Packet Cache**：候选整包 per-message×peer cache 不吸收。当前 `LanChatFragmentPayloadCache`（SHA `b87b23b8e9367a720f14923910e2ca52bbc7cc18`）+ `LanChatFragmentWindowBuilder`（SHA `3d53dea3c9c1e10d75ad40487f77c3a3c5630721`）缓存消息级 payload、只编码当前缺失窗口，属于演进/替代设计。
+- **D FileLogger Batch I/O**：当前 FileLogger（SHA `b0dbc3592726c3468c9ef2e92f16ac2bb90ea4aa`）已有有界队列/批量写/合并/清理节流；11 项测试，等价实现已存在。
+- **重要谱系更正**：PR #17 head `5cadabf54fd4ae5dcb345bb9dcf2f920298570b1` 与当前 integration `69a035fa...` 是 `diverged`，共同祖先 `6d48010604b84ab0e2e235f703e82c1efdaed69c`；不能标记为当前 integration ancestor。PR #17 head 自身 8/8 checks；当前 integration HEAD 10/10 checks。两者均不能替代逐功能比较。
+
+## 3. U01-U38 审计发现映射（当前 integration 源码状态）
+
+状态说明：
+- `SOURCE_CONFIRMED`：当前源码路径/语义已核实，不代表当前 HEAD 已运行专项回归。
+- `RERUN_REQUIRED`：Audit 旧 Run 不足以证明当前 HEAD，必须在当前基线适配并复测。
+- `CONDITIONAL`：依赖真实设备/多进程/产品语义条件，尚无生产故障证据。
+- `NOT_CONFIRMED`：测试未复现或当前调用链已有保护。
+- `TEST_CANDIDATE`：测试资产有价值，尚未进入当前 integration。
+
+| ID | 级别 | 当前结论 | 当前处置/下一步 |
+|---|---|---|---|
+| U01 | HIGH | Android API30/34 JSON canonicalization 对斜杠转义与 Python 默认 JSON 字节不同；URL 等消息字段可能导致 HMAC 输入字节不一致；非 BMP 扩展键排序也需跨端固定 | `PROTOCOL_CANONICALIZATION`；API30/35 ART + Python 双向 golden vectors |
+| U02 | HIGH | server2 用户指定未知 IP 时，空 fixed Peer 集合可能退化为全接口/全网广播，扩大目标范围 | 当前源码确认；保留原始 IP 目标意图，定向发现或明确失败；当前 HEAD loopback 回归待补 |
+| U03 | MEDIUM | Python Fragment Session 注释称 completed tombstone，但实际 TTL 未延长；过期后重放尾片会创建不完整 Session，无法恢复最终 ACK | 当前源码确认；超过 TTL 的 final-ACK replay regression |
+| U04 | MEDIUM | Python Fragment Session 数量/字节预算全局 COUNT/SUM，不按 Peer/receiver scope 公平隔离 | 当前源码确认；按 Peer/Scope 配额和公平性测试 |
+| U05 | LOW | BoundedPacketDispatcher close/submit 竞态可能出现 submit 返回成功但任务无人消费；限于 shutdown 路径 | Audit Run 竞态证据；当前调用影响/修复方案待核实 |
+| U06 | LOW | Python Worker 虽可由 ACK 事件唤醒，但仍每秒 wait/scan；chat.py/rescue2.py 新 Outbox 路径未主动 wake | `PYTHON_RECOVERY_WORKER_AND_ENDPOINT_AUTHORITY`；deadline/event scheduler + idle wake 测量 |
+| U07 | MEDIUM | 当前 server2 worker/supervisor 为无限循环，无统一 Stop Event/退出围栏 | 与 U06 同批；候选 Stop Event 传递本身还有缺陷 |
+| U08 | MEDIUM | server2 chat.ack active-route 分支将 Peer 类型硬编码为 android/android-main，可能覆盖 Rescue2 身份 | 当前源码确认；按已认证 envelope 保留/验证服务类型 |
+| U09 | MEDIUM | Rescue2 上传先按 Content-Length 读 body 后验 token；gzip 解压无展开大小上限 | 当前源码确认；读取前限长、认证后有界解压/并发/时间预算 |
+| U10 | MEDIUM | 当前 Fragment Builder 对 bitmap `1111111101000000` 仍可能重发 `[8,10,11,12,13,14,15]`，选择性洞重传预期仅 `[8]` | 当前源码语义确认；测试/修复需覆盖尾部超时恢复、Path A→B、Lease 失效 |
+| U11 | MEDIUM | Android Fragment attempt 先记账后查 ACK；ACK 竞态导致所有 datagram 被跳过时可能消耗未发送 attempt，缺 reservation 身份绑定退款 | 需引入 reservation token/compare-release，不能简单 attempt_count-1 |
+| U12 | MEDIUM | Android Fragment Session 32 个全局 cap、2MiB 全局 cache budget，未按 Peer/receiver scope 隔离 | 当前 Store SQL 确认；与 U04 分开测试/修复 |
+| U13 | MEDIUM | Android JSONObject/JSONTokener 宽松语法；需要评估单引号/注释/尾随数据严格性和兼容性 | parser strictness hardening；非已证实 HMAC 绕过 |
+| U14 | LOW | API30/34 Robolectric 深度 JSON 530 array/175 object 未复现 StackOverflow | 保留 ART 真机待验证，不列确认故障 |
+| U15 | CONDITIONAL | Broadcast challenge 可在短有效窗口由多个 Peer×Path 响应；当前 PathRegistry 支持同 Peer 多 Path | 保留 multipath 语义；不得简单改为 nonce 单次消费 |
+| U16 | LOW | Python record_peer/challenge API 将业务拒绝与 DB 异常折叠为 False，调用方难以诊断 | 错误分类/可观测性改进，不是已证实数据损坏 |
+| U17 | MEDIUM | Android NetworkInterface 枚举未显式过滤 isPointToPoint；无真实 OEM P2P 错误路径复现 | OEM 网络分类待验证；不能误过滤 Wi-Fi Direct |
+| U18 | LOW | Android message_id 可含控制字符；FileLogger 只处理 CR/LF；日志先写内存/Logcat | schema/log hygiene；验证真实 CR/LF/C0/C1 通过所有 sink |
+| U19 | LOW | RouteBinding accessor 未独立比较完整 PathVersion，但真实发送路径还检查 Lease/Owner/Registry | 防御性 API 契约改进；无已证实 stale-route bypass |
+| U20 | LOW | Fingerprint collision 只有理论可能，无错误路由实证 | 保留观察，不先改 hash 方案 |
+| U21 | NOT_CONFIRMED | 生命周期原子性测试覆盖较好 | 保留现有证据，不重复移植 |
+| U22 | LOW | legacy setTargets deadline 不一致只出现在 SharedPreferences 迁移路径 | 无当前投递影响证据；低优先级 |
+| U23 | NOT_CONFIRMED | Python schema bootstrap 正常入口/Worker 调用前已有 ensure schema | API 前置条件记录，不列当前故障 |
+| U24 | NOT_CONFIRMED | 本地 READY bit 可能残留 true，但 Owner revoke 后 Runtime Lease/Owner/Service gate 阻止实际消费 | 不把 READY bit 单独当授权；无绕过证据 |
+| U25 | LOW | NetworkEventFilter Map 各自最多 32 项；事件合并/PathVersion 去重，额外 reconcile 有界 | 低优先级性能监测 |
+| U26 | TEST_CANDIDATE | Audit 分支 Android Fragment receive 测试比当前多 7 项跨 Path/并发/迟到尾片场景 | 适配当前接口后优先 test-only 吸收 |
+| U27 | MEDIUM | Pairing ReplayGuard 256 全局槽位、120s TTL；TCP Transport 在 Host 活动会话准入前消耗槽位；三个生产类 Blob 与 Audit 完全相同 | Audit Run `50198652198` 6/6 loopback；当前 HEAD 需重跑，先做会话准入/身份验证再占容量 |
+| U28 | MEDIUM | Python Worker due Peer 查询与 known Peer snapshot 分开；endpoint/status/lease 可在两次查询间变化，后续直接使用当前 endpoint | 与 U06/U07/U08 同批，原子 Peer/Path/Lease provenance snapshot |
+| U29 | NOT_CONFIRMED | 两端 duplicate JSON key 都 last-key-wins；改变字段不重签名会两端都拒绝 | 非已证实认证绕过 |
+| U30 | TEST_CANDIDATE | Audit 有六类跨语言 codec 固定向量：hello/ack/message/chat ack/fragment/fragment ack，未知扩展字段参与 HMAC | test-only 候选；适配 API30/35 双端 |
+| U31 | LOW | FileLogger CR/LF 编码不覆盖全部控制字符；Rescue2 diag 字面替换需实测真实控制字符 | 日志卫生/隐私硬化；不宣称已脱敏 |
+| U32 | TEST_CANDIDATE | Android Fragment 跨 Path、最终 ACK 恢复、并发 commit、517 片完整提交等候选测试 | 前六项优先适配；性能项单独基准 |
+| U33 | LOW | PSK overload 多为防御性硬化，当前无生产调用触发证据 | 可保留，不阻塞主线 |
+| U34 | LOW | JCA 对非 P-256/畸形 EC key 拒绝有 JVM 证据，缺 ART/OEM Provider 实测 | 低优先级 ART/OEM 验证 |
+| U35 | LOW | Fragment ACK schema PRAGMA 约 0.165ms/ACK | 性能低风险；不先优化 |
+| U36 | CONDITIONAL | process-local lock 仅在同 scope 多进程共享 DB 时产生跨进程竞争；默认服务 scope 不同 | 记录拓扑前提，不夸大为当前竞态 |
+| U37 | LOW | chat.py 首发与 retry display name 不一致，偏 UI | 非协议/投递故障 |
+| U38 | TEST_CANDIDATE | 三服务独立进程 E2E 已在 Cross-Platform 候选中存在，但 proxy/shared DB/长分片/rescue2 发起/三服务优雅关闭等仍缺 | Stage-0 E2E 继续补齐，不宣称完整验收 |
+
+### 3.1 关键 U 项原始证据索引
+
+- U02 Audit loopback Run `50094561552`：5/5（旧候选版本；当前 HEAD 仍需复测）。
+- U03 Audit Run `50096195503`：Python TTL 后失败、Android positive control；当前 Python 实现不同，需当前 HEAD 复测。
+- U04 Audit Run `50097426405`：32 Session 全局配额阻塞其他 Peer/Scope；当前源码机制仍在，需当前 HEAD 复测。
+- U06/U07：当前源码已确认 1 秒轮询/无 Stop Event；Stage-0 候选 worker 需修复 stop_event 传递后再验收。
+- U14：API30/34 深层 JSON 测试未复现。
+- U27 Audit Run `50198652198`：6/6 真实 TCP loopback；Guard/Transport/Host 三个生产类当前 Blob 与 Audit 完全相同。
+- U16/U17/U18/U25/U31 等 Audit Runs 的历史通过结果不能替代当前 HEAD 的 runtime 复测。
+
+## 4. 当前主线重要差距与选择性候选
+
+### 4.1 PATH_PLAN_AND_LISTENER_RECONCILIATION（优先候选批次）
+
+当前主线缺口：
+- `LanTransferPathSet` 遇到多个未表示 AP 候选时可能整体拒绝，连同已验证 STA Path 一起丢失。
+- 当前 `currentLanTransferPathSet()` 未将真实 Default Wi-Fi Network/route fingerprint 传入 Primary 选择；无 preferredNetwork 时 `LanChatListenerPathPlan.from(paths)` 可能按排序选择首项。
+- Primary Listener Admission 未要求完整 Path Plan；Path Plan 缺失时仍可能走兼容 fallback 并 wildcard bind UDP 8888。
+- 同一 PathGeneration 下 Snapshot stale 或 Preferred Primary 改变时，没有完整 rebind 检查。
+- Soft AP ENABLING/DISABLING 中间状态仍可能触发路径刷新。
+- 当前没有同等的 Peer×Path×Nonce HELLO 去重及 Listener READY 后有界恢复探测 burst。
+
+以 Cross-Platform 演进版为候选，不单独吸收旧 P0 分支：
+1. Path Set：保留所有已验证 STA 和互不重叠 AP；只拒绝冲突 AP 子集。
+2. Primary：使用真实 Default Wi-Fi Network/route fingerprint；Mobile Default 不等于没有 LAN。
+3. Admission：现代 Android 必须有完整计划和有效 LAN Primary；API21–22 才允许已验证 legacy Wi-Fi fallback。
+4. Listener rebind：同一 PathGeneration 内 snapshot stale 或 primary-plan mismatch 都需处理。
+5. Hotspot：只对稳定 AP 状态发布/刷新 Path Snapshot。
+6. READY 后有界 0/2/5s probe；与现有 Backoff、Lease、Generation、Service Epoch 合并，不新增永久 scheduler。
+7. 同 Path nonce dedupe：Peer×Path×Nonce 有界短窗口。
+8. `DirectedChallengeAdmissionRegistry` 在候选中没有实际调用点，不吸收为 runtime。
+
+候选证据：Admission Policy 6 tests；PathSet 35 tests；Cross-Platform 的相关代码等效 SHA `da36a6bf371ea9db638de4d018b9bed48cb891fe` 有 10 successful checks、1 skipped；最终文档 HEAD `4331df...` 自身无 Check Runs，8 个后续提交仅改文档。最新 PathSet 冲突隔离代码提交 `10ace52d...` 的 build skipped 且 Python failure，需当前 integration 重新构建。
+
+### 4.2 PYTHON_RECOVERY_WORKER_AND_ENDPOINT_AUTHORITY
+
+合并审查 U06/U07/U08/U28：
+- 取得一致、带 provenance 的 Peer/Path/Lease 快照，避免 due Peer 与 known Peer 两次读取竞态。
+- 只对当前合法 endpoint/lease 恢复发送；区分历史最后成功 endpoint 与新变化、尚未验证的 endpoint。
+- 等待最近持久化 Retry Deadline 或事件，不每秒扫描。
+- Stop Event 必须传入 worker 和 supervisor；Stop 后不允许 supervisor 重新启动已退出 worker。
+- chat.py/rescue2.py 新 Outbox enqueue 必须发出正确 wake。
+- ACK 更新保留/验证 envelope 的 service type，不硬编码 android。
+- 测试覆盖 worker deadline、event wake、Stop/Signal、endpoint 变更、suspect/expired lease、ACK Peer 类型、Executor/DB 异常。
+
+Stage-0 候选文件 SHA：server2 `a03c8ee79e9cd2dba1c37073ffc55c1619ca239f`；rescue2 `e3cdab130f5be0f1fb1f9913ac73e2f9c8492770`；chat `b50fe3add5176b123866378e6d9417790d8510f4`。候选 server2 supervisor 调用漏传 Stop Event；rescue2 仍有 sleep(1)/bind error sleep(5/10)，需修复后再吸收。
+
+### 4.3 STAGE0_RUNTIME_LIFECYCLE / PORT_ISOLATION / PROCESS_E2E
+
+当前 integration：
+- server2 固定 8080/8887，恢复 Worker 每秒 wait/scan，无 Stop Event。
+- rescue2 固定 9090/8889，无候选 Stop Event/可配置端口组合。
+- chat 固定 8082/8890，无统一 Stop Event/Build Identity。
+- 当前无 DF_HTTP_PORT/DF_HEALTH_PORT/DF_UDP_LISTEN_PORT 环境覆盖。
+
+Cross-Platform 候选：
+- 有三服务独立 OS 进程 E2E，使用临时目录、隔离 SQLite、loopback 和独立端口；验证 Peer Challenge/ACK、双向消息、三服务分别重启、Outbox 保留固定接收人并恢复投递。
+- 仍缺 chat.py proxy 模式/启动顺序、server2/rescue2 shared DB 拓扑、长消息 Fragment ACK/window/retry、rescue2 发起反向消息、三服务各自 graceful shutdown/端口释放/DB 完整性。
+- Windows server2 lifecycle 使用固定端口 18080/18081/8887/8888，有 runner 冲突风险；POSIX 预留端口后关闭再启动有小型 TOCTOU 窗口。
+- server2 候选 start_server 尚未证明 HTTP server/executor 在 finally 中显式关闭、活跃请求 drain；不能把 server2 生命周期测试外推成三服务关闭已完成。
+
+### 4.4 BUILD_IDENTITY_AND_PACKAGE_PROVENANCE
+
+当前 integration 没有统一 `build_identity.py`；server2/rescue2 是静态 BUILD_VERSION，chat 无统一身份。
+`fix/rs-ch-minimal-packages` 与 `fix/source-identity-header-safety` 是一条逻辑候选线，拆为：
+- Android + Python 三服务 Build Identity；
+- RS/CH 最小包构建和 runtime closure manifest；
+- Armbian server2 最小包/preflight；
+- `unify_headers.py` 安全化（默认只读、显式 apply、逐文件 manifest/备份/恢复）。
+
+限制：Python Reader 当前只验证组件主脚本 SHA，不等于验证所有共享依赖；包 manifest/SHASUMS 与 runtime reader 校验是两件事。Header Tool 多文件批量写入中途失败不会自动回滚此前成功写入文件。最终候选 HEAD `6e528489...` Run `49317220470`：10 个执行 checks 成功，Android build 因无 Android 改动跳过；中间失败和后续修复应保留在证据索引。
+
+### 4.5 RESCUE2_FRAGMENT_FAULT_TESTS
+
+- PR #21 当前 base 正是 integration HEAD，10/10 checks success；测试真实 UDP listener/dispatcher/handler，覆盖 378 片、重复/重试 ACK、899-byte valid message/fragment、bad HMAC reject 和拒绝后继续接收。
+- PR #16 closed/unmerged 的独有资产包括接收进程重启 SQLite 恢复、UDP queue overflow 后 ACK channel 仍工作、dispatcher restart/backpressure/worker failure。
+- 避免重复：PR #21 已覆盖部分 378-fragment listener path；PR #16 保留其独立 restart/overflow/dispatcher tests。只吸收适配当前主线后的测试，不覆盖 runtime 文件。
+
+### 4.6 ANDROID_FRAGMENT_RECEIVE_AND_SEND
+
+- U10：当前 Builder 只跳过 ACK bitmap 已确认片；当后续 ACK 证明前面有洞时，仍会重发窗口内所有其他未 ACK 片。需评估 selective-hole retransmission，且保留尾部超时恢复。
+- U11：attempt reservation 需要唯一 token/compare-release，未发送任何 datagram 时才释放；部分发送需保留 attempt/endpoint 证据。
+- U12：全局 Session/byte quota 需要 Peer/receiver scope 公平性。
+- U26/U32：Audit branch 的跨 Path final ACK replay、late-tail、concurrent commit、517-fragment 等测试适配当前 seam 后优先 test-only。
+- 旧 `LanChatFragmentRetryDispatcher` 不直接替换当前 Builder+PayloadCache；ZL03 C 的整包 target cache 不吸收。
+- 当前 fair `ReentrantLock(true)` 发送锁保留；Cross-Platform `LanChatTransmitOrderGate` 没有证明解决当前性能瓶颈，且 ticket 在构建完成后才 reserve，可能提前消耗 discovery attempt，暂不吸收。
+
+### 4.7 LISTENER_READY_RETRY_AND_SHUTDOWN
+
+Cross-Platform 候选值得选择性提取：
+- `LanChatListenerInstance` 实例级 ingressReady、STARTING grace、stop 后禁止迟到 READY。
+- Listener RetryBackoff 的有限快速失败预算/NO_RETRY/Path Change reset，但必须有低频有界自愈恢复，不能五次失败后永久停摆。
+- onDestroy 先关闭 Registration Gate、发布 DESTROYED，再关闭 Dispatch Gate/撤销资源。
+- 主 Listener retry 使用单 Runnable 槽，Runnable 出队后仍验证身份。
+- 次级 Listener 当前主线按 Role/Path 隔离的预算和 Broadcast Ingress 资格更完整，不覆盖。
+- 需补 Retry 已出队时销毁、替代 Listener READY 后旧失败迟到、旧 Service 网络回调、Maintenance 已排队时销毁等测试。
+
+### 4.8 DIAGNOSTIC_BUNDLE_EXPORT
+
+Audit 分支 exporter 有 ZIP manifest/hash、32 files/32MiB 名义预算、100 history rows/30d、独立 SQLite API、5s log flush barrier、后台导出/上传；不包含 raw DB/WAL。
+风险：无自动日志脱敏；远程命令可触发上传；copyEntry 读到 EOF 未执行硬预算；上传 gzip ByteArrayOutputStream 导致内存峰值；只有 3 个测试。
+处置：`SELECTIVE_CANDIDATE / DEFERRED_SECURITY_REVIEW`。先明确 consent/redaction、硬流式上限、临时 GZIP 文件上传和失败隔离测试。Exporter 类/测试有成功 Android CI，但后续 TrackingService upload call chain 的最新代码树未完整验证。
+
+### 4.9 FRAGMENT_BUILD_OBSERVABILITY
+
+分支 `test/fragment-build-observability-20261222` HEAD `0acdc263...` 10/10 checks success。Timing diagnostics 可适配当前窗口构建；WakeLock guard 60s timeout/release finally 的生命周期值得保留，但旧候选按完整 per-target packet build 设计，当前只构建最多 8 片窗口。需 API30/35 测量后决定是否加 WakeLock。
+
+## 5. PR #19 173 文件台账当前化要求
+
+生产分支旧文件 `PR19_FULL_173_FILE_ABSORPTION_LEDGER_20261225.md` 的基线是 integration `a5dda417...`，已落后当前 HEAD；当前 integration 相对该基线前进 96 commits、30 files changed。旧台账不能继续按原执行顺序使用。
+
+当前校准：
+- D1 `P19-OUTBOX-ELIGIBILITY`：已实现并接入当前 TrackingService，不再是待吸收。
+- D2 `P19-PEER-DISCOVERY-RECOVERY`：Android Backoff helper 部分实现；Python worker 仍每秒轮询，内存态/持久化/重启语义仍需核查。
+- D3 `P19-HOTSPOT-LISTENER-FENCE`：Hotspot Interface Registry 已接入，但完整 Soft AP 状态机/Registration Fence/Listener 角色切换仍需审查。
+- P5 Build Identity：未进入当前 integration，另列独立工作线。
+- P6 Python Stage-0 runtime：未吸收；当前 server2/rescue2/chat 仍固定端口/无统一 Stop Event/无 deadline-aware worker。
+- P7 point-to-point interface filter：仍待设备分类验证。
+- P8 Stage-0 tests：候选存在，尚未完整适配当前主线。
+- D4 Diagnostic Bundle：延期，需先关闭隐私/尺寸/内存边界。
+- PR19 的 173 路径清单是历史 inventory；应以 69a 当前 HEAD 重算文件级状态，不以旧基线数字宣称当前已完成。
+
+## 6. 候选 CI 证据索引（非当前主线等价证明）
+
+| 候选/主题 | 精确 SHA / Run | 结果 | 证据边界 |
+|---|---|---|---|
+| Cross-Platform 源码等效 CI | `da36a6bf371ea9db638de4d018b9bed48cb891fe` | 10 success + 1 skipped（Android build） | 后续 8 commits 到 `4331df...` 仅文档；最终 HEAD 自身无 checks |
+| Cross-Platform Stage-0 E2E | 同上源码树 | 独立进程/Windows/Linux/Armbian jobs 成功 | 不覆盖 proxy/shared DB/完整长分片/三服务优雅关闭 |
+| PR #17 ZL-03 | `5cadabf54fd4ae5dcb345bb9dcf2f920298570b1` | 8/8 | 与当前 integration 分叉 |
+| 当前 integration | `69a035faad62d96dd06499d46d29d7de0b2d80d0` | 10/10 | 当前 integration 基线，不代表生产权威分支 |
+| PR #21 Rescue2 fragment 899 | `bed89f22bcc81a6adc2afbd64d3766f8c92dd866` | 10/10 | PR open，尚未合并 |
+| Rescue2 fragment diagnostics | `a9f2658d8d97df2260a9ef65907be15e0d91f212` | 7 success + Android build skipped | PR #16 closed/unmerged |
+| Fragment build observability | `0acdc263e3cab423dc3a4400c909a5f868e33bf6` | 10/10 | 旧全包构建调用模型，WakeLock 不可直接照搬 |
+| RS/CH minimal package | `6e5284898c7672e29bb70506da78d030725d33b6` / Run `49317220470` | 10 success，Android build skipped | Build Identity/runtime closure 仍有边界 |
+| P0 Admission/Path | `7318ac485c`, `7932652341`, `be6e288ca7` | 各 10/10 | 较早核心改动通过；最新 `10ace52d...` build skipped/Python failure |
+| Diagnostic exporter | `f7510c0669c7cd32bb197abf655afd5f6beac565` | 10/10 | exporter 类/测试成功；后续 TrackingService call chain 未完整验证 |
+| U27 ReplayGuard | Audit Run `50198652198` | 6/6 loopback | 当前三个生产类 Blob 相同；当前 HEAD 仍需 rerun |
+| U02/U03/U04 | Runs `50094561552`, `50096195503`, `50097426405` | 旧候选回归通过 | 当前源码版本有变化，需当前 HEAD 复测 |
+
+## 7. 最终交付物结构
+
+审计完成时，统一交付以下四份逻辑表（可同一文件分节或拆成文件，但只能有一个主入口）：
+
+1. **FEATURE_ABSORPTION_LEDGER**：来源分支/commit、功能/文件、当前主线 owner/Blob SHA、语义差异、测试/CI、风险、处置、依赖。
+2. **INTEGRATION_GAP_REGISTER**：当前主线缺口、源码证据、影响、复现测试、验收标准、责任模块。
+3. **BRANCH_DISPOSITION**：44 分支逐项 HEAD/merge-base/ahead-behind、谱系分组、重复/替代/已吸收/待审/不吸收理由。
+4. **CI_EVIDENCE_INDEX**：Run ID、tested SHA、Job 终态、跳过/失败、代码等效关系、证据限制。
+
+处置枚举固定为：
+`ALREADY_PRESENT`、`SUPERSEDED`、`SELECTIVE_CANDIDATE`、`TEST_ONLY_CANDIDATE`、`CURRENT_GAP_CONFIRMED`、`RERUN_REQUIRED`、`CONDITIONAL_DEVICE_VALIDATION`、`DEFERRED_SECURITY_REVIEW`、`DO_NOT_ABSORB`、`NOT_CONFIRMED`。
+
+## 8. 更正记录（不可删除）
+
+- **C-001 / PR #17 谱系更正**：此前误称 PR #17 head 是当前 integration ancestor；精确 compare 显示 `diverged`，merge-base `6d480106...`。已撤销 ancestor 结论。
+- **C-002 / PR19 Stage-0 Python runtime 更正**：旧选择性审计文档称当前 Python 服务已有端口隔离/生命周期能力，当前 integration 源码复核证明不成立；见同目录 `PR19_STAGE0_SELECTIVE_ABSORPTION_AUDIT_20261225.md` 的正式勘误。
+- **C-003 / U-10 当前 Builder 更正**：当前 Builder 对 bitmap `1111111101000000` 仍重发 `[8,10,11,12,13,14,15]`，不是只补洞 `[8]`；需当前 HEAD regression。
+- **C-004 / P0 Admission 吸收来源更正**：P0 是历史前驱；以 Cross-Platform 演进版作为 Path/Listener 批次唯一候选来源。
+- **C-005 / PR #17 ZL-03 语义处置**：A/B/D 当前已有等价/演进实现；C 被当前窗口+payload cache 设计替代；只留独有测试候选。
+- **C-006 / Python U-03 tombstone 注释更正**：当前 Session TTL 创建时设定，完成后未延长；注释不等于实现 tombstone。
+
+## 9. 下一步恢复队列（从这里继续，不重做前项）
+
+### 已完成并锁定，不重复审查
+- 44 branches 第一轮谱系/差异规模盘点。
+- INIT-04 → Recovery → Three-Service → Cross-Platform 继承链。
+- PR #17 A/B/C/D 功能语义比较和分叉关系更正。
+- Cross-Platform Path/Listener 候选第一轮比较。
+- Stage-0 Python 当前源码端口/Stop Event/Worker 对照。
+- Audit U01-U38 第一轮映射及 U02/U03/U04/U06/U07/U08/U10/U12/U27/U28 关键当前源码复核。
+- PR #21 / PR #16 Rescue2 测试资产去重。
+- Build Identity、Diagnostic Bundle、Fragment Build Observability 候选第一轮审查。
+- ACK Receipt/ServiceRegistrationGate/旧 lifecycle 分支重复成果去重。
+
+### 下一批继续
+1. 完成剩余旧分支功能审查：`fix/primary-snapshot-dispatch`、`test/primary-snapshot-base`、`test/network-refresh-idempotency`、`test/lan-multipath-*`、`test/lan-ap-path-admission`、`test/init-b01-b12-fault-injection`、`fix/dialer-recovery-selfcheck`；逐项标记当前主线等价/独有增量。
+2. 复核 Cross-Platform Path/Listener 剩余调用点与竞态测试，尤其 primary listener snapshot rebind、PathSet conflict isolation、AP state transition、HELLO dedupe、probe burst。
+3. 复核 Android Fragment ACK/Retry 与 Path A→B fallback 组合边界；不重审已确认的 ACK Receipt 核心类。
+4. 将 PR19 173 文件清单以当前 69a HEAD 重算，修正 D1/D2/D3/P5/P6/P7/P8/D4 状态；不要仅更新日期。
+5. 补齐 44 分支逐项 BRANCH_DISPOSITION 表。
+6. 完成后先提交台账供用户复核/批准，再统一组织吸收；不在审计中途零散移植。
+
+### 每次恢复必须先做
+
+- 读取当前 integration HEAD。
+- 读取本文件 §0、§1、§8、§9。
+- 对照 GitHub 当前 PR/branch/CI 状态。
+- 仅执行 §9 未完成项。
+- 本批完成后追加新的检查点和精确 SHA；不要重跑已经锁定的源码审查。
+
+## 10. 本次检查点提交边界
+
+- 仅新增/更新审计文档。
+- 未修改 Android/Python runtime、测试、workflow、schema、build/deployment。
+- 未合并或关闭任何 PR。
+- 未更新生产权威分支。
+- 未构建、安装 APK、部署或重启服务。
+- 当前 integration workflow 的 push paths 明确不包含 `docs/**`；本次纯文档提交预期不触发 CI。提交后仍需核实 Actions 实际事实。

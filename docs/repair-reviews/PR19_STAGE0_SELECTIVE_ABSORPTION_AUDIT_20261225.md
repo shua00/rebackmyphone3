@@ -80,3 +80,34 @@
 - 未部署、构建或安装 APK。
 
 **状态：** `BATCH_1_BASELINE_VERIFIED / PR19_FILE_LEVEL_TRIAGE_DONE / NO_RUNTIME_ABSORPTION / POSIX_WINDOWS_SERVER2_TESTS_CANDIDATES_FOR_NEXT_BATCH / PRODUCTION_UNTOUCHED / PR19_DRAFT_OPEN_UNMERGED`
+
+
+---
+
+## 2026-12-25 当前 integration HEAD 勘误与续审记录
+
+> 本节追加于原始批次记录之后。上文基线 SHA `418917157a56a562c2baade18ff642b67e080894` 是历史快照，不再代表当前 integration。不要删除历史记录；以本节及累计台账为当前复核入口。
+
+### 当前快照
+
+- 当前 integration：`integration/device-finder-mainline`
+- 当前审计 HEAD：`69a035faad62d96dd06499d46d29d7de0b2d80d0`
+- 生产权威分支：`feature/lan-p2p-v2-only`；两分支历史分叉，不能按 ahead/behind 数量推断待吸收功能。
+- PR #19 仍为 Draft/Open/Unmerged；只允许逐项选择性审查，不整分支合并。
+- 本节由累计审计台账 `DEVICE_FINDER_CUMULATIVE_AUDIT_LEDGER_20261225.md` 继续维护。
+
+### 对上文 Python 生命周期描述的正式勘误
+
+上文 A 类中“当前 integration Python 服务已有后续端口隔离、运行生命周期及 CI 约束”的概述不准确，撤回该表述。对当前 HEAD 的源码复核结果：
+
+- `server2.py` SHA `72b4709d5a78583af022e0e034a161dc44978d91`：HTTP/UDP 端口仍是固定常量；恢复 Worker 使用 `Event.wait(1.0)`；Worker 和 supervisor 仍是无限循环；没有统一 Stop Event。
+- `rescue2.py` SHA `018cb187a811c0ffe89ed58e1fec23bf09648ed4`：仍使用固定监听端口；没有候选 Stage-0 Stop Event/端口环境变量组合。
+- `chat.py` SHA `a52f3fec6ee8e3d13955513bd99b5cc168c4c87c`：仍使用固定监听端口；没有统一 Build Identity 和 Stop Event。
+- 当前 integration 没有 Stage-0 候选中的 `DF_HTTP_PORT`、`DF_HEALTH_PORT`、`DF_UDP_LISTEN_PORT`、`_V2_STOP_EVENT`、deadline-aware recovery supervisor。
+- 当前恢复 Worker 每秒扫描是现状，不等于事件驱动近零空闲调度。
+
+Stage-0 Cross-Platform 分支的端口隔离、Stop Event、deadline-aware worker 和三服务进程测试是候选成果，不是当前 integration 已有能力。候选本身也有缺陷：server2 调用 `supervise_recovery_worker()` 时没有传入 Stop Event，supervisor 可能在停止后重新启动 Worker；Build Identity 在该分支也只接入 Rescue2，尚非三服务统一能力。详见累计台账 §6。
+
+### 记录规则
+
+所有后续发现、纠正和分支处置以累计台账中的稳定 ID 追加；旧结论被推翻时写入更正记录，不覆盖或遗忘历史证据。
