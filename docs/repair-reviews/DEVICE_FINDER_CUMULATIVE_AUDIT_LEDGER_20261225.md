@@ -1241,3 +1241,56 @@ R-Discovery 最终处置：
 8. **No-absorption list**：ZL03 C packet cache、TransmitOrderGate（无性能证据）、旧 TrackingService/LanChatStore/NetworkSnapshotProvider 整文件替换、unused DirectedChallengeAdmissionRegistry、10-minute Watchdog、未脱敏 Diagnostic Bundle 现状。
 
 每批必须先完成代码/测试适配、CI 精确 SHA 全绿、双 AVD 集成；真机仅用于 OEM/硬件/复杂网络风险和发布验收。所有批次由用户先复核本台账并明确批准后才能开始统一吸收。不要拆成反复 one-file commits；完成整批后一次性提交并跟踪 CI 到终态。
+
+
+---
+
+## 4.12.6 U10 正确策略的调用模式边界（避免误伤 timeout tail recovery）
+
+进一步核对 CrossPlatform TrackingService 后确认：`LanChatFragmentWindowPolicy.missingIndicesInCurrentWindow()` 只在 authenticated Fragment ACK continuation 调用；Outbox timeout/retry 使用独立的全量 missing-index 遍历（`isMissing(bitmap,i)`），因此“ACK continuation 只补洞”与“timeout 必须重发未确认尾片”本来就是两种不同调度语义。
+
+当前 integration `LanChatFragmentWindowBuilder.buildAckWindow()` 同时承担 initial send、ACK continuation 和 retry window 构建，若直接把它整体改成 selective-hole，会有尾部未确认片永远等不到重发的风险。正确做法是把策略显式分开，而不是让一个 bitmap helper 猜测触发原因。
+
+建议的纯策略输入：
+- `bitmap`；
+- `fragmentCount`；
+- `windowSize=8`；
+- `mode = INITIAL_OR_TIMEOUT | ACK_CONTINUATION`。
+
+**ACK_CONTINUATION 模式：**
+1. `firstMissing < 0`：返回 `COMPLETION_PROBE`（仅最终片）。
+2. 计算 `start=floor(firstMissing/8)*8`、`end=min(fragmentCount,start+8)`。
+3. 在当前窗口内找到真实 `lastAcked`，不得因 `firstMissing % 8 == 0` 覆盖它。
+4. 当前窗口没有任何 ACK（`lastAcked < start`）：这是新窗口首次发送，返回当前窗口所有 missing。
+5. 当前窗口存在 ACK，但 `lastAcked < firstMissing`：没有后续 ACK 证明存在洞，返回 `NO_OP / WAIT_FOR_ACK_OR_TIMEOUT`。
+6. 当前窗口存在后续 ACK（`lastAcked >= firstMissing`）：只返回 `[firstMissing,lastAcked]` 内的 missing index，尾部 `lastAcked+1..end` 保持 in-flight，不重复发送。
+
+**INITIAL_OR_TIMEOUT 模式：**
+- 返回当前 8-fragment window 内全部 missing index；不得只返回洞。
+- 这样即使最后几片从未 ACK，也能在 timeout/backoff 后恢复；不能因 ACK continuation 的 no-op 永久饿死 tail。
+
+例子：
+- `1111111101000000`：ACK_CONTINUATION => `[8]`；INITIAL_OR_TIMEOUT => 当前 window 的所有 missing（`[8,10,11,12,13,14,15]`）。
+- `1111111100000000`：ACK_CONTINUATION => `NO_OP`（无后续 ACK 证明洞）；INITIAL_OR_TIMEOUT => `[8,9,10,11,12,13,14,15]`。
+- `1111111111111111`：COMPLETION_PROBE，仅发送最后片。
+- `1111111011110000`：ACK_CONTINUATION 只发送 index 7 之前/之后被后续 ACK 证明的洞，不能发送 ACK 之后仍在途的尾部。
+
+**与现有发送链的组合：**
+- Initial/Outbox timeout 继续走当前 PayloadCache + WindowBuilder，最多构建 8 个 missing packets，并正常使用 Outbox Attempt Reservation。
+- ACK continuation 走新的 selective index policy，不新建 Outbox retry attempt；逐片经过 `dispatchLanChatTargetPacket()` 和当前 ingress/Lease Gate。
+- Path A 失败后仍调用当前 `handleLanChatContinuationDispatchFailure()`，Path B 只发送尚未 ACK 的 selected packets，并复用同一份 encoded bytes，`chargeFallbackAttempt=false`。
+- 不恢复 CrossPlatform 的全消息 per-target packet list；不将旧 RetryDispatcher 作为发送入口。
+
+**必需测试：**
+1. 窗口边界 partial ACK：bitmap `1111111101000000` 的 ACK continuation 只发送 [8]。
+2. 新窗口全零：发送全部 8 片。
+3. 有 firstMissing 但无 later ACK：ACK continuation no-op，不消耗 retry budget。
+4. timeout 模式对同一 bitmap 发送当前窗口所有 missing。
+5. 多洞：只发送 firstMissing 到 lastAcked 的洞。
+6. completion probe：所有片 ACK 后只发最终片。
+7. Path A partial failure：Path B 只发 selected missing packets，datagram bytes 相同。
+8. ACK 在 selected index dispatch 前到达：dispatch gate 跳过已 ACK 片，不误发。
+9. Listener/Path snapshot 变化：停止剩余 selected packets；旧 Context 不可 fallback。
+10. timeout tail：最后片无后续 ACK时，timeout 必须再次尝试，不能被 ACK continuation no-op 永久压住。
+
+此策略是设计/测试方案，不是已实现修复；在当前 integration 完成 deterministic tests 和精确 SHA CI 前，U10 仍保持 Open。
