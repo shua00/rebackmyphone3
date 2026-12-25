@@ -375,3 +375,26 @@ INIT-04/Stage-0 由内部 PR #19 继续审查；ZL-03 A–D 由内部 PR #17 继
 
 **授权边界：** 本节只登记执行顺序和证据状态，不授权 runtime/test/workflow 修改、PR merge、APK install、部署、CI触发或真机操作。PR #19 仍不得整包合并。
 
+ 
+
+## 24.7 双分支与分支吸收工作校准（2026-12-26）
+
+当前权威执行状态以 `GOVERNANCE_MASTER.md` §3.119 和 `WORKSTREAM_REGISTER.md` §76 为准；分支实时快照见 `REPOSITORY_BRANCH_REGISTER_2026-12-26.md`。
+
+### 当前工作顺序
+
+1. **已完成：** 第一轮分支谱系梳理、ZL-03 A/B/D 选择性吸收与 C 不吸收决策、ZL-04 起始基线确认、PR #19 173/173 文件 disposition、BATCH-AVD-01、P19-NSP-01/02、P19 Peer Backoff、P19 Hotspot Listener Fence、P19 Outbox Eligibility Acceptance。不得重复审查/开发这些已关闭批次；PR #19 整体仍仅部分吸收。
+2. **当前 P0：#4029 Test Escape Review。** 按 §24.6 和专项报告补齐原始现场日志、安装 APK 精确 SHA、消息端到端时间线和稳定复现；完成逃逸原因、known-bad red / corrected green 与强制 CI gate 证据。证据未齐不得关闭 P0。
+3. **随后：Rescue2 ValueError / 真实分片复现。** 获取原始 datagram、完整 traceback、fragment metadata/index/reason code；先建立 known-bad red，再做最小修正和 corrected green。根因 UNKNOWN 期间不做推测性 runtime patch。
+4. **再后：CI / 双（多）AVD 综合验收矩阵复核。** 复核 N1/N2/N4/N5/N6 通过、N3 CI 11/11 的证据边界；检查实际执行/skipped、测试 SHA、artifact/XML 和覆盖差异。不得把固定 Wi-Fi/API30 证据外推为 VPN/mobile/Hotspot/STA+AP/OEM/RF 已通过。
+5. **门槛满足后：阶段性真机验收。** 绑定设备、网络拓扑、APK SHA、日志和测试场景；只验证 AVD 无法替代的 OEM、真实无线、多路径和发布风险。
+6. **PR #19 剩余跨平台候选：** 按 POSIX server2 shutdown/port release/SQLite integrity → Windows server2 native shutdown/Peer handshake/UDP release → Windows UDP Listener/ICMP reset/port isolation 顺序逐项审查。先确认准确 repo/ref/path，再匹配当前服务契约；每批代码与测试同步，完整 CI 后再进入下一批。
+7. **WS-ARCH Python Listener：** 继续 PAUSED。12/26 审计为静态分析和设计收敛，不是故障注入/运行时复现，不授权实施。只有 Stage-0/项目门禁允许且获得相应授权后，才刷新当前 HEAD 差异并提出最小候选。
+
+### 分支收敛规则
+
+- 不以 603/283 commit divergence、PR Open、分支仍存在或 changed-path 数量决定吸收。
+- 已吸收、部分吸收、拒绝、被替代和未知必须分别登记；不得把 unknown 自动变成 pending。
+- integration 是唯一日常集成基线；production 只接收明确授权的晋级成果。
+- 文档归属、当前 HEAD、测试 SHA、CI 终态、PR 状态必须分开记录。
+- 本路线图是执行顺序，不构成 runtime/test/workflow 修改、PR merge、生产同步、APK install、部署或真机操作授权。

@@ -1242,3 +1242,17 @@ Build #4556 `51690112082` 和 #4557 `51690329842` 均 10/10 Jobs success；E4 Ga
 - **授权状态：** `DOCUMENTATION_ACCEPTED / IMPLEMENTATION_NOT_AUTHORIZED / PRODUCTION_RUNTIME_UNCHANGED`。
 
 **治理事件：** `GOV-2026-12-26-01`；**专项主记录：** `repair-reviews/PYTHON_LAN_P2P_LISTENER_RELIABILITY_AUDIT_20261226.md`。
+ 
+
+## 76. 双分支工作台账校准与分支吸收去重（2026-12-26）
+
+- **文档校准前代码基线：** production `feature/lan-p2p-v2-only` @ `c26ed6e99c8f7abab081ec2dd7af5529dd094881`；integration `integration/device-finder-mainline` @ `b614d59faebb1f164233c53231313b9e6b38033d`。本次仅更新 Markdown；恢复时刷新远端 HEAD。Compare（production...integration）：merge base `6d48010604b84ab0e2e235f703e82c1efdaed69c`，integration ahead 603 / production ahead 283；不可将提交数当作待吸收功能数。
+- **文档分工：** 本权威登记册记录全局工作线状态；integration 的 WORKSTREAM_REGISTER 只记录集成 runtime/tests/workflows、候选吸收和验收证据。integration 的 GOVERNANCE_MASTER/PROJECT_ROADMAP 是 2026-12-19 历史副本，不再作为当前状态/执行顺序来源。
+- **分支清点：** 旧 `REPOSITORY_BRANCH_REGISTER_2026-12-24.md` 为 42 branches 历史快照；当前 44 branches 的名称、HEAD、分类见 `REPOSITORY_BRANCH_REGISTER_2026-12-26.md`。
+- **PR 状态：** #17 Open/Draft/Unmerged；#18 Closed/Unmerged（ZL-04 已作为集成起始基线）；#19 Open/Draft/Unmerged。PR #19 173/173 文件 disposition 已完成但整体仅部分吸收；禁止整包合并和重复全量盘点。
+- **已完成吸收防重复：** ZL-03 A/B/D、ZL-04 起始基线、NSP-01/02、P19 Peer Backoff、P19 Hotspot Listener Fence、P19 Outbox Eligibility Acceptance、BATCH-AVD-01 不再列为待吸收/待开发。具体证据和边界按既有 §70–75 及专题 ledger。
+- **剩余分支审计原则：** 对 INIT-04/Stage-0 与其他专项来源只按真实语义增量核对；继承关系用于优先级，不等于自动吸收；相同功能已有等价实现时标记 ABSORBED/SUPERSEDED，不重复实现。
+- **执行顺序校准：** 当前第一优先级仍是 #4029 Test Escape Review 原始证据映射（P0）；之后 Rescue2 ValueError/真实分片复现；再做 CI/双多 AVD 综合矩阵复核；真机验收必须等待前置门槛；PR #19 POSIX→Windows server2→Windows UDP Listener 候选按既定次序逐项推进。WS-ARCH Listener 静态审计已入库但保持 PAUSED，未授权实施。
+- **本次范围：** 仅文档校准；无 runtime/tests/workflows/schema/build 修改，无 PR merge/CI trigger/APK install/deployment/device test。
+
+**状态：** `BRANCH_LEDGER_REFRESHED / ABSORPTION_DEDUPED / P0_4029_REMAINS_NEXT / WS_ARCH_PAUSED`.

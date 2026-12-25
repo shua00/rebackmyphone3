@@ -2500,3 +2500,18 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - 本轮仅新增/更新 Markdown；未修改 runtime、tests、workflow、schema、build/deployment；未触发 CI/AVD/真机；未创建 PR、合并、安装 APK 或部署。
 
 **状态：** `STATIC_AUDIT_DOCUMENTED / FAULT_INJECTION_NOT_RUN / CURRENT_HEAD_REAUDIT_REQUIRED / WS_ARCH_PAUSED / NO_IMPLEMENTATION_AUTHORIZATION`。
+ 
+
+## 3.119 双分支文档职责、实时分叉与执行计划校准（2026-12-26）
+
+权威分支快照：`docs/REPOSITORY_BRANCH_REGISTER_2026-12-26.md`。本节用于校准旧工作台账和跨分支文档归属。
+
+- **文档职责：** `feature/lan-p2p-v2-only` 是全局治理、正式决策、权威路线图和生产晋级门禁的唯一来源；`integration/device-finder-mainline` 是 runtime/tests/workflows 的长期集成与验收证据主线。集成分支可以保留技术工作台账，但不能维护竞争性的全局治理总控/正式路线图。
+- **文档校准前的代码基线：** production `c26ed6e99c8f7abab081ec2dd7af5529dd094881`；integration `b614d59faebb1f164233c53231313b9e6b38033d`。本次仅提交 Markdown，runtime/code baseline 未改变；恢复工作时仍须查询最新 refs。以 production 为 compare base、integration 为 head：merge base `6d48010604b84ab0e2e235f703e82c1efdaed69c`，integration ahead 603，production ahead 283，状态 diverged。该数字仅是 commit graph 关系，不是功能待吸收数量。
+- **文档过期处理：** production 的 2026-12-24 分支登记快照显示 42 branches，现已由 2026-12-26 实时清点的 44 branches 替代；旧文件保留为历史。integration 的 `GOVERNANCE_MASTER.md` 与 `PROJECT_ROADMAP.md` 停留在 2026-12-19，已标记为历史副本，不再作为当前计划入口；integration `WORKSTREAM_REGISTER.md` 保留集成事实并增加最新校准段。
+- **已完成成果防重复：** ZL-03 A/B/D 已按既有台账选择性处理，C 明确不吸收；ZL-04 B1–B4/B3.1-C 是集成起始基线；NSP-01/02、P19 Peer Backoff、Hotspot Listener Fence、Outbox Eligibility Acceptance、BATCH-AVD-01 和已有 AVD N1/N2/N4/N5/N6、N3 CI 11/11 证据不得重新立项。PR #19 的 173/173 文件 disposition 已完成，但整体吸收仍为 PARTIAL；只按 ledger 处理剩余差异。
+- **当前执行顺序：** 阶段一四项跨批次审查已完成；下一优先级仍是 #4029 Test Escape Review（P0，证据未齐，不关闭门禁），随后 Rescue2 ValueError/真实分片原始 datagram 复现，再做 CI/双多 AVD 综合矩阵复核；满足前置条件后才启动真机验收；PR #19 POSIX/Windows 跨平台生命周期候选按既定顺序逐项审查。WS-ARCH Python Listener 保持 PAUSED。
+- **工作线分离：** 分支谱系/吸收 ledger 负责“来源与语义去重”；integration WORKSTREAM_REGISTER 负责“集成实现与验收证据”；production WORKSTREAM_REGISTER/GOVERNANCE_MASTER/PROJECT_ROADMAP 负责“全局状态与决策”。不得把一个层面的状态自动提升到另一层。
+- **授权边界：** 本次仅做文档治理校准，不修改 runtime/tests/workflows/schema/build，不合并 PR、不触发 CI、不安装 APK、不部署、不启动真机测试，也不删除/归档分支。
+
+**状态：** `DOCUMENT_GOVERNANCE_CALIBRATED / BRANCH_INVENTORY_44 / TWO_MAINLINES_DIVERGED / P0_4029_NEXT / NO_RUNTIME_CHANGE`.
