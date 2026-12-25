@@ -8,8 +8,8 @@
 - Production authority: `feature/lan-p2p-v2-only`. Do not treat integration/test branches as production.
 - Long-term integration branch: `integration/device-finder-mainline`.
 - Runtime/source baseline: `69a035faad62d96dd06499d46d29d7de0b2d80d0`.
-- Cumulative audit ledger at this checkpoint: `docs/repair-reviews/DEVICE_FINDER_CUMULATIVE_AUDIT_LEDGER_20261225.md`, latest commit `624fb6d72100a829939f12dfb20eee75248aab4a`, blob `277d5f8614a32fc13861867cc0e2ec0c46bb295e` (updated through §4.21: U39 ingress timestamp propagation, U28 atomic recovery and route send authorization, U40, F46–F51, P0 queue/retry review, B12/F44, B01–B11/F45).
-- Integration branch HEAD at the previous checkpoint was `8bbe8d85db14cea0b111a1f58a2abac46bb1b0ce`; latest ledger update is docs-only through `624fb6d72100a829939f12dfb20eee75248aab4a`. Runtime baseline remains 69a.
+- Cumulative audit ledger at this checkpoint: `docs/repair-reviews/DEVICE_FINDER_CUMULATIVE_AUDIT_LEDGER_20261225.md`, latest commit `fd3edf602ab9b54cff4b3ecdee9ed21663021da7`, blob `94630608a04d493b24534d2de48af15a1723c841` (updated through §5.1.4: PR19 173-path currentization plus U39/U28, U40, F46–F51, P0 queue/retry review, B12/F44, B01–B11/F45).
+- Integration branch HEAD at the previous checkpoint was `2c08f5a89d9ec285d9bde39e190511b8f54b7c90`; latest ledger update is docs-only through `fd3edf602ab9b54cff4b3ecdee9ed21663021da7`. Runtime baseline remains 69a.
 - No runtime code, tests, workflows, production branch, deployments, devices, or PR merge has been changed in this audit. Docs-only commits are filtered from Actions; no CI was triggered by these ledger updates.
 
 ## 2. What is already complete — do not redo
@@ -142,3 +142,13 @@
 - Preserve load_outgoing_fragment_targets_for_peer's active-lease-or-last_endpoint behavior and its existing test; the problem is generic due-worker _resume_pending_v2_for_peer path bypassing that helper.
 - Proposed narrow contract: atomic PeerRecoverySnapshot + route_version compare-and-authorize at attempt admission; distinguish CURRENT_VERIFIED_ROUTE from LAST_SUCCESSFUL_ENDPOINT. No long DB transaction across sendto, no 1s poller.
 - Next: PR19 row-by-row currentization, then final consolidated absorption dependency list and user review. No runtime changes.
+
+
+## 15. New checkpoint — PR19 173-path currentization complete (2026-12-25)
+
+- Latest ledger: §5.1.3–§5.1.4, commit fd3edf602ab9b54cff4b3ecdee9ed21663021da7, blob 94630608a04d493b24534d2de48af15a1723c841.
+- PR #19 rechecked live: OPEN / DRAFT / UNMERGED; source 4331df0185300fc3ccc3e00cb03c8de0e6f03a29; base dfd5f6a4bde551a13501f26799266277e4870f7a; compare against runtime 69a035fa is diverged, source +1407 / integration +773, merge-base 3f48995e857212dd42b94063f9e2e398511f8161, 173 changed paths.
+- Old production PR19 ledger remains unchanged and retains 173/173 file inventory. Integration cumulative ledger now has 30-path currentization (§5.1.2) plus semantic row overrides for key rows in §5.1.3–§5.1.4. Do not treat old disposition counts as current.
+- D1 rows 20/62 implemented/current equivalent; D2 31/77 partial; D3 26/71 partial; R5 receive coordinator has a selective performance candidate; S2 structure superseded but U10 semantics still broken; P10 rows need the explicit F/U corrections; P6 Python runtime remains missing in current integration.
+- PR19 path statuses are now currentized; no merge/absorption performed.
+- Next: reconcile final Feature Absorption Ledger F01–F51 with current evidence index and ordered batch gates; prepare one consolidated review package for user approval. No runtime changes.
