@@ -7449,7 +7449,8 @@ public class TrackingService extends Service implements LocationListener {
                     }
                 }
                 long probeDeadline = LanChatOutboxWakePlanner.earliestRouteProbeAtMs(
-                        allTargets, peersWithFreshRoutes, lanChatRouteProbeLastAtMs, now);
+                        allTargets, peersWithFreshRoutes, lanChatRouteProbeLastAtMs, now,
+                        lanPeerDiscoveryBackoff, android.os.SystemClock.elapsedRealtime());
                 earliestEligibleAtMs = Math.min(earliestEligibleAtMs, probeDeadline);
             }
             long targetDeadline = LanChatOutboxWakePlanner.earliestTargetRetryAtMs(
