@@ -48,6 +48,8 @@ final class E4CrossProcessSessionHarness {
     static final int BLOCK_ACK_WORKER = 12;
     static final int RELEASE_ACK_WORKER = 13;
     static final int ACK_RACE_STATUS = 14;
+    static final int SEND_BROADCAST_DISCOVERY_MESSAGE = 15;
+    static final int DISCOVERY_STATUS = 16;
 
     private static final int RECEIVER_PORT = 8888;
     private static final int SENDER_ACK_PORT = 8887;
@@ -71,6 +73,7 @@ final class E4CrossProcessSessionHarness {
     private volatile CountDownLatch ackWorkerBlockRelease;
     private volatile boolean ackWorkerBlocked;
     private volatile String ackRaceMessageId = "";
+    private volatile String discoverySendFailure = "";
 
     E4CrossProcessSessionHarness(E4ProcessProbeService service) {
         this.service = service;
@@ -112,6 +115,12 @@ final class E4CrossProcessSessionHarness {
                 break;
             case ACK_RACE_STATUS:
                 ackRaceStatus(data, result);
+                break;
+            case SEND_BROADCAST_DISCOVERY_MESSAGE:
+                sendBroadcastDiscoveryMessage(data, result);
+                break;
+            case DISCOVERY_STATUS:
+                discoveryStatus(data, result);
                 break;
             default:
                 throw new IllegalArgumentException("Unknown E4 session command " + what);
@@ -205,6 +214,8 @@ final class E4CrossProcessSessionHarness {
         sessionPeerAddress = InetAddress.getByName(peerIp);
         requireRole(false, "receiver");
         awaitStartupInitialization();
+        boolean skipRouteBinding = data != null && data.getBoolean("skipRouteBinding", false);
+        if (skipRouteBinding) clearPeerDiscoveryState();
         LanChatListenerPathPlan plan = ensureCurrentPathPlan();
         LanNetworkPath path = plan.primary();
         String expectedFingerprint = listenerPathFingerprint(path);
@@ -223,7 +234,7 @@ final class E4CrossProcessSessionHarness {
         String fingerprint = (String) field("rescueSocketPathFingerprint");
         if (fingerprint == null || fingerprint.isEmpty()) fingerprint = expectedFingerprint;
         long now = SystemClock.elapsedRealtime();
-        if (registry.recordVerifiedPeer(service.e4PeerId(), fingerprint,
+        if (!skipRouteBinding && registry.recordVerifiedPeer(service.e4PeerId(), fingerprint,
                 new InetSocketAddress(sessionPeerAddress, SENDER_ACK_PORT), now,
                 now + ROUTE_TTL_MS, socket, lease.generation) == null) {
             throw new IllegalStateException("receiver could not publish the sender route binding");
@@ -243,6 +254,12 @@ final class E4CrossProcessSessionHarness {
         result.putLong("listenerGeneration", lease.generation);
         result.putString("serviceEpoch", lease.pathVersion == null ? "" : lease.pathVersion.serviceEpoch);
         result.putLong("resourceLeaseId", lease.resourceLeaseId);
+        result.putInt("peerRowCount", countPeerRows(service.e4PeerId()));
+        result.putBoolean("routeBindingCurrent",
+                registry.findCurrentPeerRouteBinding(service.e4PeerId(), fingerprint,
+                        socket, lease.generation,
+                        new InetSocketAddress(sessionPeerAddress, SENDER_ACK_PORT),
+                        SystemClock.elapsedRealtime()) != null);
     }
 
     private void configureSender(Bundle data, Bundle result) throws Exception {
@@ -251,6 +268,8 @@ final class E4CrossProcessSessionHarness {
         sessionPeerAddress = InetAddress.getByName(peerIp);
         requireRole(true, "sender");
         awaitStartupInitialization();
+        boolean skipRouteBinding = data != null && data.getBoolean("skipRouteBinding", false);
+        if (skipRouteBinding) clearPeerDiscoveryState();
         LanChatListenerPathPlan plan = ensureCurrentPathPlan();
         LanNetworkPath path = plan.primary();
         String fingerprint = listenerPathFingerprint(path);
@@ -299,7 +318,7 @@ final class E4CrossProcessSessionHarness {
             if (context == null) throw new IllegalStateException("sender ACK ingress context is not current");
 
             long now = SystemClock.elapsedRealtime();
-            if (pathRegistry().recordVerifiedPeer(service.e4PeerId(), fingerprint,
+            if (!skipRouteBinding && pathRegistry().recordVerifiedPeer(service.e4PeerId(), fingerprint,
                     new InetSocketAddress(sessionPeerAddress, RECEIVER_PORT), now,
                     now + ROUTE_TTL_MS, socket, lease.generation) == null) {
                 throw new IllegalStateException("sender could not publish the receiver route binding");
@@ -322,10 +341,106 @@ final class E4CrossProcessSessionHarness {
             result.putString("pathFingerprint", fingerprint);
             result.putInt("ackPort", socket.getLocalPort());
             result.putLong("listenerGeneration", lease.generation);
+            result.putInt("peerRowCount", countPeerRows(service.e4PeerId()));
+            result.putBoolean("routeBindingCurrent",
+                    pathRegistry().findCurrentPeerRouteBinding(service.e4PeerId(), fingerprint,
+                            socket, lease.generation,
+                            new InetSocketAddress(sessionPeerAddress, RECEIVER_PORT),
+                            SystemClock.elapsedRealtime()) != null);
         } catch (Exception failure) {
             if (!socket.isClosed()) socket.close();
             throw failure;
         }
+    }
+
+    private void clearPeerDiscoveryState() throws Exception {
+        currentStore().getWritableDatabase().delete("lan_peers", null, null);
+        clearMapField("verifiedChatPeers");
+        clearMapField("verifiedChatPeerSeen");
+        clearMapField("verifiedChatPeerRouteVersions");
+    }
+
+    private void clearMapField(String name) throws Exception {
+        Object value = field(name);
+        if (value instanceof java.util.Map) ((java.util.Map<?, ?>) value).clear();
+    }
+
+    private int countPeerRows(String peerId) throws Exception {
+        Cursor cursor = currentStore().getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM lan_peers WHERE peer_id=?", new String[]{peerId});
+        try { return cursor.moveToFirst() ? cursor.getInt(0) : 0; }
+        finally { cursor.close(); }
+    }
+
+    /** Start the production empty-recipient first-discovery path on the normal send executor. */
+    private void sendBroadcastDiscoveryMessage(Bundle data, Bundle result) throws Exception {
+        requireRole(true, "sender");
+        if (sessionSocket == null || sessionSocket.isClosed() || sessionContext == null) {
+            throw new IllegalStateException("broadcast discovery ACK ingress is not configured");
+        }
+        String messageId = data == null ? null : data.getString("messageId");
+        String body = data == null ? null : data.getString("body");
+        if (messageId == null || messageId.isEmpty() || body == null) {
+            throw new IllegalArgumentException("messageId and body are required");
+        }
+        LanChatStore store = currentStore();
+        if (countPeerRows(service.e4PeerId()) != 0
+                || !verifiedChatPeersEmpty()) {
+            throw new IllegalStateException("N5 requires no persisted or cached peer before first broadcast");
+        }
+        if (!store.enqueueWithRecipientSnapshot(messageId, service.e4DeviceId(), body,
+                System.currentTimeMillis(), Collections.emptyMap())) {
+            throw new IllegalStateException("empty-recipient Outbox admission failed");
+        }
+        if (!store.loadTargets(messageId).isEmpty()) {
+            throw new IllegalStateException("N5 message unexpectedly acquired a preseeded recipient");
+        }
+        discoverySendFailure = "";
+        ExecutorService immediate = (ExecutorService) field("lanChatImmediateExecutor");
+        immediate.execute(() -> {
+            try {
+                invoke("sendLocalUdpMessage", new Class<?>[]{String.class, String.class},
+                        body, messageId);
+            } catch (Exception failure) {
+                discoverySendFailure = failure.getClass().getSimpleName() + ":" + failure.getMessage();
+            }
+        });
+        result.putString("messageId", messageId);
+        result.putString("body", body);
+        result.putInt("initialTargetCount", 0);
+        result.putBoolean("discoveryPending", store.isDiscoveryPending(messageId));
+        result.putInt("initialPeerRowCount", countPeerRows(service.e4PeerId()));
+        result.putBoolean("dispatchQueued", true);
+    }
+
+    private boolean verifiedChatPeersEmpty() throws Exception {
+        Object value = field("verifiedChatPeers");
+        return !(value instanceof java.util.Map) || ((java.util.Map<?, ?>) value).isEmpty();
+    }
+
+    private void discoveryStatus(Bundle data, Bundle result) throws Exception {
+        requireRole(true, "sender");
+        String messageId = data == null ? null : data.getString("messageId");
+        if (messageId == null || messageId.isEmpty()) {
+            throw new IllegalArgumentException("messageId required");
+        }
+        LanChatStore store = currentStore();
+        List<LanChatStore.Target> targets = store.loadTargets(messageId);
+        result.putInt("targetCount", targets.size());
+        if (!targets.isEmpty()) result.putString("targetStatus", targets.get(0).status);
+        result.putBoolean("allTargetsAcked", store.allTargetsAcked(messageId));
+        result.putBoolean("discoveryPending", store.isDiscoveryPending(messageId));
+        result.putInt("peerRowCount", countPeerRows(service.e4PeerId()));
+        result.putBoolean("verifiedPeerCacheContains",
+                ((java.util.Map<?, ?>) field("verifiedChatPeers")).containsKey(service.e4PeerId()));
+        long generation = ((java.util.concurrent.atomic.AtomicLong) field("lanSocketGeneration")).get();
+        result.putBoolean("routeBindingCurrent", pathRegistry().findCurrentPeerRouteBinding(
+                service.e4PeerId(), sessionPathFingerprint, sessionSocket, generation,
+                new InetSocketAddress(sessionPeerAddress, RECEIVER_PORT),
+                SystemClock.elapsedRealtime()) != null);
+        result.putInt("ackIngressPacketsObserved", ackIngressPacketsObserved.get());
+        result.putBoolean("ackWorkerBlocked", ackWorkerBlocked);
+        result.putString("sendFailure", discoverySendFailure);
     }
 
     private void sendLongMessage(Bundle data, Bundle result) throws Exception {
