@@ -8706,6 +8706,14 @@ public class TrackingService extends Service implements LocationListener {
             if (pendingPeerChallenges.get(nonce) == challengeLatch) {
                 if (challengeLatch.getCount() > 0L) {
                     logPeerChallengeTimeout(nonce, expectedPeerId == null ? "broadcast" : "directed");
+                    PendingPeerChallengeIngress timeoutIngress = pendingPeerChallengeIngress.get(nonce);
+                    String timeoutPeerId = pendingPeerChallengeExpectedIds.get(nonce);
+                    String timeoutToken = pendingPeerChallengeReservationTokens.remove(nonce);
+                    if (timeoutPeerId != null && timeoutToken != null
+                            && timeoutIngress != null && timeoutIngress.isCurrent()) {
+                        lanPeerDiscoveryBackoff.confirmMiss(timeoutPeerId, timeoutToken,
+                                android.os.SystemClock.elapsedRealtime());
+                    }
                 }
                 clearPendingPeerChallenge(nonce);
             }
@@ -8942,6 +8950,8 @@ public class TrackingService extends Service implements LocationListener {
                         pendingPeerChallengeExpectedIds.remove(nonce);
                         pendingPeerChallengeExpectedEndpoints.remove(nonce);
                         pendingPeerChallengeRejectionLogged.remove(nonce);
+                        pendingPeerChallengeReservationTokens.remove(nonce);
+                        lanPeerDiscoveryBackoff.recordVerified(senderId);
                         pendingPeerChallengeReservationTokens.remove(nonce);
                         lanPeerDiscoveryBackoff.recordVerified(senderId);
                     }
