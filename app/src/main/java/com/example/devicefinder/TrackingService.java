@@ -7942,7 +7942,8 @@ public class TrackingService extends Service implements LocationListener {
                             }
                         }
                         if (emptyRecipientReservationToken != null) {
-                            if (broadcastSentCount > 0) {
+                            if (broadcastSentCount > 0
+                                    && pendingPeerChallengeGlobalReservationTokens.containsKey(nonce)) {
                                 pendingPeerChallengeGlobalDispatchedNonces.add(nonce);
                             } else {
                                 String unusedToken = pendingPeerChallengeGlobalReservationTokens.remove(nonce);
@@ -9026,6 +9027,13 @@ public class TrackingService extends Service implements LocationListener {
                         pendingPeerChallengeRejectionLogged.remove(nonce);
                         pendingPeerChallengeReservationTokens.remove(nonce);
                         lanPeerDiscoveryBackoff.recordVerified(senderId);
+                    } else {
+                        // Any authenticated responder satisfies the empty-recipient discovery scope.
+                        String globalToken = pendingPeerChallengeGlobalReservationTokens.remove(nonce);
+                        if (globalToken != null) {
+                            pendingPeerChallengeGlobalDispatchedNonces.remove(nonce);
+                            lanPeerDiscoveryBackoff.recordVerified(LanPeerDiscoveryBackoff.GLOBAL_SCOPE);
+                        }
                     }
                     LanChatStore store = lanChatStore;
                     if (store == null) {
