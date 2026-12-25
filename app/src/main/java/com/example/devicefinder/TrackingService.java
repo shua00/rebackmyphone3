@@ -421,6 +421,9 @@ public class TrackingService extends Service implements LocationListener {
     private final LanPeerDiscoveryBackoff lanPeerDiscoveryBackoff = new LanPeerDiscoveryBackoff();
     private final java.util.concurrent.ConcurrentHashMap<String, String> pendingPeerChallengeReservationTokens =
             new java.util.concurrent.ConcurrentHashMap<>();
+    // Temporary handoff marker prevents a fast ACK/timeout from being mistaken for pre-dispatch abort.
+    private final java.util.Set<String> activeDispatchedPeerProbeTokens =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
     // Coalesce delayed/outstanding Outbox planning requests across all message IDs.
     private final java.util.concurrent.atomic.AtomicBoolean lanChatRetryPlanPending =
             new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -599,6 +602,7 @@ public class TrackingService extends Service implements LocationListener {
         pendingPeerChallengeExpectedEndpoints.clear();
         pendingPeerChallengeDispatches.clear();
         pendingPeerChallengeReservationTokens.clear();
+        activeDispatchedPeerProbeTokens.clear();
         lanPeerDiscoveryBackoff.clear();
         FileLogger.log(this, "CHAT", "LAN P2P peer 路由已失效，等待重新发现: " + reason);
     }
@@ -7773,9 +7777,20 @@ public class TrackingService extends Service implements LocationListener {
                                 + challengePeerId + " reason=" + staleEndpoint.getClass().getSimpleName());
                     } finally {
                         pendingPeerChallengeDispatches.remove(challengePeerId, challengeDispatchToken);
-                        // Once sendPeerHello registered the nonce, its timeout/ACK owns the token.
-                        if (!pendingPeerChallengeReservationTokens.containsValue(challengeReservationToken)) {
+                        boolean dispatched = activeDispatchedPeerProbeTokens.remove(challengeReservationToken);
+                        if (!dispatched && !pendingPeerChallengeReservationTokens.containsValue(challengeReservationToken)) {
                             lanPeerDiscoveryBackoff.release(challengePeerId, challengeReservationToken);
+                            if (isCurrentLanChatSocket(socket, socketGeneration)
+                                    && !hasFreshLanChatPeerRoute(challengePeerId)) {
+                                synchronized (lanChatRouteProbeLock) {
+                                    Long currentReservation = lanChatRouteProbeLastAtMs.get(challengePeerId);
+                                    if (currentReservation != null
+                                            && currentReservation.longValue() == challengeProbeAtMs) {
+                                        if (previousProbeAtMs == null) lanChatRouteProbeLastAtMs.remove(challengePeerId);
+                                        else lanChatRouteProbeLastAtMs.put(challengePeerId, previousProbeAtMs);
+                                    }
+                                }
+                            }
                         }
                     }
                 });
@@ -8703,6 +8718,7 @@ public class TrackingService extends Service implements LocationListener {
             clearPendingPeerChallenge(nonce);
             return;
         }
+        if (reservationToken != null) activeDispatchedPeerProbeTokens.add(reservationToken);
         if (!scheduleLanChatTask("peer-challenge-timeout", () -> {
             if (pendingPeerChallenges.get(nonce) == challengeLatch) {
                 if (challengeLatch.getCount() > 0L) {
