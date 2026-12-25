@@ -21,6 +21,7 @@ import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -29,6 +30,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.json.JSONObject;
 
 /**
  * Debug-only bridge for E4-B. All send, receive, Inbox, Outbox, fragment ACK and final ACK
@@ -69,6 +71,7 @@ final class E4CrossProcessSessionHarness {
     private volatile CountDownLatch ackWorkerBlockStarted;
     private volatile CountDownLatch ackWorkerBlockRelease;
     private volatile boolean ackWorkerBlocked;
+    private volatile String ackRaceMessageId = "";
 
     E4CrossProcessSessionHarness(E4ProcessProbeService service) {
         this.service = service;
@@ -102,7 +105,7 @@ final class E4CrossProcessSessionHarness {
                 publishNetworkStatus(result);
                 break;
             case BLOCK_ACK_WORKER:
-                blockAckWorker(result);
+                blockAckWorker(data, result);
                 break;
             case RELEASE_ACK_WORKER:
                 releaseAckWorker();
@@ -414,8 +417,10 @@ final class E4CrossProcessSessionHarness {
     }
 
     /** Block only the Service's asynchronous ACK persistence executor for a deterministic lease race. */
-    private void blockAckWorker(Bundle result) throws Exception {
+    private void blockAckWorker(Bundle data, Bundle result) throws Exception {
         if (ackWorkerBlocked) throw new IllegalStateException("ACK worker is already blocked");
+        ackRaceMessageId = data == null ? "" : data.getString("messageId", "");
+        if (ackRaceMessageId.isEmpty()) throw new IllegalArgumentException("ACK race messageId required");
         ackIngressPacketsObserved.set(0);
         final CountDownLatch started = new CountDownLatch(1);
         final CountDownLatch release = new CountDownLatch(1);
@@ -765,7 +770,14 @@ final class E4CrossProcessSessionHarness {
                     socket.receive(packet);
                     service.handleSecondaryLanRealtimePacket(
                             socket, packet, SystemClock.elapsedRealtime(), context);
-                    ackIngressPacketsObserved.incrementAndGet();
+                    try {
+                        JSONObject ingress = new JSONObject(new String(packet.getData(),
+                                packet.getOffset(), packet.getLength(), StandardCharsets.UTF_8));
+                        if ("chat.ack".equals(ingress.optString("type"))
+                                && ackRaceMessageId.equals(ingress.optString("message_id"))) {
+                            ackIngressPacketsObserved.incrementAndGet();
+                        }
+                    } catch (Exception ignored) { }
                 } catch (SocketTimeoutException timeout) {
                     // A bounded socket timeout permits prompt shutdown without periodic polling.
                 } catch (SocketException closed) {
