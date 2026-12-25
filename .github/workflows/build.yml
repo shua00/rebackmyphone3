@@ -335,7 +335,7 @@ jobs:
           trap cleanup EXIT
           "$EMULATOR" -verbose -avd e4_sender -port 5554 -no-window -no-audio -no-boot-anim \
             -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect \
-            -cores 2 -memory 1536 -netsim-args="--logtostderr --verbose --pcap" \
+            -cores 2 -memory 1536 -netsim-args "--logtostderr --verbose --pcap" \
             > "$RUNNER_TEMP/e4-sender-emulator.log" 2>&1 &
           SENDER_PID=$!
           "$EMULATOR" -verbose -avd e4_receiver -port 5556 -no-window -no-audio -no-boot-anim \
