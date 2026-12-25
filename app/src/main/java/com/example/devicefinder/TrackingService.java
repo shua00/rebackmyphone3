@@ -7402,6 +7402,7 @@ public class TrackingService extends Service implements LocationListener {
         if (socket == null || socket.isClosed() || store == null) return;
         try {
             final long now = System.currentTimeMillis();
+            final long nowElapsed = android.os.SystemClock.elapsedRealtime();
             final List<LanChatStore.PendingMessage> pending =
                     store.loadPending(LanChatRetryPolicy.MAX_PENDING_MESSAGES);
             List<String> pendingMessageIds = new ArrayList<>(pending.size());
@@ -7449,12 +7450,12 @@ public class TrackingService extends Service implements LocationListener {
                     if (peersWithFreshRoutes.contains(peerId)) {
                         lanChatRouteProbeLastAtMs.remove(peerId);
                     } else if (!lanChatRouteProbeLastAtMs.containsKey(peerId)) {
-                        lanChatRouteProbeLastAtMs.put(peerId, now);
+                        lanChatRouteProbeLastAtMs.put(peerId, nowElapsed);
                     }
                 }
                 long probeDeadline = LanChatOutboxWakePlanner.earliestRouteProbeAtMs(
                         allTargets, peersWithFreshRoutes, lanChatRouteProbeLastAtMs, now,
-                        lanPeerDiscoveryBackoff, android.os.SystemClock.elapsedRealtime());
+                        lanPeerDiscoveryBackoff, nowElapsed);
                 earliestEligibleAtMs = Math.min(earliestEligibleAtMs, probeDeadline);
             }
             long targetDeadline = LanChatOutboxWakePlanner.earliestTargetRetryAtMs(
@@ -7728,7 +7729,7 @@ public class TrackingService extends Service implements LocationListener {
             final String challengeIp = target.endpointIp;
             final int challengePort = target.endpointPort;
             // TS 2026-12-23 B1: reserve the per-peer cooldown at the directed-challenge queue boundary.
-            final long challengeProbeAtMs = System.currentTimeMillis();
+            final long challengeProbeAtMs = android.os.SystemClock.elapsedRealtime();
             final String challengeReservationToken = java.util.UUID.randomUUID().toString();
             final Long previousProbeAtMs;
             if (!lanPeerDiscoveryBackoff.reserve(challengePeerId, challengeReservationToken,
