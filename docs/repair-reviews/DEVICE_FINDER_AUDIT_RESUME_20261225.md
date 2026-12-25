@@ -175,7 +175,7 @@
 - PR19: 173/173 path names are inventoried; currentization has mapped 30 changed paths and key semantic overrides, but is not a fresh source/blob/disposition review of every row.
 - Corrected ZL03 row 19: head 5cadabf54fd4 is already an ancestor of integration 69a035fa; PR17 original 45-file delta is already in mainline; no merge action. A/B/D retain semantic/test review; C is not absorbed.
 - Current total status: 44/44 inventory/relationship/initial disposition complete; 6 focused branch-line audits complete with selective candidates/blockers; overall unique-delta audit and PR19 currentization remain in progress; no absorption authorized or executed.
-- Latest cumulative ledger: commit ad3d0a4ca1be6f61f737fe92a0ce701bd2699277; blob b137069fd62d9077c1ce17d6cd60dc7b6b3910ee.
+- Latest cumulative ledger: commit 529f9dbffc7c4f430b71891d8e8fcaff377191ec; blob 2253b2605517d5c07b79aa19b8e0a2028a420246.
 - Next work starts at PR #21 `integration/rescue2-fragment-899-regression-20261225`, not from a fresh branch scan. No code changes, no merge, no absorption.
 
 ## 18. P0 Primary parallel-branch audit completed and corrected (2026-12-25)
@@ -270,7 +270,7 @@ ZL03 Batch A completed in §10.2.6; runtime/tests/docs are superseded by current
 - One branch-only Store test remains: `ackBetweenBuildAdmissionAndAttemptReservationRejectsNewDispatch`; current tests cover ACK before send and ACK after reservation, but not the exact interval. Retain F60 test-only, not runtime.
 - All 17 doc paths are present in production authoritative branch at same or newer revisions. Some are exact same blobs (experience/issue/evidence standards, ZL-05B review, selected knowledge docs); others are newer in production (governance master/register/roadmap/asset/events, source audit coverage, branch lifecycle, ZTE register, ZL03 resource audit, knowledge design/failure/rejected/test patterns). No docs absorption.
 - Final disposition: no cherry-pick/merge/whole-file replacement; F60 only selective test candidate. No runtime change or CI triggered by this docs update.
-- Latest cumulative ledger: commit ad3d0a4ca1be6f61f737fe92a0ce701bd2699277; blob b137069fd62d9077c1ce17d6cd60dc7b6b3910ee.
+- Latest cumulative ledger: commit 529f9dbffc7c4f430b71891d8e8fcaff377191ec; blob 2253b2605517d5c07b79aa19b8e0a2028a420246.
 
 ### Next audit
 Review PR #21 `integration/rescue2-fragment-899-regression-20261225` against exact current head/base and its CI evidence, then close remaining Stage0 E2E scenario gaps and finish PR19 173-row currentization.
