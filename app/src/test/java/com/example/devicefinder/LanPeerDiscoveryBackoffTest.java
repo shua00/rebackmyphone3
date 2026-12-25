@@ -3,6 +3,7 @@ package com.example.devicefinder;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
+// TS 2026-12-25 P19: pure policy, isolation, atomicity and reservation lifecycle coverage.
 public class LanPeerDiscoveryBackoffTest {
     @Test public void retryDelayIncreasesAndCapsAtFifteenMinutes() {
         assertEquals(60_000L, LanPeerDiscoveryBackoff.retryDelayMs(1));
