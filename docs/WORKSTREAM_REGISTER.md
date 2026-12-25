@@ -1,6 +1,6 @@
 # 项目工作线路总登记册（当前状态索引）
 
-> 本文件登记所有持续性工作线路的当前状态、优先级、依赖和续接入口。全局当前状态仍以 GOVERNANCE_MASTER.md 为唯一权威入口；本文件是其工作线路索引，不与专题技术账本竞争。恢复时必须刷新 GitHub 事实。
+> **分支职责校准（2026-12-26）：** 本登记册只记录 `integration/device-finder-mainline` 的集成实现、候选吸收、测试、CI/AVD 验收和剩余技术差异。全局治理、正式路线图、生产门禁与当前项目优先级唯一以 `feature/lan-p2p-v2-only` 分支的 `docs/GOVERNANCE_MASTER.md`、`docs/WORKSTREAM_REGISTER.md`、`docs/PROJECT_ROADMAP.md` 为准。不要把本登记册中的历史集成状态提升为生产状态。
 
 ## 1. 管理规则
 1. 每条长期工作线使用稳定 WS-* ID；不得因换对话、换分支或暂停而重编号。
@@ -730,3 +730,17 @@
 - 详细清单：`docs/repair-reviews/PR19_STAGE0_SELECTIVE_ABSORPTION_AUDIT_20261225.md`。
 
 **状态：** `BATCH_1_BASELINE_VERIFIED / PR19_FILE_LEVEL_TRIAGE_DONE / NO_RUNTIME_ABSORPTION / CANDIDATE_TESTS_DEFERRED_TO_NEXT_BATCH / PRODUCTION_UNTOUCHED`
+ 
+
+## 27. 双分支当前基线与集成工作队列校准（2026-12-26）
+
+- **文档校准前 integration 代码 HEAD：** `b614d59faebb1f164233c53231313b9e6b38033d`。本批仅更新文档，恢复时刷新当前 ref。
+- **文档校准前 production 代码 HEAD：** `c26ed6e99c8f7abab081ec2dd7af5529dd094881`。
+- **Git relation：** merge base `6d48010604b84ab0e2e235f703e82c1efdaed69c`；production...integration compare 为 integration ahead 603 / production ahead 283。此为提交图关系，不是待吸收功能数。
+- **当前登记性质：** 本登记册仅作为 integration 的技术实施与验收台账；production 的 GOVERNANCE_MASTER/WORKSTREAM_REGISTER/PROJECT_ROADMAP 才是全局当前状态、正式计划与治理授权来源。integration 分支的 GOVERNANCE_MASTER 与 PROJECT_ROADMAP（2026-12-19）已标记为历史副本。
+- **已关闭/不得重复的集成批次：** ZL-03 A/B/D（选择性吸收）；ZL-03 C 完整 per-peer packet cache 不吸收；ZL-04 B1–B4/B3.1-C 为集成起始基线；PR #16 Rescue2 有效诊断/测试选择性吸收；PR #19 LanNetworkEventFilter 首批；NSP-01/02；P19 Peer Backoff；P19 Hotspot Listener Fence；P19 Outbox Eligibility Acceptance；BATCH-AVD-01；173-file PR #19 disposition ledger。PR #19 整体仍 Draft/Open/Unmerged、仅部分吸收。
+- **AVD 当前证据边界：** N1/N2/N4/N5/N6 已通过；N3 CI 11/11；双 AVD 固定 Wi-Fi/API30 证据不能外推 VPN/mobile/Hotspot/STA+AP/多网络/OEM/RF。既有通过测试不重做；只补证据矩阵中的真实缺口。
+- **当前项目执行顺序（服从生产权威计划）：** #4029 Test Escape Review 为 P0 且未关闭；随后 Rescue2 ValueError 原始 datagram/traceback/fragment metadata 复现；再做 CI/双多 AVD 综合矩阵核对；满足门槛后才做真机；PR #19 剩余 POSIX server2 → Windows server2 → Windows UDP Listener 候选按既定顺序逐项审查。WS-ARCH Python Listener 保持 PAUSED，不因静态审计入库而实施。
+- **本登记册不授权：** production runtime 修改、production promotion、PR merge、CI trigger、APK install、部署或真机操作。每批仍须精确记录代码 SHA、tested SHA、所有 Jobs 终态、artifact、测试覆盖和残余风险。
+
+**状态：** `INTEGRATION_BASELINE_REFRESHED / PRIOR_ABSORPTION_DEDUPED / P0_4029_NEXT / NO_PRODUCTION_PROMOTION`.

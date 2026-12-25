@@ -1,4 +1,6 @@
-# Device Finder 项目长期规划与阶段路线图
+# Device Finder 项目长期规划与阶段路线图（历史副本）
+
+> **历史规划副本提示（2026-12-26）：** 本文件内容截至 2026-12-19，仅作历史规划与阶段背景留存，不是当前执行计划。当前路线以生产权威分支 `feature/lan-p2p-v2-only` 的 `docs/PROJECT_ROADMAP.md` 为准；全局状态以该分支 `docs/GOVERNANCE_MASTER.md` 为准。集成分支不维护竞争性的全局路线图。
 
 > 本文件记录长期目标、阶段顺序、依赖和退出门槛，不代替 GOVERNANCE_MASTER.md 的当前状态快照，也不直接授权实施。
 
