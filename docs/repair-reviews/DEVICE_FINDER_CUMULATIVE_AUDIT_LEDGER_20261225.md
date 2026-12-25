@@ -328,3 +328,132 @@ Audit 分支 exporter 有 ZIP manifest/hash、32 files/32MiB 名义预算、100 
 - 未更新生产权威分支。
 - 未构建、安装 APK、部署或重启服务。
 - 当前 integration workflow 的 push paths 明确不包含 `docs/**`；本次纯文档提交预期不触发 CI。提交后仍需核实 Actions 实际事实。
+
+
+---
+
+## 4.10 Primary Snapshot / Multipath 分支组第二轮源码复核（2026-12-25）
+
+> 本节以 Cross-Platform HEAD `4331df0185300fc3ccc3e00cb03c8de0e6f03a29` 为最终候选源码入口；当前 integration 源码仍以 §1 的 `69a035fa...` 为基线。当前分支文档 HEAD 后续有文档提交，不改变上述 runtime 基线。
+
+### 4.10.1 分支谱系与审查入口
+
+这组旧分支不是多个独立吸收单元，而是连续演进链：
+
+`test/primary-snapshot-base` (`84bb5b17...`)
+→ `fix/primary-snapshot-dispatch` (`a6bf44e9...`)
+→ `test/network-refresh-idempotency` (`ff597162...`)
+→ `test/lan-multipath-acceptance-b` (`631d9bdd...`)
+→ `test/lan-multipath-runtime-c` (`63e4babc...`)
+→ `test/lan-multipath-unified-repair` (`81404edc...`)
+→ `test/stage0-cross-platform-faults` (`4331df01...`).
+
+- primary-snapshot-base → primary-snapshot-dispatch：324 commits ahead / 0 behind。
+- primary-snapshot-dispatch → network-refresh-idempotency：71 ahead / 0 behind。
+- network-refresh-idempotency → multipath-acceptance-B：214 ahead / 0 behind。
+- multipath-acceptance-B → multipath-runtime-C：8 ahead / 0 behind。
+- multipath-runtime-C → multipath-unified-repair：219 ahead / 0 behind。
+- AP-path-admission-D HEAD `fade9842...` 是 Unified Repair 的祖先；Unified Repair 相对其前进 212 commits。
+- Cross-Platform 相对 Unified Repair：369 ahead / 0 behind，merge-base 正是 Unified Repair HEAD。
+- 该组分支相对当前 integration 的共同祖先为 `3f48995e857212dd42b94063f9e2e398511f8161`；均为分叉候选，不得整分支合并。
+- 因 Cross-Platform 已包含 Unified Repair 及之前增量，旧分支只保留历史引入点和独有证据；不再分别排批。
+
+### 4.10.2 当前 integration 与 Cross-Platform 的关键 Blob 对照
+
+| 文件/功能 | 当前 integration | Cross-Platform | 结论 |
+|---|---|---|---|
+| `TrackingService.java` | `9a5cc9075b8cb39fc27b44c8a13276e505bd76b9` | `8aeaad3e948101b33b96a433397d3ed4d30f9d61` | 大文件语义差异；只提取窄职责和测试 |
+| `LanTransferPathSet.java` | `a4791169baf96292f8339a714f9e7cc9ef9d79c5` | `c947c3b05c82cc16bacdcc696aea1b7f0e256f86` | 候选增加 Primary Wi-Fi/Route 元数据及冲突候选隔离 |
+| `LanTransferPathSetTest.java` | `cf1b693a2da53ec95db0f1c71e2346eca5cf6d1f` | `960711aa6e254a33d2d04ee8934c9af9f800d01f` | 当前约 10 项；候选 35 项 |
+| `LanChatListenerPathPlan.java` | `f7c11bd85cc537f153b96ada26b504aceee6c018` | `0da63fc52939267cf20943be4c23c064193314f9` | 候选增加 instanceToken、snapshot stale、primary mismatch |
+| `LanChatListenerInstance.java` | `8d436b7374d837db9a24548b831839229184c00e` | `c53aa7d9d2f80a34be2ca18dd76f547ba5177441` | 候选增加实例级 ingressReady、STARTING grace、stop 后禁止迟到 READY |
+| `LanChatListenerPathAdmissionPolicy.java` | absent | `89ddeeb9d6a1517a31bde4d4ba727528f3efa3f7` | 当前主线缺失；候选有 6 项测试 |
+| `LanHotspotState.java` | absent | `90920f1d50c365dc8cafec07770d6858484a9433` | 候选解析 Soft AP 状态并过滤中间状态 |
+| `LanPeerHelloDeduplicator.java` | absent | `52eb2de66707bc8cbc6b8554a0ebcc988b95223d` | 候选 5s/256-entry Peer×Path×Nonce 去重，TrackingService 实际调用 |
+| `LanPeerRecoveryProbePlan.java` | absent | `f7594232eedb257559c2ffa99305f111329542a1` | 候选有限 0/2/5s 恢复探测，TrackingService 主/次路径均有调用 |
+| `LanChatBroadcastIngressPortPolicy.java` | absent | `f825cf6254d3e4e94802a6da98eac226f6fbcfcb` | 候选分配 8887/8889/8890，最多 3 条 wildcard ingress |
+| `LanChatBroadcastIngressPolicy.java` | `218432c6218c652ddb3ac22215b8185e935c81d3` | `aafbd1af89a028bccd213bbee159e13fc0e68e51` | 候选强化 source/subnet 校验，但移除 activeTetherInterfaces 准入条件，需审查范围扩大 |
+| `LanSocketBinding.java` | `ed2d70b7ce56aa78b90fa58e1adb7ec7f8fa0a70` | `3777f6bc0aa706617ed974cf1071c8ed288a2a90` | 当前 AP wildcard ingress 使用 8888；候选使用独立 alternate HELLO port |
+| `LanChatListenerRetryBackoff.java` | `64316f821b7d727cd65f89d61309c3d487d0f3fc` | `dd91875781871b949a95e886ab7c7f2c735727e7` | 候选新增 5 次连续失败上限、NO_RETRY、Path Change reset |
+| `LanNetworkEventFilter.java` | `f132f0df2dea768a0aa42f71d107a78d5dd9319a` | `f132f0df2dea768a0aa42f71d107a78d5dd9319a` | 完全相同，已在主线 |
+| `NetworkSnapshotProvider.java` | `cab86e13894346c4b101a06e2a18f7e0fe75b094` | `f400285175d0f5e64768e6bd289929f9aeec8122` | 当前版本更完整；保留当前版本，不吸收候选旧实现 |
+| `LanPeerRouteAdmissionPolicy.java` | absent | `0ed15b6c78c82648904bce92b6350cda979b8f57` | 候选封装两项真实语义；当前 TrackingService 仍采用更严格的 inline marker-CAS 门禁 |
+
+### 4.10.3 当前主线缺口与候选语义
+
+1. **Primary Listener Admission**：当前 `startRescueListener()` 未调用完整 Path Plan admission policy；候选要求 Path Plan 已完整发布，现代 Android 必须有有效 planned primary；API 21–22 仅允许独立验证过的 legacy Wi-Fi fallback。当前可能在 mobile-only/Path Plan 尚未完成时走 pathless fallback/wildcard UDP 8888。处置：`CURRENT_GAP_CONFIRMED / HIGH`。
+2. **Primary Route 选择**：候选从一次完整 Network snapshot 中读取真实 active Network；若 active 属于 Wi-Fi Path，则选它；只有一个 Wi-Fi Path 时选唯一项；mobile default 且有多个 Wi-Fi Path 时不伪造 default primary，而保留完整 LAN Path Set。当前主线未把 active Wi-Fi Network/route fingerprint 传入 Path Set/Plan。处置：`SELECTIVE_CANDIDATE / MEDIUM`。
+3. **PathSet 冲突隔离**：当前多于一个未表示 AP candidate 时整体抛错，可能连有效 STA Path 一起丢失；候选允许多个互不重叠 candidate，只拒绝与已表示 Path 冲突或相互重叠的候选集合，保留所有独立 STA/AP Path。处置：`CURRENT_GAP_CONFIRMED / MEDIUM`。
+4. **Primary Listener Rebind**：候选 `primaryListenerSnapshotIsStale()` 在 PathGeneration 保留但 LinkProperties 快照变化时撤销具体 Listener Lease；`primaryListenerPathDiffersFromPlan()` 在旧 Path 仍 active 但不再是 Preferred Primary 时迁移 Primary 角色。当前主线缺这两项判定。处置：`CURRENT_GAP_CONFIRMED / MEDIUM`。
+5. **Soft AP 过渡状态**：Cross-Platform 最终版本 `LanHotspotState.shouldReconcilePathSnapshot()` 只允许 ENABLED/DISABLED/FAILED 发布快照；ENABLING/DISABLING/UNKNOWN 不触发 Soft AP 快照刷新；TETHER_STATE_CHANGED 仍独立触发刷新。候选有 5 项状态测试。处置：`SELECTIVE_CANDIDATE / MEDIUM`。
+6. **HELLO 去重**：Cross-Platform TrackingService 在验证 exact ingress Context current 后，才以 Peer×Path×Nonce 做 5s/256-entry 有界去重；旧 Listener 不可抢占新 Listener 的 nonce。候选有 5 项测试。处置：`TEST_AND_RUNTIME_CANDIDATE`。
+7. **Listener READY 与启动宽限**：候选 Instance 在 Socket/Lease/Owner 有效后才 markIngressReady；STARTING 15s grace 由 TrackingService 使用；stop 后 isIngressReady=false 且拒绝迟到 READY。当前 Instance 无这些状态。处置：`SELECTIVE_CANDIDATE / MEDIUM`。
+8. **Listener Retry Budget**：候选 primary/secondary 最多 5 次连续失败，5s/15s/45s/135s/300s 有界退避；成功 READY 或 Path Change 重置。预算耗尽后等待新 Path Event 或 user refresh，不做无限重试。风险：若同一路径的瞬态 bind/receive 故障恢复却没有 Network/Path Event，可能长期不自愈。不能机械吸收“5 次永久停止”；需要确认所有可恢复事件都会 reset，或设计低频、有界且事件驱动的重新准入。处置：`PERFORMANCE_RELIABILITY_REVIEW_REQUIRED`。
+9. **AP wildcard ingress 端口隔离**：当前 integration 的 secondary BROADCAST_INGRESS 仍用 UDP/8888，与 UNICAST 端口共用；候选按完整 Path Plan 给最多 3 个 unrepresented candidates 分配 8887/8889/8890，协议 HELLO 发送端已向 8888/8887/8889/8890 广播；8888 保留给单播 chat/ACK。候选优先保留 Primary AP 的 ingress，其他按稳定 fingerprint 排序。处置：`SELECTIVE_CANDIDATE / MEDIUM`，需 Windows/Android 端口冲突和多 AP 设备验证。
+10. **AP ingress 准入范围扩大**：当前主线 `LanChatBroadcastIngressPolicy` 还要求 interface 出现在 `LanHotspotInterfaceRegistry` 的 active tether 集合；Cross-Platform 候选移除了 activeTetherInterfaces 参数，只要求候选是合法 unrepresented local interface、broadcast/subnet 完整、与其他 Path 不重叠，并限制帧为 peer.hello、来源在精确 subnet。它因此从“已确认 tether AP”扩大为“所有合格 unrepresented local LAN candidate”。此改变不能仅当成重构；需评估 Ethernet/Wi-Fi Direct/虚拟接口是否应获得 wildcard HELLO ingress。处置：`CONDITIONAL_SECURITY_AND_DEVICE_CLASSIFICATION_REVIEW`。
+11. **U17 point-to-point**：Cross-Platform `LanNetworkPath.enumerateLocalInterfaceCandidates()` 仍只检查 isUp/isLoopback 和 IPv4 site-local/prefix/broadcast，没有 `NetworkInterface.isPointToPoint()` 或 virtual 分类。不能直接过滤所有 point-to-point（可能误伤 Wi-Fi Direct）；需 OEM/接口类型验证。U17 保持 open。
+12. **Secondary Path HELLO**：Cross-Platform 新增按消息 discovery window 调度所有当前 secondary Path 的 HELLO；task key 使用 Path fingerprint + PathPlan instanceToken，Runnable 执行时要求 exact captured Plan 仍 current。当前主线没有同等 `pendingSecondaryDiscoveryPaths`/Plan instance token；相同诊断 fingerprint 的新 Plan 可能被旧 pending task 抑制。处置：`SELECTIVE_CANDIDATE / MEDIUM`，需验证调度只在真实 discovery window 触发，不形成 idle polling/额外 discovery storm。
+13. **Peer×Path admission 与 SQLite 兼容行**：当前主线在 `markPeerRouteRegistryAdmitted()` CAS 失败时直接 return；候选允许已成功写入 Path Registry 且 ingress Context/current binding 仍有效的 Peer×Path route 保留，CAS 只决定是否提升 Peer-wide compatibility cache/marker。这样另一条 Path 并发覆盖 SQLite 单行时不会丢弃已认证的独立 Path Route。处置：`CURRENT_SEMANTIC_GAP / MEDIUM`；吸收时必须保留 PathVersion/Lease/Owner/current binding 检查。
+14. **Service 销毁状态发布**：当前 onDestroy 先关闭 Registration Gate，调用 super/logging 后才在 Dispatch Gate 回调中设置 serviceDestroyed；候选先关闭 Registration Gate，再在 rescueLock 下设置 serviceDestroyed、发布 Listener DESTROYED、取消 Listener Retry、清空 PathPlan ready，再执行 super/资源撤销。处置：`SELECTIVE_LIFECYCLE_CANDIDATE / MEDIUM`。
+15. **Network Snapshot Provider**：候选旧版没有当前主线的 NetworkReader 注入 seam、完整捕获控制和 API21/22 兼容覆盖；不吸收候选文件。NetworkEventFilter 两边 SHA 完全一致，不重复吸收。
+16. **Peer Route Admission Policy helper**：候选小类本身不是独立功能目标；需要吸收的是“Registry Route current 与 ingress current 决定 waiter release；SQLite marker 只决定 compatibility cache promotion”的语义及测试。
+
+### 4.10.4 测试资产与证据边界
+
+Cross-Platform 候选测试包括：
+- `LanTransferPathSetTest`：35 项，覆盖多个 disjoint candidate、冲突候选隔离、保留 STA、Primary Wi-Fi/Route 选择。
+- `LanChatListenerPathAdmissionPolicyTest`：6 项。
+- `LanChatListenerInstanceTest`：包含 STARTING grace、READY、stop 后禁止迟到 READY。
+- `LanChatListenerRetryBackoffTest`：5 项，覆盖有限预算和 Path Change reset。
+- `LanHotspotStateTest`：5 项。
+- `LanPeerHelloDeduplicatorTest`：5 项。
+- `LanPeerRecoveryProbePlanTest`：8 项。
+- `LanChatBroadcastIngressPortPolicyTest`：覆盖端口唯一、顺序稳定、Primary 优先和 3 条上限。
+- `LanPrimaryListenerLifecycleIntegrationTest`：5 项，使用真实 PathLifecycle/ResourceOwner/ListenerRuntime/DispatchContext/DispatchGate 和 loopback UDP；它不是完整 TrackingService Android callback 测试，仍需与 Service callback/reconcile tests 组合。
+- `TrackingServiceCrossCallbackReconciliationTest`、`TrackingServicePathGenerationRaceTest`、`TrackingServiceSecondaryDiscoverySchedulingTest` 等补足 Service 协调器边界。
+
+CI：
+- Cross-Platform 源码等效 SHA `da36a6bf371ea9db638de4d018b9bed48cb891fe` 有 10 successful checks、1 skipped（Android build）。
+- 最终文档 HEAD `4331df...` 是其后 8 个文档提交；这些提交不改代码/测试/workflow，故该 CI 对最终源码树等效，但最终文档 HEAD 自身没有 Check Runs。
+- Unified Repair HEAD `81404edc...` Run `49445911010` 10/10 成功；它是历史前驱，不代替 Cross-Platform 当前候选证据。
+- 所有候选 CI 都不是当前 integration/生产验证；当前 integration 需在获准吸收后按最终合并批次重新运行。
+
+### 4.10.5 本批处置
+
+- 将 `primary-snapshot-base`、`primary-snapshot-dispatch`、`network-refresh-idempotency`、`lan-multipath-acceptance-B`、`lan-multipath-runtime-C`、`lan-ap-path-admission-D`、`lan-multipath-unified-repair` 标记为 `HISTORICAL_PREDECESSOR / REVIEW_VIA_CROSS_PLATFORM`。
+- Cross-Platform 是这一组的唯一最终候选审查入口，不整分支合并。
+- 候选优先功能批次：`PATH_PLAN_AND_LISTENER_RECONCILIATION`、`AP_BROADCAST_INGRESS_PORT_ISOLATION`、`PEER_PATH_ADMISSION_CAS_SEMANTICS`、`LISTENER_READY_RETRY_AND_DESTROY_FENCE`、`SECONDARY_PATH_DISCOVERY_SCHEDULING`。
+- 不吸收：候选旧版 `NetworkSnapshotProvider`；与当前相同的 `LanNetworkEventFilter`；未接入的 `DirectedChallengeAdmissionRegistry`。
+- 暂缓/需裁决：activeTether 准入范围扩大、point-to-point/virtual interface 分类、5 次失败硬停止的自愈策略、最多 3 条 AP wildcard ingress 的容量边界。
+- 本批仅源码/测试/CI 静态复核；未修改 runtime、未运行候选测试、未合并分支。
+
+## 8. 更正记录追加
+
+- **C-007 / Multipath 谱系更正**：Unified Repair HEAD `81404edc...` 是 Cross-Platform HEAD `4331df...` 的祖先，Cross-Platform 前进 369 commits；本组以 Cross-Platform 为最终审查入口。
+- **C-008 / Soft AP 状态过滤更正**：Unified Repair 前驱版本只记录 Soft AP 状态后仍无条件 reconcile；只有 Cross-Platform 最终版本增加 `shouldReconcilePathSnapshot()` 并抑制 ENABLING/DISABLING/UNKNOWN。不得把前驱版本误记为已过滤。
+- **C-009 / Listener RetryBackoff 更正**：Unified Repair 前驱中的 RetryBackoff 与当前主线相同；Cross-Platform 后续版本才增加 5 次失败预算/NO_RETRY/Path Change reset。当前主线无此硬上限。
+- **C-010 / Network 组件去重**：Cross-Platform 的 `LanNetworkEventFilter` 与当前 integration Blob SHA 完全相同；当前 `NetworkSnapshotProvider` 比候选版本更完整，不应吸收候选旧文件。
+- **C-011 / AP ingress scope 更正**：Cross-Platform 移除了当前主线 activeTetherInterfaces 准入条件，扩大 wildcard ingress 到所有合格 unrepresented local candidates；必须作为独立准入策略变更审查，不能仅视为端口重构。
+- **C-012 / Peer×Path CAS 更正**：当前主线 CAS 失败会丢弃当前仍有效的 Registry Route；候选允许 Path Route 独立于 SQLite compatibility marker，列为新发现的当前语义缺口。
+
+## 9. 下一步恢复队列更新
+
+### 已完成并锁定，不重复审查
+- 44 branches 第一轮谱系/差异规模盘点。
+- INIT-04 → Recovery → Three-Service → Cross-Platform 继承链。
+- PR #17 A/B/C/D 功能语义比较和分叉关系更正。
+- Cross-Platform Path/Listener 候选第一轮比较。
+- Stage-0 Python 当前源码端口/Stop Event/Worker 对照。
+- Audit U01-U38 第一轮映射及 U02/U03/U04/U06/U07/U08/U10/U12/U27/U28 关键当前源码复核。
+- PR #21 / PR #16 Rescue2 测试资产去重。
+- Build Identity、Diagnostic Bundle、Fragment Build Observability 候选第一轮审查。
+- ACK Receipt/ServiceRegistrationGate/旧 lifecycle 分支重复成果去重。
+- primary-snapshot-base → primary-snapshot-dispatch → network-refresh-idempotency → multipath B/C/D → unified repair → Cross-Platform 分支组的谱系与主要功能差异审查。
+
+### 下一批继续
+1. 审查 `test/init-b01-b12-fault-injection-20261212` 与 `fix/dialer-recovery-selfcheck-20261212` 的独有增量，避免重复已吸收的 P0 no-WiFi/ACK Receipt。
+2. 继续审查 `test/lan-p2p-log3776-recovery-20261215`、`test/startup-ready-instance-isolation-20261212`、`test/trackingservice-network-snapshot-extraction-20261212` 的独有增量与替代关系。
+3. 复核 Android Fragment ACK/Retry 与 Path A→B fallback 组合边界；不重审已确认的 ACK Receipt 核心类。
+4. 将 PR #19 173 文件清单以当前 69a HEAD 重算，修正 D1/D2/D3/P5/P6/P7/P8/D4 状态；不要仅更新日期。
+5. 补齐 44 分支逐项 BRANCH_DISPOSITION 表。
+6. 完成后先提交台账供用户复核/批准，再统一组织吸收；不在审计中途零散移植。
