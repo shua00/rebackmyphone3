@@ -421,6 +421,10 @@ public class TrackingService extends Service implements LocationListener {
     private final LanPeerDiscoveryBackoff lanPeerDiscoveryBackoff = new LanPeerDiscoveryBackoff();
     private final java.util.concurrent.ConcurrentHashMap<String, String> pendingPeerChallengeReservationTokens =
             new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, String> pendingPeerChallengeGlobalReservationTokens =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<String> pendingPeerChallengeGlobalDispatchedNonces =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
     // Temporary handoff marker prevents a fast ACK/timeout from being mistaken for pre-dispatch abort.
     private final java.util.Set<String> activeDispatchedPeerProbeTokens =
             java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
@@ -602,6 +606,8 @@ public class TrackingService extends Service implements LocationListener {
         pendingPeerChallengeExpectedEndpoints.clear();
         pendingPeerChallengeDispatches.clear();
         pendingPeerChallengeReservationTokens.clear();
+        pendingPeerChallengeGlobalReservationTokens.clear();
+        pendingPeerChallengeGlobalDispatchedNonces.clear();
         activeDispatchedPeerProbeTokens.clear();
         lanPeerDiscoveryBackoff.clear();
         FileLogger.log(this, "CHAT", "LAN P2P peer 路由已失效，等待重新发现: " + reason);
@@ -8633,6 +8639,11 @@ public class TrackingService extends Service implements LocationListener {
     private void clearPendingPeerChallenge(String nonce) {
         if (nonce == null || nonce.isEmpty()) return;
         String reservationToken = pendingPeerChallengeReservationTokens.remove(nonce);
+        String globalReservationToken = pendingPeerChallengeGlobalReservationTokens.remove(nonce);
+        if (globalReservationToken != null) {
+            lanPeerDiscoveryBackoff.release(LanPeerDiscoveryBackoff.GLOBAL_SCOPE, globalReservationToken);
+        }
+        pendingPeerChallengeGlobalDispatchedNonces.remove(nonce);
         String reservedPeerId = pendingPeerChallengeExpectedIds.get(nonce);
         if (reservationToken != null && reservedPeerId != null) {
             lanPeerDiscoveryBackoff.release(reservedPeerId, reservationToken);
@@ -11615,6 +11626,8 @@ public class TrackingService extends Service implements LocationListener {
         lanChatOutboxWakeTimer.close();
         synchronized (lanChatRouteProbeLock) { lanChatRouteProbeLastAtElapsedMs.clear(); }
         pendingPeerChallengeReservationTokens.clear();
+        pendingPeerChallengeGlobalReservationTokens.clear();
+        pendingPeerChallengeGlobalDispatchedNonces.clear();
         activeDispatchedPeerProbeTokens.clear();
         lanPeerDiscoveryBackoff.clear();
 
