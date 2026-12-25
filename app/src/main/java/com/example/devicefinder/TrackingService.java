@@ -8953,8 +8953,6 @@ public class TrackingService extends Service implements LocationListener {
                         pendingPeerChallengeRejectionLogged.remove(nonce);
                         pendingPeerChallengeReservationTokens.remove(nonce);
                         lanPeerDiscoveryBackoff.recordVerified(senderId);
-                        pendingPeerChallengeReservationTokens.remove(nonce);
-                        lanPeerDiscoveryBackoff.recordVerified(senderId);
                     }
                     LanChatStore store = lanChatStore;
                     if (store == null) {
