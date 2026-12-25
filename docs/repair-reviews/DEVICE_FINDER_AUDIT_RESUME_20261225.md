@@ -8,8 +8,8 @@
 - Production authority: `feature/lan-p2p-v2-only`. Do not treat integration/test branches as production.
 - Long-term integration branch: `integration/device-finder-mainline`.
 - Runtime/source baseline: `69a035faad62d96dd06499d46d29d7de0b2d80d0`.
-- Cumulative audit ledger at this checkpoint: `docs/repair-reviews/DEVICE_FINDER_CUMULATIVE_AUDIT_LEDGER_20261225.md`, latest commit `85b722a9e3eb0f1e7247bbb43574072dc06460cc`, blob `54dc6937ea231a21b6c623262bb0a11140a8805b` (updated through §4.19: U01/U39/U40, F46–F51 Primary Listener start/handoff/event/report/retry/lock findings, P0 queued task review, B12/F44, B01–B11/F45).
-- Integration branch HEAD at the previous checkpoint was `1ede7604a0f345410d60529449050430566acdcd`; latest ledger update is docs-only through `85b722a9e3eb0f1e7247bbb43574072dc06460cc`. Runtime baseline remains 69a.
+- Cumulative audit ledger at this checkpoint: `docs/repair-reviews/DEVICE_FINDER_CUMULATIVE_AUDIT_LEDGER_20261225.md`, latest commit `ce649b17512376a10563c8c1e1ded581e1cd7cdb`, blob `77dec80cd39f5ea55dee8bbcbceca2da6c864d5a` (updated through §4.19: U01/U39/U40, F46–F51 Primary Listener start/handoff/event/report/retry/lock findings, P0 queued task review, B12/F44, B01–B11/F45).
+- Integration branch HEAD at the previous checkpoint was `e4fbd6c451fcbcf71676c05148f939286e76fb89`; latest ledger update is docs-only through `ce649b17512376a10563c8c1e1ded581e1cd7cdb`. Runtime baseline remains 69a.
 - No runtime code, tests, workflows, production branch, deployments, devices, or PR merge has been changed in this audit. Docs-only commits are filtered from Actions; no CI was triggered by these ledger updates.
 
 ## 2. What is already complete — do not redo
@@ -101,3 +101,13 @@
 - F50: current and CrossPlatform acquire MulticastLock before exact DispatchContext/ingress Lease capture; P0 moves acquisition after capture/currentness and before Thread.start. Selective energy candidate; keep acquire outside Path Write Gate.
 - Current Primary retry has no pendingLanChatListenerRetry identity slot; it posts anonymous handler Runnable. P0/CrossPlatform have a single replaceable slot with cancel/identity checks. Keep this in F07/F46/F51 batch.
 - Next: finish remaining P0 contract mapping; then U39 endpoint provenance/worker snapshot tests and PR19 path-level status. No code changes.
+
+
+## 11. New checkpoint — P0 contract mapping complete (2026-12-25)
+
+- Latest ledger: §4.19, commit ce649b17512376a10563c8c1e1ded581e1cd7cdb, blob 77dec80cd39f5ea55dee8bbcbceca2da6c864d5a.
+- P0 contract 6: current and CrossPlatform acquire MulticastLock before exact ingress DispatchContext/Lease capture; P0 captures and validates first, then acquires before Thread.start. F50 selective energy candidate.
+- P0 contract 7: current and CrossPlatform both revoke Instance (requestStop) before checking isStopRequested for failure accounting; this makes ordinary failure appear intentionally stopped. Failure count does not increment; CrossPlatform max-five retry cap is ineffective. P0 snapshots stop intent before revoke; combine with current-owner/generation guard. F51.
+- P0 contract 8: current has anonymous handler.postDelayed retry and no pending identity slot; P0/CrossPlatform have one replaceable pending retry Runnable with identity checks. Track with F07/F46/F51, do not create another retry scheduler.
+- Remaining P0 contract intents are now mapped in §4.18.5 and §4.19.4; do not re-open the 12-test inventory from scratch.
+- Next task: continue U39 endpoint provenance and U28 recovery worker atomic snapshot design; then rebase PR19 path rows to current integration baseline. 
