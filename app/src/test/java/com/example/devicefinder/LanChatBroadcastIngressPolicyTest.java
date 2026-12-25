@@ -23,6 +23,29 @@ public class LanChatBroadcastIngressPolicyTest {
                 LanTransferIpv4Subnet.directedBroadcast(ipv4(address), prefix));
     }
 
+    private static LanNetworkPath hostCandidate() throws Exception {
+        java.util.Enumeration<java.net.NetworkInterface> interfaces =
+                java.net.NetworkInterface.getNetworkInterfaces();
+        while (interfaces != null && interfaces.hasMoreElements()) {
+            java.net.NetworkInterface networkInterface = interfaces.nextElement();
+            if (!networkInterface.isUp() || networkInterface.isLoopback()) continue;
+            for (java.net.InterfaceAddress entry : networkInterface.getInterfaceAddresses()) {
+                java.net.InetAddress address = entry.getAddress();
+                int prefix = entry.getNetworkPrefixLength();
+                if (!(address instanceof Inet4Address) || prefix < 1 || prefix > 30
+                        || !LanNetworkPath.isUsableLanIpv4((Inet4Address) address)) continue;
+                Inet4Address local = (Inet4Address) address;
+                Inet4Address broadcast = LanTransferIpv4Subnet.directedBroadcast(local, prefix);
+                if (broadcast != null) {
+                    return LanNetworkPath.localInterfaceCandidate(
+                            networkInterface.getName(), local, prefix, broadcast);
+                }
+            }
+        }
+        throw new org.junit.AssumptionViolatedException(
+                "No usable non-loopback IPv4 interface for socket-sharing test");
+    }
+
     @Test public void allowsOnlyCandidateWithUniqueNonOverlappingSubnet() throws Exception {
         LanNetworkPath ap = candidate("192.168.210.67", 24);
         LanNetworkPath sta = LanNetworkPath.localInterfaceCandidate("wlan0",
@@ -83,9 +106,9 @@ public class LanChatBroadcastIngressPolicyTest {
     }
 
     @Test public void exactUnicastAndWildcardIngressCanSharePortWithIndependentLeases() throws Exception {
-        LanNetworkPath ap = candidate("192.168.210.67", 24);
+        LanNetworkPath ap = hostCandidate();
         int port;
-        try (java.net.DatagramSocket probe = new java.net.DatagramSocket(0)) {
+        try (java.net.DatagramSocket probe = new java.net.DatagramSocket(0, ap.localAddress)) {
             port = probe.getLocalPort();
         }
         java.net.DatagramSocket unicast = new java.net.DatagramSocket(null);
@@ -93,10 +116,10 @@ public class LanChatBroadcastIngressPolicyTest {
         try {
             LanSocketBinding.bindDatagramBroadcastListenerSocket(ap, unicast, port);
             LanSocketBinding.bindDatagramApBroadcastIngressSocket(ap, ingress, port,
-                    Collections.singletonList(ap), Collections.singleton("vendor_ap"));
+                    Collections.singletonList(ap), Collections.singleton(ap.interfaceName));
             assertEquals(port, unicast.getLocalPort());
             assertEquals(port, ingress.getLocalPort());
-            assertEquals(ipv4("192.168.210.67"), unicast.getLocalAddress());
+            assertEquals(ap.localAddress, unicast.getLocalAddress());
             assertTrue(ingress.getLocalAddress().isAnyLocalAddress());
         } finally {
             unicast.close();

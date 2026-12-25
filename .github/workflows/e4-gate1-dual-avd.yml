@@ -6,7 +6,7 @@ on:
       - integration/device-finder-mainline
     paths:
       - "app/**"
-      - ".github/workflows/e4-gate1-dual-avd.yml"
+      - "!app/src/test/**"
   workflow_dispatch:
 
 permissions:
