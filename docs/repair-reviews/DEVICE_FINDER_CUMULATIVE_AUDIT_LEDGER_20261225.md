@@ -69,7 +69,7 @@
 | `test/r-ack-receipt-race`、`test/r-ack-retry-gate-cleanup` | ACK Receipt 核心类/测试与当前主线匹配或被更新实现替代 | 合并为历史证据，不重复排批 |
 | `fix/ci-test-lifecycle-races` | DiagnosticExecutor 测试已在当前主线；生命周期测试更完整 | `ALREADY_PRESENT_OR_SUPERSEDED` |
 | `test/fragment-build-observability-20261222` @ `0acdc263e3ca` | 16 commits / 4 net paths vs CrossPlatform; Run 51036379229 10/10 incl Android Build | `TIMING_DIAGNOSTIC_SELECTIVE / WAKELOCK_DEFERRED`；WakeLock 当前覆盖每次消息预检，需当前 PayloadCache/Builder 适配与能耗证据 |
-| `test/rescue2-fragment-diagnostics-20261222` | 独立测试/诊断资产；PR #16 closed | 不整体吸收，保留差异化故障注入测试 |
+| `test/rescue2-fragment-diagnostics-20261222` | PR #16 closed; runtime diagnostics already present in current integration; 9 test cases in new files reviewed | No runtime absorption; retain only 7 unique test intentions after dedupe; privacy/latency risk recorded as current gap |
 | `fix/rs-ch-minimal-packages-20261213` + `fix/source-identity-header-safety-20261213` | 逻辑连续的 Build Identity/最小包/Header Tool 工作线 | 合并为一个逻辑审查单元，四个独立功能批次 |
 | `archive/rescue2-diagnostics-2026-11-27` | 历史归档 | 不吸收 |
 
@@ -982,7 +982,7 @@ Cross-Platform 新增 `LanChatRecoveryConcurrencyIntegrationTest.java` SHA `de72
 | 31 | `test/r-ack-receipt-race-20261210` @ `bbf019c8798e` | 13/777 | 599b8588 | 12 | `ALREADY_PRESENT_OR_SUPERSEDED`；ACK Receipt/RetryProbe 核心 Blob 与当前主线相同 |
 | 32 | `test/r-ack-retry-gate-cleanup-20261210` @ `727e6cd84c7d` | 7/777 | 599b8588 | 11 | `OVERLAPPING_HISTORICAL_CANDIDATE`；与 r-ack-receipt-race 重叠，不独立排批 |
 | 33 | `test/r-discovery-resource-characterization-20261210` @ `9ad1fa201d3c` | 210/773 | 3f48995e | 27 | `PARALLEL_AUDIT_COMPLETE / NO_DIRECT_ABSORPTION`；对 Unified Repair 有 8 个独有 commits；runtime 与全部新增测试语义已在 CrossPlatform 演进版复现；当前 integration 仍缺该能力 |
-| 34 | `test/rescue2-fragment-diagnostics-20261222` @ `a9f2658d8d97` | 29/536 | 9d2a27c0 | 11 | `TEST_ONLY_CANDIDATE`；PR #16 Closed/Unmerged，保留 378-fragment/UDP/process restart/queue overflow tests，不合并整分支 |
+| 34 | `test/rescue2-fragment-diagnostics-20261222` @ `a9f2658d8d97` | 29/606 | 9d2a27c0 | 11 | `RUNTIME_ALREADY_INTEGRATED / SELECTIVE_TEST_ONLY`；诊断事件/拒绝原因已在当前 integration；PR #16 Closed/Unmerged；只保留 7 项未覆盖测试意图 |
 | 35 | `test/stage0-cross-platform-faults-20261218` @ `4331df018530` | 1407/773 | 3f48995e | 173 | `PR19_PRIORITY_SELECTIVE_CANDIDATE`；PR #19 Draft/Open/Unmerged，逐功能审查，不整分支 merge |
 | 36 | `test/stage0-three-service-e2e-20261218` @ `4ac2c6e5b750` | 1368/773 | 3f48995e | 169 | `INIT04_STAGE0_LINEAGE_PREDECESSOR`；CrossPlatform 后继 +39 commits |
 | 37 | `test/startup-ready-instance-isolation-20261212` @ `6ee49c9a822b` | 560/773 | 3f48995e | 61 | `LINEAGE_PREDECESSOR`；Startup Ready 状态机通过 CrossPlatform 最终入口审查 |
@@ -1175,6 +1175,48 @@ Rescue2 ADB batch（与 Build Identity/Package 分离）：
 
 
 
+### 10.2.5 Rescue2 Fragment Diagnostics / fault-test branch（完成最终树审计）
+
+分支关系与 CI：
+- Branch `test/rescue2-fragment-diagnostics-20261222` HEAD `a9f2658d8d97df2260a9ef65907be15e0d91f212`；相对当前 integration 29 branch-only / 606 integration-only，merge-base `9d2a27c068e888d2a39b80596b9c784640a17e1e`，11 changed paths。它不是 INIT-04 后代；PR #16 Closed/Unmerged，head 与最终分支一致。
+- Final HEAD Run `51054382293` conclusion success：7 checks success，Android Build skipped（Python-only change）。不是生产分支合并证据。
+- Candidate new test files：fragment fault injection 2 tests、real UDP fragments 1、receiver process restart 1、UDP queue overflow 1、dispatcher restart 4；另有 `tests/test_rescue2_udp_listener_integration.py` 1 test 和 `tests/test_lan_p2p_core.py` 315 tests。
+
+Runtime source dedupe：
+- Branch `rescue2.py` SHA `4818ed9e...` 的 23 个 fragment/ACK/reassembly event names 在当前 integration `rescue2.py` SHA `018cb187a811c0ffe89ed58e1fec23bf09648ed4` 全部存在；`_diag_event`、reason classifier、rotating logger、source endpoint/peer/message fields 也已存在。
+- Branch `lan_p2p_core.py` 增加的 `chat_fragment_rejection_reason()` 和 `store_incoming_chat_fragment(..., diagnostic_callback=...)` 在当前 integration core SHA `0d947c83e3eb334c735b4c14506799d3bf06334d` 已存在。当前 handler 对 callback failure 也做隔离。
+- 所以 branch 的 runtime diagnostic code 不再是待吸收项；不复制 `rescue2.py` 或 `lan_p2p_core.py`，避免覆盖当前 U39 endpoint ordering、Recovery、ACK 和最新 listener 行为。
+
+测试去重：
+- Branch `tests/test_rescue2_udp_listener_integration.py` 唯一 test `test_real_listener_dispatches_378_fragments_and_rejects_bad_899_byte_packet` 与当前同名测试完全重复；当前版本另有 `test_packet_rejection_reason_maps_decoder_errors_to_stable_codes`，保留当前文件，不覆盖。
+- Branch `tests/test_lan_p2p_core.py` 315 tests；当前 319 tests。Branch-only names:
+  - `test_android_and_python_share_worst_case_recipient_preflight` 已被当前 `test_android_and_python_share_peer_budget_while_ui_uses_cheap_body_admission` 取代，当前还断言 UI 只做 cheap body admission；不吸收旧测试。
+  - `test_fragment_rejection_reason_classifies_metadata_encoding_and_length`：当前 runtime helper 存在，但尚未在当前 test_lan_p2p_core 中找到等价测试；保留。
+  - `test_fragment_storage_rejection_reasons_are_specific_and_non_mutating`：验证 metadata/content/session/cache rejection 的稳定 reason 和无副作用；当前 test_lan_p2p_core 未找到同等测试；保留。
+- Branch `test_rescue2_udp_listener_integration` 的 378-fragment/899-byte test 已覆盖；当前核心测试另有 long-message out-of-order、missing/duplicate/tampered、real UDP delivery、receiver process restart、final ACK probe、three-service production entrypoint restart 等更广覆盖。
+- `test_rescue2_udp_receiver_process_restart` 的单服务进程重启场景被当前 `test_real_service_listener_dispatches_fragments_and_returns_durable_final_ack`（真实生产 Listener、跨三服务、接收端进程重启）覆盖；`test_partial_fragments_and_final_ack_recover_across_dispatcher_restarts` 被当前 receiver partial persistence/final ACK probe + production listener restart 覆盖。
+- `test_message_queue_full_rejects_without_blocking_ack_lane` 被当前 `test_bounded_packet_dispatcher_keeps_ack_lane_live_during_peer_and_message_work` 覆盖。
+- 仍有 5 个独立测试意图：
+  1. 378-fragment out-of-order/missing/duplicate 下的 fragment ACK loss + final ACK loss，并验证只提交一次 Inbox；
+  2. 真实 UDP Listener 的 message queue 满时不 ACK，释放容量后相同 Message ID retry 能被存储并 ACK；
+  3. ACK queue 满时 message lane 仍可独立处理；
+  4. dispatcher handler exception 被上报后 worker 继续处理后续消息；
+  5. storage rejection reason 的 metadata/encoding/length 分类与 callback failure/non-mutation 测试（上述两项 branch-only core tests）。
+- 实际 UDP queue overflow test 使用 sender 固定 source port 8887；适配当前主线时需使用隔离端口/可控端口分配，避免与其他并行测试冲突；还应验证 Inbox 只有一条相同 Message ID 记录。
+- 不吸收旧 dispatcher/receiver test file 整体；把上述唯一意图适配到当前 `BoundedPacketDispatcher`、`udp_listener()`、durable Inbox 和 ACK path。
+
+当前诊断日志风险（runtime 已在 integration，不是分支新缺口）：
+- `_DIAG_LOGGER` 使用同步 `RotatingFileHandler`，日志容量 4 MiB × 4 backups。每个 Fragment store/ACK/reassembly 会产生多个事件；`chat_fragment_store_result` 在 Fragment ACK 发送前写日志，磁盘 I/O 可能延迟 ACK、占用 message worker 并造成 bounded queue pressure。
+- 事件字段含 peer_id、message_id、source_ip、source_port、fragment_index；field sanitizer 会屏蔽 secret/token/password/body/content/payload/raw/auth 等键，但不会屏蔽 Peer/Message ID 或 endpoint IP/port。未记录 message body 是正确边界；若日志被导出/上传，必须增加脱敏/用户授权策略。
+- 当前测试只证明 rotating file 有界和 traceback hooks；没有 378-fragment 下 diagnostics on/off ACK latency、queue pressure 或字段 redaction 测试。列 F59/G-M24，需测量后决定是否改成 bounded async logging、采样或聚合。
+
+最终处置：
+- Runtime: `ALREADY_INTEGRATED / NO_RUNTIME_ABSORPTION`。
+- Tests: `SELECTIVE_TEST_ONLY`；保留上述 5 个独立意图，其他测试标为 duplicate/superseded。
+- Privacy/performance: 当前 runtime risk，记录 F59/G-M24；不因 branch 已 closed 就默认无风险。
+- 不合并 PR #16，不覆盖当前 `tests/test_rescue2_udp_listener_integration.py`，不整体移植该 branch。
+
+
 ## 8. 更正记录追加
 
 - **C-032 / P0 unique tests**：P0 Primary 分支并非全量被替代；其 317 项 Python core tests 与当前同名文件高度重合（当前 319），但保留若干 Listener backoff/endpoint precedence/process persistence test ideas。旧 Socket 继续发送与当前 Lease retire 语义冲突，不照搬。
@@ -1244,6 +1286,8 @@ Rescue2 ADB batch（与 Build Identity/Package 分离）：
 | F51 | Listener failure stop-intent snapshot before self-revoke | P0 contract a2eb86dd14a8 / P0 TrackingService 42b94d5f778d; current 9a5cc9075b8c; CrossPlatform 8aeaad3e9481 | current 与 CrossPlatform finally 都先 revokeLanChatListenerResource()（内部 requestStop），之后才读 isStopRequested()；P0 已在 revoke 前 snapshot stopRequestedBeforeCleanup，普通失败才 recordFailure | P0_SELECTIVE_FIX_CANDIDATE / MEDIUM-HIGH | Snapshot stop intent before revoke；再在 rescueLock 下验证 same generation/no replacement owner/not destroyed 后记失败；结合 MAX_CONSECUTIVE_FAILURES/NO_RETRY 与单一 pending retry；intentional stop 不计数，stale failure 不污染 replacement |
 | F52 | Python server2 liveness/readiness during UDP receive backoff (U40) | current server2 72b4709d5a78; CrossPlatform Stage0 server2 a03c8ee79e9c; P0 test branch 6fec8eb5b819 | UDP_LISTENING / _V2_LISTENER_READY_EVENT remain true during exception sleep and are cleared only in finally; /ready can report ready while receive loop has exited | CURRENT_SOURCE_CONFIRMED / MEDIUM | Immediately publish ingress-not-ready before retry delay; keep process liveness true; if old Socket may still send outbound, expose separate send capability; add real subprocess recvfrom fault test |
 | F53 | Fragment build timing diagnostics and per-build CPU WakeLock | `test/fragment-build-observability-20261222` HEAD `0acdc263e3ca`; Guard `3e4aa30caa7c`; TrackingService `cdcee2df5137`; Test `c7b853247e51` | Current has no timing helper/Guard and uses PayloadCache + WindowBuilder; candidate times every build but acquires a partial WakeLock even for every single-message enqueue preflight; powerStart/end cpuWakeLockHeld reads the service-level lock, not the local build lock | `SELECTIVE_DIAGNOSTIC_CANDIDATE / WAKELOCK_DEFERRED` | Port timing only after adapting to current cache/builder; correct approximate metric labels and per-build lock telemetry; do not acquire on single-fragment preflight; require API21/30/35 screen-off/Doze latency and incremental energy evidence before any WakeLock policy |
+| F58 | Rescue2 fragment diagnostics/fault-injection test intake | `test/rescue2-fragment-diagnostics-20261222` HEAD `a9f2658d8d97`; fault tests `a15c…`; queue overflow `8c9…`; dispatcher restart `b21…` | Runtime diagnostic callbacks, rejection reason classifier and 23 fragment/ACK/reassembly event names are already present in current rescue2.py/lan_p2p_core.py; current 319 core tests and current listener integration supersede most branch tests; unique gaps: ACK-loss injection, actual UDP listener queue overflow + same-ID retry, ACK-lane-full reverse isolation, dispatcher worker exception recovery, storage rejection callback non-mutation | `SELECTIVE_TEST_ONLY / NO_RUNTIME_ABSORPTION` | Adapt only unique tests to current code: 378-fragment per-fragment/final ACK loss; actual UDP receive queue overflow retry; ACK queue full while message lane works; worker exception then continues; rejection callback reason/non-mutation. Do not copy old integration test file or service source |
+| F59 | Synchronous Rescue2 fragment diagnostics logging privacy/latency | current rescue2.py `018cb187a811`; core `0d947c83e3eb`; branch diagnostic event design `4818ed…` | RotatingFileHandler writes synchronously on dispatcher worker; fragment store result is logged before fragment ACK; fields include peer_id/message_id/source_ip/source_port/fragment_index; key filter removes body/payload/token/auth but does not redact IDs/IP; log size bounded 4MB×4 but no per-fragment latency or redaction test | `CURRENT_RUNTIME_RISK / MEDIUM` | Measure ACK p50/p95 with diagnostics on/off under 378 fragments and queue pressure; consider bounded async logger/coalescing; redact or pseudonymize endpoint/peer/message identifiers before export; never log body; add no-blocking/field-redaction tests |
 | F54 | Build identity runtime dependency closure and package path integrity | `build_identity.py` `56c5a3b9f76d`; generator `aaa39c110a2d`; RS/CH package tool `7349860b8258`; Armbian package tool `a4920bb33172` | Manifest contains runtime_files hashes, but load_build_identity verifies only current component script; package builders follow symlinked runtime files; generator output Path.resolve can follow build_identity.json symlink; runtime does not verify shared modules/SHA256SUMS | `PROVENANCE_PARTIAL / HIGH` | Verify every packaged runtime dependency against manifest at startup or clearly label component-only verification; reject symlink/escape paths for source files and identity output; test tampered lan_p2p_core/network_paths and symlinked inputs/output |
 | F55 | Minimal SV/RS/CH reproducible packages and isolated startup | `tools/package_server2_deploy.py` `a4920bb33172`; `tools/package_python_component.py` `7349860b8258`; package tests `a5ddca013335`, `20c602d8b091`; isolated startup `30554c10a2b5` | Exact minimal runtime file lists, deterministic ZIP, SHA256SUMS/sidecar, no DB/logs/uploads/credentials; RS excludes DPAPI admin identity and optional psutil degrades network enumeration; isolated tests prove startup/ready/identity/shutdown/port release but not actual message flow; Armbian sums omit manifest/README | `SELECTIVE_PACKAGE_CANDIDATE / NEEDS_CLOSURE_HARDENING` | Preserve independent SV/RS/CH versions and minimal package boundaries; runtime closure/hash verification before deployment; include manifest/readme in internal sums; add network smoke and DB integrity; keep service code/data directories separate; no package deployment without separate approval |
 | F56 | Header Tool safe audit/apply/restore | candidate `unify_headers.py` `1a197616f142`; tests `5535fb6d0586`; current tool `14aea535cce5` | Current tool defaults to writing all configured files and restore by basename may match multiple; candidate defaults read-only, requires explicit --apply + per-file manifest, exact relative restore, preflight and atomic per-file writes; but backup root symlink is not rejected and a mid-batch write failure leaves earlier files modified without rollback | `SECURITY_HARDENING_CANDIDATE / NOT_READY_TO_APPLY` | Keep read-only default, explicit manifest and exact restore; validate backup root and every ancestor against symlinks/escape; transactional rollback or explicit partial-state recovery; add symlink-root and injected mid-write failure tests; keep backups private |
@@ -1296,6 +1340,7 @@ Rescue2 ADB batch（与 Build Identity/Package 分离）：
 | G-M17 | Medium | Network/Hotspot event can publish a complete Path Plan but leave an absent Primary Listener absent when Wi-Fi fingerprint is unchanged | P0/CrossPlatform | P1 absent-primary self-heal |
 | G-M18 | Medium-High | Listener cleanup calls requestStop before reading stop intent; ordinary failures are misclassified as intentional stop and do not increment retry budget | P0/CrossPlatform | P1 retry budget correctness |
 | G-M19 | Medium | server2 UDP receive loop exits but readiness flag/event remains true through retry sleep | U40 | P1 liveness/readiness separation |
+| G-M24 | Medium | Rescue2 per-fragment diagnostic file writes are synchronous before ACK; peer/message IDs and endpoint IP/port are not redacted | F59 | P1 latency/privacy review; bounded async or coalesced diagnostics and export redaction |
 | G-M20 | High | Build identity status verifies component script only; shared runtime dependency hashes in package manifest are not enforced; symlinked package inputs/output may escape source root | F54 | P1 runtime provenance closure and symlink tests |
 | G-M21 | Medium-High | Header Tool backup root may be symlinked outside repository; apply has no rollback after partial multi-file write | F56 | P1 harden before any --apply run |
 | G-M22 | High | Rescue2 ADB download can send GitHub Bearer token to arbitrary host when URL merely contains 'github'; unbounded download/ZIP expansion | F57 | P0 security fix before ADB feature absorption |
@@ -1354,6 +1399,7 @@ Rescue2 ADB batch（与 Build Identity/Package 分离）：
 | P0 final CI exact run | Run 47493794802 / validate-python check 145592223529 | 6 checks success, validate-python failed (629 tests: 4 failures, 1 skipped), Android Build skipped | 3 P0_1 service subcases timed out before endpoint assertion; P0_4 rescue2 failed because test TimeNamespace omitted strftime; 12 P0 static contract tests passed; Java runtime unbuilt/unverified |
 | P0 selective listener corrections | TrackingService 42b94d5f778d / contract tests a2eb86dd14a8 | Source review: F48 hotspot absent-primary wake; F49 HTTP failure isolation; F50 current Lease before MulticastLock; F51 stop-intent snapshot before self-revoke | Valid P0-only fixes; adapt selectively; no whole branch merge |
 | R-Discovery final HEAD | `9ad1fa201d3cc84f9fd093b0b346d1fe80ee52d7` / core fixes `9b001fb6bd68`, `42ab0c9cc6c9` | No Check Runs on final/fix SHAs; early ancestor `6389c6c4...` Run #3030 8/8 but final head is 12 commits later | Do not claim final R-Discovery head green; CrossPlatform equivalent tree `da36a6bf...` 10 success, 1 skipped (Android Build) |
+| Rescue2 Fragment Diagnostics final HEAD | `a9f2658d8d97df2260a9ef65907be15e0d91f212` / Run `51054382293` | 7 checks success, Android Build skipped; final workflow conclusion success | Runtime diagnostics already exist in current integration; branch-specific test-only deltas must be deduplicated; no code merge |
 | Fragment Build Observability final HEAD | `0acdc263e3cab423dc3a4400c909a5f868e33bf6` / Run `51036379229` | 10/10 checks success incl Android Build and Armbian package | Unit tests validate fake WakeLock/timing only; no real device energy/Doze evidence; branch workflow filter is test-only |
 | Header Safety/Identity predecessor final HEAD | `6a927db839ac344a77f39b84e5241a68294ed364` / Run `49085054851` | 10/10 checks success including Android Build (debug tests + slim release build) | Exact predecessor SHA green; Header Tool 12 tests and Build Identity tests included |
 | RS/CH minimal package final HEAD | `6e5284898c7672e29bb70506da78d030725d33b6` / Run `49317220470` | 10 executed checks success; Android Build skipped; RS/CH package + Armbian package jobs completed | Final branch exact SHA green for Python/package; Android tree unchanged since predecessor SHA, but not exact final SHA Android build |
