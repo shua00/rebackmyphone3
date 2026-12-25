@@ -168,14 +168,14 @@
 ## 17. Explicit completeness status — do not restart or overclaim (2026-12-25)
 
 - Current remote branch inventory: 44; cumulative ledger §10 has 44 branch rows. All 44 have relationship snapshot and initial disposition. This is inventory/lineage registration, not proof that all 44 unique commit/file deltas have been audited.
-- Detailed final-tree/unique-increment audits completed and checkpointed: P0 Primary Listener (146 commits/17 net paths); R-Discovery (8 commits/7 paths); Fragment Build Observability (16 commits/4 paths); Build Identity/Header Safety lineage (Header predecessor +45 commits to RS/CH final, 21-path + 7-path delta); Rescue2 Fragment Diagnostics (29 commits/11 paths); ZL03 Batch A parallel branch (180/584 vs current, 34 paths). See ledger §10.2.1–§10.2.7 and F48–F61.
+- Detailed final-tree/unique-increment audits completed and checkpointed: P0 Primary Listener (146 commits/17 net paths); R-Discovery (8 commits/7 paths); Fragment Build Observability (16 commits/4 paths); Build Identity/Header Safety lineage (Header predecessor +45 commits to RS/CH final, 21-path + 7-path delta); Rescue2 Fragment Diagnostics (29 commits/11 paths); ZL03 Batch A parallel branch (180/584 vs current, 34 paths). See ledger §10.2.1–§10.2.8 and F48–F64.
 - P0 is no whole-branch merge; F48–F51 are P0-only selective fixes. R-Discovery semantics/tests are represented by CrossPlatform candidate, not current integration. Fragment timing is selective; WakeLock deferred. Build Identity/package/header tools have F54–F56 blockers; ADB batch F57 is separate and blocked by token/ZIP security.
 - Rescue2 diagnostics runtime events and rejection callbacks are already present in current integration; all five new test files are exact-Blob identical in current integration, and the two diagnostic reason tests moved to `test_lan_p2p_fragment_diagnostics.py`; no runtime/test absorption. Current synchronous per-fragment logging has privacy/latency review F59/G-M24.
-- Remaining branch/PR work: PR #21 audit complete, F61 test-only candidate awaiting user approval and G-M26 minor hardening; ZL03 Batch A audit complete with F60 one test-only candidate; Stage0 three-service E2E missing proxy/shared DB/long fragments/rescue2 reverse send/all-service graceful drain; and PR19 173-row current Blob/disposition currentization.
+- Remaining branch/PR work: PR #21 audit complete, F61 test-only candidate awaiting user approval and G-M26 minor hardening; ZL03 Batch A audit complete with F60 one test-only candidate; Stage0 F62–F64 candidate runtime/test work remains: proxy mode, shared DB, long fragments in the combined topology, rescue2 reverse send in that topology, and graceful shutdown/drain for all services; and PR19 173-row current Blob/disposition currentization.
 - PR19: 173/173 path names are inventoried; currentization has mapped 30 changed paths and key semantic overrides, but is not a fresh source/blob/disposition review of every row.
 - Corrected ZL03 row 19: head 5cadabf54fd4 is already an ancestor of integration 69a035fa; PR17 original 45-file delta is already in mainline; no merge action. A/B/D retain semantic/test review; C is not absorbed.
 - Current total status: 44/44 inventory/relationship/initial disposition complete; 6 focused branch-line audits complete with selective candidates/blockers; overall unique-delta audit and PR19 currentization remain in progress; no absorption authorized or executed.
-- Latest cumulative ledger: commit 6142ce7b2ca6cd16690c2b1f32794ffa0650e008; blob 8a070bc93b373bcdddb279f53da8635e7c73cbd4.
+- Latest cumulative ledger: commit bc5720fc72bfe5837e7fe3545dc3e292f24f5c47; blob d1cb2e61f3d3f10090df637195c0dffd47d13634.
 - Next work starts at Stage0 three-service E2E gap closure and PR19 173-row currentization, not from a fresh branch scan. No code changes, no merge, no absorption.
 
 ## 18. P0 Primary parallel-branch audit completed and corrected (2026-12-25)
@@ -255,7 +255,7 @@ Rescue2 Fragment Diagnostics completed in §10.2.5; continue with `test/zl03-bat
 - Current tests include exact same five test-file Blob SHAs as the branch, plus current listener integration and dedicated diagnostic-reason tests. All branch test assets are already present; no test-only absorption remains.
 - The five new test files are exact Blob matches in current integration (fault injection, real UDP, receiver process restart, queue overflow, dispatcher restart): all 9 test methods already run from current mainline. Two diagnostic reason tests were moved to `tests/test_lan_p2p_fragment_diagnostics.py`; the old preflight assertion was superseded. No test-only absorption remains.
 - Candidate diagnostics are synchronous RotatingFileHandler writes before some ACKs; bounded 4 MiB × 4 but no per-fragment latency/redaction test. Peer ID, message ID, source IP/port, fragment index are not redacted. Track F59/G-M24; do not log body; any export needs redaction/consent.
-- Latest cumulative ledger commit: 6142ce7b2ca6cd16690c2b1f32794ffa0650e008; blob 8a070bc93b373bcdddb279f53da8635e7c73cbd4.
+- Latest cumulative ledger commit: bc5720fc72bfe5837e7fe3545dc3e292f24f5c47; blob d1cb2e61f3d3f10090df637195c0dffd47d13634.
 - No runtime changes, no merge, no build triggered by documentation update.
 
 ### Next audit
@@ -287,3 +287,16 @@ PR #21 completed in §10.2.7: keep only the 899-byte chat.fragment test delta, o
 
 ### Next audit
 Continue with Stage0 three-service E2E missing scenarios and then PR19 173-row current-baseline currentization. Do not rescan completed branch lineages.
+
+## 25. Stage0 three-service E2E and lifecycle gap audit (2026-12-25)
+
+- CrossPlatform Stage0 test assets are not in current integration: `tests/test_stage0_listener_isolation.py` (6 tests), `tests/test_lan_p2p_recovery_scan.py` (22), `tests/test_server2_posix_shutdown_lifecycle.py` (2), `tests/test_server2_windows_lifecycle.py` (1). Source-equivalent SHA `da36a6bf371ea9db638de4d018b9bed48cb891fe` passed 10 checks, 1 skipped (Android Build); final CrossPlatform HEAD has 8 docs-only commits after it.
+- Current mainline has pairwise process/UDP coverage and 378-fragment/restart tests, but no single test running server2.py + chat.py + rescue2.py simultaneously with isolated ports/DBs. Current pairwise test covers rescue2→chat, chat→server2, server2→rescue2; the Stage0 combined test covers chat/server2→other peers, sender/receiver restart and fixed-recipient offline recovery.
+- Stage0 combined E2E runs chat.py standalone, uses separate DBs and short messages; does not combine proxy startup/forwarding, shared production DB (server2/rescue2 both default to chat_dedup.sqlite3), 378/517-fragment payload, rescue2-originated send, or graceful shutdown of all three services. Current tests cover long fragments and rescue2 reverse send separately, not in the combined process topology.
+- Current chat/server2/rescue2 still have 1.0s polling/wait and no service Stop Event; candidate Stage0 adds event/deadline-driven recovery, Stop Event/signal handling and DF_* port/DB/log overrides. F63 is high priority; preserve U28 endpoint provenance guard before enabling recovery sends.
+- Lifecycle tests only exercise server2. No chat/rescue graceful stop, active HTTP drain, health server close or executor shutdown proof. Windows test uses fixed ports 18080/18081/8887/8888; POSIX/Stage0 free-port helpers close reservation before child bind. Track F64/G-M29.
+- Latest cumulative ledger commit: bc5720fc72bfe5837e7fe3545dc3e292f24f5c47; blob d1cb2e61f3d3f10090df637195c0dffd47d13634.
+- No runtime changes, no merge, no build triggered by docs update.
+
+### Next audit
+Continue with PR19 173-row current-baseline currentization. Do not restart completed branch lineages; use F62–F64 as candidate gates, not approval to absorb Stage0 wholesale.
