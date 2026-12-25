@@ -49,6 +49,7 @@ final class LanChatOutboxWakePlanner {
         }
         return earliest;
     }
+    // TS 2026-12-25 P19: combine monotonic peer deadlines with the existing single wall-clock wake.
     static long earliestRouteProbeAtMs(List<LanChatStore.Target> targets, Set<String> fresh,
             java.util.Map<String, Long> lastProbeAtElapsedMs, long nowWallMs,
             LanPeerDiscoveryBackoff backoff, long nowElapsedMs) {
