@@ -68,7 +68,6 @@ final class E4CrossProcessSessionHarness {
     private volatile Thread ackReceiverThread;
     private volatile String ackReceiverFailure = "";
     private final AtomicInteger ackIngressPacketsObserved = new AtomicInteger();
-    private volatile CountDownLatch ackWorkerBlockStarted;
     private volatile CountDownLatch ackWorkerBlockRelease;
     private volatile boolean ackWorkerBlocked;
     private volatile String ackRaceMessageId = "";
@@ -424,18 +423,26 @@ final class E4CrossProcessSessionHarness {
         ackIngressPacketsObserved.set(0);
         final CountDownLatch started = new CountDownLatch(1);
         final CountDownLatch release = new CountDownLatch(1);
-        ackWorkerBlockStarted = started;
         ackWorkerBlockRelease = release;
         ExecutorService executor = (ExecutorService) field("lanChatAckExecutor");
+        ackWorkerBlocked = true;
         executor.execute(() -> {
-            ackWorkerBlocked = true;
             started.countDown();
+            boolean interrupted = false;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90L);
             try {
-                release.await(90L, TimeUnit.SECONDS);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
+                while (release.getCount() > 0L && System.nanoTime() < deadline) {
+                    try {
+                        release.await(1L, TimeUnit.SECONDS);
+                    } catch (InterruptedException ignored) {
+                        // A pre-existing executor-thread interrupt must not silently open
+                        // the deterministic ACK/Lease race window.
+                        interrupted = true;
+                    }
+                }
             } finally {
                 ackWorkerBlocked = false;
+                if (interrupted) Thread.currentThread().interrupt();
             }
         });
         if (!started.await(5L, TimeUnit.SECONDS)) {
