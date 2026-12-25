@@ -131,7 +131,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         )
         self.assertLess(
             reconcile.index("stopSecondaryLanChatListener(instance)"),
-            reconcile.index("startSecondaryLanChatListener(path, version)"),
+            reconcile.index("startSecondaryLanChatListener(path, version, LanChatListenerKey.Role.UNICAST)"),
         )
         self.assertIn("!desiredListeners.contains(instance.listenerKey)", reconcile)
 
