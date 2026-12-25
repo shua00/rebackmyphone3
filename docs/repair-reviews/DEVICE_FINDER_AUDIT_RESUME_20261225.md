@@ -47,7 +47,7 @@
 
 ## 5. Next work — continue in this order
 
-1. **U10**: define correct boundary selective-hole policy; test no-ACK full-window timeout recovery, partial ACK at boundary, multiple holes, Path A partial failure → Path B exact bytes.
+1. **U10**: implement explicit ACK_CONTINUATION vs INITIAL_OR_TIMEOUT modes; boundary bitmap `1111111101000000` → [8], interior holes → only holes before last ACK, no later ACK → wait, timeout → all missing; suppress duplicate ACKs for already-processed bitmap while retaining final completion probe.
 2. **U11**: design unique attempt reservation token/epoch + compare-release; prove zero-send refund, concurrent Path reservations, partial-send no-refund.
 3. **P0 unique tests**: resolve endpoint evidence precedence; evaluate old Listener socket during backoff against Lease/Generation rules; adapt old-task durable persistence-after-rebind test with dynamic ports.
 4. **B12**: explicitly named matrix only covers B01–B11; B12 is still UNVERIFIED. Search remaining branch tests/commit history before closing.
