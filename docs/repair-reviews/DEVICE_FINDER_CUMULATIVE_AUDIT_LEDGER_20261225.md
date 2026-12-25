@@ -1012,3 +1012,68 @@ Cross-Platform 新增 `LanChatRecoveryConcurrencyIntegrationTest.java` SHA `de72
 - **C-029 / P0 Primary lineage 更正**：`fix/p0-ts-net-01-primary-ingress-lease` 与 CrossPlatform 是平行分支（CrossPlatform 相对 P0 为 1896 ahead / P0 有 146 unique commits），不是 CrossPlatform 历史前驱。CrossPlatform 有相似 Admission/PathSet 语义，但 P0 独有增量仍需独立审查。
 - **C-030 / R-Discovery lineage 更正**：`test/r-discovery-resource-characterization` 与 Unified Repair 分叉（Unified 相对 R-Discovery 836 ahead / R-Discovery 有 8 unique commits），不是 Unified/CrossPlatform 祖先。CrossPlatform 重实现部分 Snapshot stale/Primary mismatch 谓词，不代表继承了 R-Discovery 全部测试/提交。
 - **C-031 / 44-branch inventory**：全部 44 个远端分支已按当前 69a runtime 基线重算 ahead/behind/merge-base/file count，并建立本节 BRANCH_DISPOSITION；仍有平行候选的独有测试需逐项审查，不能标记为全量完成。
+
+
+---
+
+## 10.2 P0 Primary 与 R-Discovery 两条平行候选的独有增量结论（2026-12-25）
+
+### 10.2.1 P0 Primary Listener 分支（146 commits parallel delta）
+
+精确关系：
+- P0 Primary HEAD `6fec8eb5b8198e57c8f9e1939436fe4f9cd16648` 对当前 integration：146 branch-only / 1262 integration-only / 17 changed files，merge-base `74cce046...`。
+- CrossPlatform 相对 P0：1896 CrossPlatform-only / 146 P0-only / 215 changed files；因此 P0 不是 CrossPlatform 祖先，也不能按历史前驱关闭。
+
+代码语义对照：
+- P0 `LanChatListenerPathAdmissionPolicy` SHA `9d2e65a9817f6c28c26ce770f9a5649935f40120` 有 7 tests；CrossPlatform 同名类 SHA `89ddeeb9d6a1517a31bde4d4ba727528f3efa3f7` 有 6 tests。CrossPlatform 版本更严格：modern path 需完整 plan/usable fingerprint；API21–22 legacy fallback 也要求 usable fingerprint。优先使用 CrossPlatform 版本，不吸收 P0 较宽松 fallback 语义。
+- P0 `LanTransferPathSet` SHA `b88d3cda5ec5e56e764070e887b395ad98879f15`；CrossPlatform SHA `c947c3b05c82cc16bacdcc696aea1b7f0e256f86`，后者 35 tests，支持 disjoint AP candidate/冲突隔离/STA 保留/Primary route selection；P0 版本被 CrossPlatform 的演进语义覆盖。
+- P0 `LanNetworkPathTest` 的 no-broadcast/point-to-point-or-restricted interface 测试可作为接口分类证据；它不证明需要把所有 P2P interface 过滤掉，也不改变 U17 的 OEM 分类待验证结论。
+- P0 `TrackingService.java` 是 284 行级差异，但核心 Admission/PathSet 语义在 CrossPlatform 有更完整的组合实现；不覆盖当前 TrackingService。
+
+测试去重：
+- P0 `tests/test_lan_p2p_core.py` 有 317 个测试方法；当前 integration 同文件 319 个，只有 7 个 P0 方法名不在当前同名文件。CrossPlatform 版本有 338 个方法；P0 独有方法在 CrossPlatform 中只剩 8 项（含 2 项有语义近似的不同名称）。
+- P0-only 方法：
+  1. `test_android_and_python_share_worst_case_recipient_preflight`：当前已有 `test_peer_id_limit_and_worst_case_json_budget_probe` 等等价预算测试，判 `DUPLICATE_INTENT`。
+  2. `test_already_running_primary_listener_does_not_schedule_recurring_wakeup`：当前真实 Listener idle blocking/no-polling 测试与 CrossPlatform indefinite event wait 覆盖，判 `COVERED_BY_EQUIVALENT`。
+  3. `test_real_listener_retains_old_socket_until_backoff_finishes_then_rebinds`：旧 Socket 保留策略与当前 Listener Lease/Generation retire-before-close 不同；不照搬，需先明确失败 Listener 是否仍有发送资格。
+  4. `test_p0_1_real_dispatcher_endpoint_overwrite_race_all_services`：测试期望一个先收到、后延迟持久化的 authenticated chat.message source endpoint 覆盖随后到达的 challenge-only peer.hello endpoint；这是“消息来源证明 vs 更新事件顺序”的 trust precedence 问题，不能仅按时间先后决定。列 `PEER_ENDPOINT_EVIDENCE_PRECEDENCE / SEMANTICS_REVIEW`。
+  5. `test_p0_2_server2_health_reports_ready_during_real_listener_backoff`：CrossPlatform `test_python_services_expose_distinct_liveness_and_readiness` 已覆盖同类概念；当前 server2 readiness endpoint 仍需确认是否区分服务健康与 UDP listener 可用性。
+  6. `test_p0_3_real_send_entries_use_old_socket_during_backoff`：与保留旧 Socket 发送策略绑定；当前 Path/Lease 退休后不应允许旧 Listener 继续发送，暂不吸收。
+  7. `test_p0_4_old_dispatcher_tasks_finish_persistence_after_listener_rebind`：旧任务可完成 durable Inbox claim，但不能通过 retired Socket 发 ACK；与 ACK Receipt“持久化权利与发送授权分离”一致，保留为跨 Python 服务的 test-only 候选，需动态端口化。
+- P0 独有 `tests/test_ts_net_01_primary_listener_admission_contract.py` SHA `2e?`（12 项静态 contract test）不在 CrossPlatform；其中 complete PathPlan admission、no-path no-listener、generation-before-revoke、retry bounded 等意图与 CrossPlatform Java tests 有重叠。保留 test ideas，不整文件直接搬运；将独有的 start-failure recovery、pre-start handoff、HTTP report failure isolation、multicast lock lease order 等逐项映射到现有 Java integration tests。
+- P0 的 Python process tests 使用固定 UDP 8887/8888/8889 和 HTTP 8081，部分遇占用时 skip；若保留，必须改为动态端口/独立 runner namespace，不能直接作为并行 CI job。
+
+P0 最终处置：
+- Runtime：`SEMANTICALLY_REPRESENTED_BY_CROSSPLATFORM_CANDIDATE / NO_P0_BRANCH_MERGE`。
+- Unique test ideas：`SELECTIVE_TEST_ONLY`，尤其 old dispatcher persistence after Listener rebind；endpoint evidence precedence 先定协议语义；old socket during backoff 不吸收。
+- P0 branch 不再作为 CrossPlatform 历史前驱；保留平行候选关系。
+
+### 10.2.2 R-Discovery 分支（8 commits parallel delta）
+
+精确关系：
+- R-Discovery HEAD `9ad1fa201d3cc84f9fd093b0b346d1fe80ee52d7` 对当前 integration：210 branch-only / 773 integration-only / 27 changed files，merge-base `3f48995e...`。
+- 对 Unified Repair：Unified 有 836 commits 不在 R-Discovery，R-Discovery 有 8 commits 不在 Unified；两者 diverged，不是祖先/后继。
+
+代码 Blob 对照：
+- R-Discovery `LanPathLifecycle.java` SHA `4aaecbc6948e56a11ed1954addeb3e48f97971f5`、`LanPathResourceOwner.java` SHA `5ab293933aad8bab9ec5933c6ad260bbb0c5b5e9`、`LanChatDispatchContext.java` SHA `817381be7232517b1ae14ea9023435533e969898` 与 CrossPlatform 对应文件 Blob 完全相同；当前 integration 缺少 per-path Snapshot Fingerprint/isCurrentSnapshot 语义。
+- R-Discovery `LanChatDispatchContextTest` SHA `3e6a9a?` 的 snapshot-only invalidation / Path A retire-rebuild not affect Path B 两项测试，已包含在 CrossPlatform 同名测试的演进版（CrossPlatform 另加 peer-route guard）；不单独重复吸收。
+- R-Discovery `LanNetworkEventFilter.java` 的行为已在当前 integration/CrossPlatform 有相同实现；不重吸收。
+- R-Discovery `LanChatListenerPathFingerprintPolicy.requiresSnapshotRebind()` 的语义由 CrossPlatform `LanChatListenerPathPlan.primaryListenerSnapshotIsStale()` + TrackingService rebind path 实现；不复制旧 helper。
+- `DirectedChallengeAdmissionRegistry` 在 CrossPlatform 仍无 TrackingService callsite，保持 `UNUSED_CANDIDATE / DO_NOT_ABSORB_AS_RUNTIME`。
+
+测试/文档：
+- R-Discovery `tests/test_android_endpoint_provenance_contract.py` 的 CrossPlatform 后继版已扩展到 7 项 contract tests，作为 PR19 P10/P15 candidate；当前 integration 尚未实现对应 Snapshot dispatch guard，测试需随实现适配。
+- R-Discovery `LanChatDispatchContextTest`、`LanPathLifecycleTest` 的关键 Snapshot currentness 语义已在 CrossPlatform candidate 复现。
+- 其余 three-node simulator/network event tests 以 CrossPlatform 最终版本作为统一入口，不单独吸收 R-Discovery 旧版本。
+
+R-Discovery 最终处置：
+- Runtime：`PARALLEL_SOURCE_SEMANTICS_REIMPLEMENTED_IN_CROSSPLATFORM`。
+- Tests：`COVERED_BY_CROSSPLATFORM_CANDIDATE`；当前主线仍需按 §4.11 补齐 Snapshot-only dispatch authorization。
+- 不整分支 merge，不重复移植同一 Snapshot currentness 机制。
+
+## 8. 更正记录追加
+
+- **C-032 / P0 unique tests**：P0 Primary 分支并非全量被替代；其 317 项 Python core tests 与当前同名文件高度重合（当前 319），但保留若干 Listener backoff/endpoint precedence/process persistence test ideas。旧 Socket 继续发送与当前 Lease retire 语义冲突，不照搬。
+- **C-033 / R-Discovery unique delta**：R-Discovery 的 Snapshot Lifecycle/Owner/DispatchContext 核心 Blob 已在 CrossPlatform 完全复现；其独有历史提交不构成独立 runtime 吸收批次。
+- **C-034 / B12 coverage**：已检查 B01-B12 分支文档与 CrossPlatform LifecycleTest，明确命名的 decision matrix 只覆盖 B01–B11，未找到明确 B12 标签/测试映射；B12 继续 `UNVERIFIED`，不得写 12/12。
+- **C-035 / ZL03 batch ancestry**：ZL03 A/B/C/D 四个 batch 分支均与 PR17 head diverged，不能说 PR17 是它们的完整线性后继；按 feature-level disposition 和当前主线等价实现处理。
