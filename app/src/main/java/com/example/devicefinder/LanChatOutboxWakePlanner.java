@@ -37,7 +37,7 @@ final class LanChatOutboxWakePlanner {
         return earliestRouteProbeAtMs(targets, fresh, lastProbeAtMs, now, null, 0L);
     }
     static long earliestRouteProbeAtMs(List<LanChatStore.Target> targets, Set<String> fresh,
-            java.util.Map<String, Long> lastProbeAtMs, long now,
+            java.util.Map<String, Long> lastProbeAtElapsedMs, long nowWallMs,
             LanPeerDiscoveryBackoff backoff, long nowElapsedMs) {
         if (targets == null || targets.isEmpty()) return Long.MAX_VALUE;
         long earliest = Long.MAX_VALUE;
@@ -46,20 +46,20 @@ final class LanChatOutboxWakePlanner {
                     || target.attemptCount >= LanChatRetryPolicy.MAX_AUTOMATIC_RETRY_ATTEMPTS
                     || !hasProbeEndpoint(target)
                     || (fresh != null && fresh.contains(target.peerId))) continue;
-            Long last = lastProbeAtMs == null ? null : lastProbeAtMs.get(target.peerId);
-            long baseline = last == null || last <= 0L ? now : last;
-            long deadline = safeAdd(baseline, LanChatRetryPolicy.OUTBOX_ROUTE_PROBE_INTERVAL_MS);
+            Long last = lastProbeAtElapsedMs == null ? null : lastProbeAtElapsedMs.get(target.peerId);
+            long baselineElapsed = last == null || last <= 0L ? nowElapsedMs : last;
+            long deadlineElapsed = safeAdd(baselineElapsed, LanChatRetryPolicy.OUTBOX_ROUTE_PROBE_INTERVAL_MS);
             if (backoff != null) {
                 long backoffDeadlineElapsed = backoff.deadlineElapsedMs(target.peerId);
-                if (backoffDeadlineElapsed > 0L) {
-                    long remaining = Math.max(0L, backoffDeadlineElapsed - nowElapsedMs);
-                    deadline = Math.max(deadline, safeAdd(now, remaining));
-                }
+                if (backoffDeadlineElapsed > 0L) deadlineElapsed = Math.max(deadlineElapsed, backoffDeadlineElapsed);
             }
-            // A due peer behind the bounded 3x3 batch waits one short continuation slice,
-            // not a 1ms overdue-timer loop; the shared scheduler rechecks the peer at its effective deadline.
-            if (deadline <= now) deadline = safeAdd(now, LanChatRetryPolicy.OUTBOX_RETRY_FIRST_DELAY_MS);
-            earliest = Math.min(earliest, deadline);
+            // Keep the one existing wall-clock scheduler, converting monotonic remaining time
+            // only at the boundary; cooldown decisions themselves never depend on wall-clock jumps.
+            if (deadlineElapsed <= nowElapsedMs) {
+                deadlineElapsed = safeAdd(nowElapsedMs, LanChatRetryPolicy.OUTBOX_RETRY_FIRST_DELAY_MS);
+            }
+            long deadlineWall = safeAdd(nowWallMs, Math.max(0L, deadlineElapsed - nowElapsedMs));
+            earliest = Math.min(earliest, deadlineWall);
         }
         return earliest;
     }
