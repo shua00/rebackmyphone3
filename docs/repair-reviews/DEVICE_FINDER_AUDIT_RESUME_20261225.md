@@ -168,7 +168,7 @@
 ## 17. Explicit completeness status — do not restart or overclaim (2026-12-25)
 
 - Current remote branch inventory: 44; cumulative ledger §10 has 44 branch rows. All 44 have relationship snapshot and initial disposition. This is inventory/lineage registration, not proof that all 44 unique commit/file deltas have been audited.
-- Detailed final-tree/unique-increment audits completed and checkpointed: P0 Primary Listener (146 commits/17 net paths); R-Discovery (8 commits/7 paths); Fragment Build Observability (16 commits/4 paths); Build Identity/Header Safety lineage (Header predecessor +45 commits to RS/CH final, 21-path + 7-path delta); Rescue2 Fragment Diagnostics (29 commits/11 paths); ZL03 Batch A parallel branch (180/584 vs current, 34 paths). See ledger §10.2.1–§10.2.6 and F48–F60.
+- Detailed final-tree/unique-increment audits completed and checkpointed: P0 Primary Listener (146 commits/17 net paths); R-Discovery (8 commits/7 paths); Fragment Build Observability (16 commits/4 paths); Build Identity/Header Safety lineage (Header predecessor +45 commits to RS/CH final, 21-path + 7-path delta); Rescue2 Fragment Diagnostics (29 commits/11 paths); ZL03 Batch A parallel branch (180/584 vs current, 34 paths). See ledger §10.2.1–§10.2.7 and F48–F61.
 - P0 is no whole-branch merge; F48–F51 are P0-only selective fixes. R-Discovery semantics/tests are represented by CrossPlatform candidate, not current integration. Fragment timing is selective; WakeLock deferred. Build Identity/package/header tools have F54–F56 blockers; ADB batch F57 is separate and blocked by token/ZIP security.
 - Rescue2 diagnostics runtime events and rejection callbacks are already present in current integration; no runtime absorption. Five unique test intentions remain under F58 (ACK loss, real UDP queue overflow/retry, reverse ACK-lane backpressure, dispatcher worker exception, storage rejection reason/non-mutation). Current synchronous per-fragment logging has privacy/latency review F59/G-M24.
 - Remaining branch/PR work: PR #21 audit complete, F61 test-only candidate awaiting user approval and G-M26 minor hardening; ZL03 Batch A audit complete with F60 one test-only candidate; Stage0 three-service E2E missing proxy/shared DB/long fragments/rescue2 reverse send/all-service graceful drain; and PR19 173-row current Blob/disposition currentization.
@@ -176,7 +176,7 @@
 - Corrected ZL03 row 19: head 5cadabf54fd4 is already an ancestor of integration 69a035fa; PR17 original 45-file delta is already in mainline; no merge action. A/B/D retain semantic/test review; C is not absorbed.
 - Current total status: 44/44 inventory/relationship/initial disposition complete; 6 focused branch-line audits complete with selective candidates/blockers; overall unique-delta audit and PR19 currentization remain in progress; no absorption authorized or executed.
 - Latest cumulative ledger: commit 6e3b4a8848f1528db15a63a21cd3580f7f19566b; blob 848e3da547797f8db9eee5fbb23420cf116fd2cc.
-- Next work starts at PR #21 `integration/rescue2-fragment-899-regression-20261225`, not from a fresh branch scan. No code changes, no merge, no absorption.
+- Next work starts at Stage0 three-service E2E gap closure and PR19 173-row currentization, not from a fresh branch scan. No code changes, no merge, no absorption.
 
 ## 18. P0 Primary parallel-branch audit completed and corrected (2026-12-25)
 
