@@ -588,3 +588,19 @@
 - **变更范围：** 仅修改`E4DualAvdUdpTopologySmokeTest.java`及`.github/workflows/build.yml`；没有生产运行时逻辑修改。仍只在`integration/device-finder-mainline`，PR #19未合并，生产权威分支未修改。
 
 **状态：** `AVD_WIFI_ASSOCIATION_GATE_CORRECTED / BUILD_4568_10_OF_10_PASSED / E4_GATE1_77_PASSED / NETWORK_DIAGNOSTICS_ARTIFACT_RETAINED / NO_PRODUCTION_RUNTIME_CHANGE / NEXT_AVD_N1_N2`
+
+
+### 26.6 AVD-N1真实Wi-Fi断开/恢复与内核路由就绪验收（2026-12-25）
+
+- **N1实现范围：** 新增Debug-only \`NETWORK_STATUS\`只读探针，读取当前\`NetworkSnapshotProvider\`快照、Service已发布的\`networkGeneration/lastNetworkChangedAt\`、\`wifiLanFingerprint\`、\`LanPathLifecycle\` revision/path set，以及活动Listener的Socket、PathVersion、ResourceOwner/Lease状态。探针通过E4独立Service进程读取，不调用\`buildNetworkSnapshot()\`推进Generation。
+- **真实切换测试：** 新增\`E4NetworkSwitchIntegrationTest.wifiLossAndRecoveryAdvanceProductionNetworkAndPathLifecycle()\`。在双AVD Gate1工作流中启动真实\`E4RemoteProcessService\`，确认8888主Listener绑定Wi-Fi地址，然后通过Instrumentation UiAutomation执行\`svc wifi disable/enable\`。
+- **N1实测证据（Gate1 #84，Run \`51709809340\`，提交\`4cfc8bb6\`）：** Instrumentation \`OK (1 test)\`。断开后：\`transport=OFFLINE\`、\`wifiLanFingerprint=NO_WIFI\`、\`networkGeneration=2\`、\`pathRevision=2\`，旧Listener的PathVersion不再current。恢复后：\`transport=WIFI\`、\`networkGeneration=3\`、\`pathRevision=3\`，新Network 102、\`wlan0\` Listener Socket重新打开，PathVersion current、ResourceOwner active、Lease ID 2。完整状态保存在Artifact \`17818905432\`的\`e4-gate1-network-switch-*.txt\`和logcat中。
+- **与端到端交付合并验收：** 同一次Gate1 #84中，Gate0双AVD direct UDP sender/receiver、生产\`E4DualAvdProductionDeliveryTest\` sender/receiver、N1切换测试五份Instrumentation结果均为\`OK (1 test)\`；Gate1 1/1 Job success。Build #4576（Run \`51709809296\`）10/10 Jobs success。
+- **测试入口隔离：** \`E4NetworkSwitchIntegrationTest\`是双AVD专用测试，必须提供\`e4PeerIp\`。通用\`connectedDebugAndroidTest\`没有该参数时通过JUnit Assume跳过；Gate1工作流显式提供参数执行。避免把专用拓扑测试误报为普通单AVD测试失败。
+- **AVD双端Wi-Fi基线问题的进一步定位：** Build #4575（Run \`51708924591\`）和Gate1 #80（Run \`51706853841\`）失败时，发送端\`LinkProperties\`报告\`10.0.2.0/24\`，但\`ip route show table wlan0\`缺少对应IPv4路由；接收端有该路由。绑定Network的Socket按Android fwmark选择\`wlan0\`策略路由表，因此发送端\`sendto()\`得到\`ENETUNREACH\`。成功的Build #4573和Gate1 #81/#83/#84中，两端的\`wlan0\`表均包含peer subnet IPv4 route。
+- **就绪门槛修正：** 不以\`NET_CAPABILITY_VALIDATED\`作为LAN前提。Build/Gate1只等待Wi-Fi成为active default Network，并检查实际内核\`wlan0\`策略路由表存在peer subnet route；随后仍必须通过真实双向UDP Gate0。Gate1还修正了Instrumentation结果判断：不能只看\`am instrument\`的shell退出码，必须同时检查\`OK (1 test)\`且不存在\`FAILURES!!!\`。
+- **中间失败保留：** Build #4569的Maven Central HTTP 429是依赖下载限流；Build #4570/#4571通用测试失败是专用测试缺少\`e4PeerIp\`参数，已由Assume入口隔离修正；Build #4571/#4575的UDP失败保留为网络证据，不覆盖成功结果。Gate1 #82的\`VALIDATED\`等待过严且在90秒内未满足，已撤销，避免把Internet验证错误地当成LAN条件。
+- **边界：** N1已在AVD实现并通过，证明真实Android NetworkCallback后的Network Generation、Path Lifecycle、Listener lease撤销和重建。它尚不覆盖多路径Path A→B、10k真实Callback storm、ACK/Lease并发竞态；这些仍属于后续N2/N3/N4批次。
+- **变更范围：** 只修改Debug E4 Harness、androidTest和CI workflow；无生产运行时逻辑改动。所有工作仍在\`integration/device-finder-mainline\`，生产权威分支未由本轮修改，PR #19未合并。
+
+**状态：** \`AVD_N1_IMPLEMENTED_AND_PASSED / NETWORK_GENERATION_2_TO_3 / PATH_REVISION_2_TO_3 / LISTENER_LEASE_REVOKE_AND_REBIND_VERIFIED / WIFI_KERNEL_PEER_ROUTE_GATE / BUILD_4576_10_OF_10 / GATE1_84_PASSED / NO_PRODUCTION_RUNTIME_CHANGE / NEXT_AVD_N2\`
