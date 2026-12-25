@@ -314,9 +314,12 @@ final class E4CrossProcessSessionHarness {
         String messageId = data == null ? null : data.getString("messageId");
         if (messageId == null || messageId.isEmpty()) throw new IllegalArgumentException("messageId required");
         LanChatStore store = currentStore();
+        // Read the monotonic whole-message completion latch before its per-target mirror.
+        // The final ACK can commit between independent SQLite reads; reading targetAcked
+        // first could otherwise return a stale false beside a fresh allTargetsAcked=true.
+        result.putBoolean("allTargetsAcked", store.allTargetsAcked(messageId));
         result.putString("ackBitmap", store.loadTargetFragmentAckBitmap(messageId, service.e4PeerId()));
         result.putBoolean("targetAcked", store.isTargetAcked(messageId, service.e4PeerId()));
-        result.putBoolean("allTargetsAcked", store.allTargetsAcked(messageId));
         result.putString("ackReceiverFailure", ackReceiverFailure);
         result.putString("senderDeviceId", service.e4DeviceId());
         result.putString("senderActualDeviceId", TrackingService.getUniqueDeviceId(service));
