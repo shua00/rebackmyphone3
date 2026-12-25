@@ -50,6 +50,7 @@ final class E4CrossProcessSessionHarness {
     static final int ACK_RACE_STATUS = 14;
     static final int SEND_BROADCAST_DISCOVERY_MESSAGE = 15;
     static final int DISCOVERY_STATUS = 16;
+    static final int KILL_PROCESS = 17;
 
     private static final int RECEIVER_PORT = 8888;
     private static final int SENDER_ACK_PORT = 8887;
@@ -70,6 +71,7 @@ final class E4CrossProcessSessionHarness {
     private volatile Thread ackReceiverThread;
     private volatile String ackReceiverFailure = "";
     private final AtomicInteger ackIngressPacketsObserved = new AtomicInteger();
+    private final AtomicInteger fragmentAckIngressPacketsObserved = new AtomicInteger();
     private volatile CountDownLatch ackWorkerBlockRelease;
     private volatile boolean ackWorkerBlocked;
     private volatile String ackRaceMessageId = "";
@@ -121,6 +123,9 @@ final class E4CrossProcessSessionHarness {
                 break;
             case DISCOVERY_STATUS:
                 discoveryStatus(data, result);
+                break;
+            case KILL_PROCESS:
+                scheduleProcessKill(result);
                 break;
             default:
                 throw new IllegalArgumentException("Unknown E4 session command " + what);
@@ -439,6 +444,7 @@ final class E4CrossProcessSessionHarness {
                 new InetSocketAddress(sessionPeerAddress, RECEIVER_PORT),
                 SystemClock.elapsedRealtime()) != null);
         result.putInt("ackIngressPacketsObserved", ackIngressPacketsObserved.get());
+        result.putInt("fragmentAckIngressPacketsObserved", fragmentAckIngressPacketsObserved.get());
         result.putBoolean("ackWorkerBlocked", ackWorkerBlocked);
         result.putString("sendFailure", discoverySendFailure);
     }
@@ -536,6 +542,7 @@ final class E4CrossProcessSessionHarness {
         ackRaceMessageId = data == null ? "" : data.getString("messageId", "");
         if (ackRaceMessageId.isEmpty()) throw new IllegalArgumentException("ACK race messageId required");
         ackIngressPacketsObserved.set(0);
+        fragmentAckIngressPacketsObserved.set(0);
         final CountDownLatch started = new CountDownLatch(1);
         final CountDownLatch release = new CountDownLatch(1);
         ackWorkerBlockRelease = release;
@@ -570,6 +577,15 @@ final class E4CrossProcessSessionHarness {
     private void releaseAckWorker() {
         CountDownLatch release = ackWorkerBlockRelease;
         if (release != null) release.countDown();
+    }
+
+    private void scheduleProcessKill(Bundle result) {
+        final int pid = android.os.Process.myPid();
+        result.putInt("scheduledPid", pid);
+        result.putBoolean("killScheduled", true);
+        // Reply over Binder first; kill only the dedicated :e4_remote service process.
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                () -> android.os.Process.killProcess(pid), 350L);
     }
 
     private void ackRaceStatus(Bundle data, Bundle result) throws Exception {
@@ -711,6 +727,12 @@ final class E4CrossProcessSessionHarness {
         List<LanChatStore.IncomingFragment> fragments = currentStore().loadIncomingFragments(
                 scope, service.e4PeerId(), messageId, System.currentTimeMillis());
         result.putInt("partialFragmentCount", fragments.size());
+        StringBuilder fragmentIndexes = new StringBuilder();
+        for (LanChatStore.IncomingFragment fragment : fragments) {
+            if (fragmentIndexes.length() > 0) fragmentIndexes.append(',');
+            fragmentIndexes.append(fragment.fragmentIndex);
+        }
+        result.putString("partialFragmentIndexes", fragmentIndexes.toString());
         result.putString("receiverScope", scope);
         result.putAll(receiverNetworkDiagnostics);
         Object receiverSocketValue = field("rescueSocketRef");
@@ -895,9 +917,12 @@ final class E4CrossProcessSessionHarness {
                     try {
                         JSONObject ingress = new JSONObject(new String(packet.getData(),
                                 packet.getOffset(), packet.getLength(), StandardCharsets.UTF_8));
-                        if ("chat.ack".equals(ingress.optString("type"))
-                                && ackRaceMessageId.equals(ingress.optString("message_id"))) {
-                            ackIngressPacketsObserved.incrementAndGet();
+                        if (ackRaceMessageId.equals(ingress.optString("message_id"))) {
+                            if ("chat.ack".equals(ingress.optString("type"))) {
+                                ackIngressPacketsObserved.incrementAndGet();
+                            } else if ("chat.fragment.ack".equals(ingress.optString("type"))) {
+                                fragmentAckIngressPacketsObserved.incrementAndGet();
+                            }
                         }
                     } catch (Exception ignored) { }
                 } catch (SocketTimeoutException timeout) {
