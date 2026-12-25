@@ -1181,3 +1181,16 @@ Build #4556 `51690112082` 和 #4557 `51690329842` 均 10/10 Jobs success；E4 Ga
 #4553/#4554 的旧 Python contract 失败已由更新后的 Provider 归属契约修复并在后续 CI 通过；#4555 topology smoke 首次失败，attempt 2 成功，后续 #4556/#4557 也成功。失败历史保留。覆盖边界仍不包含 VPN、移动网络、Hotspot/STA+AP/OEM。
 
 下一批：`P19-OUTBOX-ELIGIBILITY`，严格按已接受的最小方案实施，不扩展容量分池、公平调度或 keyset paging。
+
+
+### 72. P19 Peer Discovery/backoff 与执行顺序校准（2026-12-25）
+
+专项报告：`repair-reviews/P19_PEER_DISCOVERY_BACKOFF_AUDIT_DESIGN_20261225.md`；生产权威明细见 `GOVERNANCE_MASTER.md` §3.114。
+
+- 用户确认顺序：Peer backoff → Hotspot listener fence → Outbox eligibility acceptance。
+- 集成主线当前为固定 60 秒 peer probe timestamp + 单一 Outbox wake timer；递增 confirmed-miss state 尚未集成。reservation 与 confirmed miss 必须分离，worker stale/ACK/route/endpoint/queue rejection 等退出路径必须 compare-token rollback。
+- PR #19 来源 60/300/900 语义可参考，但来源 challenge-window 结算与 global miss 去重存在缺口，不整文件吸收 TrackingService。
+- Outbox eligibility 已见于 integration branch 的独立 policy/test/Service 调用点，采用完整 200-row snapshot 与最多 9 条；完整 CI 适用性待复核，不重复实现。
+- 本批只读审计/文档；无 runtime/test/workflow 修改，无 CI/AVD/设备验收。下一步仅在 integration branch 实施 Peer 状态机与对应测试，生产 runtime 不动。
+
+**状态：** `PEER_AUDIT_COMPLETE / CONTRACT_READY / NOT_IMPLEMENTED / NO_CI_CLAIM`。
