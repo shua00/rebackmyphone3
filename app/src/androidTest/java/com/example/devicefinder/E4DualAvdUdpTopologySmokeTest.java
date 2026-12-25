@@ -9,6 +9,9 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.os.SystemClock;
+import android.net.wifi.SupplicantState;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -65,6 +68,9 @@ public final class E4DualAvdUdpTopologySmokeTest {
         ConnectivityManager manager = (ConnectivityManager)
                 context.getSystemService(Context.CONNECTIVITY_SERVICE);
         assertNotNull("ConnectivityManager must be available", manager);
+        WifiManager wifiManager = (WifiManager) context.getApplicationContext()
+                .getSystemService(Context.WIFI_SERVICE);
+        assertNotNull("WifiManager must be available", wifiManager);
         InetAddress ownAddress = InetAddress.getByName(ownIp);
         InetAddress peerAddress = InetAddress.getByName(peerIp);
         AtomicReference<Network> callbackNetwork = new AtomicReference<>();
@@ -112,6 +118,17 @@ public final class E4DualAvdUdpTopologySmokeTest {
                     callbackCandidate = network;
                     break;
                 }
+                WifiInfo wifiInfo = wifiManager.getConnectionInfo();
+                SupplicantState supplicantState = wifiInfo == null
+                        ? null : wifiInfo.getSupplicantState();
+                boolean wifiAssociated = wifiManager.isWifiEnabled()
+                        && wifiInfo != null
+                        && wifiInfo.getNetworkId() >= 0
+                        && supplicantState == SupplicantState.COMPLETED;
+                String wifiAssociation = "wifiEnabled=" + wifiManager.isWifiEnabled()
+                        + " networkId=" + (wifiInfo == null ? "null" : wifiInfo.getNetworkId())
+                        + " supplicantState=" + supplicantState
+                        + " bssid=" + (wifiInfo == null ? "null" : wifiInfo.getBSSID());
                 if (callbackCandidate != null) {
                     NetworkCapabilities capabilities =
                             manager.getNetworkCapabilities(callbackCandidate);
@@ -137,10 +154,19 @@ public final class E4DualAvdUdpTopologySmokeTest {
                                 + " capabilities=" + capabilities
                                 + " ownsLocalAddress=" + ownsLocalAddress
                                 + " hasPeerRoute=" + hasPeerRoute
+                                + " wifiAssociated=" + wifiAssociated
+                                + " " + wifiAssociation
+                                + " internetCapability=" + capabilities.hasCapability(
+                                        NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                                + " validatedCapability=" + capabilities.hasCapability(
+                                        NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                                 + " linkProperties=" + properties;
-                        if (ownsLocalAddress && hasPeerRoute) {
+                        if (ownsLocalAddress && hasPeerRoute && wifiAssociated) {
                             Log.i(TAG, "WIFI_NETWORK_READY own=" + ownIp + " peer=" + peerIp
                                     + " network=" + callbackCandidate
+                                    + " wifiAssociated=" + wifiAssociated
+                                    + " " + wifiAssociation
+                                    + " capabilities=" + capabilities
                                     + " routes=" + properties.getRoutes());
                             return callbackCandidate;
                         }
