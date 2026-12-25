@@ -61,6 +61,7 @@ public final class E4DualAvdProductionDeliveryTest {
         try {
             Bundle configure = new Bundle();
             configure.putString("e4PeerIp", peerIp);
+            configure.putBoolean("skipRouteBinding", true);
             int command = "sender".equals(role)
                     ? E4CrossProcessSessionHarness.CONFIGURE_SENDER
                     : E4CrossProcessSessionHarness.CONFIGURE_RECEIVER;
@@ -71,6 +72,9 @@ public final class E4DualAvdProductionDeliveryTest {
                     "sender".equals(role) ? configured.getInt("ackPort")
                             : configured.getInt("listenerPort"));
             assertRoleProcessIsolation(context, role, serviceClass, configured);
+            assertEquals("N5 starts with no persisted peer rows", 0, configured.getInt("peerRowCount"));
+            assertFalse("N5 starts without a preseeded verified route",
+                    configured.getBoolean("routeBindingCurrent"));
             Log.i(TAG, "ROLE_READY role=" + role + " nonce=" + nonce
                     + " pid=" + configured.getInt("pid")
                     + " ownIp=" + ownIp + " peerIp=" + peerIp
@@ -179,6 +183,7 @@ public final class E4DualAvdProductionDeliveryTest {
     }
 
     private static void runSender(Messenger sender, String nonce) throws Exception {
+        runNaturalDiscovery(sender, nonce);
         for (int index = 0; index < 2; index++) {
             String suffix = index == 0 ? "a" : "b";
             char fill = index == 0 ? 'E' : 'R';
@@ -279,6 +284,90 @@ public final class E4DualAvdProductionDeliveryTest {
                     + " endpoint=" + status.getString("lastSentEndpoint"));
         }
         runAckLeaseRevocationRace(sender, nonce);
+    }
+
+    /**
+     * AVD-N5: no preseeded lan_peers row or RouteBinding. A real broadcast peer.hello
+     * may establish a reusable route, but it must not add a message recipient. Only
+     * the exact authenticated chat.ack, held until after peer.ack admission, may do so.
+     */
+    private static void runNaturalDiscovery(Messenger sender, String nonce) throws Exception {
+        String messageId = "e4-gate1-" + nonce + "-natural-discovery";
+        String body = "E4 N5 first broadcast without a preseeded peer";
+        Bundle holdRequest = new Bundle();
+        holdRequest.putString("messageId", messageId);
+        Bundle held = request(sender, E4CrossProcessSessionHarness.BLOCK_ACK_WORKER, holdRequest);
+        assertTrue("N5 ACK persistence executor must be held", held.getBoolean("ackWorkerBlocked"));
+
+        Bundle send = new Bundle();
+        send.putString("messageId", messageId);
+        send.putString("body", body);
+        Bundle dispatched = request(sender,
+                E4CrossProcessSessionHarness.SEND_BROADCAST_DISCOVERY_MESSAGE, send);
+        assertTrue(dispatched.getString("error", ""), dispatched.getBoolean("ok"));
+        assertEquals("first broadcast must start with an empty recipient snapshot",
+                0, dispatched.getInt("initialTargetCount"));
+        assertTrue("first broadcast must open the bounded discovery window",
+                dispatched.getBoolean("discoveryPending"));
+        assertEquals("no peer may be preseeded at dispatch", 0,
+                dispatched.getInt("initialPeerRowCount"));
+
+        Bundle query = new Bundle();
+        query.putString("messageId", messageId);
+        Bundle beforeAckCommit = null;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
+        while (System.nanoTime() < deadline) {
+            beforeAckCommit = request(sender, E4CrossProcessSessionHarness.DISCOVERY_STATUS, query);
+            assertTrue(beforeAckCommit.getString("error", ""), beforeAckCommit.getBoolean("ok"));
+            assertTrue("broadcast dispatch must not fail: " + beforeAckCommit.getString("sendFailure", ""),
+                    beforeAckCommit.getString("sendFailure", "").isEmpty());
+            if (beforeAckCommit.getInt("ackIngressPacketsObserved") >= 1
+                    && beforeAckCommit.getBoolean("routeBindingCurrent")
+                    && beforeAckCommit.getInt("peerRowCount") >= 1) break;
+            Thread.sleep(50L);
+        }
+        assertNotNull(beforeAckCommit);
+        assertTrue("the receiver must send a real authenticated final chat.ack",
+                beforeAckCommit.getInt("ackIngressPacketsObserved") >= 1);
+        assertTrue("peer.ack must establish a current route before final chat.ack is persisted",
+                beforeAckCommit.getBoolean("routeBindingCurrent"));
+        assertTrue("peer.ack may persist peer presence/route",
+                beforeAckCommit.getInt("peerRowCount") >= 1);
+        assertTrue("verified route cache should be populated by peer.ack",
+                beforeAckCommit.getBoolean("verifiedPeerCacheContains"));
+        assertTrue("the message discovery window must still be open",
+                beforeAckCommit.getBoolean("discoveryPending"));
+        assertEquals("peer.ack alone must not expand the Outbox recipient set",
+                0, beforeAckCommit.getInt("targetCount"));
+        assertTrue("the exact chat.ack must remain queued while the worker is held",
+                beforeAckCommit.getBoolean("ackWorkerBlocked"));
+
+        request(sender, E4CrossProcessSessionHarness.RELEASE_ACK_WORKER, null);
+        Bundle committed = null;
+        long commitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (System.nanoTime() < commitDeadline) {
+            committed = request(sender, E4CrossProcessSessionHarness.DISCOVERY_STATUS, query);
+            if (committed.getInt("targetCount") == 1 && committed.getBoolean("allTargetsAcked")) break;
+            Thread.sleep(50L);
+        }
+        assertNotNull(committed);
+        assertEquals("only the authenticated chat.ack may create one message-scoped recipient",
+                1, committed.getInt("targetCount"));
+        assertEquals("newly admitted recipient must already be ACKed",
+                "acked", committed.getString("targetStatus"));
+        assertTrue("the broadcast message must reach terminal ACK state",
+                committed.getBoolean("allTargetsAcked"));
+        assertTrue("peer route remains independently verified after message ACK",
+                committed.getBoolean("routeBindingCurrent"));
+        assertTrue("at least one exact chat.ack ingress must be observed",
+                committed.getInt("ackIngressPacketsObserved") >= 1);
+        assertFalse("N5 ACK worker must be released", committed.getBoolean("ackWorkerBlocked"));
+        Log.i(TAG, "N5_NATURAL_DISCOVERY messageId=" + messageId
+                + " initialTargets=0 peerRowsBeforeAck=" + beforeAckCommit.getInt("peerRowCount")
+                + " routeBeforeAckCommit=" + beforeAckCommit.getBoolean("routeBindingCurrent")
+                + " targetsAfterChatAck=" + committed.getInt("targetCount")
+                + " targetStatus=" + committed.getString("targetStatus")
+                + " ackPackets=" + committed.getInt("ackIngressPacketsObserved"));
     }
 
     /**
@@ -411,11 +500,14 @@ public final class E4DualAvdProductionDeliveryTest {
     private static void runReceiver(Messenger receiver, String nonce) throws Exception {
         long deadline = System.nanoTime()
                 + TimeUnit.SECONDS.toNanos(RECEIVER_DEADLINE_SECONDS);
-        for (int index = 0; index < 3; index++) {
-            String suffix = index == 0 ? "a" : index == 1 ? "b" : "lease-revoke";
-            char fill = index == 0 ? 'E' : 'R';
+        for (int index = 0; index < 4; index++) {
+            String suffix = index == 0 ? "natural-discovery"
+                    : index == 1 ? "a" : index == 2 ? "b" : "lease-revoke";
+            char fill = index == 1 ? 'E' : 'R';
             String messageId = "e4-gate1-" + nonce + "-" + suffix;
-            String expectedBody = index < 2 ? repeat(fill, 2700)
+            String expectedBody = index == 0
+                    ? "E4 N5 first broadcast without a preseeded peer"
+                    : index < 3 ? repeat(fill, 2700)
                     : "E4 N4 ACK ingress captured before Wi-Fi Listener Lease revoke";
             Bundle query = new Bundle();
             query.putString("messageId", messageId);
