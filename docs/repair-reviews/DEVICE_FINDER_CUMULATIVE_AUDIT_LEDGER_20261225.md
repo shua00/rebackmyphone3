@@ -961,7 +961,7 @@ Cross-Platform 新增 `LanChatRecoveryConcurrencyIntegrationTest.java` SHA `de72
 | 10 | `fix/primary-snapshot-dispatch-20261210` @ `a6bf44e941d8` | 526/773 | 3f48995e | 56 | `LINEAGE_PREDECESSOR`；由 network-refresh/multipath 线演进到 CrossPlatform |
 | 11 | `fix/rs-ch-minimal-packages-20261213` @ `6e5284898c76` | 910/773 | 3f48995e | 100 | `SELECTIVE_BUILD_PROVENANCE_CANDIDATE`；Build Identity、RS/CH 包、Armbian 包、Header Tool 分批审查 |
 | 12 | `fix/source-identity-header-safety-20261213` @ `6a927db839ac` | 865/773 | 3f48995e | 96 | `HISTORICAL_PREDECESSOR`；比 fix/rs 少 45 commits，统一通过 fix/rs 作为最终审查入口 |
-| 13 | `integration/device-finder-mainline` @ `b3c2cd5efb57` | docs-only +5 / runtime 0 | 69a035fa | docs only | `CURRENT_INTEGRATION`；runtime 基线 69a，累计审计台账在本分支持续维护 |
+| 13 | `integration/device-finder-mainline` @ `e0bc6c71190b` (snapshot before this docs update) | docs-only +8 / runtime 0 | 69a035fa | docs only | `CURRENT_INTEGRATION`；runtime 基线 69a，累计审计台账在本分支持续维护 |
 | 14 | `integration/rescue2-fragment-899-regression-20261225` @ `bed89f22bcc8` | 1/0 | 69a035fa | 2 | `PR21_TEST_ONLY_PRIORITY_CANDIDATE`；10/10 checks success，PR #21 Open/Unmerged |
 | 15 | `integration/rescue2-receive-regression-20261225` @ `ff41c908e252` | 1/1 | 6866d54b | 2 | `PR20_ALREADY_MERGED_BY_SQUASH`；PR #20 已合并，不重复吸收原分支 |
 | 16 | `integration/ts-lc-listener-ack-20261209` @ `ff6fa9406c40` | 11/786 | 8b38832d | 5 | `ALREADY_PRESENT_OR_SUPERSEDED`；ServiceRegistrationGate 核心和测试已在当前主线，旧 TrackingService 不覆盖 |
@@ -1077,3 +1077,167 @@ R-Discovery 最终处置：
 - **C-033 / R-Discovery unique delta**：R-Discovery 的 Snapshot Lifecycle/Owner/DispatchContext 核心 Blob 已在 CrossPlatform 完全复现；其独有历史提交不构成独立 runtime 吸收批次。
 - **C-034 / B12 coverage**：已检查 B01-B12 分支文档与 CrossPlatform LifecycleTest，明确命名的 decision matrix 只覆盖 B01–B11，未找到明确 B12 标签/测试映射；B12 继续 `UNVERIFIED`，不得写 12/12。
 - **C-035 / ZL03 batch ancestry**：ZL03 A/B/C/D 四个 batch 分支均与 PR17 head diverged，不能说 PR17 是它们的完整线性后继；按 feature-level disposition 和当前主线等价实现处理。
+
+
+---
+
+## 11. FEATURE_ABSORPTION_LEDGER（累计功能吸收台账，当前基线 69a）
+
+本表是最终吸收决策的主索引。每个来源分支的代码/测试证据已在前文逐项记录；本表给出当前主线状态、吸收意见与依赖。所有“候选”都不是 merge 批准。
+
+| ID | 功能/缺口 | 来源分支与关键 SHA | 当前 integration 状态/对应实现 | 处置 | 依赖/验收门槛 |
+|---|---|---|---|---|---|
+| F01 | 完整 Path Set + Primary Wi-Fi route selection | CrossPlatform `4331df018530`；PathSet `c947c3b05c82` | 当前 `LanTransferPathSet` `a4791169...`；未选 active Default Wi-Fi，多个 AP candidate 冲突时可能连有效 STA 一并拒绝 | `PRIORITY_SELECTIVE_CANDIDATE` | 一次 coherent Network snapshot；保留 STA+AP；Mobile/VPN default 不误判无 LAN；只拒绝冲突候选；35+ PathSet tests |
+| F02 | Primary Listener admission | CrossPlatform AdmissionPolicy `89ddeeb9d6a1`；P0 parallel `9d2e65a9817f` | 当前无 AdmissionPolicy；无计划时 `startRescueListener` 可退回 wildcard UDP/8888 | `HIGH_PRIORITY_GAP` | API23+ complete PathPlan/valid Primary；API21–22 verified legacy Wi-Fi fallback；mobile-only 不启动 pathless Listener |
+| F03 | Snapshot-only DispatchContext invalidation | CrossPlatform/R-Discovery Lifecycle `4aaecbc6948e`、Owner `5ab293933aad`、Context `817381be7232` | 当前 Lifecycle `d82042b0...`、Owner `1de8c516...`、Context `4ab22200...` 无 per-path Snapshot Fingerprint | `HIGH_PRIORITY_GAP` | Path Write/Read Gate 内发布/发送排序；旧 Context Snapshot 变化立即失效；Path A 更新不影响 Path B；真实 UDP test |
+| F04 | Listener Plan Primary mismatch/snapshot stale rebind | CrossPlatform `LanChatListenerPathPlan` `0da63fc52939` | 当前 PathPlan `f7c11bd85cc5`；TrackingService 未对同 Generation snapshot stale / Preferred Primary mismatch 做完整 rebind | `SELECTIVE_CANDIDATE` | 与 F01–F03 同批；旧 Listener 不能占据新 Primary |
+| F05 | Soft AP stable-state filtering | CrossPlatform `LanHotspotState` `90920f1d50c3` | 当前已有 `LanHotspotInterfaceRegistry` `aa8f93defd81`，但 AP ENABLING/DISABLING/UNKNOWN 事件仍可触发 Path refresh | `PARTIAL / SELECTIVE` | transitional state 不发布新 Snapshot；stable state 触发一次 reconcile；事件 coalesce |
+| F06 | Same-path HELLO dedup | CrossPlatform `LanPeerHelloDeduplicator` `52eb2de66707` | 当前无同等 Peer×Path×Nonce 5s bounded dedup | `SELECTIVE_TEST_AND_RUNTIME_CANDIDATE` | 仅在 ingress Lease current 后占用；不能跨 Path 去重；256-entry bounded |
+| F07 | Listener READY state / bounded retry / Service destroy fencing | CrossPlatform `LanChatListenerInstance`、RetryBackoff、TrackingService | 当前 Runtime/Lease/Owner 有基础机制，但实例级 ingressReady、retry budget hard stop、单一 replaceable retry Runnable、destroy 前 serviceDestroyed 发布不完整 | `SELECTIVE_CANDIDATE` | 保留现有次级 Listener role/path budget；有限快速 retry + 有界低频自愈；销毁/迟到回调/出队 Runnable race tests |
+| F08 | Listener READY 后 Recovery Probe Burst | CrossPlatform `LanPeerRecoveryProbePlan` `f7594232eedb` | 当前没有 0/2/5s plan helper；已有 PeerDiscoveryBackoff/单 WakeTimer | `SELECTIVE_CANDIDATE` | 一次性 event-driven burst；PathPlan token/Lease/Generation/ServiceEpoch 检查；不增加第二周期 scheduler |
+| F09 | Python 指定 IP 不得退化全 LAN broadcast（U02） | Audit/Stage0；当前 `server2.py` `72b4709d5a78` | 指定 IP 未知 Peer 时 `fixed_target_ids=[]`，server2 发送子网及 global broadcast | `HIGH_PRIORITY_CURRENT_DEFECT` | 显式目标 IP 保留到 Outbox/route metadata；定向 challenge/验证或明确失败；绝不静默扩大目标 |
+| F10 | Python Fragment TTL 后 final ACK recovery（U03） | Audit/Stage0；`lan_p2p_core.py` `0d947c83e3eb` | completed session 没有独立 tombstone/TTL extension；TTL 后尾片重放新建 partial session，不能恢复 final ACK | `MEDIUM_CURRENT_GAP` | durable Inbox digest/body-length match 后可重发 final ACK；不重复 Inbox commit；TTL/重启/重复尾片 tests |
+| F11 | Python Fragment quota Peer fairness（U04） | Audit；`lan_p2p_core.py` `0d947c83e3eb` | Session COUNT 与 Fragment bytes SUM 均全局统计，不按 sender/receiver scope 配额 | `MEDIUM_CURRENT_GAP` | per-peer/per-scope cap + global hard cap；单 Peer 不得占满全局资源 |
+| F12 | Python Recovery Worker deadline/event/Stop/provenance（U06/U07/U28） | CrossPlatform Stage0 `4331df018530`；当前 `server2.py` `72b4709d5a78` | 当前 1s wait/scan、无 Stop Event；due Peer 与 known Peer 分两次读；旧 due snapshot 可能发送新 suspect/expired endpoint | `HIGH/MEDIUM SELECTIVE CANDIDATE` | 原子 Peer×Path×Lease snapshot；next deadline or event wait；interruptible Stop；失败分类退避；无 1s polling |
+| F13 | Python ACK 不得硬编码 Peer type（U08） | Audit/Stage0；当前 server2 `72b4709d5a78` | chat.ack active_route 更新 `android/android-main`，可覆盖 rescue2 类型 | `MEDIUM_CURRENT_GAP` | 保留 envelope/service identity；按真实 Peer×Service scope 验证，不硬编码 |
+| F14 | Rescue2 upload size/decompression limits（U09） | Audit；当前 `rescue2.py` `018cb187a811` | 先读 Content-Length body 再验证 token；gzip.decompress 无展开上限 | `MEDIUM_SECURITY_GAP` | 读取前压缩 body cap；认证后 streaming bounded decompression；并发/时间限制；上传失败隔离 |
+| F15 | Android selective-hole fragment retry（U10） | CrossPlatform Policy `2221dd8965d4` + Dispatcher `649563616d40` | 当前 Builder `3d53dea3c9c1` 与候选 Policy 都在窗口边界部分 ACK 时重发尾部未确认片 | `NOT_READY / NEEDS_POLICY_FIX` | 边界 bitmap `1111111101000000` 只发 [8]；无 ACK 窗口仍能 timeout 重发；保留 current Path B fallback |
+| F16 | Android Attempt reservation compare-release（U11） | Audit；当前 Store `615a6415b1be`、Coordinator `a29557b87d70` | markAttempt 先增加 attempt_count；ACK 在 UDP 前到达时 dispatchIfPending 可跳过全部片；无唯一 reservation refund | `MEDIUM_CURRENT_GAP` | reservation token/epoch；仅同 reservation 且零 datagram 时 CAS release；部分发送不退款；多 Path 并发测试 |
+| F17 | Android Fragment quota Peer fairness（U12） | Audit；当前 LanChatStore | 全局 Session COUNT/Fragment bytes SUM，不按 Peer/scope 配额 | `MEDIUM_CURRENT_GAP` | per-peer/per-scope soft quota + global cap；公平回收 |
+| F18 | Android receive full-session read amplification | CrossPlatform Coordinator `d6e35a8d4ec3` / Store `ab27b72feb19` | 当前 Coordinator 每片都 materialize 完整 Fragment Session | `SELECTIVE_PERFORMANCE_CANDIDATE` | scalar completeness query 后只完整读取一次；API25/30/35 SQLite query plan/CPU benchmark；不误报 O(1) |
+| F19 | Cross-path Fragment Inbox/final ACK tests（U26/U32） | Audit/CrossPlatform Coordinator tests | 当前 Coordinator 8 tests；候选新增 Path B Inbox reuse/final ACK、commit后 Path retired、517-fragment once commit/perf | `TEST_ONLY_CANDIDATE` | 适配 current Coordinator；model tests 不冒充真实 UDP；与现有 Listener/ACK loopback tests 组合 |
+| F20 | Python Stage0 ports/process lifecycle/deadline worker | CrossPlatform `4331df018530` | 当前三服务固定端口、无 Stop Event、无统一 port override；Stage0 worker 代码未进入当前主线 | `PRIORITY_SELECTIVE_CANDIDATE` | 修 candidate server2 supervisor Stop Event 参数 bug；rescue2 sleep interruptible；所有服务独立 graceful shutdown/端口释放/DB完整性 |
+| F21 | Stage0 three-service independent-process E2E | CrossPlatform `tests/test_stage0_listener_isolation.py` | 当前有 E4 dual-AVD 和部分 Python process tests；未吸收完整三服务独立进程 topology | `TEST_ONLY_PRIORITY_CANDIDATE` | proxy/shared DB/long fragment/rescue2 outbound/all-service shutdown/port isolation |
+| F22 | Build Identity | Fix RS `6e5284898c76` / source identity `6a927db839ac` | 当前 Android/Python 无统一 identity；Python 静态版本字符串，chat.py 无 identity | `SELECTIVE_CANDIDATE` | Android+三 Python service 同一 commit/dirty/time/config fingerprint；Reader 的 verified 仅脚本 hash，不代表依赖 closure |
+| F23 | RS/CH/Armbian minimal packages | Fix RS `6e5284898c76` | 当前没有统一 runtime closure manifest/package builder | `SELECTIVE_CANDIDATE` | exact runtime closure、SHA256SUMS、optional deps、exclude DB/credentials/logs；运行时依赖 hash 验证策略 |
+| F24 | Header tool safety | Fix RS `6e5284898c76` | 当前 `unify_headers.py` 旧工具安全能力需按候选核对 | `SELECTIVE_TOOLING_CANDIDATE` | 默认只读、显式 apply、per-file manifest/backup/restore；多文件非事务回滚风险需明示 |
+| F25 | Diagnostic Bundle Exporter | Audit `068261cc057d` | 当前只有单份 report 导出；无完整 ZIP bundle | `DEFERRED_SECURITY_REVIEW` | redaction/remote consent/strict archive cap/streaming gzip/history cap/failure isolation |
+| F26 | Pairing ReplayGuard capacity exhaustion（U27） | Audit；当前 Guard `e99bcef90d38`、Transport `deb75d985742`、Host `182ae718866a` | 三个类与 Audit 完全相同；未知 Session CANCEL 可在 Host admission 前占满全局 256 槽位 | `MEDIUM_CONFIRMED_CURRENT_GAP` | Session/Peer admission before replay slot；或 per-peer quota/reserved capacity；当前 HEAD loopback rerun |
+| F27 | Android/Python canonical JSON HMAC bytes（U01） | Audit + Android API30/34 public source | Android JSONObject.quote/JSONStringer slash escaping 与 Python json.dumps 可能不一致；非 BMP key sort 也可能不同 | `HIGH_PROTOCOL_COMPATIBILITY_GAP` | custom canonical byte serializer; API30/35 real runtime + Python bidirectional golden vectors for slash/Unicode/keys |
+| F28 | Android JSON parser strictness（U13） | Audit Android API30 JSONObject/JSONTokener | `new JSONObject(raw)` lenient; single quote/comments/trailing content compatibility risk | `LOW/MEDIUM_HARDENING` | strict full-consumption parser; compatibility corpus; no proven HMAC bypass |
+| F29 | Python Storage Error classification（U16） | Audit; current `record_peer` etc | DB errors still return False, collapse rejection and storage fault | `LOW_ERROR_VISIBILITY` | typed result/exception or structured reason; preserve fail-closed behavior |
+| F30 | P2P interface classification（U17） | Audit; current `LanNetworkPath` | Android no explicit isPointToPoint filter; Python filters IFF_POINTOPOINT | `CONDITIONAL_OEM_REVIEW` | real OEM/Wi-Fi Direct/tun evidence before policy; do not blanket-filter P2P |
+| F31 | Message/log control character hardening（U18/U31） | Audit | message_id accepts controls; FileLogger disk encoding mainly escapes CR/LF; Rescue2 diagnostic filter requires real CR/LF test | `LOW_HARDENING` | protocol field constraints + sanitize before memory/Logcat/disk/export; no claim of redaction today |
+| F32 | Broadcast challenge multi-path semantics（U15） | Audit | one broadcast nonce can collect multiple Peer endpoints; current PathRegistry is Peer×Path | `PRODUCT_SEMANTICS_REVIEW` | preserve multipath; don't change nonce to single-use without product/path model |
+| F33 | RouteBinding PathVersion accessor（U19） | Audit | accessor alone not full authorization; send path checks Registry/Owner current | `LOW_API_CONTRACT` | narrow helper/contract tests; no confirmed stale-send bypass except F03 |
+| F34 | Other lower-risk Audit items | U05/U14/U20/U21/U22/U23/U24/U25/U29/U30/U33/U34/U35/U36/U37/U38 | detailed in §4; mostly bounded, conditional, already covered, or test-only | `NO_IMMEDIATE_RUNTIME_ABSORPTION` | preserve evidence; promote only with reproducible current-head impact |
+| F35 | ZL03 A/B/D | ZL03 branches A/B/D; PR17 | TargetBuildAdmission, evolved OutboxWakePlanner, bounded FileLogger already in current mainline | `ALREADY_PRESENT_OR_EVOLVED` | only A changed-verified-endpoint cooldown test remains test candidate |
+| F36 | ZL03 C per-message×peer packet cache | ZL03 C `115451c1ca5c` | Current PayloadCache stores message-level prepared payload; WindowBuilder encodes <=8 packets | `SUPERSEDED / DO_NOT_ABSORB` | do not add target-specific full packet cache |
+| F37 | FileLogger batching | ZL03 D | Current FileLogger bounded batch writer/queue/cleanup policy | `ALREADY_PRESENT` | no replacement |
+| F38 | TransmitOrderGate | CrossPlatform | Current fair ReentrantLock already serializes send phase; candidate reserves ticket after packet build and may consume discovery attempt before dispatch | `NOT_JUSTIFIED` | require lock wait/hold performance evidence before reconsidering |
+| F39 | ServiceRegistrationGate / ACK Receipt / Listener Runtime | TS/R-ACK branches | Core code/tests already exact or evolved in current integration | `ALREADY_PRESENT_OR_SUPERSEDED` | no duplicate absorption |
+| F40 | E4 dual-AVD integration gate | Current integration | dual-AVD delivery/UDP topology/network switch/cross-process harness already present | `CURRENT_ACCEPTANCE_CAPABILITY` | retain; does not replace Stage0 three-service E2E |
+| F41 | Rescue2 Fragment 899 regression | PR #21 `bed89f22bcc8` | test-only branch one commit ahead of current base; 10/10 checks | `TEST_ONLY_PRIORITY_CANDIDATE` | user review/merge approval; no runtime change |
+| F42 | Dialer recovery UX | CrossPlatform | current 5678 Elder Mode/4321 Self Check; candidate 8866 Recovery Mode + Device Admin return handling | `OPTIONAL_UX_CANDIDATE` | separate product approval, not core runtime |
+
+### 11.1 已有能力明确不重复吸收
+
+以下 current mainline components are preserved; their old branches/tests remain lineage evidence only:
+- `ServiceRegistrationGate` + unregister rollback/compatibility tests；
+- `LanChatAckIngressReceipt` + RetryProbe admission；
+- `LanChatListenerRuntime`、Path-scoped Lease/Owner/Generation；
+- `LanChatOutboxEligibilityPolicy`；
+- `LanPeerDiscoveryBackoff` + `LanChatOutboxWakePlanner`；
+- `LanHotspotInterfaceRegistry`；
+- `LanChatFragmentPayloadCache` + `LanChatFragmentWindowBuilder`；
+- `FileLogger` bounded batch writer；
+- fair transmit lock；
+- E4 dual-AVD gate；
+- current Path A→B continuation fallback with identical encoded bytes.
+不允许用旧分支 TrackingService/LanChatStore/NetworkSnapshotProvider 覆盖当前版本。
+
+---
+
+## 12. INTEGRATION_GAP_REGISTER（按风险与当前证据）
+
+| Gap ID | 严重度 | 当前缺口 | 主要来源 | 处置优先级 |
+|---|---|---|---|---|
+| G-H01 | High | Android/Python canonical HMAC byte mismatch for slash/non-BMP | U01 | P0 protocol compatibility |
+| G-H02 | High | Explicit target IP may widen to LAN broadcast | U02 | P0 delivery scope correctness |
+| G-H03 | High | Pathless wildcard Primary Listener may start without verified LAN Path | P0/Stage0 PathPlan | P0 listener admission |
+| G-H04 | High | Snapshot-only Path change does not invalidate old DispatchContext inside Gate | R-Discovery/CrossPlatform | P0 stale endpoint send prevention |
+| G-M01 | Medium | Python Fragment final ACK cannot recover after TTL | U03 | P1 receive reliability |
+| G-M02 | Medium | Python/Android Fragment global quotas lack Peer fairness | U04/U12 | P1 resource fairness |
+| G-M03 | Medium | Python worker 1s scan, no Stop, non-atomic endpoint provenance | U06/U07/U28 | P1 recovery worker |
+| G-M04 | Medium | chat.ack overwrites Peer type as Android | U08 | P1 peer identity |
+| G-M05 | Medium | Rescue2 upload body/gzip expansion unbounded | U09 | P1 resource/security |
+| G-M06 | Medium | Fragment window boundary retransmits trailing unACKed packets | U10 | P1 sender reliability/efficiency |
+| G-M07 | Medium | Attempt reservation can be consumed with zero UDP dispatch | U11 | P1 retry budget correctness |
+| G-M08 | Medium | Pairing ReplayGuard global capacity can be exhausted before session admission | U27 | P1 pairing availability |
+| G-M09 | Medium | Startup Ready/Listener lifecycle state ownership incomplete | CrossPlatform lifecycle | P1 lifecycle |
+| G-M10 | Medium | Python Stage0 port isolation/process Stop/deadline worker absent | PR19 P6 | P1 deployment/runtime |
+| G-M11 | Medium | Build identity/provenance absent across Android + three Python services | Fix RS | P2 reproducibility |
+| G-L01 | Low | Lenient Android JSON parser | U13 | Hardening |
+| G-L02 | Low | Storage errors collapsed into False | U16 | Observability |
+| G-L03 | Low | Message/log control characters | U18/U31 | Log/protocol hygiene |
+| G-L04 | Low/Conditional | Point-to-point interface classification | U17 | OEM evidence first |
+| G-L05 | Low | Full Fragment Session rows repeatedly materialized | F18 | Performance benchmark first |
+| G-L06 | Low | Diagnostic ZIP export has privacy/size/memory gaps | Audit exporter | Deferred |
+| G-C01 | Conditional | Multi-path broadcast nonce semantics | U15 | Product semantics |
+| G-C02 | Conditional | JCA Provider/OEM EC key behavior | U34 | ART/OEM validation |
+| G-C03 | Conditional | same-scope multi-process DB lock | U36 | deployment topology |
+| G-C04 | Test coverage | Stage0 three-service E2E missing proxy/shared DB/long fragments/all-service graceful shutdown | U38/PR19 P8 | Test gate |
+
+### 12.1 No-defect / no-immediate-action register
+
+- U05: Dispatcher close/submit race only during shutdown; low.
+- U14: deep JSON 530 arrays/175 objects did not reproduce StackOverflow on Robolectric API30/34.
+- U19: RouteBinding accessor not complete authorization, but actual dispatch checks current Registry/Owner; no proven bypass.
+- U20: fingerprint collision no real collision/route misdelivery evidence.
+- U21: lifecycle atomicity tests cover main transitions.
+- U22: legacy setTargets deadline is migration-only; no observed delivery impact.
+- U23: schema bootstrap precondition is met on current normal paths.
+- U24: local READY bit is not authorization; Runtime Lease/Owner gate remains authoritative.
+- U25: event maps bounded and callback bursts coalesced; bounded reconcile overhead.
+- U29: duplicate JSON keys are last-key-wins on both sides; no authentication bypass shown.
+- U30: six cross-language codec packet-type vectors are test-only candidate; preserve.
+- U33: PSK overload defensive hardening; no production callsite evidence.
+- U34: non-P256 JCA provider rejection has JVM evidence, ART/OEM test pending.
+- U35: per-fragment ACK schema PRAGMA measured about 0.165ms/ACK; low performance risk.
+- U36: process-local locks matter only for multiple processes sharing the same DB scope; current service scopes normally separate.
+- U37: chat.py retry display name fallback is UI-only.
+- U38: Stage0 E2E is a coverage gap, not evidence of missing all real socket tests.
+
+---
+
+## 13. TEST_CI_EVIDENCE_INDEX（精确 SHA 证据）
+
+| Evidence scope | Exact SHA / Run | Result | Interpretation |
+|---|---|---|---|
+| Current integration source baseline | `69a035faad62d96dd06499d46d29d7de0b2d80d0` / Run `51758019822` | 10/10 checks success | Current runtime/AVD/UDP/SQLite integration baseline |
+| PR #19 CrossPlatform source-equivalent tree | `da36a6bf371ea9db638de4d018b9bed48cb891fe` | 10 successful, 1 skipped | Final CrossPlatform `4331df...` is 8 later docs-only commits; final head itself has no Check Runs |
+| PR #17 ZL03 A-D | `5cadabf54fd4ae5dcb345bb9dcf2f920298570b1` / Run `51297326082` | 8/8 success | PR17 branch test evidence only; branch diverged/stale |
+| PR #21 Rescue2 Fragment 899 | `bed89f22bcc81a6adc2afbd64d3766f8c92dd866` | 10/10 success | Test-only candidate; PR open/unmerged |
+| PR #20 Rescue2 receive merge | `69a035faad62d96dd06499d46d29d7de0b2d80d0` | 10/10 success | Already merged; current baseline |
+| PR #16 Rescue2 diagnostics | `a9f2658d8d97df2260a9ef65907be15e0d91f212` | 7 success, Android Build skipped | Closed/unmerged; tests only |
+| Fragment build observability | `0acdc263e3cab423dc3a4400c909a5f868e33bf6` | 10/10 success | Timing/WakeLock candidate; current mainline still needs API30/35 energy evidence |
+| Fix RS minimal packages | `6e5284898c7672e29bb70506da78d030725d33b6` / Run `49317220470` | 10 executed success, Android build skipped | Build Identity/package candidate; no current runtime absorption |
+| Android BuildInfo commits | `8c54408e2836975815c5489b83e13eebfd7dfb01`, `2f45e02cd57795e248a544e445c237673c4265c6` | 10/10 each | Build Identity Android source evidence |
+| P0 admission intermediate commits | `7116b6861c`, `962621834f`, `5f0a6ed1c3` | 8/8 each | Intermediate code/test evidence |
+| P0 branch final HEAD | `6fec8eb5b8198e57c8f9e1939436fe4f9cd16648` | validate-python failed; Android build skipped | Do not call final branch all green |
+| Log3776 long-message batch | `0b37653c4e9f2b10c36e34048754d229f513d72f` / Run `3979` | 10/10 success | 517-fragment/Outbox historical evidence |
+| U02 directed IP | Run `50094561552` | 5/5 | Audit loopback reproduction; current source path matched, current-head rerun required |
+| U03 Fragment TTL | Run `50096195503` | Audit reproduced Python TTL final-ACK failure; Android positive control | Current source mechanism still present; current-head runtime rerun required |
+| U04 quota fairness | Run `50097426405` | 32 sessions block another Peer/scope | Current source mechanism still present; current-head runtime rerun required |
+| U16 storage error classification | Run `50183949441` | 6/6 | Current API still collapses errors to False |
+| U17 interface classification | Run `50184493207` | 3/3 static call-chain tests | No real OEM P2P interface reproduction |
+| U18 Message ID controls | Run `50184796764` | Android API30/34 + Python tests pass | Schema hardening evidence, low severity |
+| U27 ReplayGuard exhaustion | Run `50198652198` | 6/6 TCP loopback | Production classes identical to current; current HEAD rerun still required |
+| U31 log controls | Run `50201976350` | Android repeated runs + Python pass | Current diagnostic sink still needs real CR/LF runtime test |
+
+说明：旧 Audit/PR/branch CI 只能证明对应精确 SHA；不得把候选分支 CI 写成当前 integration 或生产分支 CI。所有 docs-only 台账提交因 workflow path filter 没有触发 Actions，这不等于 runtime tests 通过或失败。
+
+---
+
+## 14. 统一吸收批次顺序（供用户复核，不是执行批准）
+
+1. **Batch A — Protocol correctness & admission**：U01 canonical byte serializer、U02 selected-IP target preservation、U27 ReplayGuard admission。先定义协议/身份边界，再实现。
+2. **Batch B — Path Plan & Listener authority**：F01–F08 + F03 Snapshot Context；完整 Network snapshot → Primary route → PathSet conflict isolation → Listener admission → Snapshot/Primary rebind → Soft AP stable-state → READY/recovery burst。全部复用现有 Path Write/Read Gate、Lease、Owner、Generation、Service Epoch。
+3. **Batch C — Fragment sender/receiver correctness**：U10 boundary selective holes、U11 reservation CAS release、U12 quota fairness、F18 full-session read reduction、U26/U32 cross-path receive tests；必须保留 current Path A→B exact-byte fallback 和 fixed recipient snapshot。
+4. **Batch D — Python recovery/endpoint authority**：U03 TTL final ACK、U04 quota、U06/U07/U28 deadline/event/Stop/atomic provenance、U08 peer type、U09 upload cap、U02 targeted discovery；再引入 Stage0 port isolation and three-service lifecycle.
+5. **Batch E — Build Identity & packaging**：Fix RS Android/Python identity、runtime closure manifest、RS/CH/Armbian packages、Header Tool safety；不与 runtime Stage0 混为一批。
+6. **Batch F — Diagnostics**：只有在 Build Identity、redaction、strict archive/gzip caps、remote upload consent、failure isolation 完成后才考虑 Diagnostic Bundle。
+7. **Test-only intake**：PR21 899-byte/378-fragment UDP regression、Rescue2 378-fragment fault tests、CrossPlatform/Log3776 517-fragment/Path B tests、P0 old-task persistence test ideas；逐项适配，不整体合并。
+8. **No-absorption list**：ZL03 C packet cache、TransmitOrderGate（无性能证据）、旧 TrackingService/LanChatStore/NetworkSnapshotProvider 整文件替换、unused DirectedChallengeAdmissionRegistry、10-minute Watchdog、未脱敏 Diagnostic Bundle 现状。
+
+每批必须先完成代码/测试适配、CI 精确 SHA 全绿、双 AVD 集成；真机仅用于 OEM/硬件/复杂网络风险和发布验收。所有批次由用户先复核本台账并明确批准后才能开始统一吸收。不要拆成反复 one-file commits；完成整批后一次性提交并跟踪 CI 到终态。
