@@ -213,3 +213,17 @@ Each item must be checkpointed in this resume file and cumulative ledger immedia
 
 ### Next audit
 Continue with `test/fragment-build-observability-20261222` (16 unique commits / 4 files): inspect final source diff, determine whether timing instrumentation is behavior-neutral, whether WakeLock changes affect idle energy or lock lifetime, compare to current/CrossPlatform and CI evidence, then checkpoint. After that: RS/CH Build Identity/Header Safety, Rescue2 diagnostics test assets, ZL03 Batch A/PR21, PR19 173-row currentization, Stage0 E2E missing scenarios.
+
+## 20. Fragment Build Observability branch audit completed (2026-12-25)
+
+- Branch `test/fragment-build-observability-20261222` HEAD `0acdc263e3cab423dc3a4400c909a5f868e33bf6`; 16 commits / 4 net changed paths vs CrossPlatform, merge-base `6bd346eb9cbd642e920212b5c62a048d19ce18f4`.
+- Final HEAD Run 51036379229 is 10/10 success, including Android Build and Armbian package. The workflow diff only enables CI for this experiment branch; do not absorb its branch-specific filter.
+- Candidate adds `LanChatBuildWakeLockGuard` (3e4aa30c), TrackingService timing/WakeLock wrapper (cdcee2df), and 12 tests (c7b85324). Guard uses an independent partial WakeLock with 60s timeout and finally release; fake-lock tests cover success/failure/concurrency/timeout.
+- Critical energy finding: `sendLocalUdpMessage()` invokes fragment packet construction for every outgoing message preflight, so the candidate obtains WakeLock even when the message is a single fragment. It also acquires on oversize prebuild and ACK-window continuation. No real API21/30/35, Doze, battery or latency benefit evidence exists.
+- Diagnostic mismatch: power snapshot `cpuWakeLockHeld` reads the TrackingService member WakeLock, not the local per-build guard lock; current timing logs cannot prove this candidate lock is held. `sleepApproxMs` is elapsedRealtime-uptime (device deep-sleep approximation), not thread sleep; `awakeNonCurrentThreadMs` is also approximate.
+- Current integration has no Guard/timing helpers and uses PayloadCache + WindowBuilder, unlike the candidate's repeated full packet construction. Do not copy TrackingService method or replace the file. Timing diagnostics are selective candidate after adapting to current architecture; WakeLock runtime remains deferred pending measured benefit.
+- Latest cumulative ledger commit: bc931d0234af474463e8b37b4023d7fa84441ee5; blob 76eada9ee511a7e997b974594786cf342db2f482.
+- No runtime changes, no merge, no build triggered by documentation update.
+
+### Next audit
+Continue with `fix/rs-ch-minimal-packages-20261213` and `fix/source-identity-header-safety-20261213` as a separate Build Identity/package provenance workstream. Verify exact branch ancestry, final source/manifest/runtime dependency closure, dirty-build policy, header tool behavior and CI; do not combine with Stage0 runtime or Diagnostic Bundle.
