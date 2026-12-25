@@ -283,8 +283,8 @@ public final class E4DualAvdProductionDeliveryTest {
                     + " targetStatus=" + status.getString("targetStatus")
                     + " endpoint=" + status.getString("lastSentEndpoint"));
         }
-        runAckLeaseRevocationRace(sender, nonce);
         runFragmentRestartRecovery(sender, nonce);
+        runAckLeaseRevocationRace(sender, nonce);
     }
 
     /**
@@ -566,15 +566,13 @@ public final class E4DualAvdProductionDeliveryTest {
         Messenger receiver = activeBound.messenger;
         long deadline = System.nanoTime()
                 + TimeUnit.SECONDS.toNanos(RECEIVER_DEADLINE_SECONDS);
-        for (int index = 0; index < 4; index++) {
-            String suffix = index == 0 ? "natural-discovery"
-                    : index == 1 ? "a" : index == 2 ? "b" : "lease-revoke";
+        for (int index = 0; index < 3; index++) {
+            String suffix = index == 0 ? "natural-discovery" : index == 1 ? "a" : "b";
             char fill = index == 1 ? 'E' : 'R';
             String messageId = "e4-gate1-" + nonce + "-" + suffix;
             String expectedBody = index == 0
                     ? "E4 N5 first broadcast without a preseeded peer"
-                    : index < 3 ? repeat(fill, 2700)
-                    : "E4 N4 ACK ingress captured before Wi-Fi Listener Lease revoke";
+                    : repeat(fill, 2700);
             Bundle query = new Bundle();
             query.putString("messageId", messageId);
             Bundle status = null;
@@ -722,6 +720,29 @@ public final class E4DualAvdProductionDeliveryTest {
                 + " bodyLength=" + completed.getString("inboxBody").length()
                 + " partialFragments=" + completed.getInt("partialFragmentCount")
                 + " processPid=" + completed.getInt("pid"));
+
+        String revokeMessageId = "e4-gate1-" + nonce + "-lease-revoke";
+        Bundle revokeQuery = new Bundle();
+        revokeQuery.putString("messageId", revokeMessageId);
+        Bundle revokeInbox = null;
+        long revokeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
+        while (System.nanoTime() < revokeDeadline) {
+            revokeInbox = request(activeBound.messenger,
+                    E4CrossProcessSessionHarness.RECEIVER_STATUS, revokeQuery);
+            if (revokeInbox.getBoolean("inboxPresent")) break;
+            Thread.sleep(150L);
+        }
+        assertNotNull(revokeInbox);
+        assertTrue("N4 message must still reach the restarted receiver process",
+                revokeInbox.getBoolean("inboxPresent"));
+        assertEquals("N4 Inbox body must match the sender payload",
+                "E4 N4 ACK ingress captured before Wi-Fi Listener Lease revoke",
+                revokeInbox.getString("inboxBody"));
+        assertEquals("N4 message must not leave partial fragments",
+                0, revokeInbox.getInt("partialFragmentCount"));
+        Log.i(TAG, "RECEIVER_INBOX_COMMITTED messageId=" + revokeMessageId
+                + " bodyLength=" + revokeInbox.getString("inboxBody").length()
+                + " partialFragments=" + revokeInbox.getInt("partialFragmentCount"));
         return activeBound;
     }
 
@@ -738,8 +759,6 @@ public final class E4DualAvdProductionDeliveryTest {
             Thread.sleep(100L);
         }
         throw new AssertionError("receiver process did not exit after test kill; pid=" + oldPid);
-    }
-
     }
 
     /** Snapshot the live kernel UDP bind table before test teardown closes production sockets. */
