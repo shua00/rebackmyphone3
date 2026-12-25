@@ -1133,6 +1133,120 @@ R-Discovery 最终处置：
 | F44 | Startup Service Instance Ownership / B12 | B01-B12 branch `d805cc57508b`; CrossPlatform `8aeaad3e9481` | 当前 TrackingService `9a5cc9075b8c` 有 startupThread/serviceInstanceId，但无 activeStartupServiceInstanceId、startupOutcome/stage、ownsStartupState；onDestroy 较晚才置 serviceDestroyed | `MEDIUM_PRIORITY_SELECTIVE_CANDIDATE` | owner-fenced stage/terminal/READY writes；stale Service 不能 start worker/publish READY；onDestroy 早期 fence + DESTROYED；跨类去重后吸收 B12 tests |
 | F45 | Startup failure recovery / B01–B11 | B01-B12 branch `d805cc57508b`; CrossPlatform `8aeaad3e9481` | 当前 startup worker catch 只记录异常后退出；无统一 terminal outcome/retry decision/restart worker；候选 selfHeal 可按 FAILED/INTERRUPTED/ABORTED 重启，但没有 retry count/backoff budget | `PARTIAL_CANDIDATE / NEEDS_BOUNDED_POLICY` | 有界 event-driven retry count/backoff；不增加 10min polling Watchdog；只在 worker terminal + Service owner current + not READY 时重试；并发 selfHeal coalesce；明确永久失败条件 |
 
+| F46 | Primary Listener Thread.start failure recovery | P0 Primary 42b94d5f778d / CrossPlatform 8aeaad3e9481; current 9a5cc9075b8c | 当前 catch 清理 Instance 后直接 rethrow；未记录 Primary RetryBackoff 或安排 receive-loop 之外的恢复；候选在 same-generation failure 下记录失败并使用单一 bounded retry，在 generation changed 时重新 admission | CURRENT_GAP / MEDIUM | 注入 Thread.start RuntimeException；same generation 只记一次 retry；generation changed 转新 admission；Service destroyed no-op；不能无限重试 |
+| F47 | Primary pre-start handoff restart trigger | P0 42b94d5f778d / CrossPlatform 8aeaad3e9481; current 9a5cc9075b8c | 当前 attachThread=false 与 startAllowed=false 两分支清理 Instance 后直接 return；Path Generation 若在发布到 attach/start 间变化，之前被旧 Instance 阻塞的 Network callback 没有后续触发 | CURRENT_GAP / MEDIUM-HIGH | cleanup 后仅当 service current 且 captured generation != current generation 时 triggerRescueListener；保留 PathPlan admission；Path A/B、destroy、same-generation rejection tests |
+| F48 | Absent Primary Listener is not re-admitted on unchanged Network/Hotspot event | P0 42b94d5f778d / CrossPlatform 8aeaad3e9481; current 9a5cc9075b8c | 当前 refreshWifiLanTransport 在 fingerprint null/unchanged 时直接 return；hotspot receiver 只刷新 Path Plan/Transfer，不触发 Primary admission；PathPlan refresh 本身不在无 active primary 时启动 Listener | CURRENT_GAP / MEDIUM | Network/Hotspot real state event 后对已发布完整 PathPlan 做一次 isPrimaryListenerMissing admission；无路径不启动；已有 Listener 不重复启动；Soft AP transitional state 不触发 |
+| F49 | HTTP report failure must not trigger local UDP Listener restart | P0 contract a2eb86dd14a8; current 9a5cc9075b8c; CrossPlatform 8aeaad3e9481 | 当前 sendReport consecutiveFailures>=1 分支仍调用 triggerRescueListener；P0 删除该耦合；CrossPlatform 候选仍保留，故不是已被 CrossPlatform 修复 | CURRENT_CROSSPLATFORM_GAP / LOW-MEDIUM | HTTP/remote reachability failure 不得重启本地 LAN Listener；保留 fetchRemoteConfig；网络/热点 Path event 才负责本地 Listener admission |
+
+
+---
+
+## 4.18 P0 Primary Listener failure/handoff/event admission contract（2026-12-25）
+
+### 4.18.1 Thread.start failure：当前主线缺少无 receive-loop 的恢复入口（F46）
+
+精确源码：
+- Current integration TrackingService SHA：9a5cc9075b8cb39fc27b44c8a13276e505bd76b9。
+- P0 Primary TrackingService SHA：42b94d5f778d8e567b11dfa28399823b935f502e。
+- CrossPlatform TrackingService SHA：8aeaad3e948101b33b96a433397d3ed4d30f9d61。
+- P0 static contract test SHA：a2eb86dd14a804d4c10d04a8084828d1810f3b4d，method test_thread_start_failure_has_recovery_without_receive_loop_finally。
+
+当前主线 Primary Listener 的 start catch：revoke Listener resource、清理 active Instance/Thread/listening flag、从 ListenerRuntime 移除 Instance，然后直接 throw startFailure。它没有调用 lanChatListenerRetryBackoff.recordFailure()，也没有安排 Primary retry Runnable。Thread 从未成功 start，因此 receive-loop finally 永远不会运行，也没有 finally 可安排恢复。该异常可能由外层网络刷新捕获，但没有自动 Primary recovery guarantee。
+
+P0/CrossPlatform 候选行为：
+- 如果 captured listenerGeneration 已落后于 lanSocketGeneration，则把它当作 Path handoff，触发一次新的 Primary admission，不给旧 generation 记失败预算。
+- 如果 generation 仍相同、Service 未销毁、slot 已清空，则记录一次 RetryBackoff failure，安排单一 replaceable delayed retry；达到 NO_RETRY 时等待新 Path Event，不无限循环。
+- CrossPlatform 候选还在 retry Runnable 执行时复核当前 Service/Path/Listener slot identity。
+
+处置：F46 / PRIMARY_LISTENER_THREAD_START_FAILURE_RECOVERY / CURRENT_GAP / MEDIUM。P0 test 目前是静态源码 contract，不是实际 Thread.start fault injection；CrossPlatform LifecycleTest 也没有命中 listener-thread-start-failed 的专门 runtime test。吸收前必须增加窄测试 seam（例如可注入 Primary Listener Thread factory/start operation），覆盖：
+1. Thread.start 抛 RuntimeException 后旧 Instance/Owner/Lease/MulticastLock 全部清理；
+2. same generation 只消耗一次 retry budget，并只排一个 Runnable；
+3. retry 被新 Path Generation 替代时旧 retry 不得抢占；
+4. Service destroy/Registration close 后不安排 retry；
+5. budget exhausted 等待 Path Event，不新增周期轮询。
+
+### 4.18.2 Pre-start handoff：当前两个分支清理后没有补发新 Primary admission（F47）
+
+当前 integration startRescueListener()：
+- listenerInstance.attachThread(listenerThread) == false 时 revoke resource、清理 active Instance、removeInstance，然后直接 return；
+- startAllowed == false 时做同样清理，然后直接 return；
+- 两个分支都没有比较 captured listenerGeneration 与当前 lanSocketGeneration，也没有在旧 Instance slot 清空后补触发新 admission。
+
+P0 与 CrossPlatform 候选都在清理后执行 generation comparison：若 Service 仍存活且 captured generation 已变化，调用 triggerRescueListener()。原因是 Path callback 可能已经在旧 Instance 占位时尝试过启动；callback 被旧 Instance 的 active flag 阻挡；若之后 attach/start 被拒绝，若不补发触发，新的完整 Path Plan 不会自动获得 Primary Listener。
+
+CrossPlatform runtime test：
+- TrackingServiceLifecycleTest.java SHA 6daff31e137299e6f383c6e85f8c2854e63ad762；
+- pathGenerationChangeBeforeWorkerAttachCompletesPrimaryHandoff；
+- 使用 HandoffBeforeThreadAttachService 的 deterministic seam，在 attach 前发布 replacement Path Set，验证新 Primary Socket/Lease 建立，旧 Path Lease 消失。
+当前 integration 同名 LifecycleTest SHA c957452422e7cdd16f0a89399b06e6281a207e46 没有该测试，也没有两个 generation re-trigger 分支。
+
+处置：F47 / PRIMARY_PRESTART_HANDOFF_RETRIGGER / CURRENT_GAP / MEDIUM-HIGH。建议只提取两处 generation-checked re-trigger 和 runtime test，不覆盖 TrackingService。测试必须区分：
+- Path generation 变化：清理旧 Instance 后应触发新 admission；
+- generation 未变、attach 失败：只清理/记录，不无限立即重试；
+- Service destroy：不触发；
+- Path Plan incomplete/no usable primary：Admission Policy 拒绝，不得 pathless fallback。
+
+### 4.18.3 Network/Hotspot event 对 absent Primary 的恢复缺口（F48）
+
+当前 integration：
+- refreshLanChatListenerPathPlan() 负责完整 Path Plan 发布、旧 Path retirement 和 Secondary reconciliation，但没有在“新 Plan 已完整、没有 active Primary”时启动 Primary。
+- refreshWifiLanTransport() 在 wifiLanFingerprint == null 或 fingerprint unchanged 时更新 fingerprint 后直接 return；没有检查 Primary 是否缺失。
+- registerLanHotspotStateReceiver() 在事件后刷新 Path Plan 和 Transfer TCP listener，但没有触发 Primary admission。
+- 因此当 Primary Listener 因启动/失败/销毁竞态而缺失，而新的 Network/Hotspot callback 带来相同 Wi-Fi fingerprint 或仅新增 AP candidate 时，Path Plan 可以正常刷新，但不会因此补建 Primary Listener。
+
+P0 Primary TrackingService SHA 42b94d5f：
+- hotspot event 在完整 Path Plan 发布后检查 lanChatPathPlanReady、currentPlan.primary()!=null、!isListeningForRescue，再触发 Primary；
+- Wi-Fi fingerprint unchanged 分支也检查完整 Path Plan 和 Listener missing 后触发；
+- changed branch 继续执行原 Generation handoff，不双重启动。
+
+CrossPlatform TrackingService SHA 8aeaad3e：
+- Path Plan refresh 支持 allowPrimaryListenerStart 参数；一般完整计划发布后可 admission；
+- Network coordinator 的 fingerprint reconciliation 使用 false 避免重复 start，随后统一检查 isPrimaryListenerMissing()；
+- Hotspot callback 进入 coalesced Path Reconcile，稳定 Soft AP 状态才更新 snapshot；reconcile 完成后可唤醒缺失 Primary。
+- 候选实现优于直接把 P0 hotspot receiver 方法整体复制，因为它保留 Registration Gate 和 Soft AP transitional state filtering。
+
+处置：F48 / ABSENT_PRIMARY_EVENT_WAKE / CURRENT_GAP / MEDIUM。需要当前主线测试：
+1. 同一完整 Wi-Fi Path Plan、Primary missing，收到一次 Network callback，创建唯一 Primary Listener；
+2. Wi-Fi fingerprint 不变但 Primary missing，也要恢复；
+3. Hotspot stable ENABLED / TETHER event 新增 AP Path，Primary missing，完成一次 admission；
+4. ENABLING/DISABLING/UNKNOWN 不触发 snapshot/admission；
+5. 已有 current Primary 时重复 callback 不 churn Socket/Lease；
+6. 无完整 Path Plan/无可用 LAN Path 时不启动 pathless Listener；
+7. maintenance executor rejection 时只 coalesce 有界重试，不加周期扫描。
+
+### 4.18.4 HTTP report failure 与 LAN Listener 的跨平面耦合（F49）
+
+当前 integration 与 CrossPlatform 候选的 sendReport() failure branch 都在 consecutiveFailures >= 1 && !serviceDestroyed 时调用 triggerRescueListener()，随后 fetchRemoteConfig()。P0 Primary branch 删除了这个 Listener trigger，并明确区分 HTTP/report reachability 与 local LAN UDP ingress。
+
+该调用只在 Listener 已不运行时才会实际启动，但 HTTP/Internet/server outage 与本地 LAN Path/Listener 状态没有因果关系。它可能在远程上报失败时无端启动本地 Listener，违背事件来源隔离并增加无关唤醒。不能把“任意外部失败”当成 LAN Listener recovery event。
+
+处置：F49 / REPORT_FAILURE_RESTARTS_PRIMARY_LISTENER / CURRENT_CROSSPLATFORM_GAP / LOW-MEDIUM。只移除 sendReport failure branch 的 triggerRescueListener，保留 fetchRemoteConfig 和现有 report retry；测试在 Primary 缺失时注入 HTTP failure，确认 report path 不启动 Listener。真实 Network/Hotspot/Path callback 仍负责本地 Listener admission。
+
+### 4.18.5 P0 admission contract 12 项的当前处置更新
+
+| P0 contract test | 当前结论 |
+|---|---|
+| startup readiness after complete Path snapshot | 设计由 PathPlan publish gate 支持；当前需结合 F02 admission 复核 |
+| no Path returns before start / live listener no polling | no-polling 已有当前 Primary Listener idle-blocking runtime test；Pathless admission 仍是 F02 gap |
+| generation before Path owner revoke | 当前 PathLifecycle/Path Write Gate 已有测试，不重复 |
+| generation before handoff owner revoke | 当前 generation retirement tests 已覆盖主要顺序，不重复 |
+| reject sentinel before socket start | 当前无完整 AdmissionPolicy，F02 gap |
+| multicast lock after ingress Lease capture | 当前 Listener/DispatchContext 相关测试已覆盖主要 lease ordering；仍需与最终 admission组合 |
+| failure backoff snapshots stop intent | 需要结合当前 Listener Instance/Retry tests，候选状态保护可选择性吸收 |
+| retry is single replaceable and cancelled by new admission | 当前主线有部分 pending retry slot/identity保护；需单独检查主 Listener retry implementation，不把 P0旧实现覆盖次级 role budget |
+| Thread.start failure recovery | F46，当前直接 rethrow，无 retry；P0 static only，需 runtime fault injection |
+| pre-start handoff cannot lose only restart trigger | F47，CrossPlatform runtime test 有，当前缺代码/测试 |
+| HTTP report failure does not restart UDP Listener | F49，当前和 CrossPlatform 都仍有 trigger，P0 static test发现 |
+| Hotspot/Network event wakes absent Primary | F48，当前 PathPlan refresh 不保证启动 absent Primary；需真实 callback test |
+
+## 8. 更正记录追加
+
+- C-043 / Primary Thread.start failure：此前将 current Primary Thread.start 误判为已有恢复；实际 current catch 直接 rethrow，只有 Secondary worker catch 有 retry。新增 F46。
+- C-044 / Pre-start handoff：current attachThread=false 与 startAllowed=false 都清理后直接 return；P0/CrossPlatform 有 generation-checked re-trigger。新增 F47。
+- C-045 / Absent Primary event wake：current PathPlan refresh 不自动 admission；Wi-Fi fingerprint unchanged branch早退，Hotspot receiver不触发 Primary。新增 F48。
+- C-046 / HTTP report failure coupling：current 与 CrossPlatform sendReport failure 都触发 Primary Listener；P0 移除该无因果耦合。新增 F49。
+
+
 ### 11.1 已有能力明确不重复吸收
 
 以下 current mainline components are preserved; their old branches/tests remain lineage evidence only:
@@ -1173,6 +1287,11 @@ R-Discovery 最终处置：
 | G-M12 | Medium | Delayed chat.message persistence can overwrite newer HELLO endpoint by DB completion time | U39/P0_1 | P1 endpoint provenance with U28 |
 | G-M13 | Medium | Startup worker/stage/READY writes are not fenced by active Service instance; serviceDestroyed is published late in onDestroy | B12/CrossPlatform | P1 lifecycle ownership fence |
 | G-M14 | Medium | Startup worker failure has no unified terminal state/retry decision; candidate retry is not budgeted | B01-B11/CrossPlatform | P1 bounded event-driven startup recovery |
+
+| G-M15 | Medium | Primary Listener Thread.start exception is rethrown without a bounded retry schedule | P0/CrossPlatform | P1 primary listener recovery |
+| G-M16 | Medium-High | Path Generation handoff between Instance publication and worker attach/start can lose the only replacement trigger | P0/CrossPlatform | P1 listener handoff correctness |
+| G-M17 | Medium | Network/Hotspot event can publish a complete Path Plan but leave an absent Primary Listener absent when Wi-Fi fingerprint is unchanged | P0/CrossPlatform | P1 absent-primary self-heal |
+| G-L07 | Low-Medium | HTTP report failure unnecessarily calls local triggerRescueListener | P0 contract | Remove cross-plane coupling |
 | G-L01 | Low | Lenient Android JSON parser | U13 | Hardening |
 | G-L02 | Low | Storage errors collapsed into False | U16 | Observability |
 | G-L03 | Low | Message/log control characters | U18/U31 | Log/protocol hygiene |
