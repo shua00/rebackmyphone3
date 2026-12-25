@@ -1997,6 +1997,91 @@ P0 与 CrossPlatform 候选均有 pendingLanChatListenerRetry、schedule/cancel 
 - C-048 / U28 fragment endpoint：fragment due scan 可由历史 t.last_endpoint 触发，但 pending loader JOIN 当前 lan_peers endpoint，可能把恢复发送从历史成功 A 隐式切换到新 suspect B。
 - C-049 / U39 ACK destination：旧 Message Handler 的 stored ACK 目标仍应是原始 datagram addr；不要把后来的 Peer preferred endpoint 替换成该消息 ACK 目标。
 
+
+---
+
+## 4.21 U39 timestamp propagation / U28 send authorization implementation boundary（2026-12-25）
+
+### 4.21.1 BoundedPacketDispatcher 当前没有 ingress observation metadata
+
+Current integration lan_p2p_core.py SHA 0d947c83e3eb334c735b4c14506799d3bf06334d：
+- BoundedPacketDispatcher.submit(envelope, sock, addr) 只把三元组放入 ACK/Peer/Message queue；
+- _run_lane() 只把 envelope、sock、addr 传给 Handler；
+- 三个 UDP listener 在 recvfrom 后 decode_packet，再调用 submit；没有传递 recvfrom 完成时刻；
+- 因此 Handler 无法区分“数据报实际到达时间”与“排队后 Handler 开始执行时间”。
+
+当前三个调用入口：
+- server2.py SHA 72b4709d5a78583af022e0e034a161dc44978d91，udp_listener lines 1961+；
+- chat.py SHA a52f3fec6ee8e3d13955513bd99b5cc168c4c87c，udp_listener lines 738+；
+- rescue2.py SHA 018cb187a811c0ffe89ed58e1fec23bf09648ed4，udp_listener lines 1291+。
+
+建议的窄接口：
+- recvfrom 返回后立即 capture ingress observation（wall-clock ns + process-local sequence），然后 decode/authenticate；
+- BoundedPacketDispatcher.submit 增加 optional observation argument，队列 item 保存 (envelope,sock,addr,observation)；
+- 三个生产 Handler 接受可选 observation metadata；现有不带 metadata 的 Dispatcher unit tests 可继续使用三参数 Handler/submit，避免破坏 ACK lane/backpressure tests；
+- 仅在 authenticated packet 通过 decode 后将 observation 传给 record_peer/complete_peer_challenge；
+- 不把 observation metadata 写入/混入协议 JSON/HMAC payload。
+
+### 4.21.2 SQLite Observation ordering
+
+当前 record_peer() 没有 observed_at 参数，last_seen_at 使用 Handler 执行时 time.time()。建议增加持久化的 last_observed_at_ns（必要时带 observer_epoch/sequence tie-break）：
+- 对同一 Peer 的 endpoint update，只有 incoming observation order 不早于当前 last_observed_at_ns 才能更新 endpoint/route state；
+- 更早的 delayed Handler 仍可完成自己的 Inbox claim/ACK，但其 Peer metadata write 应是 no-op；
+- 同 Endpoint suspect HELLO 仍可更新 last_seen/observation freshness，但不得延长 verified lease（保留 test_unverified_same_endpoint_hello_cannot_extend_verified_peer_lease）；
+- 新 IP/port 且 observed_at 更新时，仍按当前测试约定 invalidates old verification；新 Endpoint 不继承旧 last_verified_at；
+- complete_peer_challenge() 同样使用 peer.ack 的 ingress observation time，而不是 Handler completion time；挑战 expiry 应按 ACK 到达时刻判断，不能因 ACK Lane 排队而错误延长/缩短 nonce 有效期。
+- 对同时有效的多个 Endpoint，若仍使用单行 compatibility row，则选择规则按最新有效 ingress observation/verification evidence；若要保留多条 active route，另建 Peer×Endpoint/Path table，不在本轮偷偷改变 route policy。
+
+### 4.21.3 U28 实际发送缺口：mark_outgoing_attempt 不检查 Peer Route
+
+当前 lan_p2p_core.py：
+- mark_outgoing_attempt() lines 1235–1274 只检查 Outbox target 状态、attempt_count、last_endpoint/backoff 和 Outbox state；它不验证 lan_peers.status、lease_expires_at、endpoint 或 route version。
+- load_pending_outgoing_for_peer() lines 880–916 直接 JOIN 当前 lan_peers 并返回 endpoint_ip/port；没有 p.status='active' / lease_expires_at>now 条件。
+- server2 _resume_pending_v2_for_peer() 将该 endpoint 用于短消息和长消息；短消息先 mark_outgoing_attempt，长消息调用 send_outgoing_fragment_window(mark_attempt=True)，之后都可进入 send_outgoing_packet。
+- 因此即使 Worker due scan 当时选中的是 A active，后续 known snapshot/pending loader 读到 B suspect，mark_outgoing_attempt 也不会阻止向 B 发送。这不是仅有“snapshot不一致”的抽象风险，而是可穿透到实际 sendto 的授权缺口。
+
+必须保留的现有正确路径：
+- load_outgoing_fragment_targets_for_peer() lines 1183–1233 已明确检查 Peer active + lease 未过期；若无 active verified route，则使用该 Message 的 t.last_endpoint；若有新 active verified route，则优先当前 Endpoint。
+- test_python_broadcast_fragment_target_retries_without_active_peer_lease 已验证历史成功 Endpoint 的有限 Fragment retry；不得为了 U28 把这条路径一并禁掉。
+- 缺口是 due-scan worker 通过 _resume_pending_v2_for_peer()/load_pending_outgoing_for_peer() 绕过该 helper，使用没有 route provenance 的当前 Peer row endpoint。
+
+### 4.21.4 建议的最小 send authorization contract
+
+不要仅仅在 Worker 最初扫描时判断一次 active；需要将 Endpoint provenance 一直带到 attempt admission：
+- Route snapshot 输出 route_id/version、endpoint、status、lease expiry、observed_at 和 due targets；
+- 当前 verified route send：attempt admission 必须原子检查 Peer status=active、lease>now、endpoint exact match、route_version exact match；
+- 历史 successful endpoint retry：只允许明确标记为 LAST_SUCCESSFUL_ENDPOINT 的 fragment recovery，要求 t.last_endpoint exact match、target attempt budget/deadline 仍有效；不能把它升级成 Peer active route；
+- suspect/expired/newly observed Endpoint 不可作为 CURRENT_VERIFIED_ROUTE；
+- 若 route version 在 snapshot 与 attempt admission 间变化，拒绝本次发送并等待新 route event；不得重新查询后悄悄替换成另一个 suspect Endpoint；
+- attempt admission 与 ACK/send endpoint bookkeeping 保持当前持久化顺序，不能把“已成功发送 endpoint”提前写入；
+- 网络发送不持有长时间 SQLite transaction；通过短事务 compare-and-authorize 后再 sendto，使用精确 version/endpoint 复核。
+
+### 4.21.5 当前测试缺口与最小回归集合
+
+现有 Dispatcher 测试：
+- test_bounded_packet_dispatcher_keeps_ack_lane_live_during_peer_and_message_work：证明 ACK Lane 不被 Peer/Message work 阻塞；
+- test_bounded_packet_dispatcher_rejects_overflow_without_unbounded_queueing：证明有界队列 overflow 拒绝；
+- test_all_python_udp_listeners_dispatch_authenticated_packets_off_receive_loop：证明三服务都 offload Handler。
+这些测试必须保留；timestamp metadata 不得让 ACK Lane 重新被长任务阻塞，也不得引入无限队列。
+
+新增测试：
+1. Dispatcher 将 recvfrom observation metadata 原样传到三个 Handler，ACK/Peer/Message Lane 顺序与隔离不变。
+2. 同一 Peer 的 A(t1) Message Handler 延迟，B(t2) HELLO/ACK 已更新；A(t1) 后完成不能回滚 B(t2/t3)。
+3. complete_peer_challenge 使用 peer.ack ingress time，排队延迟不能改变 challenge expiry/route freshness。
+4. Worker due scan A active/version 7，随后 B suspect/version 8；attempt admission 拒绝向 B sendto。
+5. Fragment last_successful_endpoint=A + current suspect B：仅走显式 LAST_SUCCESSFUL_ENDPOINT helper，不能由 generic pending loader 改发 B。
+6. B verified/version 9 后新 snapshot 可向 B 发送，且旧 A Handler不能再回滚。
+7. route version changed between snapshot and attempt admission，拒绝发送；ACK/Outbox state 不被错误推进。
+8. all three services use the same metadata contract；rescue2 diagnostics continue to record source IP/port without changing route trust.
+
+处置：U39/U28 继续列 `CURRENT_SOURCE_CONFIRMED / MEDIUM-HIGH`。实现时优先抽窄的 IngressObservation 和 PeerRecoverySnapshot/RouteAuthorization helper；不要把 DB read transaction、网络发送和长 Handler 放在同一锁/事务里；不要新增 1s poller。
+
+## 8. 更正记录追加
+
+- **C-050 / U28 mark attempt is not route authorization**：mark_outgoing_attempt 只校验 Outbox target/backoff，不校验 Peer status/lease/endpoint/route version；load_pending_outgoing_for_peer 的 suspect endpoint 可以穿透到 sendto。
+- **C-051 / Fragment historical endpoint path**：load_outgoing_fragment_targets_for_peer 已有 active-lease-or-last_endpoint 选择策略并有测试覆盖；U28 修复不得破坏该历史 Endpoint 有界恢复路径。due-scan worker 的 _resume_pending_v2_for_peer 仍可绕过它。
+- **C-052 / Dispatcher observation metadata**：当前 Dispatcher queue item 只有 envelope/socket/address；所有 Handler 完成顺序都无法恢复真实 UDP ingress 顺序。增加可选 metadata，不改变协议包/HMAC，也不破坏三参数测试 Handler。
+
 ## 8. 更正记录追加
 
 - C-040 / P0-4 interpretation：旧 Dispatcher task 在 Listener rebind 后完成 Inbox 持久化是有效语义；其旧 Socket ACK send 在已关闭 Socket 上失败。该测试不是旧 Socket 发送授权证明。
