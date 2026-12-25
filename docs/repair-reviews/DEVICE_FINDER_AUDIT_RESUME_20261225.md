@@ -8,8 +8,8 @@
 - Production authority: `feature/lan-p2p-v2-only`. Do not treat integration/test branches as production.
 - Long-term integration branch: `integration/device-finder-mainline`.
 - Runtime/source baseline: `69a035faad62d96dd06499d46d29d7de0b2d80d0`.
-- Cumulative audit ledger at this checkpoint: `docs/repair-reviews/DEVICE_FINDER_CUMULATIVE_AUDIT_LEDGER_20261225.md`, latest commit `8001cbdebac70644bfcfdf5a268f56cf3cce5de8`, blob `8b7ab2e46e2b664908b9acb2287c509841bdbd59` (updated through §4.20.7: U39/U28 endpoint provenance, worker atomicity and current test coverage; U40, F46–F51, P0 queued task review, B12/F44, B01–B11/F45).
-- Integration branch HEAD at the previous checkpoint was `21df1a6da301c3d5f5b42cb1a18301601ba49840`; latest ledger update is docs-only through `8001cbdebac70644bfcfdf5a268f56cf3cce5de8`. Runtime baseline remains 69a.
+- Cumulative audit ledger at this checkpoint: `docs/repair-reviews/DEVICE_FINDER_CUMULATIVE_AUDIT_LEDGER_20261225.md`, latest commit `624fb6d72100a829939f12dfb20eee75248aab4a`, blob `277d5f8614a32fc13861867cc0e2ec0c46bb295e` (updated through §4.21: U39 ingress timestamp propagation, U28 atomic recovery and route send authorization, U40, F46–F51, P0 queue/retry review, B12/F44, B01–B11/F45).
+- Integration branch HEAD at the previous checkpoint was `8bbe8d85db14cea0b111a1f58a2abac46bb1b0ce`; latest ledger update is docs-only through `624fb6d72100a829939f12dfb20eee75248aab4a`. Runtime baseline remains 69a.
 - No runtime code, tests, workflows, production branch, deployments, devices, or PR merge has been changed in this audit. Docs-only commits are filtered from Actions; no CI was triggered by these ledger updates.
 
 ## 2. What is already complete — do not redo
@@ -131,3 +131,14 @@
 - test_python_broadcast_fragment_target_retries_without_active_peer_lease proves ACK-driven fragment loader uses target.last_endpoint when no active lease, then prefers new active route. Preserve this behavior.
 - Missing tests: delayed old chat.message Handler after newer active peer.ack (U39-A/B/D); due scan A active then route B suspect before known/pending reads; worker must not send B. Current ACK-driven fragment helper has safe last_endpoint policy, but due-scan worker path through _resume_pending_v2_for_peer/load_pending_outgoing_for_peer can bypass it.
 - Next: trace exact Dispatcher submit metadata and Worker scheduling to define timestamp propagation + atomic snapshot helper boundaries; then PR19 path rows.
+
+
+## 14. New checkpoint — Ingress metadata and U28 send authorization (2026-12-25)
+
+- Latest ledger: §4.21, commit 624fb6d72100a829939f12dfb20eee75248aab4a, blob 277d5f8614a32fc13861867cc0e2ec0c46bb295e.
+- BoundedPacketDispatcher currently queues only (envelope,sock,addr); all three Python UDP listener callsites can capture ingress time immediately after recvfrom and pass optional metadata without modifying authenticated packet JSON/HMAC.
+- Existing Dispatcher tests use three-argument handlers; keep backward compatibility for submit() without metadata or use an explicit metadata-aware handler option.
+- U28 is now confirmed as a send authorization gap: mark_outgoing_attempt checks Outbox state/backoff only, not Peer route status/lease/endpoint/version; load_pending_outgoing_for_peer has no active lease filter. A suspect current endpoint can reach sendto after stale due scan.
+- Preserve load_outgoing_fragment_targets_for_peer's active-lease-or-last_endpoint behavior and its existing test; the problem is generic due-worker _resume_pending_v2_for_peer path bypassing that helper.
+- Proposed narrow contract: atomic PeerRecoverySnapshot + route_version compare-and-authorize at attempt admission; distinguish CURRENT_VERIFIED_ROUTE from LAST_SUCCESSFUL_ENDPOINT. No long DB transaction across sendto, no 1s poller.
+- Next: PR19 row-by-row currentization, then final consolidated absorption dependency list and user review. No runtime changes.
