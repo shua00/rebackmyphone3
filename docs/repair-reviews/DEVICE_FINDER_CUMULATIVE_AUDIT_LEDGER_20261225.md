@@ -1040,7 +1040,7 @@ Cross-Platform 新增 `LanChatRecoveryConcurrencyIntegrationTest.java` SHA `de72
   5. `test_p0_2_server2_health_reports_ready_during_real_listener_backoff`：CrossPlatform `test_python_services_expose_distinct_liveness_and_readiness` 已覆盖同类概念；当前 server2 readiness endpoint 仍需确认是否区分服务健康与 UDP listener 可用性。
   6. `test_p0_3_real_send_entries_use_old_socket_during_backoff`：与保留旧 Socket 发送策略绑定；当前 Path/Lease 退休后不应允许旧 Listener 继续发送，暂不吸收。
   7. `test_p0_4_old_dispatcher_tasks_finish_persistence_after_listener_rebind`：旧任务可完成 durable Inbox claim，但不能通过 retired Socket 发 ACK；与 ACK Receipt“持久化权利与发送授权分离”一致，保留为跨 Python 服务的 test-only 候选，需动态端口化。
-- P0 独有 `tests/test_ts_net_01_primary_listener_admission_contract.py` SHA `2e?`（12 项静态 contract test）不在 CrossPlatform；其中 complete PathPlan admission、no-path no-listener、generation-before-revoke、retry bounded 等意图与 CrossPlatform Java tests 有重叠。保留 test ideas，不整文件直接搬运；将独有的 start-failure recovery、pre-start handoff、HTTP report failure isolation、multicast lock lease order 等逐项映射到现有 Java integration tests。
+- P0 独有 `tests/test_ts_net_01_primary_listener_admission_contract.py` SHA `a2eb86dd14a804d4c10d04a8084828d1810f3b4d`（12 项静态 contract test）不在 CrossPlatform；其中 complete PathPlan admission、no-path no-listener、generation-before-revoke、retry bounded 等意图与 CrossPlatform Java tests 有重叠。保留 test ideas，不整文件直接搬运；将独有的 start-failure recovery、pre-start handoff、HTTP report failure isolation、multicast lock lease order 等逐项映射到现有 Java integration tests。
 - P0 的 Python process tests 使用固定 UDP 8887/8888/8889 和 HTTP 8081，部分遇占用时 skip；若保留，必须改为动态端口/独立 runner namespace，不能直接作为并行 CI job。
 
 P0 最终处置：
@@ -1056,7 +1056,7 @@ P0 最终处置：
 
 代码 Blob 对照：
 - R-Discovery `LanPathLifecycle.java` SHA `4aaecbc6948e56a11ed1954addeb3e48f97971f5`、`LanPathResourceOwner.java` SHA `5ab293933aad8bab9ec5933c6ad260bbb0c5b5e9`、`LanChatDispatchContext.java` SHA `817381be7232517b1ae14ea9023435533e969898` 与 CrossPlatform 对应文件 Blob 完全相同；当前 integration 缺少 per-path Snapshot Fingerprint/isCurrentSnapshot 语义。
-- R-Discovery `LanChatDispatchContextTest` SHA `3e6a9a?` 的 snapshot-only invalidation / Path A retire-rebuild not affect Path B 两项测试，已包含在 CrossPlatform 同名测试的演进版（CrossPlatform 另加 peer-route guard）；不单独重复吸收。
+- R-Discovery `LanChatDispatchContextTest` SHA `d5e8527cc1c1369736a808dcc3f0120c565ad762` 的 snapshot-only invalidation / Path A retire-rebuild not affect Path B 两项测试，已包含在 CrossPlatform 同名测试的演进版（CrossPlatform 另加 peer-route guard）；不单独重复吸收。
 - R-Discovery `LanNetworkEventFilter.java` 的行为已在当前 integration/CrossPlatform 有相同实现；不重吸收。
 - R-Discovery `LanChatListenerPathFingerprintPolicy.requiresSnapshotRebind()` 的语义由 CrossPlatform `LanChatListenerPathPlan.primaryListenerSnapshotIsStale()` + TrackingService rebind path 实现；不复制旧 helper。
 - `DirectedChallengeAdmissionRegistry` 在 CrossPlatform 仍无 TrackingService callsite，保持 `UNUSED_CANDIDATE / DO_NOT_ABSORB_AS_RUNTIME`。
