@@ -621,3 +621,15 @@
 - **变更边界：** 本批次只涉及Debug状态探针、androidTest和CI workflow，无生产运行时行为修改；工作仍在\`integration/device-finder-mainline\`，生产权威分支未改，PR #19未合并。
 
 **状态：** \`AVD_N2_REAL_WIFI_TRANSITION_STRESS_PASSED_3_CYCLES / NETWORK_GENERATION_3_TO_7 / PATH_REVISION_3_TO_7 / LISTENER_LEASE_BOUNDED / TRACKED_NETWORKS_1 / GATE1_86_PASSED / BUILD_4578_ARTIFACT_PACKAGING_FAILURE_ONLY / NO_PRODUCTION_RUNTIME_CHANGE / NEXT_AVD_N3\`
+
+
+### 26.8 AVD-N3 Path A→B生产发送失败回退：现有CI证据与AVD边界（2026-12-25）
+
+- **先审计既有覆盖，避免重复造测试：** \`TrackingServiceLanFallbackIntegrationTest\`当前11/11通过（Build #4578的Android单元测试报告：635 tests / 0 failures / 0 errors / 0 skipped）。其中已有\`singleArgumentUiEntryPersistsAndAutomaticallyFallsBackFromPathAToPathB\`、\`realTrackingServiceSendEntryAutomaticallyFallsBackFromPathAToPathB\`、\`realServiceScheduledWakeRunsRetryAndUsesPathBFallback\`、\`mixedTargetsKeepAckedAndBackoffPeersIsolatedWhileLivePeerUsesPathBFallback\`、长消息窗口与ACK continuation回退等覆盖。
+- **生产调用链：** Service Outbox/UI入口进入真实发送循环；Path A的\`sendLanUdpPacket()\`实际抛出注入的SocketException；发送循环调用\`handleLanChatPrimaryDispatchFailure()\`；该方法进入\`tryLanChatFallbackDispatch()\`，经\`LanAdaptiveRouteSelector.selectFallbackBindings()\`选取另一条当前RouteBinding/Listener Lease，再经\`dispatchLanChatTargetPacket()\`和目标ACK Gate完成Path B UDP发送。测试还检查Path A Listener仍current、Path B Lease仍current、attempt计数和最后尝试Endpoint，以及UDP send不等于最终认证\`chat.ack\`。
+- **测试真实性边界：** 这是TrackingService级生产编排与真实UDP接收的确定性故障注入；Path A使用“socket仍绑定但send失败”的受控DatagramSocket，Path B使用另一个受控Socket转发到真实本机UDP接收端。它证明生产决策链和持久状态语义，不等同于两个真实Android LAN Network/物理接口。
+- **AVD适配判断：** 当前双AVD日常拓扑是每台AVD一个有效Wi-Fi LAN Network。反复Wi-Fi断开/恢复（N1/N2）只形成先后两个Network Epoch，不会同时提供两个可用LAN Path；模拟第二个Path fingerprint或把同一Wi-Fi上的第二个Socket冒充Path B会产生虚假覆盖。因此本批次不新增“假双路径”AVD测试，也不把Gate1的Wi-Fi单路径交付称为Path A→B验收。
+- **后续执行门槛：** 保留现有11项CI生产链路测试；下一步优先审计/增强Path B失效、Path B Lease在选择后被撤销、ACK Gate/目标状态变化与回退并发、重复Endpoint不重复计费等确定性负向用例。只有当AVD能构造两个同时有效、独立且可区分的LAN Network/Listener Lease时，才将真实Path A→B升格为AVD；否则仅将CI作为日常回归、把STA+AP/热点并发等不可模拟路径保留给阶段性真机验收。
+- **本轮状态：** N3生产调用链已有强CI覆盖，暂不重复实现。当前双AVD仍通过N1/N2降低网络回调、Listener生命周期和单Wi-Fi交付的真机需求；多路径切换本身尚未被AVD证明。无生产运行时改动。
+
+**状态：** \`N3_EXISTING_CI_11_OF_11_PASSED / PRODUCTION_PATH_A_FAILURE_TO_PATH_B_DISPATCH_VERIFIED / ACK_NOT_INFERRED_FROM_UDP_SEND / REAL_DUAL_LAN_PATH_AVD_NOT_AVAILABLE_IN_CURRENT_TOPOLOGY / NO_FAKE_PATH_B_TEST / NEXT_N3_NEGATIVE_RACE_AUDIT_AND_N4_ACK_LEASE_REVOKE\`
