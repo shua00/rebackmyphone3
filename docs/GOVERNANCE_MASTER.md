@@ -2486,3 +2486,17 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - 本次生产权威更新仅涉及 Markdown；不修改 runtime/tests/workflows/schema/build，不合并 PR、不触发 CI、不安装/部署、不进行设备操作。
 
 **当前顺序：** ①阶段一复核（完成）→ ②#4029 Test Escape Review（未关闭，P0 门禁）→ ③Rescue2 ValueError/真实分片复现（待完成）→ ④CI/双多 AVD 综合验收复核（进行中/矩阵未关闭）→ ⑤真机验收（未启动）→ ⑥PR #19 三项跨平台生命周期任务（待逐项审查）。
+
+
+### 3.118 Python LAN P2P v2 Listener 生命周期与发送可靠性审计收口（2026-12-26）
+
+专项主记录：[`PYTHON_LAN_P2P_LISTENER_RELIABILITY_AUDIT_20261226.md`](repair-reviews/PYTHON_LAN_P2P_LISTENER_RELIABILITY_AUDIT_20261226.md)；治理事件：[`GOV-2026-12-26-01`](GOVERNANCE_EVENTS/2026-12-26.md)。
+
+- Python 三服务 Listener/Dispatcher/Recovery/Outbox/Challenge 源码审计和跨 Android Listener Instance/Generation/Lease 的设计收敛已完成；结论是 Python 只需窄的 Listener Publication/Send Context，不复制 Android Path/Peer 状态机。
+- 关键静态风险：旧 Listener Socket 可能被 Recovery Worker/Dispatcher 任务继续持有；Challenge 丢失后的有限恢复触发不足；Context 在发送前明确拒绝与 Outbox attempt 预留之间缺少可证明的安全撤销语义；exhausted target cooldown 自动重开 epoch 的控制流需故障注入确认；Dispatcher 部分启动/意外退出/submit-close/关闭预算需专测。
+- 报告包含 LS/CH/OB/DP 故障注入矩阵和建议 A–E 实施依赖。所有风险均按源码审计/待验证疑点记录；没有声称运行时复现或测试通过。
+- **审计快照边界：** 技术审计针对候选 `4331df0185300fc3ccc3e00cb03c8de0e6f03a29` 与历史 integration 基线 `69a035faad62d96dd06499d46d29d7de0b2d80d0`。文档写入前实时核对 production HEAD `0dd263c78d0b7436c7d27406816c230399da300b`、integration HEAD `b614d59faebb1f164233c53231313b9e6b38033d`；两分支 diverged。实施前必须重新比较当前代码，确认较新 integration 是否已实现/替代其中部分机制。
+- **Stage-0 / WS-ARCH 门禁不变：** Stage-0 仍 `IN_PROGRESS / PARTIALLY_VERIFIED / NOT EXIT`；WS-ARCH 仍 `PAUSED / 按门禁恢复`。本审计收口不等于 Stage-0 Exit、Framework Design Freeze 或 runtime implementation authorization。
+- 本轮仅新增/更新 Markdown；未修改 runtime、tests、workflow、schema、build/deployment；未触发 CI/AVD/真机；未创建 PR、合并、安装 APK 或部署。
+
+**状态：** `STATIC_AUDIT_DOCUMENTED / FAULT_INJECTION_NOT_RUN / CURRENT_HEAD_REAUDIT_REQUIRED / WS_ARCH_PAUSED / NO_IMPLEMENTATION_AUTHORIZATION`。
