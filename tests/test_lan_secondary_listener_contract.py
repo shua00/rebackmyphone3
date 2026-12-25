@@ -26,12 +26,15 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             "private void reconcileLanChatSecondaryListeners(",
             "private void stopSecondaryLanChatListener(",
         )
-        self.assertIn("desired.put(path.diagnosticFingerprint(), path)", reconcile)
+        self.assertIn("desired.put(fingerprint, path)", reconcile)
+        self.assertIn("desiredListeners.contains(instance.listenerKey)", reconcile)
+        self.assertIn("activeTetherInterfaces", reconcile)
+        self.assertIn("LanChatBroadcastIngressPolicy.canOpenWildcardIngress", reconcile)
         self.assertIn("instance.pathVersion != null", reconcile)
         self.assertIn("lanPathLifecycle.isCurrent(instance.pathVersion)", reconcile)
         self.assertIn("LanChatListenerPathPlan.from(paths, preferredWifiNetwork)", self.source)
         self.assertIn("lanPathLifecycle.versionFor(path.identity())", reconcile)
-        self.assertIn("startSecondaryLanChatListener(path, version)", reconcile)
+        self.assertIn("startSecondaryLanChatListener(path, version, LanChatListenerKey.Role.UNICAST)", reconcile)
 
     def test_secondary_listener_uses_network_scoped_broadcast_binding_and_path_snapshot(self):
         start = self._method(
@@ -64,6 +67,27 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertNotIn("setSoTimeout", start)
         self.assertNotIn("new String(packet.getData()", start)
         self.assertNotIn('message.startsWith("FIND_ME_', start)
+
+    def test_broadcast_ingress_is_active_tether_fenced_and_receive_only(self):
+        reconcile = self._method(
+            "private void reconcileLanChatSecondaryListeners(",
+            "private void stopSecondaryLanChatListener(",
+        )
+        self.assertIn("activeTetherInterfaces", reconcile)
+        self.assertIn("LanChatBroadcastIngressPolicy.canOpenWildcardIngress", reconcile)
+        self.assertIn("LanChatListenerKey.Role.BROADCAST_INGRESS", reconcile)
+
+        secondary = self._method(
+            "private void startSecondaryLanChatListener(",
+            "private boolean isSecondaryPathStillPlanned(",
+        )
+        self.assertIn("LanSocketBinding.bindDatagramApBroadcastIngressSocket(", secondary)
+        self.assertIn("LanChatBroadcastIngressPolicy.acceptsSource(path, packet.getAddress())", secondary)
+        self.assertIn("LanChatListenerRuntime.Lease unicastLease", secondary)
+        self.assertIn("pathVersion.equals(unicastLease.pathVersion)", secondary)
+        self.assertIn("if (role == LanChatListenerKey.Role.UNICAST)", secondary)
+        self.assertIn("LanChatBroadcastIngressPolicy.allowsFrameType(type)", self.source)
+        self.assertIn("captureUnicastReplyContext(", self.source)
 
     def test_ap_only_primary_uses_exact_bind_and_rebinds_on_address_change(self):
         start = self._method(
@@ -109,7 +133,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             reconcile.index("stopSecondaryLanChatListener(instance)"),
             reconcile.index("startSecondaryLanChatListener(path, version)"),
         )
-        self.assertIn("!desired.containsKey(instance.pathFingerprint)", reconcile)
+        self.assertIn("!desiredListeners.contains(instance.listenerKey)", reconcile)
 
         primary = self._method(
             "private void startRescueListener()",
@@ -127,7 +151,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             stop.index("socket.close()"),
             stop.index("lanChatListenerRuntime.removeInstance(instance)"),
         )
-        self.assertIn("secondaryListenerRetryAttempts.remove(instance.pathFingerprint)", stop)
+        self.assertIn("secondaryListenerRetryAttempts.remove(instance.listenerKey.toString())", stop)
 
     def test_service_destroy_closes_ingress_and_retires_secondary_start_races(self):
         destroy = self._method(
@@ -256,8 +280,8 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         finally_block = secondary[secondary.index("} finally {"):]
         self.assertNotIn("generations.retire(", finally_block)
         self.assertIn("lanPathLifecycle.isCurrent(pathVersion)", finally_block)
-        self.assertIn("lanChatListenerRuntime.getInstance(fingerprint) == instance", finally_block)
-        self.assertIn("scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion)", finally_block)
+        self.assertIn("lanChatListenerRuntime.getInstance(fingerprint, role) == instance", finally_block)
+        self.assertIn("scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion, role)", finally_block)
 
     def test_primary_listener_rechecks_destroy_state_before_thread_start_and_socket_bind(self):
         primary = self._method(
@@ -303,8 +327,8 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("secondaryListenerRetryAttempts.computeIfAbsent(", secondary)
         self.assertIn("lanPathLifecycle.isCurrent(pathVersion)", secondary)
         self.assertIn("isSecondaryPathStillPlanned(fingerprint)", secondary)
-        self.assertIn("lanChatListenerRuntime.getInstance(fingerprint) == null", secondary)
-        self.assertIn("startSecondaryLanChatListener(path, pathVersion)", secondary)
+        self.assertIn("lanChatListenerRuntime.getInstance(fingerprint, role) == null", secondary)
+        self.assertIn("startSecondaryLanChatListener(path, pathVersion, role)", secondary)
         self.assertNotIn("peerDiscoveryInFlight", secondary)
         self.assertNotIn("activeLanChatListenerInstance", secondary)
 
@@ -313,21 +337,21 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             "private void startSecondaryLanChatListener(",
             "private boolean isSecondaryPathStillPlanned(",
         )
-        self.assertIn("secondaryListenerRetryAttempts.remove(fingerprint)", secondary)
+        self.assertIn("secondaryListenerRetryAttempts.remove(instance.listenerKey.toString())", secondary)
         self.assertLess(
             secondary.index("socket.receive(packet)"),
-            secondary.index("secondaryListenerRetryAttempts.remove(fingerprint)"),
+            secondary.index("secondaryListenerRetryAttempts.remove(instance.listenerKey.toString())"),
         )
         self.assertIn("if (!instance.isStopRequested()", secondary)
         self.assertNotIn("generations.retire(", secondary)
-        self.assertIn("scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion)", secondary)
+        self.assertIn("scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion, role)", secondary)
         self.assertIn("lanPathLifecycle.isCurrent(pathVersion)", secondary)
         self.assertIn("isSecondaryPathStillPlanned(fingerprint)", secondary)
         self.assertIn("attempts.incrementAndGet()", secondary)
         self.assertIn("300_000L, 5_000L * Math.pow(3", secondary)
-        self.assertIn('"secondary-listener-retry-" + fingerprint', secondary)
-        self.assertIn("lanChatListenerRuntime.getInstance(fingerprint) == null", secondary)
-        self.assertIn("startSecondaryLanChatListener(path, pathVersion)", secondary)
+        self.assertIn('"secondary-listener-retry-" + retryKey', secondary)
+        self.assertIn("lanChatListenerRuntime.getInstance(fingerprint, role) == null", secondary)
+        self.assertIn("startSecondaryLanChatListener(path, pathVersion, role)", secondary)
         self.assertNotIn("postDelayed", secondary)
 
         source = self.source
@@ -341,7 +365,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         start_failure = secondary[secondary.index("} catch (RuntimeException startFailure) {"):]
         self.assertIn("revokeLanChatListenerResource(instance)", start_failure)
         self.assertIn("lanChatListenerRuntime.removeInstance(instance)", start_failure)
-        self.assertIn("scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion)", start_failure)
+        self.assertIn("scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion, role)", start_failure)
         retry = self._method(
             "private void scheduleSecondaryLanChatListenerRetry(",
             "private boolean isSecondaryPathStillPlanned(",
@@ -351,7 +375,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("isSecondaryPathStillPlanned(fingerprint)", retry)
         self.assertIn("attempts.incrementAndGet()", retry)
         self.assertIn("300_000L, 5_000L * Math.pow(3", retry)
-        self.assertIn("lanChatListenerRuntime.getInstance(fingerprint) == null", retry)
+        self.assertIn("lanChatListenerRuntime.getInstance(fingerprint, role) == null", retry)
 
     def test_pre_m_network_change_keeps_single_listener_and_no_secondary_workers(self):
         reconcile = self._method(
