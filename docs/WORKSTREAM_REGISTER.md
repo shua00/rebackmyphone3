@@ -604,3 +604,20 @@
 - **变更范围：** 只修改Debug E4 Harness、androidTest和CI workflow；无生产运行时逻辑改动。所有工作仍在`integration/device-finder-mainline`，生产权威分支未由本轮修改，PR #19未合并。
 
 **状态：** `AVD_N1_IMPLEMENTED_AND_PASSED / NETWORK_GENERATION_2_TO_3 / PATH_REVISION_2_TO_3 / LISTENER_LEASE_REVOKE_AND_REBIND_VERIFIED / WIFI_KERNEL_PEER_ROUTE_GATE / BUILD_4576_10_OF_10 / GATE1_84_PASSED / NO_PRODUCTION_RUNTIME_CHANGE / NEXT_AVD_N2`
+
+
+### 26.7 AVD-N2真实NetworkCallback切换风暴与Listener稳定性验收（2026-12-25）
+
+- **测试实现：** \`E4NetworkSwitchIntegrationTest.wifiCallbackBurstsKeepListenerStateBounded()\`在双AVD Gate1内运行，使用真实\`svc wifi disable/enable\`触发Android Connectivity/Wi-Fi框架回调；连续三轮替换Wi-Fi Network，每轮等待NetworkSnapshot、Path Lifecycle、Listener重建完成，再等待5秒让重复回调及维护任务排空后读取Service状态。
+- **观测面：** Debug-only \`NETWORK_STATUS\`探针额外报告\`LanNetworkEventFilter.trackedNetworkCount\`。每轮断开要求Snapshot为OFFLINE、\`wifiLanFingerprint=NO_WIFI\`、Network Generation与Path Revision前进、旧Listener PathVersion失效；恢复要求WIFI/\`wlan0\`、内核\`wlan0\`表含peer IPv4 route、新Listener Socket打开、PathVersion current、ResourceOwner active。
+- **稳定性断言：** 每轮恢复后，稳定窗口内Network Generation和Path Revision不得继续变化；Listener plan/instance/lease数量分别保持1；tracked Network数量不超过8；Resource Lease ID在每次真实Network替换后递增；Listener Path fingerprint在稳定窗口不变。
+- **实测证据（Gate1 #86，Run \`51710776181\`，提交\`f7c73735\`）：** N2 Instrumentation \`OK (1 test)\`，耗时27.883秒。三轮均通过：
+  - Cycle 1：Network Generation 3 / Path Revision 3 / Listener instances 1 / leases 1 / tracked Networks 1 / Lease ID 2。
+  - Cycle 2：Network Generation 5 / Path Revision 5 / Listener instances 1 / leases 1 / tracked Networks 1 / Lease ID 3。
+  - Cycle 3：Network Generation 7 / Path Revision 7 / Listener instances 1 / leases 1 / tracked Networks 1 / Lease ID 4。
+  - 三轮每次Wi-Fi恢复均观察到内核路由\`10.0.2.0/24 dev wlan0\`。N1单轮断开恢复测试、N2三轮压力测试、Gate0双向UDP topology、生产\`E4DualAvdProductionDeliveryTest\` sender/receiver均为\`OK (1 test)\`；Gate1 1/1 Job success。Artifact \`17819111945\`保存Instrumentation、Logcat、Network/Route状态和进程诊断。
+- **Build #4578（Run \`51710776272\`）分类：** 10个Job中9个成功。双AVD direct UDP sender/receiver本身均输出\`OK (1 test)\`，日志有\`SENDER_ECHO_OK\`和\`RECEIVED_AND_ECHOED\`；该Job最终失败发生在最后的\`actions/upload-artifact@v4\`创建诊断ZIP阶段（\`An error has occurred while creating the zip file for upload\`），不是UDP topology测试失败。Gate1 #86在独立工作流完整通过。此项属于CI诊断工件打包失败，仍需单独修复/复测，不能将Build #4578记作完整Build通过。
+- **结论与限制：** N2已证明三轮真实Wi-Fi Network替换期间，生产Service的Generation/Path/Listener/Lease生命周期能够收敛，且没有Listener实例、Lease或Network tracking累积。它不是10k回调数量级压力测试，也没有直接注入重复Capabilities/LinkProperties事件；后续如有必要，应先增强可控回调风暴注入与精确回调计数，再考虑是否值得放入AVD。不要把三轮Wi-Fi电源切换夸大成10k callback storm覆盖。
+- **变更边界：** 本批次只涉及Debug状态探针、androidTest和CI workflow，无生产运行时行为修改；工作仍在\`integration/device-finder-mainline\`，生产权威分支未改，PR #19未合并。
+
+**状态：** \`AVD_N2_REAL_WIFI_TRANSITION_STRESS_PASSED_3_CYCLES / NETWORK_GENERATION_3_TO_7 / PATH_REVISION_3_TO_7 / LISTENER_LEASE_BOUNDED / TRACKED_NETWORKS_1 / GATE1_86_PASSED / BUILD_4578_ARTIFACT_PACKAGING_FAILURE_ONLY / NO_PRODUCTION_RUNTIME_CHANGE / NEXT_AVD_N3\`
