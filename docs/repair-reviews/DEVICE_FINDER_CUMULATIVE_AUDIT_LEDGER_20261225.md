@@ -1505,3 +1505,19 @@ F45 推荐策略：
 ## 8. 更正记录追加
 
 - **C-038 / F45 retry trigger precision**：CrossPlatform Startup Worker finally 仅在 `selfHealPendingDuringStartup` 为 true 时 replay `scheduleSelfHeal("startup-settled")`；不是每次 FAILED 都无条件自动重试。没有待处理 selfHeal 时，失败终态等待下一真实 selfHeal 事件。此前“失败终态本身立即调度 retry”的措辞不准确，现按实际调用条件修正。
+
+
+## 4.15.3 Startup state persistence 的能耗/线程边界
+
+CrossPlatform 候选 `persistStartupStateLocked()`：
+- 只在 startup stage/outcome 变化时写入，没有 timer/polling；
+- 后台 Startup Worker 用 `SharedPreferences.Editor.commit()` 同步完成当前阶段记录后再继续；
+- 主线程的 initial marker / onDestroy terminal marker 使用 `apply()`，避免主线程同步磁盘写；
+- `startupFailure` 截断为 256 chars，写入 instance id 和更新时间。
+
+这比周期性写状态或新增 watchdog 好；但 `recordStartupStage/Terminal` 在 `startupStateLock` 内执行持久化，后台 commit 慢时 onDestroy 获取同一 lock 可能等待。吸收前应：
+1. 将 owner fence 与可选诊断持久化分离；owner correctness 不依赖 SharedPreferences 成功。
+2. 考虑抽出窄接口 `StartupStateStore`，避免把更多诊断状态塞入 TrackingService。
+3. 保留只写 stage transition、无周期任务；可用 apply/后台单线程串行写入，但要保证 retry 决策读到正确 terminal outcome。
+4. 增加慢磁盘/commit false/Preferences unavailable 时 owner fence 仍正确、onDestroy 不长时间阻塞的测试。
+
