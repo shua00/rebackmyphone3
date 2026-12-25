@@ -1894,10 +1894,10 @@ P0 与 CrossPlatform 候选均有 pendingLanChatListenerRetry、schedule/cancel 
 
 1. UDP ingress observation time 必须在 Listener recvfrom 返回后、提交到 BoundedPacketDispatcher 前捕获；不能等排队后的 Handler 开始执行才打时间戳。
 2. chat.message、peer.hello 都是认证的入站观察，但它们本身只证明单向来源可达，不能替代 nonce-bound peer.ack 的双向验证。
-3. suspect observation 不得覆盖或降级仍有效的 active route。它可以创建新的候选 Endpoint 记录，但不能把 Peer-wide compatibility row 直接改成 suspect。
+3. suspect observation 只有在其 ingress observed_at 不早于当前 route 的最新有效观察/验证时，才可按既有策略触发 Endpoint 变化处理；更早的 delayed observation 必须被忽略，不能覆盖/降级较新的 active route。若是更新的 Endpoint observation，继续遵循当前测试约定：新 IP/port 不继承旧 Endpoint 的验证状态，必须重新 challenge。
 4. 旧 Message Handler 仍应完成 durable Inbox claim；其 stored ACK 仍发给该消息实际收到的 addr，不应改发到后来的 Endpoint。若 Listener Socket 已关闭，ACK 发送失败由发送方从新 Endpoint 重试；不能因新 Endpoint 而篡改原始消息的 ACK 目标。
-5. 多个 Endpoint 都可能分别完成 nonce challenge。长期模型应保留 Peer×Endpoint/Path route，而不是用单行 lan_peers 让最后完成的 Handler 决定唯一地址。lan_peers 可继续作为兼容摘要/首选 route，但必须由显式选择规则更新。
-6. 同一 Endpoint 的重复 suspect observation 可刷新该候选观察时间，但不得刷新 last_verified_at/lease；只有匹配 nonce、Peer、IP、port 的 peer.ack 才能激活精确 Route。
+5. 多个 Endpoint 都可能分别完成 nonce challenge。若产品需要同时保留多个 active Peer×Endpoint/Path Route，应新增 route table；lan_peers 可继续作为兼容摘要/首选 route。若当前仍采用单行模型，首选 Endpoint 必须由 peer.ack 的 ingress observation time/verification evidence 决定，而不是 Handler commit order。
+6. 同一 Endpoint 的重复 suspect observation 可刷新 last_seen/observation time，但不得刷新 last_verified_at/lease；只有匹配 nonce、Peer、IP、port 的 peer.ack 才能激活精确 Route。新 Endpoint observation 继续按现有策略清除旧 Endpoint 的 verified state；本轮修复只防止更旧的 Handler completion 回滚较新的 observation。
 
 ### 4.20.3 U39 必需确定性测试
 
@@ -1915,17 +1915,18 @@ P0 与 CrossPlatform 候选均有 pendingLanChatListenerRetry、schedule/cancel 
 - Endpoint selection/compatibility summary 必须依据 observed_at/evidence/version，而非 SQL commit 顺序。
 - 相同 timestamp 使用稳定 observation sequence/row ID tie-break；不得依赖线程调度。
 
-**U39-C / stale challenge completion cannot erase another valid route**
-- 对同一 Peer 保留 A、B 两个未过期 nonce challenge；
-- B 的 challenge 先完成，A 的旧 challenge 后完成；
-- 如果 A、B 都仍是有效、独立的双向 Route，则应保留两条 Route，不得因单行覆盖丢掉 B；若产品策略只允许一个 Preferred Route，选择必须由 freshness/quality policy 明确完成，而不是 Handler commit order。
-- 旧 nonce 过期、被消费或 endpoint mismatch 时不得激活。
+**U39-C / challenge ACK ordering uses ingress observation time**
+- 对同一 Peer 的 A、B 两个 Endpoint 分别发出 nonce challenge；
+- 先在 ingress 收到 B 的有效 peer.ack，再收到 A 的有效 peer.ack，但故意让 A Handler 先/后完成交错；
+- 若 B ACK 的 ingress observed_at 更新，较早收到的 A ACK 即使 Handler 更晚完成，也不得把 Preferred Route 回滚到 A；若 A ACK 确实更晚到达，它是新的有效双向证据，可按明确策略更新首选 Endpoint。
+- 如果产品要求 A、B 同时保留为 active route，使用 Peer×Endpoint/Path route table；若仍使用单行摘要，必须按 ACK ingress observation time/verification evidence 决定，不按 SQL commit order。
+- 过期、已消费或 endpoint mismatch 的 nonce 不得激活。
 
-**U39-D / suspect observation cannot demote active route**
-- 当前 active B + 未过期 lease；
-- 收到另一个 Endpoint A 的 chat.message 或 HELLO；
-- A 进入 suspect candidate；B 仍 active，last_verified_at/lease 保留；
-- A 只有完成自身 nonce challenge 后才可独立 active。
+**U39-D / old suspect observation cannot demote newer active route**
+- 当前 active B + 未过期 lease，B 的 verified/observation time=t3；
+- 一个在 t1<t3 从 A 收到的 chat.message Handler 被延迟到 t4 才调用 record_peer；
+- A 的旧观察必须被忽略，B 的 active status、last_verified_at、lease 和 endpoint 保持不变。
+- 另一个真正新到达的 A observation t5>t3 仍按当前既定策略作为 Endpoint change 处理：A 不继承 B 的验证状态，需重新 nonce challenge；是否暂时保留 B 作为备用 Route 属于独立 multipath policy。
 
 ### 4.20.4 U28 Recovery Worker 当前跨查询竞态
 
