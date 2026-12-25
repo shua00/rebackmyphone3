@@ -599,6 +599,8 @@ final class E4CrossProcessSessionHarness {
         result.putBoolean("targetAcked", store.isTargetAcked(messageId, service.e4PeerId()));
         result.putString("ackBitmap", store.loadTargetFragmentAckBitmap(messageId, service.e4PeerId()));
         result.putInt("ackIngressPacketsObserved", ackIngressPacketsObserved.get());
+        result.putInt("fragmentAckIngressPacketsObserved",
+                fragmentAckIngressPacketsObserved.get());
         result.putBoolean("ackWorkerBlocked", ackWorkerBlocked);
         long generation = ((java.util.concurrent.atomic.AtomicLong) field("lanSocketGeneration")).get();
         result.putBoolean("sessionSocketCurrent", sessionSocket != null && !sessionSocket.isClosed()
