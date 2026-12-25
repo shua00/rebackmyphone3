@@ -27,13 +27,15 @@ public final class LanChatBroadcastIngressPolicy {
     }
 
     public static boolean canOpenWildcardIngress(LanNetworkPath candidate,
-            List<LanNetworkPath> completeActivePaths) {
+            List<LanNetworkPath> completeActivePaths,
+            java.util.Set<String> activeTetherInterfaces) {
         if (candidate == null
                 || candidate.kind != LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE
                 || candidate.network != null
                 || !LanNetworkPath.isUsableLanIpv4(candidate.localAddress)
                 || candidate.prefixLength < 1 || candidate.prefixLength > 30
                 || candidate.broadcastAddress == null
+                || activeTetherInterfaces == null || !activeTetherInterfaces.contains(candidate.interfaceName)
                 || completeActivePaths == null || completeActivePaths.isEmpty()) return false;
 
         java.net.Inet4Address expectedBroadcast =

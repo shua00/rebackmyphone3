@@ -69,14 +69,16 @@ public final class LanSocketBinding {
      */
     public static void bindDatagramApBroadcastIngressSocket(LanNetworkPath path,
             DatagramSocket socket, int port,
-            java.util.List<LanNetworkPath> completeActivePaths) throws IOException {
+            java.util.List<LanNetworkPath> completeActivePaths,
+            java.util.Set<String> activeTetherInterfaces) throws IOException {
         if (socket == null) throw new IllegalArgumentException("Socket is required");
         if (path == null) throw new IOException("AP candidate path is required");
         if (port < 1 || port > 65535)
             throw new IllegalArgumentException("Listener port is invalid");
         if (socket.isClosed() || socket.isBound())
             throw new IOException("Ingress socket must be open and unbound");
-        if (!LanChatBroadcastIngressPolicy.canOpenWildcardIngress(path, completeActivePaths))
+        if (!LanChatBroadcastIngressPolicy.canOpenWildcardIngress(
+                path, completeActivePaths, activeTetherInterfaces))
             throw new IOException("AP wildcard ingress is ambiguous or path snapshot is incomplete");
 
         socket.setReuseAddress(true);

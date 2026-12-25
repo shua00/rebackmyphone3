@@ -70,6 +70,14 @@ public final class LanChatListenerPathPlan {
 
     public LanNetworkPath primary() { return primary; }
     public List<LanNetworkPath> secondary() { return secondary; }
+
+    /** Immutable complete snapshot used by fail-closed listener admission policies. */
+    public List<LanNetworkPath> allPaths() {
+        List<LanNetworkPath> paths = new ArrayList<>(1 + secondary.size());
+        paths.add(primary);
+        paths.addAll(secondary);
+        return Collections.unmodifiableList(paths);
+    }
     public int listenerCount() { return 1 + secondary.size(); }
     public boolean isMultiPath() { return !secondary.isEmpty(); }
     public String diagnosticFingerprint() { return fingerprint; }

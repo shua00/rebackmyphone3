@@ -185,6 +185,8 @@ public class TrackingService extends Service implements LocationListener {
     // OEM hotspot/AP transitions may not surface as ConnectivityManager Wi-Fi Networks.
     // This receiver is event-only: it refreshes candidate metadata, never starts workers itself.
     private BroadcastReceiver lanHotspotStateReceiver;
+    private final LanHotspotInterfaceRegistry lanHotspotInterfaceRegistry =
+            new LanHotspotInterfaceRegistry();
     private volatile String wifiLanFingerprint;
     // Runtime ownership registry; currently mirrors the selected Wi-Fi listener only.
     // It is deliberately dormant when no usable LAN fingerprint/listener exists.
@@ -3127,13 +3129,21 @@ public class TrackingService extends Service implements LocationListener {
      */
     private void reconcileLanChatSecondaryListeners(LanChatListenerPathPlan plan) {
         final java.util.Map<String, LanNetworkPath> desired = new java.util.HashMap<>();
+        final java.util.Set<LanChatListenerKey> desiredListeners = new java.util.HashSet<>();
+        final java.util.Set<String> activeTetherInterfaces = lanHotspotInterfaceRegistry.snapshot();
         // API 21-22 cannot bind a DatagramSocket to a secondary Android Network.
-        // Keep the legacy transport single-path there; never create a misleading worker
-        // that would actually send/receive through the default route.
+        // Keep the legacy transport single-path there; never create a misleading worker.
         if (!serviceDestroyed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && plan != null) {
+            final java.util.List<LanNetworkPath> completePaths = plan.allPaths();
             for (LanNetworkPath path : plan.secondary()) {
-                if (path != null) {
-                    desired.put(path.diagnosticFingerprint(), path);
+                if (path == null) continue;
+                String fingerprint = path.diagnosticFingerprint();
+                desired.put(fingerprint, path);
+                desiredListeners.add(new LanChatListenerKey(fingerprint, LanChatListenerKey.Role.UNICAST));
+                if (LanChatBroadcastIngressPolicy.canOpenWildcardIngress(
+                        path, completePaths, activeTetherInterfaces)) {
+                    desiredListeners.add(new LanChatListenerKey(
+                            fingerprint, LanChatListenerKey.Role.BROADCAST_INGRESS));
                 }
             }
         }
@@ -3142,7 +3152,7 @@ public class TrackingService extends Service implements LocationListener {
             boolean current = instance.pathVersion != null
                     ? lanPathLifecycle.isCurrent(instance.pathVersion)
                     : instance.generation == lanSocketGeneration.get();
-            if (!current || !desired.containsKey(instance.pathFingerprint)) {
+            if (!current || !desiredListeners.contains(instance.listenerKey)) {
                 stopSecondaryLanChatListener(instance);
             }
         }
@@ -3157,7 +3167,11 @@ public class TrackingService extends Service implements LocationListener {
                         + path.interfaceName);
                 continue;
             }
-            startSecondaryLanChatListener(path, version);
+            startSecondaryLanChatListener(path, version, LanChatListenerKey.Role.UNICAST);
+            if (plan != null && LanChatBroadcastIngressPolicy.canOpenWildcardIngress(
+                    path, plan.allPaths(), activeTetherInterfaces)) {
+                startSecondaryLanChatListener(path, version, LanChatListenerKey.Role.BROADCAST_INGRESS);
+            }
         }
     }
 
@@ -3175,7 +3189,7 @@ public class TrackingService extends Service implements LocationListener {
         Thread worker = instance.thread();
         if (worker != null && worker != Thread.currentThread()) worker.interrupt();
         lanChatListenerRuntime.removeInstance(instance);
-        secondaryListenerRetryAttempts.remove(instance.pathFingerprint);
+        secondaryListenerRetryAttempts.remove(instance.listenerKey.toString());
     }
 
     private boolean isCurrentSecondaryLanChatListener(LanChatListenerInstance instance,
@@ -3201,6 +3215,12 @@ public class TrackingService extends Service implements LocationListener {
      */
     private void startSecondaryLanChatListener(final LanNetworkPath path,
             final LanPathVersion pathVersion) {
+        startSecondaryLanChatListener(path, pathVersion, LanChatListenerKey.Role.UNICAST);
+    }
+
+    /** Independently leased receive-only tether ingress. */
+    private void startSecondaryLanChatListener(final LanNetworkPath path,
+            final LanPathVersion pathVersion, final LanChatListenerKey.Role role) {
         if (path == null || pathVersion == null || serviceDestroyed
                 || !lanPathLifecycle.isCurrent(pathVersion)
                 || !serviceInstanceId.equals(pathVersion.serviceEpoch)
@@ -3208,11 +3228,11 @@ public class TrackingService extends Service implements LocationListener {
         final long generation = pathVersion.pathGeneration;
         final String fingerprint = path.diagnosticFingerprint();
         if (fingerprint == null || fingerprint.isEmpty()
-                || lanChatListenerRuntime.getInstance(fingerprint) != null) return;
+                || lanChatListenerRuntime.getInstance(fingerprint, role) != null) return;
         final LanPathResourceOwner resourceOwner =
                 new LanPathResourceOwner(pathVersion, lanPathLifecycle);
         final LanChatListenerInstance instance =
-                new LanChatListenerInstance(fingerprint, pathVersion, resourceOwner);
+                new LanChatListenerInstance(fingerprint, role, pathVersion, generation, resourceOwner);
 
         // Publish the receive-loop reservation under the same Path Write used by retirement.
         final java.util.concurrent.atomic.AtomicBoolean installed =
@@ -3242,7 +3262,7 @@ public class TrackingService extends Service implements LocationListener {
                 boolean attachGateOpen = lanDispatchGate.withPathWrites(
                         java.util.Collections.singletonList(path.identity()), () -> {
                             if (!serviceDestroyed && lanPathLifecycle.isCurrent(pathVersion)
-                                    && lanChatListenerRuntime.getInstance(fingerprint) == instance) {
+                                    && lanChatListenerRuntime.getInstance(fingerprint, role) == instance) {
                                 attached.set(instance.attachSocket(candidateSocket));
                             }
                         });
@@ -3252,7 +3272,18 @@ public class TrackingService extends Service implements LocationListener {
 
                 // Android Network paths use Network-scoped wildcard receive so directed
                 // broadcasts are delivered; unrepresented AP candidates remain exact-bound.
-                LanSocketBinding.bindDatagramBroadcastListenerSocket(path, socket, 8888);
+                if (role == LanChatListenerKey.Role.BROADCAST_INGRESS) {
+                    LanChatListenerPathPlan admissionPlan = lanChatListenerPathPlan;
+                    java.util.Set<String> activeTetherInterfaces = lanHotspotInterfaceRegistry.snapshot();
+                    if (admissionPlan == null || !LanChatBroadcastIngressPolicy.canOpenWildcardIngress(
+                            path, admissionPlan.allPaths(), activeTetherInterfaces)) {
+                        throw new java.net.SocketException("Tether ingress admission is no longer valid");
+                    }
+                    LanSocketBinding.bindDatagramApBroadcastIngressSocket(
+                            path, socket, 8888, admissionPlan.allPaths(), activeTetherInterfaces);
+                } else {
+                    LanSocketBinding.bindDatagramBroadcastListenerSocket(path, socket, 8888);
+                }
 
                 // Runtime Lease + Registry Listener publication is atomic with path retirement.
                 final LanChatListenerRuntime.Lease[] registered =
@@ -3261,10 +3292,21 @@ public class TrackingService extends Service implements LocationListener {
                         java.util.Collections.singletonList(path.identity()), () -> {
                             if (serviceDestroyed || instance.isStopRequested()
                                     || !lanPathLifecycle.isCurrent(pathVersion)
-                                    || lanChatListenerRuntime.getInstance(fingerprint) != instance
+                                    || lanChatListenerRuntime.getInstance(fingerprint, role) != instance
                                     || !isSecondaryPathStillPlanned(fingerprint)) return;
+                            if (role == LanChatListenerKey.Role.BROADCAST_INGRESS) {
+                                LanChatListenerPathPlan currentPlan = lanChatListenerPathPlan;
+                                LanChatListenerRuntime.Lease unicastLease =
+                                        lanChatListenerRuntime.get(fingerprint, LanChatListenerKey.Role.UNICAST);
+                                if (currentPlan == null || unicastLease == null
+                                        || !lanChatListenerRuntime.isCurrent(unicastLease)
+                                        || !pathVersion.equals(unicastLease.pathVersion)
+                                        || !LanChatBroadcastIngressPolicy.canOpenWildcardIngress(
+                                                path, currentPlan.allPaths(),
+                                                lanHotspotInterfaceRegistry.snapshot())) return;
+                            }
                             registered[0] = lanChatListenerRuntime.register(
-                                    fingerprint, candidateSocket, pathVersion, instance.resourceOwner);
+                                    fingerprint, role, candidateSocket, pathVersion, instance.resourceOwner);
                         });
                 if (!registerGateOpen || registered[0] == null) {
                     throw new java.net.SocketException("Secondary LAN path became stale during bind");
@@ -3272,14 +3314,16 @@ public class TrackingService extends Service implements LocationListener {
                 lease = registered[0];
                 final LanChatDispatchContext secondaryIngressContext =
                         LanChatDispatchContext.capture(lanChatListenerRuntime, socket,
-                                fingerprint, lease.generation);
+                                fingerprint, role, lease.generation);
                 if (secondaryIngressContext == null) {
                     throw new java.net.SocketException("Secondary ingress Lease became stale after publication");
                 }
 
-                FileLogger.log(this, "CHAT", "Secondary LAN listener bound exact path="
-                        + path.diagnosticFingerprint() + " port=8888");
-                sendSecondaryPathPeerHello(instance, socket, lease, path);
+                FileLogger.log(this, "CHAT", "Secondary LAN listener bound path="
+                        + path.diagnosticFingerprint() + " role=" + role + " port=8888");
+                if (role == LanChatListenerKey.Role.UNICAST) {
+                    sendSecondaryPathPeerHello(instance, socket, lease, path);
+                }
 
                 byte[] buffer = new byte[4096];
                 DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
@@ -3287,9 +3331,11 @@ public class TrackingService extends Service implements LocationListener {
                     packet.setLength(buffer.length);
                     socket.receive(packet);
                     if (!isCurrentSecondaryLanChatListener(instance, socket, lease)) break;
-                    if (!isDatagramFromLanPath(path, packet)) continue;
+                    if (role == LanChatListenerKey.Role.BROADCAST_INGRESS
+                            ? !LanChatBroadcastIngressPolicy.acceptsSource(path, packet.getAddress())
+                            : !isDatagramFromLanPath(path, packet)) continue;
                     // Reset the failure streak only after the listener proves it can receive.
-                    secondaryListenerRetryAttempts.remove(fingerprint);
+                    secondaryListenerRetryAttempts.remove(instance.listenerKey.toString());
                     long receivedAt = android.os.SystemClock.elapsedRealtime();
                     // Secondary ingress is intentionally authenticated P2P only. Do not run
                     // legacy FIND_ME_* commands twice when the same LAN broadcast reaches STA/AP.
@@ -3302,7 +3348,7 @@ public class TrackingService extends Service implements LocationListener {
                 }
             } finally {
                 boolean retry = !instance.isStopRequested() && !serviceDestroyed
-                        && lanChatListenerRuntime.getInstance(fingerprint) == instance
+                        && lanChatListenerRuntime.getInstance(fingerprint, role) == instance
                         && lanPathLifecycle.isCurrent(pathVersion);
                 // Revoke Owner/Lease under Path Write. Keep the Instance reservation until
                 // after the bound socket is closed so a replacement cannot race the port.
@@ -3311,7 +3357,7 @@ public class TrackingService extends Service implements LocationListener {
                     try { socket.close(); } catch (Exception ignored) { }
                 }
                 lanChatListenerRuntime.removeInstance(instance);
-                if (retry) scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion);
+                if (retry) scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion, role);
             }
         }, "LAN-UDP-Secondary-" + serviceInstanceId);
 
@@ -3320,7 +3366,7 @@ public class TrackingService extends Service implements LocationListener {
         boolean attachThreadGateOpen = lanDispatchGate.withPathWrites(
                 java.util.Collections.singletonList(path.identity()), () -> {
                     if (!serviceDestroyed && lanPathLifecycle.isCurrent(pathVersion)
-                            && lanChatListenerRuntime.getInstance(fingerprint) == instance) {
+                            && lanChatListenerRuntime.getInstance(fingerprint, role) == instance) {
                         threadAttached.set(instance.attachThread(worker));
                     }
                 });
@@ -3330,7 +3376,7 @@ public class TrackingService extends Service implements LocationListener {
             return;
         }
         if (serviceDestroyed || !lanPathLifecycle.isCurrent(pathVersion)
-                || lanChatListenerRuntime.getInstance(fingerprint) != instance) {
+                || lanChatListenerRuntime.getInstance(fingerprint, role) != instance) {
             revokeLanChatListenerResource(instance);
             lanChatListenerRuntime.removeInstance(instance);
             return;
@@ -3342,32 +3388,43 @@ public class TrackingService extends Service implements LocationListener {
             lanChatListenerRuntime.removeInstance(instance);
             FileLogger.log(this, "CHAT", "Secondary listener worker could not start path="
                     + fingerprint + " error=" + startFailure.getClass().getSimpleName());
-            scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion);
+            scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion, role);
         }
     }
 
     private void scheduleSecondaryLanChatListenerRetry(
-            LanNetworkPath path, String fingerprint, LanPathVersion pathVersion) {
-        if (path == null || fingerprint == null || pathVersion == null || serviceDestroyed
+            LanNetworkPath path, String fingerprint, LanPathVersion pathVersion,
+            LanChatListenerKey.Role role) {
+        if (path == null || fingerprint == null || pathVersion == null || role == null || serviceDestroyed
                 || !lanPathLifecycle.isCurrent(pathVersion)
                 || !path.identity().equals(pathVersion.pathIdentity)
                 || !isSecondaryPathStillPlanned(fingerprint)
+                || (role == LanChatListenerKey.Role.BROADCAST_INGRESS
+                    && !isSecondaryBroadcastIngressStillEligible(path))
                 || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
-        final long generation = pathVersion.pathGeneration;
+        final String retryKey = new LanChatListenerKey(fingerprint, role).toString();
         java.util.concurrent.atomic.AtomicInteger attempts =
                 secondaryListenerRetryAttempts.computeIfAbsent(
-                        fingerprint, ignored -> new java.util.concurrent.atomic.AtomicInteger());
+                        retryKey, ignored -> new java.util.concurrent.atomic.AtomicInteger());
         int attempt = attempts.incrementAndGet();
         long retryDelayMs = (long) Math.min(
                 300_000L, 5_000L * Math.pow(3, Math.min(attempt - 1, 4)));
-        scheduleLanChatTask("secondary-listener-retry-" + fingerprint, () -> {
+        scheduleLanChatTask("secondary-listener-retry-" + retryKey, () -> {
             if (!serviceDestroyed && lanPathLifecycle.isCurrent(pathVersion)
                     && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                     && isSecondaryPathStillPlanned(fingerprint)
-                    && lanChatListenerRuntime.getInstance(fingerprint) == null) {
-                startSecondaryLanChatListener(path, pathVersion);
+                    && (role != LanChatListenerKey.Role.BROADCAST_INGRESS
+                        || isSecondaryBroadcastIngressStillEligible(path))
+                    && lanChatListenerRuntime.getInstance(fingerprint, role) == null) {
+                startSecondaryLanChatListener(path, pathVersion, role);
             }
         }, retryDelayMs);
+    }
+
+    private boolean isSecondaryBroadcastIngressStillEligible(LanNetworkPath path) {
+        LanChatListenerPathPlan plan = lanChatListenerPathPlan;
+        return plan != null && path != null && LanChatBroadcastIngressPolicy.canOpenWildcardIngress(
+                path, plan.allPaths(), lanHotspotInterfaceRegistry.snapshot());
     }
 
     private boolean isSecondaryPathStillPlanned(String fingerprint) {
@@ -4811,6 +4868,7 @@ public class TrackingService extends Service implements LocationListener {
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override public void onReceive(Context context, Intent intent) {
                 if (serviceDestroyed || intent == null) return;
+                lanHotspotInterfaceRegistry.updateFromTetherState(intent);
                 final String action = intent.getAction();
                 executeMaintenance("hotspot-path-refresh", () -> {
                     if (serviceDestroyed) return;
@@ -4827,11 +4885,13 @@ public class TrackingService extends Service implements LocationListener {
             }
         };
         try {
+            Intent sticky;
             if (Build.VERSION.SDK_INT >= 33) {
-                registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+                sticky = registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
             } else {
-                registerReceiver(receiver, filter);
+                sticky = registerReceiver(receiver, filter);
             }
+            if (sticky != null) lanHotspotInterfaceRegistry.updateFromTetherState(sticky);
             lanHotspotStateReceiver = receiver;
             if (serviceDestroyed) {
                 // Close the narrow startup-vs-onDestroy race: teardown may have observed
@@ -8879,7 +8939,7 @@ public class TrackingService extends Service implements LocationListener {
             // general authenticated-packet entry point.
             if (ingressContext != null
                     && ingressContext.role == LanChatListenerKey.Role.BROADCAST_INGRESS
-                    && !"peer.hello".equals(type)) return true;
+                    && !LanChatBroadcastIngressPolicy.allowsFrameType(type)) return true;
             String senderId = envelope.optString("sender_peer_id", "");
             String serviceId = envelope.optString("service_id", "");
             long now = System.currentTimeMillis();

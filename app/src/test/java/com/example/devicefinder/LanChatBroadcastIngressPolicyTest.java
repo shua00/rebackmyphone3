@@ -28,7 +28,7 @@ public class LanChatBroadcastIngressPolicyTest {
         LanNetworkPath sta = LanNetworkPath.localInterfaceCandidate("wlan0",
                 ipv4("192.168.1.8"), 24, ipv4("192.168.1.255"));
         assertTrue(LanChatBroadcastIngressPolicy.canOpenWildcardIngress(
-                ap, Arrays.asList(sta, ap)));
+                ap, Arrays.asList(sta, ap), Collections.singleton("vendor_ap")));
     }
 
     @Test public void rejectsSameAndNestedOverlappingSubnets() throws Exception {
@@ -38,32 +38,32 @@ public class LanChatBroadcastIngressPolicyTest {
         LanNetworkPath supernet = LanNetworkPath.localInterfaceCandidate("wlan0",
                 ipv4("192.168.0.1"), 16, ipv4("192.168.255.255"));
         assertFalse(LanChatBroadcastIngressPolicy.canOpenWildcardIngress(
-                ap, Arrays.asList(ap, same)));
+                ap, Arrays.asList(ap, same), Collections.singleton("vendor_ap")));
         assertFalse(LanChatBroadcastIngressPolicy.canOpenWildcardIngress(
-                ap, Arrays.asList(ap, supernet)));
+                ap, Arrays.asList(ap, supernet), Collections.singleton("vendor_ap")));
     }
 
     @Test public void rejectsIncompleteOrMismatchedPathSnapshot() throws Exception {
         LanNetworkPath ap = candidate("192.168.210.67", 24);
         LanNetworkPath changedSnapshot = candidate("192.168.210.68", 24);
         assertFalse(LanChatBroadcastIngressPolicy.canOpenWildcardIngress(
-                ap, Collections.singletonList(changedSnapshot)));
+                ap, Collections.singletonList(changedSnapshot), Collections.singleton("vendor_ap")));
         assertFalse(LanChatBroadcastIngressPolicy.canOpenWildcardIngress(
-                ap, Collections.singletonList(null)));
+                ap, Collections.singletonList(null), Collections.singleton("vendor_ap")));
         assertFalse(LanChatBroadcastIngressPolicy.canOpenWildcardIngress(ap,
-                Collections.<LanNetworkPath>emptyList()));
+                Collections.<LanNetworkPath>emptyList(), Collections.singleton("vendor_ap")));
     }
 
     @Test public void rejectsCandidateWithoutDirectedBroadcastOrAndroidNetworkPath() throws Exception {
         LanNetworkPath noBroadcast = LanNetworkPath.localInterfaceCandidate(
                 "vendor_ap", ipv4("10.1.2.3"), 32, null);
         assertFalse(LanChatBroadcastIngressPolicy.canOpenWildcardIngress(
-                noBroadcast, Collections.singletonList(noBroadcast)));
+                noBroadcast, Collections.singletonList(noBroadcast), Collections.singleton("vendor_ap")));
         LanNetworkPath networkPath = LanNetworkPath.fromAndroidNetwork(
                 org.robolectric.shadows.ShadowNetwork.newInstance(42), "wlan0", ipv4("192.168.1.8"), 24,
                 ipv4("192.168.1.255"));
         assertFalse(LanChatBroadcastIngressPolicy.canOpenWildcardIngress(
-                networkPath, Collections.singletonList(networkPath)));
+                networkPath, Collections.singletonList(networkPath), Collections.singleton("vendor_ap")));
     }
     @Test public void sourceAndProtocolPolicyAreNarrowlyAllowlisted() throws Exception {
         LanNetworkPath ap = candidate("192.168.210.67", 24);
@@ -74,6 +74,34 @@ public class LanChatBroadcastIngressPolicyTest {
         assertFalse(LanChatBroadcastIngressPolicy.allowsFrameType("peer.ack"));
         assertFalse(LanChatBroadcastIngressPolicy.allowsFrameType("chat.message"));
         assertFalse(LanChatBroadcastIngressPolicy.allowsFrameType(null));
+    }
+
+    @Test public void rejectsCandidateNotReportedAsAnActiveTetherInterface() throws Exception {
+        LanNetworkPath ap = candidate("192.168.210.67", 24);
+        assertFalse(LanChatBroadcastIngressPolicy.canOpenWildcardIngress(
+                ap, Collections.singletonList(ap), Collections.singleton("eth0")));
+    }
+
+    @Test public void exactUnicastAndWildcardIngressCanSharePortWithIndependentLeases() throws Exception {
+        LanNetworkPath ap = candidate("192.168.210.67", 24);
+        int port;
+        try (java.net.DatagramSocket probe = new java.net.DatagramSocket(0)) {
+            port = probe.getLocalPort();
+        }
+        java.net.DatagramSocket unicast = new java.net.DatagramSocket(null);
+        java.net.DatagramSocket ingress = new java.net.DatagramSocket(null);
+        try {
+            LanSocketBinding.bindDatagramBroadcastListenerSocket(ap, unicast, port);
+            LanSocketBinding.bindDatagramApBroadcastIngressSocket(ap, ingress, port,
+                    Collections.singletonList(ap), Collections.singleton("vendor_ap"));
+            assertEquals(port, unicast.getLocalPort());
+            assertEquals(port, ingress.getLocalPort());
+            assertEquals(ipv4("192.168.210.67"), unicast.getLocalAddress());
+            assertTrue(ingress.getLocalAddress().isAnyLocalAddress());
+        } finally {
+            unicast.close();
+            ingress.close();
+        }
     }
 
     @Test public void apWildcardBinderRequiresPolicyAndBindsOnlyAfterAdmission() throws Exception {
@@ -87,7 +115,7 @@ public class LanChatBroadcastIngressPolicyTest {
         }
         try {
             LanSocketBinding.bindDatagramApBroadcastIngressSocket(ap, socket, port,
-                    Arrays.asList(ap, sta));
+                    Arrays.asList(ap, sta), Collections.singleton("vendor_ap"));
             assertTrue(socket.getLocalAddress().isAnyLocalAddress());
             assertEquals(port, socket.getLocalPort());
         } finally { socket.close(); }
@@ -97,7 +125,7 @@ public class LanChatBroadcastIngressPolicyTest {
             LanNetworkPath overlapping = LanNetworkPath.localInterfaceCandidate("wlan0",
                     ipv4("192.168.210.10"), 24, ipv4("192.168.210.255"));
             LanSocketBinding.bindDatagramApBroadcastIngressSocket(ap, rejected, port,
-                    Arrays.asList(ap, overlapping));
+                    Arrays.asList(ap, overlapping), Collections.singleton("vendor_ap"));
             fail("overlapping subnet must fail before wildcard bind");
         } catch (java.io.IOException expected) {
             assertFalse(rejected.isBound());

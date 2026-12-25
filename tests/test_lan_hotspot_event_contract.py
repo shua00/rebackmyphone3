@@ -20,6 +20,12 @@ class LanHotspotEventContractTests(unittest.TestCase):
     def test_startup_seeds_initial_plan_and_registers_event_observer(self):
         self.assertIn("registerLanHotspotStateReceiver();", self.source)
         self.assertIn('refreshLanChatListenerPathPlan(lanCm, "service startup")', self.source)
+        self.assertIn("lanHotspotInterfaceRegistry.updateFromTetherState(intent)", self.source)
+        self.assertIn("LanChatListenerKey.Role.BROADCAST_INGRESS", self.source)
+        self.assertIn("LanSocketBinding.bindDatagramApBroadcastIngressSocket(", self.source)
+        self.assertIn("LanChatBroadcastIngressPolicy.acceptsSource(path, packet.getAddress())", self.source)
+        self.assertIn("LanChatBroadcastIngressPolicy.allowsFrameType(type)", self.source)
+        self.assertIn("captureUnicastReplyContext(", self.source)
 
     def test_receiver_observes_platform_events_without_polling(self):
         start = self.source.index("private void registerLanHotspotStateReceiver()")

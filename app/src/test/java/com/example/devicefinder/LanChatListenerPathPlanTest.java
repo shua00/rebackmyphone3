@@ -102,6 +102,19 @@ public class LanChatListenerPathPlanTest {
         assertSame(sta, a.primary());
     }
 
+    @Test public void allPathsReturnsImmutableCompleteSnapshot() throws Exception {
+        LanNetworkPath sta = wifi("wlan0", "192.168.1.20", 1);
+        LanNetworkPath ap = candidate("vendor_iface", "192.168.43.1", "192.168.43.255");
+        LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(LanTransferPathSet.select(
+                Collections.singletonList(sta), Collections.singletonList(ap),
+                Collections.<String>emptySet()));
+        assertEquals(Arrays.asList(sta, ap), plan.allPaths());
+        try {
+            plan.allPaths().clear();
+            fail("complete path snapshot must be immutable");
+        } catch (UnsupportedOperationException expected) { }
+    }
+
     @Test(expected = IllegalArgumentException.class)
     public void rejectsNullPathSet() {
         LanChatListenerPathPlan.from(null);
