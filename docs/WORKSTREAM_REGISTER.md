@@ -718,3 +718,15 @@
 - 目标不是取消真机，而是把真机从高频通用回归中释放出来，集中用于AVD无法替代的硬件、OEM、射频/多网络和发布关键风险。
 
 **当前矩阵状态：** `AVD_N1_N2_N4_N5_N6_PASSED / N3_CI_11_OF_11 / DUAL_AVD_DAILY_INTEGRATION_GATE / HARDWARE_ONLY_BOUNDARIES_EXPLICIT / FEATURE_ABSORPTION_MUST_UPDATE_ACCEPTANCE_MATRIX`
+
+
+### 26.14 PR #19 / Stage-0 选择性吸收审计（2026-12-25）
+
+- 集成分支基线核对及 PR #19 文件级分类完成；integration 与 production 历史为 diverged（compare: ahead 469 / behind 272），不能将 ahead 计数视为待合入功能量。
+- PR #19 仍 Draft/Open/Unmerged；本批未合并 PR、未改 production、未改运行时代码。
+- Stage-0 的 TrackingService、LanChatStore、LanPathLifecycle、LanChatPathRegistry、Python 服务文件及 build workflow 与 integration 当前版本存在差异；不得整文件覆盖或整分支合并。
+- 独立候选：POSIX server2 shutdown/port release/SQLite integrity 测试、Windows server2 CTRL_BREAK/peer handshake/UDP release 测试、Stage-0 listener isolation/Windows UDP reset 测试。均待下一批按当前服务契约逐项适配并独立运行，本批未吸收。
+- Stage-0 Governance_Master 仅作历史证据；源分支不存在 WORKSTREAM_REGISTER；生产权威文档仍由 production 分支维护。
+- 详细清单：`docs/repair-reviews/PR19_STAGE0_SELECTIVE_ABSORPTION_AUDIT_20261225.md`。
+
+**状态：** `BATCH_1_BASELINE_VERIFIED / PR19_FILE_LEVEL_TRIAGE_DONE / NO_RUNTIME_ABSORPTION / CANDIDATE_TESTS_DEFERRED_TO_NEXT_BATCH / PRODUCTION_UNTOUCHED`
