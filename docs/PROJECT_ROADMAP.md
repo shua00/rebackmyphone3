@@ -348,3 +348,13 @@ INIT-04/Stage-0 由内部 PR #19 继续审查；ZL-03 A–D 由内部 PR #17 继
 3. `P19-OUTBOX-ELIGIBILITY-ACCEPTANCE`
 
 本路线图保留历史阶段记录，不覆盖原文；恢复时不得从 §24.3 的历史“下一批”直接启动工作。
+
+## 24.5 P19 三项完成与验收结果（2026-12-25）
+
+§24.4 所列顺序已全部完成：
+
+1. `P19-PEER-BACKOFF` — integration 实施与 CI/双 AVD 验收通过（Build APK #4626；E4 Gate 1 #132）。
+2. `P19-HOTSPOT-LISTENER-FENCE` — integration 实施与 CI/双 AVD 验收通过（E4 Gate 1 #133；Build APK #4630，10/10 Jobs）。
+3. `P19-OUTBOX-ELIGIBILITY-ACCEPTANCE` — 现有实现只读复核通过；无 runtime 重做。
+
+详细证据见 `repair-reviews/P19_IMPLEMENTATION_AND_ACCEPTANCE_20261225.md`。integration HEAD 为 `6866d54bf82490a9494e544d69c2b49ee6408b52`。本节只记录 integration 证据；production runtime 未修改，PR #19 未合并。真实 OEM/Hotspot/STA+AP/VPN/多网络设备验收仍须独立完成后，才可讨论 promotion。

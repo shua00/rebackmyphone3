@@ -1199,3 +1199,16 @@ Build #4556 `51690112082` 和 #4557 `51690329842` 均 10/10 Jobs success；E4 Ga
 - 本批只读审计/文档；无 runtime/test/workflow 修改，无 CI/AVD/设备验收。下一步仅在 integration branch 实施 Peer 状态机与对应测试，生产 runtime 不动。
 
 **状态：** `PEER_AUDIT_COMPLETE / CONTRACT_READY / NOT_IMPLEMENTED / NO_CI_CLAIM`。
+
+
+### 73. P19 三项实施与验收闭环（2026-12-25）
+
+专项报告：`repair-reviews/P19_IMPLEMENTATION_AND_ACCEPTANCE_20261225.md`；生产权威状态见 `GOVERNANCE_MASTER.md` §3.116。
+
+- `P19-PEER-BACKOFF`：integration runtime、策略/Service/双 AVD/CI 验收完成；Build APK #4626、E4 Gate 1 #132 成功。
+- `P19-HOTSPOT-LISTENER-FENCE`：active tether interface fence、独立 receive-only `BROADCAST_INGRESS` Lease、同 Path UNICAST reply 和角色级撤销/重试完成；E4 Gate 1 #133、Build APK #4630（10/10 Jobs）成功。
+- `P19-OUTBOX-ELIGIBILITY-ACCEPTANCE`：只读复核通过；200-row snapshot + bulk target snapshot，eligibility 后最多 9 条，单一 Service-owned wake timer，TTL 自动过期与手动终态清理保持现状；未重做 runtime。
+- integration HEAD：`6866d54bf82490a9494e544d69c2b49ee6408b52`。production runtime 未改，PR #19 未合并。
+- OEM/Hotspot/STA+AP/VPN/多网络真机验收仍是 promotion 前独立证据，不由 CI/AVD 替代。
+
+**状态：** `P19_COMPLETE / INTEGRATION_ACCEPTED / PRODUCTION_RUNTIME_FROZEN / NO_PROMOTION`。

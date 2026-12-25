@@ -2458,3 +2458,15 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - 既有技术主记录仍为本文件 §3.67；本节不复制其完整资源效率清单，只把原则提升为跨工作线设计、实现、测试、集成和验收的强制门禁。
 - 新批次/设计/吸收/集成/验收必须检查共享状态 owner、scheduler/timer、Peer/Path/Listener/Lease/Generation、ACK/Outbox 语义及跨工作线冲突。发现偏差先暂停受影响范围，标记 `NEEDS_RECONCILIATION`，以权威规则和实时事实完成最小纠偏，再恢复执行。
 - 本批仅完善治理文档与接续模板；未修改 runtime、tests、workflow、schema、build/deployment，未改变工作线优先级或生产同步授权。
+
+### 3.116 P19 实施与验收闭环（2026-12-25）
+
+本节更新 §3.114 的历史状态；P19 顺序仍为 Peer Backoff → Hotspot Listener Fence → Outbox Eligibility Acceptance。专项证据见 `repair-reviews/P19_IMPLEMENTATION_AND_ACCEPTANCE_20261225.md`。
+
+- `P19-PEER-BACKOFF`：已在 integration 主线实现并通过策略、真实 Service challenge lifecycle、双 AVD 与 CI 验收。confirmed miss 与 reservation 分离；60/300/900 秒封顶；elapsedRealtime；miss 只在当前 Path/Listener Lease 上真实 dispatch 且 challenge window 有效结束后结算；Peer/global 原子去重与恢复 reset 按既定边界执行；继续复用唯一 Outbox wake timer。Build APK #4626（run `51740000314`）与 E4 Gate 1 #132（run `51738828779`）成功。
+- `P19-HOTSPOT-LISTENER-FENCE`：已在 integration 主线实现并通过完整验收。只接受 Android 当前报告为 active tether 的接口；完整 Path 快照与子网不重叠策略准入 wildcard ingress；`BROADCAST_INGRESS` 独立 Lease 仅接收来源受限的 `peer.hello`，回复必须使用同 Path/Generation 的 UNICAST Lease；角色独立撤销/重试，不增加 scheduler 或周期轮询。E4 Gate 1 #133（run `51742315143`）与 Build APK #4630（run `51744126132`，10/10 Jobs）成功。
+- `P19-OUTBOX-ELIGIBILITY-ACCEPTANCE`：完成只读验收复核，无需重做 runtime。现有独立 policy 在完整 200-row Pending snapshot 与 bulk target snapshot 上先筛 eligibility，再应用每次最多 9 条的发送上限；空 recipient 仅在 global discovery scope eligible；ACKed/exhausted/terminal/frozen rows 不占用发送名额；目标 retry/probe deadline 仍由唯一 Service-owned Outbox wake timer 合并。TTL expiry 在 retry batch 前处理，既有终态手动清理入口保留。
+- 本轮只在 integration branch 实施/验收 runtime；production runtime 未修改，PR #19 仍为 Draft/Open/Unmerged，未进行 merge 或部署。
+- CI/AVD 证据不替代真实设备专项。ZTE/OEM、Hotspot/STA+AP、VPN、多网络与射频环境仍须在相应硬件验收阶段验证后，才可考虑生产 promotion。
+
+**当前状态：** `P19_PEER_BACKOFF_ACCEPTED / P19_HOTSPOT_LISTENER_FENCE_ACCEPTED / P19_OUTBOX_ELIGIBILITY_ACCEPTED / PRODUCTION_RUNTIME_UNCHANGED / NO_PROMOTION`。
