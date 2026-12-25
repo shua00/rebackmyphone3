@@ -175,7 +175,7 @@
 - PR19: 173/173 path names are inventoried; currentization has mapped 30 changed paths and key semantic overrides, but is not a fresh source/blob/disposition review of every row.
 - Corrected ZL03 row 19: head 5cadabf54fd4 is already an ancestor of integration 69a035fa; PR17 original 45-file delta is already in mainline; no merge action. A/B/D retain semantic/test review; C is not absorbed.
 - Current total status: 44/44 inventory/relationship/initial disposition complete; 6 focused branch-line audits complete with selective candidates/blockers; overall unique-delta audit and PR19 currentization remain in progress; no absorption authorized or executed.
-- Latest cumulative ledger: commit 3ac1b6b7a1f04eac44c45c06c278037d805a05ed; blob 13f2b2b464d4d378eab321d0c7a0c651a6ab32f7.
+- Latest cumulative ledger: commit ce681ebc1859f192f664b30a4d386384f4c1c70e; blob bc19be00604b91f5ec6ab3f4682e447ba0299096.
 - Next work starts at Stage0 three-service E2E gap closure and PR19 173-row currentization, not from a fresh branch scan. No code changes, no merge, no absorption.
 
 ## 18. P0 Primary parallel-branch audit completed and corrected (2026-12-25)
@@ -282,7 +282,7 @@ PR #21 completed in §10.2.7: keep only the 899-byte chat.fragment test delta, o
 - PR adds valid 899-byte `chat.fragment` with 300-byte payload, expects fragment ACK + final ACK, then sends same-size invalid-HMAC fragment and checks rejection plus listener recovery. Current already covers 899-byte `chat.message`; PR fills the fragment-type gap. 899 is a specific wire-size regression, not MAX_DATAGRAM_BYTES (1200).
 - Minor G-M26: invalid HMAC packet reuses the valid fragment message_id and test does not explicitly assert no ACK/no new Inbox row. Strengthen with same-length unique invalid ID, no ACK, no Inbox row, then post-reject valid packet succeeds.
 - Exclude `.github/workflows/build.yml` branch-specific trigger addition. Selective test-only candidate F61 awaits user approval; no merge or code changes.
-- Latest cumulative ledger commit: 3ac1b6b7a1f04eac44c45c06c278037d805a05ed; blob 13f2b2b464d4d378eab321d0c7a0c651a6ab32f7.
+- Latest cumulative ledger commit: ce681ebc1859f192f664b30a4d386384f4c1c70e; blob bc19be00604b91f5ec6ab3f4682e447ba0299096.
 - No runtime changes, no merge, no build triggered by this docs update.
 
 ### Next audit
