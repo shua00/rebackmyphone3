@@ -679,3 +679,20 @@
 - **边界：** 该修复只改变CI诊断工件采集方式，不改变AVD UDP拓扑测试判定，也不修改应用运行时。
 
 **状态：** `NETSIM_ARTIFACT_ENOENT_RACE_FIXED_BY_STABLE_SNAPSHOT / BUILD_4589_10_OF_10 / DIAGNOSTIC_ARTIFACT_CREATED / CI_ONLY_CHANGE`
+
+
+### 26.12 AVD-N6真实分片传输中断与接收Service进程重启恢复（2026-12-25）
+
+- **目标：** 验证接收端在分片传输中途发生真实Android Service进程死亡后，SQLite中已持久化的部分分片能够由新Service Epoch恢复；发送端保留的选择性ACK位图继续驱动剩余分片，最终只提交一次完整Inbox。
+- **测试过程：**
+  1. 发送端先阻塞真实`lanChatAckExecutor`，再通过生产发送入口发送2700字节消息（9片，首窗口8片）。
+  2. 接收端生产Listener将首窗口8片写入`LanChatStore`，并发出8个真实`chat.fragment.ack`；测试确认接收端SQLite已有连续索引`0..7`，发送端真实ACK入站线程已捕获8个对应消息ACK。
+  3. Debug Harness仅杀死独立`com.example.devicefinder:e4_remote` Service进程；Instrumentation测试进程和发送端进程保持存活。随后重新绑定`E4RemoteProcessService`，新进程重新配置Listener。
+  4. 新Service必须使用相同SQLite数据库路径、不同PID和Service Epoch；重启后立即查询仍能恢复8个部分分片及索引`0..7`。此时Inbox尚未提交。
+  5. 发送端释放ACK执行队列，已捕获的8个分片ACK落入Outbox位图并触发最后一片发送；重启后的接收端重建完整消息、提交Inbox并清空部分分片缓存，最终`chat.ack`使发送端目标完成。
+- **实测证据（Gate1 #100，Run `51722255052`，提交`1062ebde`）：** 1/1 Job success。日志：`N6_RECEIVER_RESTART_RESTORED oldPid=5231 newPid=5628 ... partialFragments=8`，SQLite路径保持`e4_remote_lan_p2p_delivery.db`；随后`N6_RECEIVER_INBOX_COMMITTED` bodyLength=2700、partialFragments=0；发送端`N6_FRAGMENT_RESTART_RECOVERY`记录`ingressFragmentAcks=8`、`finalBitmap=111111111`、`targetStatus=acked`。同一次Gate1还再次通过N5自然广播发现和N4 ACK/Lease撤销竞态。
+- **失败迭代与归因：** Gate1 #99已真实完成接收Service进程重启，并确认8片在同一SQLite中幸存；失败只因`ACK_RACE_STATUS`没有把已维护的`fragmentAckIngressPacketsObserved`计数暴露给Instrumentation，测试误读为0，导致未释放ACK worker。补充只读状态字段后Gate1 #100通过。Build #4591/Gate #98的Instrumentation编译错误来自测试源文件多余括号，已在后续提交修正；Build #4592另有Maven Central HTTP 429及一次双AVD topology基线失败；最终Build #4593（Run `51722255048`）10/10 Jobs success。
+- **验收价值与边界：** N6把“部分分片持久化—Service进程死亡—新Service恢复—剩余分片继续—Inbox最终提交”纳入日常双AVD回归，可减少为验证通用进程重启/分片恢复而频繁使用真机。厂商系统的真实后台杀进程策略、Doze/省电限制、OEM数据库/服务重启时序仍需阶段性真机验证。
+- **变更范围：** 仅Debug Harness与androidTest新增进程重启控制/状态探针；无Release运行时逻辑变更。生产权威分支未改，PR #19未合并。
+
+**状态：** `AVD_N6_PARTIAL_FRAGMENT_SQLITE_SURVIVES_REAL_SERVICE_PROCESS_DEATH / NEW_PID_AND_SERVICE_EPOCH_SAME_DATABASE / LAST_FRAGMENT_REASSEMBLES_INBOX / SENDER_BITMAP_111111111_TARGET_ACKED / GATE1_100_PASSED / BUILD_4593_10_OF_10 / NO_RELEASE_RUNTIME_CHANGE`
