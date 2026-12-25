@@ -1212,3 +1212,18 @@ Build #4556 `51690112082` 和 #4557 `51690329842` 均 10/10 Jobs success；E4 Ga
 - OEM/Hotspot/STA+AP/VPN/多网络真机验收仍是 promotion 前独立证据，不由 CI/AVD 替代。
 
 **状态：** `P19_COMPLETE / INTEGRATION_ACCEPTED / PRODUCTION_RUNTIME_FROZEN / NO_PROMOTION`。
+
+
+## 74. 阶段一复核与后续六阶段执行门禁（2026-12-25）
+
+专项报告：`repair-reviews/STAGE1_CROSS_BATCH_AND_ACCEPTANCE_REVIEW_20261225.md`；生产权威摘要见 `GOVERNANCE_MASTER.md` §3.117。
+
+- **阶段一：** 四项 A–D 跨批次语义审查完成；总体 `REVIEW_B_PASSED_WITH_LIMITATIONS`。审查针对 integration SHA `6866d54bf82490a9494e544d69c2b49ee6408b52`，不是生产 runtime 验收。
+- **#4029 Test Escape Review：** `NOT_CLOSED`；原始现场日志、稳定复现、安装 APK SHA、完整消息链仍缺。P0 证据门禁保持。
+- **Rescue2 ValueError：** `ROOT_CAUSE_UNKNOWN / RAW_DATAGRAM_REPRODUCTION_PENDING`；必须取得原始 datagram、完整 traceback、fragment index/reason code，并完成 known-bad red / corrected green。
+- **CI/AVD：** integration Build #4630 / Run `51744126132` 在精确 SHA 上 10/10 Jobs success；双 AVD direct UDP、E4 process/SQLite isolation 和长消息 Service test 有执行证据。报告 ZIP 未完成 XML 解析；VPN/mobile/Hotspot/STA+AP/活动网络切换/OEM/RF 未被该轮证明。
+- **真机：** 未启动；必须等 #4029、Rescue2 和综合验收门槛达到条件。
+- **PR #19：** 按顺序审查 POSIX server2 shutdown/port release/SQLite integrity；Windows server2 native shutdown/Peer handshake/UDP socket release；Windows UDP Listener/ICMP reset/port isolation。POSIX 候选文件先前 404，须先确认准确 repo/ref/path。
+- 本次只更新权威 Markdown，不修改 runtime/tests/workflow/schema/build，不合并 PR、不触发 CI、不安装 APK、不部署、不进行真机测试。
+
+**下一步唯一工作：** 开展 #4029 原始问题 Test Escape Review 的证据映射；不解除 P0，不把未获得的现场证据写成已完成。

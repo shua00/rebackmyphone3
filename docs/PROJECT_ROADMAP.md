@@ -358,3 +358,20 @@ INIT-04/Stage-0 由内部 PR #19 继续审查；ZL-03 A–D 由内部 PR #17 继
 3. `P19-OUTBOX-ELIGIBILITY-ACCEPTANCE` — 现有实现只读复核通过；无 runtime 重做。
 
 详细证据见 `repair-reviews/P19_IMPLEMENTATION_AND_ACCEPTANCE_20261225.md`。integration HEAD 为 `6866d54bf82490a9494e544d69c2b49ee6408b52`。本节只记录 integration 证据；production runtime 未修改，PR #19 未合并。真实 OEM/Hotspot/STA+AP/VPN/多网络设备验收仍须独立完成后，才可讨论 promotion。
+
+
+## 24.6 六阶段顺序：阶段一复核、#4029、Rescue2、CI/AVD、真机、PR #19（2026-12-25）
+
+执行主记录：`repair-reviews/STAGE1_CROSS_BATCH_AND_ACCEPTANCE_REVIEW_20261225.md`。
+
+按用户确认顺序执行，不跳项、不提前关闭后续门槛：
+
+1. **四项跨批次语义审查：** 已完成；A/B/D 为 `REVIEW_B_PASSED_WITH_LIMITATIONS`，C 为 `REVIEW_PASSED`，总体 `REVIEW_B_PASSED_WITH_LIMITATIONS`。审查对象是 integration SHA `6866d54bf82490a9494e544d69c2b49ee6408b52`。
+2. **#4029 Test Escape Review：** 未关闭；P0 证据门禁继续保持。先补原始日志、稳定复现、安装 APK SHA 和消息链，再完成逃逸原因、known-bad red / corrected green 与强制 CI gate 审查。
+3. **Rescue2 ValueError / 真实分片复现：** 根因仍 UNKNOWN；先取得原始 datagram/traceback/fragment metadata，再完成隔离复现及修正前后对照。
+4. **CI / 双（多）AVD 综合验收复核：** #4630 integration SHA 精确匹配、10/10 Jobs success；现有双 AVD/进程隔离/长消息测试证据按矩阵登记，未覆盖网络与 OEM 场景不得外推。
+5. **真机验收：** 暂未启动；待 #4029、Rescue2、CI/AVD 综合门槛满足后，按设备/拓扑/APK SHA/日志台账执行。
+6. **PR #19 下一批：** POSIX server2 shutdown/port release/SQLite integrity → Windows server2 native shutdown/Peer handshake/UDP socket release → Windows UDP Listener/ICMP reset/port isolation。第一项先确认候选测试文件的准确 repo/ref/path，既有读取 404 未解决前不开始源码判断。
+
+**授权边界：** 本节只登记执行顺序和证据状态，不授权 runtime/test/workflow 修改、PR merge、APK install、部署、CI触发或真机操作。PR #19 仍不得整包合并。
+

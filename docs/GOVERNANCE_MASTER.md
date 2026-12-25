@@ -2470,3 +2470,19 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - CI/AVD 证据不替代真实设备专项。ZTE/OEM、Hotspot/STA+AP、VPN、多网络与射频环境仍须在相应硬件验收阶段验证后，才可考虑生产 promotion。
 
 **当前状态：** `P19_PEER_BACKOFF_ACCEPTED / P19_HOTSPOT_LISTENER_FENCE_ACCEPTED / P19_OUTBOX_ELIGIBILITY_ACCEPTED / PRODUCTION_RUNTIME_UNCHANGED / NO_PROMOTION`。
+
+
+## 3.117 阶段一跨批次语义复核与六阶段验收顺序（2026-12-25）
+
+专项报告：`docs/repair-reviews/STAGE1_CROSS_BATCH_AND_ACCEPTANCE_REVIEW_20261225.md`。
+
+- **阶段一复核：** 四项跨批次语义审查针对 integration SHA `6866d54bf82490a9494e544d69c2b49ee6408b52`。A（目标准入/最终发送门/Path A→B）`REVIEW_B_PASSED_WITH_LIMITATIONS`；B（事件驱动 wake/retry/backoff）`REVIEW_B_PASSED_WITH_LIMITATIONS`；C（分片窗口/ACK continuation/final ACK）`REVIEW_PASSED`；D（FileLogger 单 writer/batch）`REVIEW_B_PASSED_WITH_LIMITATIONS`。总体 `REVIEW_B_PASSED_WITH_LIMITATIONS`，不代表生产同步或真机验收。
+- **CI 证据：** Build #4630 / Run `51744126132`，integration SHA 精确匹配，10/10 Jobs success；包含双 AVD direct UDP topology smoke、Android E4 process/SQLite isolation 和长消息 Service integration test 执行证据。报告 ZIP 未完成 XML 解析，不宣称完整测试方法清单已核验。
+- **#4029：** Test Escape Review 尚未关闭。原始日志、稳定复现、安装 APK SHA 和完整消息链仍缺；P0 证据门禁保持，不得以 CI 绿灯解除。
+- **Rescue2：** ValueError 根因仍 UNKNOWN；真实原始 datagram/traceback/fragment index 关联及 known-bad red / corrected green 复现未完成，不修改 runtime。
+- **CI/AVD 综合复核：** integration 固定 Wi-Fi/API30 与既有 Service/loopback 证据有效；VPN/mobile/Hotspot/STA+AP/活动网络切换/OEM/RF 不在本轮已证范围。
+- **真机：** 尚未启动；等待 #4029、Rescue2 和综合验收门槛。
+- **PR #19 下一批：** POSIX server2 shutdown/port release/SQLite integrity → Windows server2 native shutdown/Peer handshake/UDP socket release → Windows UDP Listener/ICMP reset/port isolation。POSIX 候选文件曾 404，须先确认真实 repo/ref/path。
+- 本次生产权威更新仅涉及 Markdown；不修改 runtime/tests/workflows/schema/build，不合并 PR、不触发 CI、不安装/部署、不进行设备操作。
+
+**当前顺序：** ①阶段一复核（完成）→ ②#4029 Test Escape Review（未关闭，P0 门禁）→ ③Rescue2 ValueError/真实分片复现（待完成）→ ④CI/双多 AVD 综合验收复核（进行中/矩阵未关闭）→ ⑤真机验收（未启动）→ ⑥PR #19 三项跨平台生命周期任务（待逐项审查）。
