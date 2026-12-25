@@ -21,7 +21,10 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.FileReader;
+import android.os.ParcelFileDescriptor;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -275,16 +278,141 @@ public final class E4DualAvdProductionDeliveryTest {
                     + " targetStatus=" + status.getString("targetStatus")
                     + " endpoint=" + status.getString("lastSentEndpoint"));
         }
+        runAckLeaseRevocationRace(sender, nonce);
+    }
+
+    /**
+     * AVD-N4: capture a real UDP final ACK under the current Wi-Fi Listener Lease,
+     * hold its asynchronous persistence worker, revoke that Lease via a real Wi-Fi
+     * loss callback, then release the worker. The exact captured ACK may persist,
+     * but the retired Listener context must remain stale.
+     */
+    private static void runAckLeaseRevocationRace(Messenger sender, String nonce) throws Exception {
+        String messageId = "e4-gate1-" + nonce + "-lease-revoke";
+        String body = "E4 N4 ACK ingress captured before Wi-Fi Listener Lease revoke";
+        boolean wifiDisabled = false;
+        try {
+            Bundle held = request(sender, E4CrossProcessSessionHarness.BLOCK_ACK_WORKER, null);
+            assertTrue("ACK persistence executor must be held before sending", held.getBoolean("ackWorkerBlocked"));
+
+            Bundle send = new Bundle();
+            send.putString("messageId", messageId);
+            send.putString("body", body);
+            Bundle admitted = request(sender, E4CrossProcessSessionHarness.SEND_LONG_MESSAGE, send);
+            assertTrue(admitted.getString("error", ""), admitted.getBoolean("ok"));
+            assertEquals("race fixture must use one non-fragmented message", 1,
+                    admitted.getInt("fragmentCount"));
+
+            Bundle query = new Bundle();
+            query.putString("messageId", messageId);
+            Bundle ingress = null;
+            long ingressDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (System.nanoTime() < ingressDeadline) {
+                ingress = request(sender, E4CrossProcessSessionHarness.ACK_RACE_STATUS, query);
+                assertTrue(ingress.getString("error", ""), ingress.getBoolean("ok"));
+                if (ingress.getInt("ackIngressPacketsObserved") >= 1) break;
+                Thread.sleep(50L);
+            }
+            assertNotNull(ingress);
+            assertTrue("the receiver's real UDP chat.ack must be captured before Lease revocation",
+                    ingress.getInt("ackIngressPacketsObserved") >= 1);
+            assertTrue("ACK persistence must still be queued behind the test blocker",
+                    ingress.getBoolean("ackWorkerBlocked"));
+            assertFalse("ACK must not be committed before the held worker is released",
+                    ingress.getBoolean("targetAcked"));
+
+            Bundle baseline = request(sender, E4CrossProcessSessionHarness.NETWORK_STATUS, null);
+            assertEquals("N4 begins on Wi-Fi", "WIFI", baseline.getString("snapshotTransport"));
+            long baselineGeneration = baseline.getLong("publishedNetworkGeneration");
+            long baselineRevision = baseline.getLong("pathRevision");
+
+            String disabled = executeShellCommand("svc wifi disable");
+            wifiDisabled = true;
+            Log.i(TAG, "N4_WIFI_DISABLE output=" + disabled);
+            Bundle offline = null;
+            long offlineDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(45);
+            while (System.nanoTime() < offlineDeadline) {
+                offline = request(sender, E4CrossProcessSessionHarness.NETWORK_STATUS, null);
+                if ("OFFLINE".equals(offline.getString("snapshotTransport"))
+                        && "NO_WIFI".equals(offline.getString("wifiLanFingerprint", ""))
+                        && offline.getLong("publishedNetworkGeneration") > baselineGeneration
+                        && offline.getLong("pathRevision") > baselineRevision) break;
+                Thread.sleep(100L);
+            }
+            assertNotNull(offline);
+            assertEquals("Wi-Fi loss must publish OFFLINE before ACK persistence resumes",
+                    "OFFLINE", offline.getString("snapshotTransport"));
+            assertTrue("Network Generation must advance before ACK worker release",
+                    offline.getLong("publishedNetworkGeneration") > baselineGeneration);
+            assertTrue("Path Revision must advance before ACK worker release",
+                    offline.getLong("pathRevision") > baselineRevision);
+
+            request(sender, E4CrossProcessSessionHarness.RELEASE_ACK_WORKER, null);
+            Bundle committed = null;
+            long commitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (System.nanoTime() < commitDeadline) {
+                committed = request(sender, E4CrossProcessSessionHarness.ACK_RACE_STATUS, query);
+                if (committed.getBoolean("allTargetsAcked")) break;
+                Thread.sleep(50L);
+            }
+            assertNotNull(committed);
+            assertTrue("the exact ACK receipt captured before revocation may commit its durable target",
+                    committed.getBoolean("allTargetsAcked") && committed.getBoolean("targetAcked"));
+            assertEquals("exactly one real ACK ingress packet should have been captured",
+                    1, committed.getInt("ackIngressPacketsObserved"));
+            assertFalse("the retired ACK Listener socket must not become current again",
+                    committed.getBoolean("sessionSocketCurrent"));
+            assertFalse("the captured old Listener DispatchContext must remain stale",
+                    committed.getBoolean("sessionDispatchContextCurrent"));
+            assertFalse("the captured old PathVersion must remain stale",
+                    committed.getBoolean("sessionPathVersionCurrent"));
+            assertFalse("the revoked Listener ResourceOwner must remain inactive",
+                    committed.getBoolean("sessionResourceOwnerActive"));
+            assertFalse("ACK worker blocker must be released", committed.getBoolean("ackWorkerBlocked"));
+
+            String enabled = executeShellCommand("svc wifi enable");
+            wifiDisabled = false;
+            Log.i(TAG, "N4_WIFI_ENABLE output=" + enabled);
+            Bundle restored = null;
+            long restoreDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+            while (System.nanoTime() < restoreDeadline) {
+                restored = request(sender, E4CrossProcessSessionHarness.NETWORK_STATUS, null);
+                if ("WIFI".equals(restored.getString("snapshotTransport"))
+                        && restored.getLong("publishedNetworkGeneration")
+                                > offline.getLong("publishedNetworkGeneration")
+                        && restored.getLong("pathRevision") > offline.getLong("pathRevision")) break;
+                Thread.sleep(100L);
+            }
+            assertNotNull(restored);
+            assertEquals("Wi-Fi must recover after the ACK/Lease race", "WIFI",
+                    restored.getString("snapshotTransport"));
+            assertTrue("recovery must publish a newer Network Generation",
+                    restored.getLong("publishedNetworkGeneration")
+                            > offline.getLong("publishedNetworkGeneration"));
+            Log.i(TAG, "N4_ACK_COMMITTED_AFTER_LEASE_REVOKE messageId=" + messageId
+                    + " ackPackets=" + committed.getInt("ackIngressPacketsObserved")
+                    + " networkGeneration=" + restored.getLong("publishedNetworkGeneration")
+                    + " pathRevision=" + restored.getLong("pathRevision")
+                    + " oldSocketCurrent=" + committed.getBoolean("sessionSocketCurrent")
+                    + " oldPathCurrent=" + committed.getBoolean("sessionPathVersionCurrent"));
+        } finally {
+            try { request(sender, E4CrossProcessSessionHarness.RELEASE_ACK_WORKER, null); }
+            catch (Exception ignored) { }
+            if (wifiDisabled) {
+                try { executeShellCommand("svc wifi enable"); } catch (Exception ignored) { }
+            }
+        }
     }
 
     private static void runReceiver(Messenger receiver, String nonce) throws Exception {
         long deadline = System.nanoTime()
                 + TimeUnit.SECONDS.toNanos(RECEIVER_DEADLINE_SECONDS);
-        for (int index = 0; index < 2; index++) {
-            String suffix = index == 0 ? "a" : "b";
+        for (int index = 0; index < 3; index++) {
+            String suffix = index == 0 ? "a" : index == 1 ? "b" : "lease-revoke";
             char fill = index == 0 ? 'E' : 'R';
             String messageId = "e4-gate1-" + nonce + "-" + suffix;
-            String expectedBody = repeat(fill, 2700);
+            String expectedBody = index < 2 ? repeat(fill, 2700)
+                    : "E4 N4 ACK ingress captured before Wi-Fi Listener Lease revoke";
             Bundle query = new Bundle();
             query.putString("messageId", messageId);
             Bundle status = null;
@@ -385,6 +513,18 @@ public final class E4DualAvdProductionDeliveryTest {
         StringBuilder result = new StringBuilder(count);
         for (int i = 0; i < count; i++) result.append(value);
         return result.toString();
+    }
+
+    private static String executeShellCommand(String command) throws Exception {
+        ParcelFileDescriptor descriptor = InstrumentationRegistry.getInstrumentation()
+                .getUiAutomation().executeShellCommand(command);
+        try (InputStream input = new ParcelFileDescriptor.AutoCloseInputStream(descriptor);
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[1024];
+            int count;
+            while ((count = input.read(buffer)) >= 0) output.write(buffer, 0, count);
+            return output.toString("UTF-8").trim();
+        }
     }
 
     private static Bound bind(Context context, Class<?> serviceClass) throws Exception {
