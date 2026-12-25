@@ -168,14 +168,15 @@
 ## 17. Explicit completeness status — do not restart or overclaim (2026-12-25)
 
 - Current remote branch inventory: 44; cumulative ledger §10 has 44 branch rows. All 44 have relationship snapshot and initial disposition. This is inventory/lineage registration, not proof that all 44 unique commit/file deltas have been audited.
-- Detailed final-tree/unique-increment audits completed and checkpointed: P0 Primary Listener (146 commits/17 net paths); R-Discovery (8 commits/7 paths); Fragment Build Observability (16 commits/4 paths); Build Identity/Header Safety lineage (Header predecessor +45 commits to RS/CH final, 21-path + 7-path delta). See ledger §10.2.1–§10.2.4 and F48–F57.
+- Detailed final-tree/unique-increment audits completed and checkpointed: P0 Primary Listener (146 commits/17 net paths); R-Discovery (8 commits/7 paths); Fragment Build Observability (16 commits/4 paths); Build Identity/Header Safety lineage (Header predecessor +45 commits to RS/CH final, 21-path + 7-path delta); Rescue2 Fragment Diagnostics (29 commits/11 paths). See ledger §10.2.1–§10.2.5 and F48–F59.
 - P0 is no whole-branch merge; F48–F51 are P0-only selective fixes. R-Discovery semantics/tests are represented by CrossPlatform candidate, not current integration. Fragment timing is selective; WakeLock deferred. Build Identity/package/header tools have F54–F56 blockers; ADB batch F57 is separate and blocked by token/ZIP security.
-- Remaining branch/PR work: Rescue2 Fragment Diagnostics test-by-test audit; ZL03 Batch A test-only gap; PR #21 final test review/user approval; Stage0 three-service E2E missing proxy/shared DB/long fragments/rescue2 reverse send/all-service graceful drain; and PR19 173-row current Blob/disposition currentization.
+- Rescue2 diagnostics runtime events and rejection callbacks are already present in current integration; no runtime absorption. Five unique test intentions remain under F58 (ACK loss, real UDP queue overflow/retry, reverse ACK-lane backpressure, dispatcher worker exception, storage rejection reason/non-mutation). Current synchronous per-fragment logging has privacy/latency review F59/G-M24.
+- Remaining branch/PR work: ZL03 Batch A test-only gap; PR #21 final test review/user approval; Stage0 three-service E2E missing proxy/shared DB/long fragments/rescue2 reverse send/all-service graceful drain; and PR19 173-row current Blob/disposition currentization.
 - PR19: 173/173 path names are inventoried; currentization has mapped 30 changed paths and key semantic overrides, but is not a fresh source/blob/disposition review of every row.
 - Corrected ZL03 row 19: head 5cadabf54fd4 is already an ancestor of integration 69a035fa; PR17 original 45-file delta is already in mainline; no merge action. A/B/D retain semantic/test review; C is not absorbed.
-- Current total status: 44/44 inventory/relationship/initial disposition complete; 4 focused branch-line audits complete with selective candidates/blockers; overall unique-delta audit and PR19 currentization remain in progress; no absorption authorized or executed.
-- Latest cumulative ledger: commit 0d1e8b97e899033903204f7dca3a061026239c06; blob 804dddbaa8bc1542d08eb3c607df912383d3370a.
-- Next work starts at `test/rescue2-fragment-diagnostics-20261222`, not from a fresh branch scan. No code changes, no merge, no absorption.
+- Current total status: 44/44 inventory/relationship/initial disposition complete; 5 focused branch-line audits complete with selective candidates/blockers; overall unique-delta audit and PR19 currentization remain in progress; no absorption authorized or executed.
+- Latest cumulative ledger: commit 07dd0e8f045a6467c92098f2cc4f070e15a1d154; blob f926ea0adb7861ec284aec4ee439889a50d38c26.
+- Next work starts at `test/zl03-batch-a-20261223`, not from a fresh branch scan. No code changes, no merge, no absorption.
 
 ## 18. P0 Primary parallel-branch audit completed and corrected (2026-12-25)
 
@@ -244,4 +245,4 @@ Continue with `fix/rs-ch-minimal-packages-20261213` and `fix/source-identity-hea
 - No runtime changes, no merge, no build triggered by this documentation update.
 
 ### Next audit
-Continue with `test/rescue2-fragment-diagnostics-20261222`: review each fault-injection/real-UDP/restart/queue-overflow/dispatcher test against current integration, check exact head/CI, and classify test-only vs runtime instrumentation. Keep diagnostics privacy/redaction and bounded resources separate from fragment correctness.
+Rescue2 Fragment Diagnostics completed in §10.2.5; continue with `test/zl03-batch-a-20261223` and its changed-verified-endpoint bypass-cooldown test, then PR #21 final review. Keep the F58 test-only gaps and F59 logging privacy/latency risk in the ledger.
