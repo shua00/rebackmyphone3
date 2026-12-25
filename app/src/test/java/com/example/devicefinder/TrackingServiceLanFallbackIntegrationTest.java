@@ -209,6 +209,83 @@ public class TrackingServiceLanFallbackIntegrationTest {
     }
 
 
+
+    @Test
+    public void directedChallengeRecordsPeerMissOnlyAfterRealCurrentLeaseDispatchAndTimeout()
+            throws Exception {
+        LanPeerDiscoveryBackoff backoff =
+                (LanPeerDiscoveryBackoff) getField(service, "lanPeerDiscoveryBackoff");
+        String token = "service-timeout-" + java.util.UUID.randomUUID();
+        long now = android.os.SystemClock.elapsedRealtime();
+        assertTrue(backoff.reserve(PEER_ID, token, now));
+
+        Method capture = TrackingService.class.getDeclaredMethod(
+                "captureLanChatDispatchContext", DatagramSocket.class);
+        capture.setAccessible(true);
+        LanChatDispatchContext context = (LanChatDispatchContext) capture.invoke(service, fallbackSocket);
+        assertNotNull("fallback Listener must expose a current dispatch lease", context);
+        assertTrue(context.isCurrent());
+
+        Method send = TrackingService.class.getDeclaredMethod("sendPeerHello",
+                LanChatDispatchContext.class, DatagramSocket.class, String.class, int[].class,
+                boolean.class, String.class, InetSocketAddress.class, String.class);
+        send.setAccessible(true);
+        InetAddress peerAddress = InetAddress.getByName("192.168.50.11");
+        send.invoke(service, context, fallbackSocket, peerAddress.getHostAddress(),
+                new int[]{8888}, true, PEER_ID, new InetSocketAddress(peerAddress, 8888), token);
+
+        receiver.setSoTimeout(10_000);
+        DatagramPacket challenge = new DatagramPacket(new byte[4096], 4096);
+        receiver.receive(challenge);
+        String wire = new String(challenge.getData(), challenge.getOffset(),
+                challenge.getLength(), StandardCharsets.UTF_8);
+        assertTrue("the production Service must really dispatch peer.hello", wire.contains("peer.hello"));
+
+        @SuppressWarnings("unchecked")
+        java.util.Set<String> dispatchedTokens =
+                (java.util.Set<String>) getField(service, "activeDispatchedPeerProbeTokens");
+        dispatchedTokens.remove(token); // This test invokes the post-queue seam directly.
+        long deadline = android.os.SystemClock.elapsedRealtime()
+                + LanChatRetryPolicy.PEER_CHALLENGE_TIMEOUT_MS + 3_000L;
+        while (backoff.consecutiveMisses(PEER_ID) == 0
+                && android.os.SystemClock.elapsedRealtime() < deadline) {
+            Thread.sleep(20L);
+        }
+        assertEquals("a real dispatched challenge with no authenticated ACK records one miss",
+                1, backoff.consecutiveMisses(PEER_ID));
+        assertFalse("the confirmed miss must close this peer's retry window", backoff.isDue(
+                PEER_ID, android.os.SystemClock.elapsedRealtime()));
+    }
+
+    @Test
+    public void directedChallengeSendFailureReleasesReservationWithoutRecordingMiss()
+            throws Exception {
+        LanPeerDiscoveryBackoff backoff =
+                (LanPeerDiscoveryBackoff) getField(service, "lanPeerDiscoveryBackoff");
+        String token = "service-send-failure-" + java.util.UUID.randomUUID();
+        assertTrue(backoff.reserve(PEER_ID, token, android.os.SystemClock.elapsedRealtime()));
+
+        Method capture = TrackingService.class.getDeclaredMethod(
+                "captureLanChatDispatchContext", DatagramSocket.class);
+        capture.setAccessible(true);
+        LanChatDispatchContext context = (LanChatDispatchContext) capture.invoke(service, primarySocket);
+        assertNotNull("Path A test Listener must expose a current dispatch lease", context);
+
+        Method send = TrackingService.class.getDeclaredMethod("sendPeerHello",
+                LanChatDispatchContext.class, DatagramSocket.class, String.class, int[].class,
+                boolean.class, String.class, InetSocketAddress.class, String.class);
+        send.setAccessible(true);
+        InetAddress peerAddress = InetAddress.getByName("192.168.50.11");
+        send.invoke(service, context, primarySocket, peerAddress.getHostAddress(),
+                new int[]{8888}, true, PEER_ID, new InetSocketAddress(peerAddress, 8888), token);
+
+        assertEquals("a failed socket send is not a peer miss", 0, backoff.consecutiveMisses(PEER_ID));
+        assertTrue("failed dispatch must release its reservation", backoff.isDue(
+                PEER_ID, android.os.SystemClock.elapsedRealtime()));
+        assertEquals("Path A send failure must be observable", 1, ((FailingDatagramSocket) primarySocket)
+                .attemptedPayloadCount());
+    }
+
     // TS 2026-12-23 B4: mixed fixed recipients must remain independently gated.
     @Test
     public void mixedTargetsKeepAckedAndBackoffPeersIsolatedWhileLivePeerUsesPathBFallback()
