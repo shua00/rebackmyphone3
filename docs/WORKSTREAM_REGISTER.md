@@ -1018,3 +1018,11 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **Closeout rule:** branch-level disposition and feature-level disposition remain separate. `BRANCH_CONVERGENCE_COMPLETE` requires every live branch and meaningful unique feature delta to have an explicit final disposition, required Integration CI terminal, no unexplained residual, and synchronized audit/convergence/workstream records. It does not mean all branches are merged or all candidates absorbed.
 - **Recovery:** On resume read Production GOVERNANCE_MASTER + WORKSTREAM_REGISTER, then this Integration register, the canonical plan, second-pass audit, and relevant closeout evidence; refresh live Production/Integration HEAD, source refs, Blobs, PRs and CI before acting. First resume action: BC-01 live F54/F56/F57/F55 currentization. No implementation without specific authorization.
 - **Boundaries:** Integration only; no new/temporary branch, whole-branch merge, PR closure, Production runtime promotion, deployment, install, service restart or device operation. Every batch records benefit/cost, exact tested SHA and all CI jobs, compatibility, event-driven/idle-energy/resource assessment and unverified measurements.
+
+
+## 1312. Current programme handoff pointer — 2026-12-27
+
+- **Current continuation:** [DEVICE_FINDER_CONTINUATION_20261227.md](repair-reviews/DEVICE_FINDER_CONTINUATION_20261227.md).
+- This handoff is the short recovery card for programme `DF-44-CONVERGENCE-2026-12-27`; the canonical detailed batch sequence and exit criteria remain in [DEVICE_FINDER_44_BRANCH_CONVERGENCE_COMPLETION_PLAN_20261227.md](repair-reviews/DEVICE_FINDER_44_BRANCH_CONVERGENCE_COMPLETION_PLAN_20261227.md).
+- For a new conversation, first follow Production `NEW_SESSION_RESUME_PROMPT.md` and Production governance; then read this Integration register, this continuation, the canonical plan and second-pass audit.
+- First resume action remains BC-01 live RS/CH F54/F56/F57/F55 currentization. This is not an implementation authorization.
