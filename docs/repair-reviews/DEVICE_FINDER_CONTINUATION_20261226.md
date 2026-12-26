@@ -145,3 +145,18 @@ After that batch, implement F48 event-driven absent-primary wake. F02 is its pre
 ### Next batch — F48 absent-primary event wake
 
 With F02 admission and optional AP ambiguity handling now closed, implement F48 as a separate event-driven batch. Wake an absent Primary Listener when a complete non-empty PathPlan is published, including the Wi-Fi fingerprint-unchanged path and hotspot/tethering callbacks. Cover no-primary startup, Wi-Fi path appearance, AP-only path appearance, and already-listening no-duplicate behavior. Keep the F02 ready/planned-primary gate. Do not add polling, recurring retry, scans or a second scheduler.
+
+
+## Latest handoff refresh — 2026-12-26 (after F48 closeout)
+
+- Active Integration branch: `integration/device-finder-mainline`.
+- Final tested Integration tree SHA: `9ae0754b390a6b61a4a3ffb1cbba482048b58d4c`; production TrackingService Blob `e712c5a1b1dcca14cdb7f3d92d151a3a8b3a55b5`.
+- F46/F47, F51/F07, F02, optional AP ambiguity preservation and F48 are closed on Integration. F50 exact-owner MulticastLock semantics remain preserved.
+- Build #4661 (`51933431803`): 10/10 jobs success; Android 694 tests / 0 failures / 0 errors / 0 skipped; Python 642 tests pass. Dual-AVD direct UDP, API30 process/SQLite isolation, and E4 Gate 1 #153 (`51932946073`) pass.
+- Gate 1 confirms long-message durable Inbox/ACK, N1 Wi-Fi loss/recovery, and N2 three-cycle callback bursts with one Listener/Lease/Network after each settle.
+- Artifacts: unit reports `17906268276`; APKs `17906537820`; dual-AVD direct UDP `17907000784`; process/SQLite `17905569012`; Gate 1 `17907015144`.
+- Production runtime remains untouched; no merge/PR/deploy/install/real-device test.
+
+### Next batch — F49 HTTP/report and LAN Listener decoupling
+
+Audit only the `sendReport()`/HTTP failure callsite that invokes `triggerRescueListener()`. That HTTP/report failure has no causal relationship to the local LAN UDP Listener; remove only the unrelated wake while preserving report and remote-config retry. Add a focused source-contract or production-entry test proving HTTP/report failure cannot admit/restart the Primary. Do not change Network/hotspot event wake, F02 admission, F07 retry identity, or whole-file runtime code.

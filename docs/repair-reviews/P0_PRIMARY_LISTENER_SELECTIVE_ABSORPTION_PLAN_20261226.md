@@ -166,3 +166,18 @@ Implement only event-driven absent-primary wake:
 - No polling, periodic timer, interface scan, recurring retry or second scheduler. Add deterministic event/production-entry tests before changing runtime.
 
 No production runtime promotion is authorized.
+
+
+## 11. F48 closed; F49 is the remaining smallest P0 delta (2026-12-26)
+
+F48 is CLOSED on Integration SHA `9ae0754b390a6b61a4a3ffb1cbba482048b58d4c`. It now wakes an absent Primary on complete non-empty PathPlan after unchanged-fingerprint Wi-Fi refresh, hotspot/tethering and explicit user refresh. The helper is F02-gated and does not bypass a pending F07 retry. Build #4661 passed 10/10 jobs; 694 Android and 642 Python tests pass; dual-AVD, process/SQLite and Gate 1 #153 pass. Details: currentization review §15.
+
+### Next Slice — F49 HTTP/report decoupling
+
+- Remove only the HTTP/report failure path's unrelated call to `triggerRescueListener()`.
+- Preserve HTTP report retry, remote-config refresh and existing diagnostics behavior.
+- Add a focused test proving HTTP/report failure does not start/restart the LAN UDP Primary.
+- Do not change F48 Network/hotspot event wake, F02 complete-plan admission, F07 replaceable retry identity, F50 exact-owner MulticastLock release, or F51 owner/failure accounting.
+- No new worker, timer, polling, scan, scheduler or network probe.
+
+No production runtime promotion is authorized.

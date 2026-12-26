@@ -207,3 +207,10 @@ The optional AP ambiguity slice is now CLOSED at Integration SHA `096304116174fd
 Evidence: Build #4659 (`51931712460`) 10/10 jobs success; 691 Android tests and 639 Python tests pass; final-SHA dual-AVD direct UDP, API30 process/SQLite isolation and E4 Gate 1 #152 (`51931712342`) pass. Gate 1 confirms long-message delivery/durable ACK, N1 Wi-Fi loss/recovery and N2 three-cycle callback-burst stability with one Listener/Lease/Network after each settled cycle.
 
 **Next and only next P0 slice: F48 absent-primary event wake.** With F02 complete-plan admission and optional AP ambiguity handling closed, wake an absent Primary Listener only when a complete non-empty PathPlan becomes available. Cover Wi-Fi fingerprint-unchanged, Wi-Fi path appearance, hotspot/tethering callbacks, no-primary startup, and already-listening no-duplicate behavior. Preserve F02 readiness and F50/F51/F07 lifecycle ownership. No polling, timer, scan, recurring retry or second scheduler.
+
+
+## 13. F48 event wake closed; F49 is next (2026-12-26)
+
+F48 is CLOSED on Integration tree SHA `9ae0754b390a6b61a4a3ffb1cbba482048b58d4c`. After complete PathPlan refresh, unchanged STA fingerprint, hotspot/tethering and explicit user-refresh events can wake an absent Primary. The helper requires F02 readiness plus a concrete primary; the trigger preserves the existing F07 retry identity and does not bypass pending backoff. Build #4661: 10/10 jobs success, 694 Android tests and 642 Python tests pass; dual-AVD direct UDP, process/SQLite isolation and Gate 1 #153 pass.
+
+**Next: F49 HTTP/report and LAN Listener decoupling.** The P0 branch removes an unrelated `triggerRescueListener()` call from HTTP/report failure handling. Audit the exact `sendReport()` failure path and retain report/remote-config retry. The change should not touch F48 event wake, F02 Admission or F07 retry. This is the final small P0 independence slice before broader branch queue refresh. Do not merge the P0 branch wholesale.

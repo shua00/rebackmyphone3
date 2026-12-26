@@ -2708,3 +2708,15 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 - Gate1 diagnostics artifact `17905034168`: long-message delivery/durable ACK, N1 Wi-Fi loss/recovery and N2 three Wi-Fi cycles; settled state retained one Listener/Lease/Network while generation/path revision advanced.
 - No TrackingService change, new dependency/class/module, worker, scheduler, timer, polling, scan, socket, Listener or MulticastLock change. This is a snapshot selection fix only; no new idle work or network traffic. No idle-power measurement.
 - Next: F48 event-driven absent-primary wake; preserve F02 readiness and F50/F51/F07 ownership. No production promotion/merge/deploy/install/real-device validation.
+
+
+### 28.15 F48 absent-primary event wake — Integration closeout (2026-12-26)
+
+- Integration final tested tree SHA: `9ae0754b390a6b61a4a3ffb1cbba482048b58d4c`; production TrackingService Blob: `e712c5a1b1dcca14cdb7f3d92d151a3a8b3a55b5`.
+- Event sources: unchanged-fingerprint Wi-Fi path refresh after PathPlan publication; hotspot/tethering broadcast after registry and PathPlan refresh; explicit user refresh. All use a single F02-gated helper.
+- F07 preservation: `triggerRescueListener()` returns while the existing replaceable retry callback is pending; the callback clears its identity before requesting the original handoff. Event storms cannot cancel or bypass a pending backoff.
+- Tests: 3 new Java lifecycle-seam tests; 3 Python source contracts. Build #4661 (`51933431803`) 10/10 jobs success; Android 694/0/0/0; Python 642 tests.
+- Dual-AVD direct UDP job `160567442286` and process/SQLite job `160567442523` passed. E4 Gate 1 #153 (`51932946073`) passed on preceding tree; final commit `9ae0754b` changes only a test field name, and the TrackingService Blob is identical. Gate 1 artifact `17907015144` confirms durable long-message delivery/ACK, N1 Wi-Fi loss/recovery and N2 three callback cycles with one Listener/Lease/Network per settled cycle.
+- Cost: 3 files +163/-15; runtime TrackingService +31/-4. No new timer, polling, scan, worker, scheduler, socket or MulticastLock. No idle-power measurement.
+- Initial Build #4660 had one test-only NoSuchFieldException caused by a misspelled readiness field; corrected and retested in #4661. No production change.
+- Next: F49 remove only the unrelated HTTP/report failure wake of the LAN UDP Primary; preserve report/config retry. No production promotion/merge/deploy/install/real-device validation.

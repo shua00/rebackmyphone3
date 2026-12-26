@@ -802,3 +802,16 @@
 - No new listener/socket/worker/timer/polling/scan/network traffic. No idle-power measurement.
 
 **Next:** F48 absent-primary event wake, retaining F02 complete-plan admission and F50/F51/F07 ownership semantics. No production promotion.
+
+
+## 32. F48 absent-primary event wake — Integration closeout (2026-12-26)
+
+**Closed on Integration only.** Final tested tree SHA: `9ae0754b390a6b61a4a3ffb1cbba482048b58d4c`.
+
+- After complete PathPlan refresh, unchanged Wi-Fi fingerprint, hotspot/tethering and explicit user-refresh events can wake an absent Primary when F02 readiness and a concrete planned primary exist.
+- The helper uses the existing trigger path; already-listening state remains a no-op. A pending F07 retry callback blocks event wake and retains its identity/deadline.
+- Three Java tests and three Python contracts added. Build #4661 (`51933431803`) 10/10 jobs success; Android 694/0/0/0; Python 642 tests pass. Dual-AVD direct UDP, API30 process/SQLite isolation and E4 Gate 1 #153 (`51932946073`) pass.
+- Gate 1 confirms production long-message durable Inbox/ACK, N1 Wi-Fi loss/recovery and N2 three-cycle bounded Listener/Lease/Network state.
+- Cost: 3 files +163/-15; runtime +31/-4. No timer, polling, scan, new worker/scheduler, socket or MulticastLock. No idle-power measurement.
+
+**Next:** F49 HTTP/report failure must not wake the independent LAN UDP Primary Listener. Remove only that unrelated trigger and preserve report/config retry; audit and validate as a separate small batch.

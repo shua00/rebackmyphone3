@@ -321,3 +321,45 @@ F02 now satisfies the prerequisite that F48 must not start a Listener on an inco
 ### Next
 
 Proceed to F48: event-driven wake of an absent Primary Listener after a complete non-empty PathPlan becomes available, including Wi-Fi fingerprint-unchanged and hotspot/tethering events. Preserve the F02 readiness gate and F50/F51/F07 ownership semantics. No production merge/PR/deploy/install/real-device validation.
+
+
+## 15. F48 absent-primary event wake — Integration closeout (2026-12-26)
+
+**Status: CLOSED on Integration only.** Final tested tree SHA: `9ae0754b390a6b61a4a3ffb1cbba482048b58d4c`; production runtime Blob for `TrackingService.java`: `e712c5a1b1dcca14cdb7f3d92d151a3a8b3a55b5`.
+
+### Behavior
+
+- Wi-Fi path refresh now distinguishes unchanged STA fingerprint from a changed fingerprint without returning before the event wake. After the complete PathPlan refresh, an unchanged fingerprint can still wake a newly available Primary (for example, an AP path appeared while STA remained stable).
+- Hotspot/tethering receiver now invokes the same event wake after its existing registry update and complete PathPlan refresh. The receiver remains best-effort; no OEM interface-name guess or polling fallback was added.
+- User-requested LAN refresh also invokes the wake helper.
+- The shared helper requires service alive, F02 `lanChatPathPlanReady`, and a concrete planned primary before calling the existing `triggerRescueListener()`.
+- `triggerRescueListener()` now refuses to bypass a pending F07 retry callback. The original replaceable Handler callback remains the authority until it runs and performs the existing handoff. Already-listening state remains a no-op.
+
+### Deterministic tests and exact evidence
+
+- Added 3 Java lifecycle-seam tests: event wake starts one absent primary once; not-ready/complete-empty plans do not wake; a pending failure backoff is not bypassed. The seam class now has 22 passing tests.
+- Added 3 Python source contracts for unchanged-fingerprint Network events, hotspot/user-refresh wiring, and preservation of readiness plus pending retry identity.
+- Build Run **#4661 / ID `51933431803`**, final tree SHA above: **10/10 jobs success**.
+- Android unit artifact `17906268276`: **694 tests / 0 failures / 0 errors / 0 skipped**.
+- Python validation: **642 tests**, passed.
+- Debug and diagnostics-stripped Release build succeeded; APK artifact `17906537820`.
+- Dual-AVD direct UDP job `160567442286`, artifact `17907000784`: both independent API30 guests passed; sender `SENDER_ECHO_OK`, receiver `RECEIVED_AND_ECHOED`.
+- API30 process/SQLite isolation job `160567442523`, artifact `17905569012`: both applicable independent-process/SQLite tests passed; five other cases were intentionally skipped by dedicated-workflow assumptions.
+- E4 Gate 1 **Run #153 / ID `51932946073`** passed on preceding SHA `39c3dd6c06639c826efd0995397cb335b469df7a`. The final `9ae0754b` commit changes only a test field-name typo; production `TrackingService.java` Blob remains identical. Gate 1 artifact `17907015144` confirms production long-message Inbox commit/durable ACK, N1 Wi-Fi loss/recovery, and N2 three Wi-Fi disable/enable cycles. Settled N2 cycles advanced Network Generation/Path Revision through 3/5/7 while retaining exactly one Listener, one Lease and one tracked Network.
+
+### Failure / correction history
+
+Build Run #4660 initially failed one new test because the fixture spelled `lanChatPathPlanReady` as `lanChatListenerPathPlanReady`. The production code and Python contracts passed. The test-only field-name correction was committed as `9ae0754b`; final Build #4661 passes all 694 Android tests. No runtime guard or assertion was relaxed.
+
+### Cost, benefit and sensing/energy review
+
+- Three files: **+163/-15 lines**. Runtime `TrackingService.java`: **+31/-4**; remaining additions are three Java tests and three Python source contracts.
+- Benefit: a complete non-empty PathPlan can now admit a missing Primary on Network/hotspot/user-refresh events even when the STA fingerprint itself did not change. This closes the absent-primary wake gap without a recurring mechanism.
+- Trade-off: hotspot/tethering broadcast delivery is OEM/best-effort. If unavailable, the existing NetworkCallback and explicit user refresh remain event paths; no polling fallback is introduced.
+- F07 compatibility: a pending failure backoff callback blocks event-triggered admission; its identity and deadline are not canceled by a repeated Network/hotspot event. The retry callback itself clears its identity before the existing handoff.
+- Sensing/energy: event-only work on existing NetworkCallback, hotspot/tethering BroadcastReceiver and explicit user refresh. No timer, polling, scan, new executor/worker, scheduler, socket, Listener or MulticastLock. No new idle CPU/wakeup/network traffic. No idle-power measurement; no measured near-zero-energy claim.
+- No production merge/PR, deployment, APK installation or real-device/OEM validation.
+
+### Next
+
+F48 is closed. The remaining smallest P0 delta is **F49 HTTP/report and LAN Listener decoupling**: remove the unrelated `triggerRescueListener()` call from the HTTP/report failure path while preserving report/config retry. Audit its exact callsite and tests; do not copy the P0 `TrackingService.java` wholesale. F49 is independent of F48 and must remain a separate batch.
