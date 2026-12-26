@@ -2685,3 +2685,15 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 - Five new Java decision tests plus four seam tests pass. Residual limitation: the five decision tests cover the pure recovery classifier; they do not force the entire private listener start/cleanup/retry path with an injected Thread.start failure. Keep F46/F47 classified as CI/AVD verified, not exhaustively race-proof.
 - Benefit: generation-aware immediate handoff and same-generation bounded retry selection without breaking F50 exact-owner MulticastLock semantics. Cost: 51 runtime lines net +50, 63 test lines; no dependency, new worker, polling, or module. Favorable localized trade-off with the above test-coverage caveat.
 - F51/F07 remain open; no production sync/merge/deployment/device operation.
+
+
+### 28.13 F02 complete PathPlan / Primary Admission gate — Integration closeout (2026-12-26)
+
+- Integration final tested SHA: `7714233479a1bffafa74f63fbaf60b3b2e076f89`; production TrackingService Blob: `8f216a6577151320aec1214a492c394fa7e8fb91`.
+- Runtime delta: `lanChatPathPlanReady` becomes true only after successful publication of a complete path snapshot, including complete empty. Both `triggerRescueListener()` and `startRescueListener()` require the pure `LanChatListenerPathAdmissionPolicy`; modern Android needs a concrete planned primary and usable fingerprint. API21–22 verified legacy Wi-Fi fallback remains.
+- Tests: 7 Java policy cases; 3 Python source-contract tests; existing listener seam, primary UDP and two-Service integration fixtures aligned with explicit PathPlan readiness.
+- Build #4658 (`51930618638`) 10/10 jobs success; Android 689/0/0/0; Python 639 tests. Dual-AVD direct UDP passed on final SHA; API30 process/SQLite isolation passed. Gate1 #151 (`51930163000`) passed on prior tree SHA `4e30c0ac`; final tree differs only by test-fixture readiness, and the TrackingService Blob is identical. Gate1 confirms production delivery/durable ACK, N1 Wi-Fi loss/recovery, and N2 three callback-burst cycles with one Listener/Lease/Network after each settle.
+- Cost: 7 files +192/-8; runtime TrackingService +37/-3, new pure policy class +28. No dependencies, workers, scheduler, timer, polling, scan, socket or MulticastLock changes.
+- Energy: event-driven readiness only; no new idle work. No idle-power measurement; no measured near-zero-energy claim.
+- Initial Build #4657 had two two-Service setup failures because the test fixture omitted ready publication after installing a synthetic complete PathPlan; fixed in #4658 without relaxing production admission.
+- F02 is now the prerequisite satisfied for F48; next absorb only optional-AP ambiguity preservation, then F48 absent-primary event wake. No production promotion/merge/deploy/install/real-device validation.

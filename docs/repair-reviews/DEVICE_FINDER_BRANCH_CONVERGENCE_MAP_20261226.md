@@ -184,3 +184,17 @@ The P0 branch is still a parallel candidate, not a merge target. Current compari
 - P0 contains a 12-case Python static contract suite, but deterministic Java race tests for these lifecycle cases were not found. Backoff arithmetic tests alone do not prove listener lifecycle wiring.
 - Adapt only feature slices; preserve Integration's F50 owner-aware MulticastLock identity and current Path/Lease/Generation architecture.
 - Next step: dynamic race-test design and test seam review, then smallest independently verifiable implementation proposal. No whole-branch cherry-pick, no TrackingService whole-file replacement, no runtime authorization.
+
+
+## 11. Current branch-convergence state after F02 closeout (2026-12-26)
+
+F51/F07 and their prerequisites F46/F47 are closed on Integration. The next Primary Listener convergence sequence is now:
+
+1. **F02 complete PathPlan / Primary Admission — CLOSED** at Integration HEAD `7714233479a1bffafa74f63fbaf60b3b2e076f89`. A complete snapshot readiness bit and a pure admission policy prevent modern pathless/incomplete-plan Listener starts. Both trigger and direct start entry enforce the gate.
+2. **Optional AP ambiguity preservation — NEXT bounded slice.** P0 `LanTransferPathSet` currently differs by a small behavior: ambiguous optional unrepresented AP candidates should be dropped when at least one validated Android Network/STA path already exists; if no validated Android path exists, remain fail-closed. Do not copy the whole P0 branch.
+3. **F48 absent-primary event wake — AFTER AP ambiguity slice.** On complete non-empty PathPlan publication, wake an absent primary from Wi-Fi path refresh (including unchanged Wi-Fi fingerprint) and hotspot/tethering callbacks. No polling or timer. Keep wake gated by `lanChatPathPlanReady` and a concrete planned primary.
+4. F60/F61 remain separate test-only candidates; F61 still requires G-M26 and separate approval for PR #21. #4029/Rescue2 and Stage-0 remain separate/later tracks.
+
+Final Build Run #4658 (`51930618638`) passed 10/10 jobs on the final Integration SHA; 689 Android tests and 639 Python tests passed. Dual-AVD direct UDP and process/SQLite isolation passed. Gate 1 #151 (`51930163000`) passed on the same `TrackingService.java` Blob; the intervening commit changed only a test fixture. See currentization review §13 and Workstream Register §30.
+
+Do not mark F48 complete from F02 readiness alone. Do not merge whole P0 branch or re-audit inherited code.

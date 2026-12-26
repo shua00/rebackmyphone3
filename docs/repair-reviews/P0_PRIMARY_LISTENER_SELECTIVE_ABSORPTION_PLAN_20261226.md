@@ -135,3 +135,16 @@ Current Integration defects/deltas:
 - F47: pre-start attach/startAllowed failure can return without generation-changed handoff.
 
 P0 has static source-contract checks (12 cases) but no inspected deterministic Java race tests for these behaviors. Backoff arithmetic test is identical on both branches. Adaptation must preserve Integration F50 owner-aware MulticastLock release. Status REVIEWED / ADAPTATION_REQUIRED; no runtime changes until exact slice authorization.
+
+
+## 9. F02 closed; F48 dependency gate refreshed (2026-12-26)
+
+F02 is now CLOSED on Integration HEAD `7714233479a1bffafa74f63fbaf60b3b2e076f89`. `lanChatPathPlanReady` is published only after a successful complete Path Lifecycle snapshot (including empty); trigger and direct start both reject modern pathless/incomplete admission. A pure policy retains the verified API21–22 legacy Wi-Fi exception and valid AP-only primary. Build #4658: 10/10 jobs success, 689 Android tests and 639 Python tests pass; dual-AVD direct UDP and API30 process/SQLite isolation pass. Details: currentization review §13.
+
+### Next slice order
+
+1. Adapt the small `LanTransferPathSet.select()` delta first: ambiguous optional unrepresented AP candidates must not discard already validated Android Network/STA paths; if no verified Android path exists, remain fail-closed. Add deterministic tests for both cases and ensure cellular/VPN-only inputs still produce no LAN path.
+2. Then implement F48 absent-primary event wake after a complete non-empty PathPlan is published. Cover Wi-Fi fingerprint unchanged, Wi-Fi path appearing, hotspot/tethering callbacks, and no-primary startup. Do not add polling, timers, interface scans or recurring retry.
+3. Preserve F50 exact-owner lock release and F51/F07 lifecycle ownership/retry state. No whole-file or whole-branch merge.
+
+No production runtime promotion is authorized by this closeout.

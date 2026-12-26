@@ -249,3 +249,43 @@ The path to the final green run included test/contract corrections, not unaddres
 - No production runtime source was changed; no PR/merge, deployment, APK installation, or real-device test was performed.
 - F46/F47 remain closed from the preceding Integration closeout; F51/F07 are now also closed on Integration.
 - Next priority is selective branch feature convergence, using Git ancestry and incremental differences first. Do not merge whole branches or re-audit inherited code repeatedly.
+
+## 13. F02 complete PathPlan / Primary Admission gate — Integration closeout (2026-12-26)
+
+**Status: CLOSED on Integration only.** Final tested Integration HEAD: `7714233479a1bffafa74f63fbaf60b3b2e076f89`. Production runtime remains unchanged.
+
+### Runtime behavior
+
+- Added `lanChatPathPlanReady`, set true only after `refreshLanChatListenerPathPlan()` successfully publishes a complete Path Lifecycle snapshot. A complete empty snapshot is also ready and means no modern Primary Listener is admissible.
+- `triggerRescueListener()` now defers before readiness and, after readiness, requires either a concrete planned primary or the existing verified pre-M legacy Wi-Fi fallback. A live Listener still returns immediately; no polling/retry loop was introduced.
+- `startRescueListener()` independently applies `LanChatListenerPathAdmissionPolicy.canStart()` before publishing an owner, acquiring a lease, creating a worker, or opening a socket. Direct/internal callers cannot bypass the trigger gate.
+- Sentinels `NO_WIFI`, `UNAVAILABLE`, `ERROR`, blank and null cannot become modern path identities. API 21–22 compatibility remains limited to a separately verified legacy Wi-Fi path. A validated AP-only primary remains admissible even when STA Wi-Fi is absent.
+
+### Tests and exact evidence
+
+- Added pure `LanChatListenerPathAdmissionPolicy` and 7 Java tests for incomplete plan, empty plan, sentinel rejection, valid STA/AP paths, AP-only primary, and verified pre-M fallback.
+- Added 3 Python source-contract tests proving readiness publication ordering, trigger gating without timers, and direct-start defense-in-depth.
+- Updated lifecycle seam fixture to use a complete synthetic PathPlan; updated the two production UDP integration fixtures to mark their explicitly published test plan ready.
+- Build Run **#4658 / ID `51930618638`**, final tested SHA above: **10/10 jobs completed/success**.
+- Android unit artifact `17904902880`: **689 tests / 0 failures / 0 errors / 0 skipped**. The 7 Admission policy tests, 19 Listener lifecycle seam tests, 6 Primary Listener UDP loop tests, and 2 two-Service durable UDP tests all passed.
+- Python validation: **639 tests**, including all 3 new path-admission contracts, passed.
+- Debug build and diagnostics-stripped `assembleRelease -PincludeDiagnostics=false` succeeded. APK artifact `17905845054`; no APK was installed.
+- Dual-AVD direct UDP on final SHA: job `160558549255`, artifact `17904953624`; both cold-boot API 30 guests passed `directGuestToGuestUdpEcho`, with `SENDER_ECHO_OK` and `RECEIVED_AND_ECHOED`.
+- API 30 process/SQLite isolation job `160558548913`, artifact `17905930173`: `servicesRunInDifferentProcessesWithIndependentSqliteLedgers` and `completedInboxSurvivesReceiverProcessDeathAndUsesFreshServiceEpoch` passed. Five other cases were intentionally skipped by dedicated-workflow assumptions.
+- E4 Gate 1 Run **#151 / ID `51930163000`** passed on preceding SHA `4e30c0ac9424d097a437f0c8d6f6daaa349c2981`. The later `77142334` commit changes only the two-Service test fixture; production `TrackingService.java` Blob remains identical (`8f216a6577151320aec1214a492c394fa7e8fb91`). Gate 1 diagnostics artifact `17905037787` confirms production long-message delivery/durable ACK, N1 Wi-Fi loss/recovery, and N2 three Wi-Fi disable/enable cycles. Settled N2 cycles advanced Network Generation/Path Revision through 3/5/7 while retaining exactly one Listener, one Lease and one tracked Network.
+
+### Failure / correction history
+
+The first Build Run #4657 on `4e30c0ac` had two failures in `TrackingServiceTwoInstanceUdpSessionIntegrationTest`: its receiver fixture published a synthetic PathPlan but did not set the new readiness bit, so the production admission gate correctly refused startup. The Store-close assertions were secondary teardown noise after setup failed. The fixture was corrected in `77142334` to set readiness only after publishing the complete Path Lifecycle and PathPlan. Final Run #4658 passes both tests; no production guard was relaxed.
+
+### Cost, benefit and energy review
+
+- Seven code/test files: **+192/-8 lines**. Production runtime: `TrackingService.java` **+37/-3 lines** plus a pure policy class **+28 lines**. Remaining changes are Java/Python tests and fixture readiness.
+- Benefit: prevents pathless/incomplete-plan Listener admission on modern Android and prevents cellular/VPN/default-route fallback from masquerading as LAN ingress; distinguishes “not yet observed” from a complete empty path set.
+- Trade-off: one volatile readiness bit and one small pure policy class add bounded state, while startup may wait for the first complete network snapshot. This is preferable to opening a wildcard or non-LAN socket before path authority exists.
+- Sensing/energy: no timer, polling, scan, executor, worker, socket, Listener or MulticastLock was added. Readiness is published on the existing event-driven path reconciliation; failed/incomplete snapshots remain deferred until a later callback. No new idle CPU/wakeup/network traffic is introduced. No idle-power measurement was made; near-zero energy is not claimed as a measured result.
+- No production merge/PR, deployment, APK installation, or real-device/OEM validation. The AVD evidence is CI-only.
+
+### Next dependency gate
+
+F02 now satisfies the prerequisite that F48 must not start a Listener on an incomplete/pathless plan. Before implementing F48 event wake, absorb the separate narrow `LanTransferPathSet` behavior: when multiple optional unrepresented AP candidates are ambiguous, preserve already-validated Android STA paths but continue failing closed if no verified Wi-Fi path exists. Then implement F48's event-driven absent-primary wake across Wi-Fi fingerprint-unchanged and hotspot/tethering events. Keep these as separate batches.

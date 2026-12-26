@@ -113,3 +113,20 @@ Refresh the branch inventory and Git ancestry against the Integration HEAD befor
 - Workstream register: §29.
 - Build artifact IDs: unit reports `17903832972`; APKs `17904132266`; dual-AVD diagnostics `17904132257`; process-isolation reports `17904037179`.
 - Gate 1 diagnostics: `17903618490`.
+
+
+## Latest handoff refresh — 2026-12-26 (after F02 closeout)
+
+- Active Integration branch: `integration/device-finder-mainline`.
+- Final tested Integration HEAD: `7714233479a1bffafa74f63fbaf60b3b2e076f89`; production `TrackingService.java` Blob `8f216a6577151320aec1214a492c394fa7e8fb91`.
+- F46/F47, F51/F07 and F02 complete PathPlan/Primary Admission are closed on Integration. F50 exact-owner MulticastLock semantics remain preserved.
+- Build Run #4658 (`51930618638`): 10/10 jobs success; Android 689 tests / 0 failures / 0 errors / 0 skipped; Python 639 tests pass. Dual-AVD direct UDP job `160558549255` passed on final SHA; API 30 process/SQLite isolation passed. E4 Gate 1 #151 (`51930163000`) passed on the same production runtime Blob, confirming long-message delivery/durable ACK, N1 Wi-Fi loss/recovery and N2 three-cycle callback burst with bounded Listener/Lease/Network state.
+- Artifacts: unit reports `17904902880`; APKs `17905845054`; dual-AVD direct UDP `17904953624`; process/SQLite `17905930173`; Gate 1 `17905037787`.
+- Cold-start prompt: Integration and Production both use v4.2; Integration prompt Blob exactly matches Production v4.2 Blob `d15172aae9d4a464ab6aa513a6c869fb55d27ca3`.
+- Production runtime remains untouched. No merge/PR/deploy/install/real-device test.
+
+### Next bounded batch — optional AP ambiguity preservation
+
+Adapt only `LanTransferPathSet.select()` and its focused tests: if more than one unrepresented local candidate exists, discard the ambiguous optional candidates but retain any already validated Android Network paths; if there is no validated Android path, continue throwing/failing closed. This prevents an uncertain AP candidate set from taking down an otherwise valid STA path. Do not add a scan or interface role guess.
+
+After that batch, implement F48 event-driven absent-primary wake. F02 is its prerequisite and is now closed. #4029/Rescue2, F60/F61 and Stage-0 remain separate/later tracks under the production priority record.

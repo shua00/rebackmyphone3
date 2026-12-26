@@ -775,3 +775,17 @@
 - Sensing/energy: no polling, periodic timer, scan, new worker, or new idle traffic; one failure-triggered Handler callback is replaceable/cancelable. No idle-power measurement was made.
 
 **Next queue:** selective branch feature convergence. Refresh branch ancestry and compare only incremental differences; absorb one dependency-closed feature slice at a time. Whole-branch merges and inherited-code re-audits remain prohibited. #4029/Rescue2 and F60/F61 remain separate/later tracks per the production priority record.
+
+## 30. F02 complete PathPlan / Primary Admission — Integration closeout (2026-12-26)
+
+**Closed on Integration only.** Final tested HEAD: `7714233479a1bffafa74f63fbaf60b3b2e076f89`.
+
+- Complete PathPlan readiness is published only after a successful complete Path Lifecycle snapshot, including a complete empty snapshot.
+- `triggerRescueListener()` and direct `startRescueListener()` both enforce admission. Modern Android requires a concrete planned primary with a usable fingerprint; API 21–22 retains only the verified legacy Wi-Fi fallback. Empty/pathless modern plans do not start a Listener.
+- Added pure admission policy, 7 Java tests and 3 Python source-contract tests. Updated three existing integration fixtures to publish readiness only after their test PathPlan.
+- Evidence: Build Run #4658 (`51930618638`) 10/10 jobs success; Android 689/0/0/0; Python 639 tests pass; dual-AVD direct UDP, API 30 process/SQLite isolation, and E4 Gate 1 #151 pass. Gate 1 ran on preceding SHA `4e30c0ac`; the only subsequent change was a test-fixture ready flag and the production TrackingService Blob is identical.
+- Cost: 7 files, +192/-8; runtime TrackingService +37/-3 and one pure policy class +28. No new dependency, module, worker, scheduler, timer, polling or scan.
+- Energy: event-driven readiness only; no new idle activity. No direct idle-power measurement.
+- Production runtime untouched. No production merge/deploy/install/real-device validation.
+
+**Next:** selective absorption of the narrow optional-AP ambiguity behavior in `LanTransferPathSet` (retain validated STA when optional AP candidates are ambiguous; fail closed if no verified STA exists), then F48 event-driven wake for an absent Primary Listener.
