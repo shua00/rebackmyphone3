@@ -266,3 +266,83 @@ At closeout, record:
 ## 7. Change control
 
 This plan is a controlled execution roadmap. Reordering is allowed only when a verified dependency, security blocker, new user instruction or concrete regression justifies it. Record the reason and affected batches in the Integration register and Production authority summary. Suggestions in this plan are not accepted architecture decisions; design choices remain subject to review and, where required, explicit user approval.
+
+
+## 8. Post-absorption audit and field-issue second-pass closure (BC-10)
+
+**Purpose and placement**
+
+After BC-01 through BC-09 have completed their Integration absorption/disposition work, perform a separate issue-by-issue second pass over the existing third-party audit findings and real-device/field feedback against the resulting current Integration baseline.
+
+This is a required downstream quality-closure phase before claiming the broader Device Finder audit/field remediation programme is closed or using those claims as Production-promotion evidence. It is **not** an extra branch-absorption batch and does not redefine the narrower `BRANCH_CONVERGENCE_COMPLETE` milestone in BC-09. Branch convergence may be reported complete while BC-10 remains open, but the project must then say `BRANCH_CONVERGENCE_COMPLETE / AUDIT_FIELD_RECHECK_OPEN`, never imply all audit/field issues are fixed.
+
+**Do not restart or blindly reopen old work.** This phase is a fresh current-baseline verification of previously recorded findings, not a repetition of the original audits. Completed findings stay closed unless the new baseline reveals a regression or new evidence. A candidate branch, historical CI pass, static source observation, or successful simulator run is not sufficient proof that a field issue is fixed.
+
+### BC-10A — Third-party audit findings
+
+**Sources to reconcile**
+- Existing third-party audit package and its `U-01`–`U-38` findings/workflows/tests (the audit-only source branch/package is evidence; its `.audit` material explicitly prohibits copying it wholesale into Production).
+- Existing audit result IDs `AUDIT-001`–`AUDIT-004`, including prior classifications such as source-refuted, conditional compatibility concern, unconfirmed, or growth/observation item.
+- `WS-AUDIT` owns third-party audit finding review, source-material integrity/completion and current Production/Integration mapping.
+- Keep `WS-SOURCE-AUDIT` (internal source/module coverage) and `WS-THIRD-PARTY` (auditor/vendor qualification and audit-process governance) separate; neither substitutes for issue remediation.
+
+**Steps**
+1. Recover the original audit package, report, evidence, hashes and exact baseline commit. Respect the existing PAUSE-007 material-integrity/reconstruction gate; do not mark the source package complete from a reconstructed or incomplete copy without provenance verification.
+2. Inventory every U-01–U-38 item and AUDIT-001–004 result. Link duplicates to one canonical issue while preserving all source IDs; do not assume every U item is a confirmed defect or remains open.
+3. For each finding, compare its original evidence and claimed failure condition with the post-BC Integration code and tests at exact Blob/commit SHAs.
+4. Re-evaluate severity, applicability, reproducibility, root-cause confidence, whether prior fixes were absorbed, whether later code superseded the affected path, and whether a regression exists.
+5. Assign one explicit outcome: `FIXED_AND_VERIFIED`, `ALREADY_CLOSED_RECONFIRMED`, `SOURCE_REFUTED`, `CONDITIONAL_NOT_REPRODUCED`, `SUPERSEDED_NOT_APPLICABLE`, `OPEN_CONFIRMED`, `OPEN_UNCONFIRMED`, `DEFERRED_WITH_GATE`, or `DUPLICATE_LINKED`.
+6. For confirmed defects, create a minimal remediation slice with regression tests and dependency/compatibility analysis. Do not import the third-party package wholesale or treat its test harness/workflow as product code.
+7. Re-run relevant current-baseline tests and CI after each approved fix. Security, protocol, endpoint authority, fragment/ACK and resource-lifecycle findings require tests at the real production seam where applicable.
+
+**Known examples that must be re-evaluated, not prejudged**
+- U-24 Listener READY owner/lease revocation semantics.
+- U-10 fragment-window boundary and redundant fragment behavior after ACK.
+- AUDIT-001 source-refutation evidence.
+- AUDIT-002 conditional Python UDP port compatibility.
+- AUDIT-003 unconfirmed finding.
+- AUDIT-004 unbounded/growing-record observation, including the previously noted `LanPeerDiscoveryBackoff` map capacity question.
+
+### BC-10B — Real-device and field-feedback issues
+
+**Sources to reconcile**
+- `WS-FIELD` and the `PHONE-ISSUE-0001` / #4029 field issue record.
+- `ZTE_LOG_AUDIT_ISSUE_REGISTER_20261222.md` (LT-01–LT-24).
+- `ZTE_LONG_MESSAGE_E2E_EVIDENCE_20261222.md` and its message-level evidence.
+- Existing Rescue2 899/660-byte ValueError, authentication/decode/fragment assembly/final ACK observations.
+- Existing E4/E5 real-process/device acceptance gaps and ZTE / Note8 / Redmi 4X feedback.
+- Existing CI/AVD matrices and device/build evidence; distinguish synthetic, loopback, emulator, independent-process and physical-device evidence.
+
+**Steps**
+1. Preserve every original field report, log, message_id, timestamp, device/build identity and topology. Do not request re-upload of artifacts already present; first reconcile the latest issue register and evidence inventory.
+2. For each field issue, establish whether it is a reproducible product defect, environment/OEM compatibility condition, intermittent observation, diagnostic gap, or evidence-insufficient item.
+3. Build an end-to-end evidence chain for message delivery where applicable: sender Outbox → fragment build/admission → per-target dispatch/retry → fragment ACK bitmap/continuation → receiver authentication/assembly → durable Inbox → final authenticated `chat.ack` → sender ACK ingress/listener/route binding → terminal Outbox state.
+4. For PHONE-ISSUE-0001/#4029, retain `UNKNOWN` until the actual message-level evidence supports a root cause. The historical Run #4029 CI success and APK artifact do not prove the installed APK byte identity or field resolution. Reconcile the latest raw-log availability and exact installed APK SHA from current records; do not repeat stale “logs missing” statements if they have since been supplied.
+5. For Rescue2 899/660-byte ValueError, require the original datagram/fragment index, authentication/decode/assembly stage, traceback/reason code and a known-bad red / corrected green reproduction before claiming a fix.
+6. Recheck all LT-01–LT-24 individually against the post-absorption Integration baseline. Long-message duplicate build/log amplification, EBADF, Note8 location behavior, durable assembly/final ACK, and log-volume attribution must each retain separate outcomes unless evidence proves a shared root cause.
+7. Plan physical-device validation only after the relevant code/CI/AVD gates and with explicit user authorization. Record exact installed APK SHA, app build, Android/API/OEM, network topology (Wi-Fi/mobile/VPN/hotspot/STA+AP/roaming as relevant), reproduction steps, sender/receiver/service logs, and result. Do not substitute CI or AVD evidence for OEM/physical LAN validation.
+
+**Issue-level closeout fields (mandatory for every canonical issue)**
+- canonical issue ID plus all source IDs (U-xx / AUDIT-xx / LT-xx / PHONE-ISSUE / field report);
+- origin and original evidence pointer/hash;
+- severity/priority and affected component/protocol/device/build/topology;
+- expected vs actual behavior and exact reproduction conditions;
+- root cause and confidence, or explicit unknown;
+- current Integration commit and relevant Blob SHA(s);
+- fix commit/PR (if any), exact regression test(s), tested SHA, CI Run and every job conclusion;
+- AVD/process/device evidence tier and exact installed APK SHA where physical testing occurred;
+- residual risk, compatibility and near-zero-energy/resource assessment;
+- final disposition, closure approver/evidence, or deferral reason/unblock criteria.
+
+**Close criteria**
+- Every original U-01–U-38, AUDIT-001–004, LT-01–LT-24 and recorded field issue is either linked to a canonical issue and has an explicit current-baseline disposition, or is documented as unavailable with a named provenance/evidence blocker. No finding silently disappears because its source branch was absorbed or superseded.
+- Every confirmed, in-scope defect has a remediation decision. Approved fixes have regression tests and exact-SHA CI terminal success.
+- Physical-device-only claims are closed only with authorized physical-device evidence. If a device cannot be tested, the item remains `NOT_DEVICE_VERIFIED` or `DEFERRED_WITH_GATE`, not fixed.
+- Root-cause unknowns remain visibly unknown; they are not converted to “not reproducible” or “fixed” merely because current CI is green.
+- Update WS-AUDIT / WS-FIELD records, issue register, relevant specialist reports, Integration register, Production authority summary and cold-start/handoff pointers.
+- Final programme status must distinguish `BRANCH_CONVERGENCE_COMPLETE`, `AUDIT_RECHECK_COMPLETE`, `FIELD_ISSUE_CLOSURE_COMPLETE`, and `DEVICE_VERIFICATION_COMPLETE`. These are separate claims and may have different dates.
+
+**Priority boundary**
+- BC-10 begins after BC-09 branch convergence closeout unless the user explicitly reprioritizes a P0 safety/reliability issue.
+- This sequencing preserves the current user priority to finish the branch convergence programme first. It does not erase, downgrade or declare resolved WS-AUDIT / WS-FIELD findings while waiting.
+- The known #4029 / PHONE-ISSUE-0001 and Rescue2 field issues remain separately tracked; their historical priority, UNKNOWN root cause and evidence constraints must be refreshed from the latest authoritative register before action.
