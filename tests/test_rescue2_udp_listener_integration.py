@@ -304,21 +304,14 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
 
                 # A distinct, same-size chat.fragment with a corrupted HMAC
                 # must be rejected before dispatch and receive no ACK.
-                invalid_fragment_id = "listener-invalid-899-fragment"
+                # Keep the replacement ID byte-for-byte the same length so
+                # the already calibrated display_name preserves the exact wire size.
+                invalid_fragment_id = "listener-bad---899-fragment"
+                self.assertEqual(len(fragment_message_id), len(invalid_fragment_id))
                 invalid_fragment_packet = dict(fragment_packet)
                 invalid_fragment_packet["message_id"] = invalid_fragment_id
-                invalid_fragment_raw = None
-                for padding_size in range(400):
-                    invalid_fragment_packet["display_name"] = "x" * padding_size
-                    candidate = encode_packet(invalid_fragment_packet, secret)
-                    if len(candidate) == 899:
-                        invalid_fragment_raw = bytearray(candidate)
-                        break
-                    if len(candidate) > 899:
-                        break
-                self.assertIsNotNone(
-                    invalid_fragment_raw,
-                    "could not construct a schema-valid bad-HMAC 899-byte chat.fragment")
+                invalid_fragment_raw = bytearray(
+                    encode_packet(invalid_fragment_packet, secret))
                 self.assertEqual(899, len(invalid_fragment_raw))
                 marker_auth = b'"auth":"'
                 auth_start = invalid_fragment_raw.index(marker_auth) + len(marker_auth)
