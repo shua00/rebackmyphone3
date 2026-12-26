@@ -257,10 +257,10 @@ public class TrackingServiceListenerLifecycleSeamTest {
         ServiceController<InjectableService> controller =
                 Robolectric.buildService(InjectableService.class).create();
         InjectableService service = controller.get();
-        service.injectedStartFailure = new IllegalStateException("replacement start failed");
         try {
             // Settle Service startup before injecting the retry/admission interleaving.
             awaitStartup(service);
+            service.injectedStartFailure = new IllegalStateException("replacement start failed");
             service.scheduleLanChatListenerRetry(1000L);
             Runnable stale = service.observedRetries.get(0);
             invokeStartRescueListener(service);
