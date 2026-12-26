@@ -861,3 +861,12 @@ The earlier #4665 closeout is superseded by this final verification. The final I
 - Production branch/runtime remains untouched: no merge, deployment, APK installation or real-device acceptance.
 
 **Next:** refresh candidate ancestry and continue with the next independently registered, dependency-closed small batch; keep F61/PR #21 gated by G-M26 and separate approval.
+
+
+### F61 / PR #21 gate audit refresh — 2026-12-26
+
+PR #21 (`test: cover 899-byte Rescue2 fragment receive path`) remains OPEN and unmerged. Its head branch `integration/rescue2-fragment-899-regression-20261225` is one commit ahead and 172 commits behind current Integration; merge base is `69a035faad62d96dd06499d46d29d7de0b2d80d0`. The net PR delta is limited to `tests/test_rescue2_udp_listener_integration.py` (+35/-4) and `.github/workflows/build.yml` (+1), but branch-wide merge remains prohibited.
+
+The PR's 899-byte authenticated fragment and bad-HMAC continuation coverage is useful, but it does **not** satisfy G-M26: the invalid packet is derived from the valid packet and retains the same `message_id`; the test waits for the rejection event and verifies a subsequent valid fragment succeeds, but does not prove bounded absence of any ACK or absence of an Inbox row for a distinct invalid message ID. Current Integration's existing 899-byte message test has the same gap. Therefore F61 remains gated, not absorbed or approved for absorption.
+
+**Required G-M26 proof before any PR #21 absorption:** use a unique message_id for the invalid packet; explicitly assert no fragment/message ACK is emitted; assert no Inbox/received-message row is created for that invalid ID; then send a subsequent valid packet and prove its ACK/storage succeeds. Keep this as a separate isolated gate. A further, separate explicit approval is required before absorbing PR #21. No runtime/protocol change, Production change, or deployment is authorized by this audit.
