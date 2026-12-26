@@ -285,10 +285,40 @@ public class TrackingServiceCoreStartupReadinessTest {
             assertFalse(newWorker.isAlive());
         }
 
+        Field processLockField = field(TrackingService.class, "STARTUP_STATE_PROCESS_LOCK");
+        Object processLock = processLockField.get(null);
+        Field activeOwnerField = field(TrackingService.class, "activeStartupServiceInstanceId");
+        String oldId = (String) value(oldService, "serviceInstanceId");
+        String newId = (String) value(newService, "serviceInstanceId");
         Method startWorker = TrackingService.class.getDeclaredMethod("startStartupInitializationWorker");
         startWorker.setAccessible(true);
-        startWorker.invoke(oldService);
+        CountDownLatch starterEntered = new CountDownLatch(1);
+        Thread staleStarter;
 
+        synchronized (processLock) {
+            activeOwnerField.set(null, oldId);
+            staleStarter = new Thread(() -> {
+                starterEntered.countDown();
+                try {
+                    startWorker.invoke(oldService);
+                } catch (Exception failure) {
+                    throw new AssertionError(failure);
+                }
+            });
+            staleStarter.start();
+            assertTrue(starterEntered.await(2L, TimeUnit.SECONDS));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2L);
+            while (staleStarter.getState() != Thread.State.BLOCKED
+                    && System.nanoTime() < deadline) {
+                Thread.yield();
+            }
+            assertEquals("startup admission must wait behind the owner-handoff lock",
+                    Thread.State.BLOCKED, staleStarter.getState());
+            activeOwnerField.set(null, newId);
+        }
+
+        staleStarter.join(3000L);
+        assertFalse(staleStarter.isAlive());
         assertSame("a replaced Service must not create a second startup worker",
                 oldWorker, value(oldService, "startupThread"));
         assertEquals(oldAttempts,
