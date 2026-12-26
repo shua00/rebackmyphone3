@@ -2674,3 +2674,18 @@ Governance/status record only. **Production runtime remains unchanged**; no Inte
 - E4 Gate #160's first attempt was a test status-snapshot race; same-SHA attempt 2 passed. The final E4 wait condition now waits for the cache state it asserts. This is a test determinism improvement, not a relaxation of the assertion.
 
 **Next gate:** continue ancestry-first, dependency-closed selective convergence on Integration. F61 G-M26/PR #21 remains isolated and unmerged pending separate explicit approval. Any Production runtime promotion remains a distinct decision with its own acceptance evidence and approval.
+
+
+## 4.9 Integration F65 closeout and INIT-04 Core readiness audit — 2026-12-26
+
+This is a Production authority status record only. It does not merge or promote Integration runtime.
+
+- **Production authority HEAD:** `441f4edb8390b8ad83a3cf32fb1a35ec123c9e69`, unchanged.
+- **Integration F65:** closed with evidence on exact tested code/test SHA `b7edfa6a009db60182589364add7c4ff00b05dfb`; Build #4698 / Run `51955451274`, 10/10 Jobs completed/success. Android 705 tests / 0 failures / 0 errors / 0 skipped; Debug and slim Release builds, API30 process/SQLite isolation and dual-AVD direct UDP smoke passed. E4 Gate 1 #167 / Run `51954664032` passed on final runtime SHA `c053fa7dd434ec3d75ff34ebe16e531e031db916`.
+- **F65 semantics:** Core Service readiness and LAN Listener ingress readiness are separate. F65 adds persisted LAN Listener states and generation/owner-fenced READY/FAILED/DESTROYED publication. Cost: runtime 2 files +145/-0; tests 3 files +85/-2. No new timer, polling, scan, worker, socket, listener, WakeLock or MulticastLock lifetime. No idle-power measurement; no near-zero-energy measurement claim.
+- **Integration currentization:** review baseline before the documentation closeout was `7b129f8ca311e28e46a8953ffdc0e227c866d0fe`; documentation-only audit closeout commit `50209af457d1a067091b8b0de60d6cded8f9d71e`. The eight commits after F65 tested SHA were documentation-only; no runtime/test/workflow change.
+- **Production boundary:** no runtime/test/workflow code from F65 was merged into Production; no PR merge, deployment, APK installation, service restart or real-device/OEM test.
+- **Next convergence item:** INIT-04 Core startup readiness remains unabsorbed. Its read-only review is `READ_ONLY_REVIEWED / ADAPTATION_REQUIRED`; see Integration audit `docs/repair-reviews/DEVICE_FINDER_INIT04_CORE_STARTUP_READINESS_AUDIT_20261226.md`. Candidate startup state adds persistent Core stage/outcome/failure and retry/selfHeal semantics. The audit found foreground-promotion ordering, missing startup-specific retry cap, missing persisted-state assertions, a possible cross-instance stale-writer check/commit race, and missing full-worker Core READY proof with LAN unavailable. Do not absorb the candidate as-is or copy TrackingService wholesale.
+- **Authorization:** any Core readiness runtime/persistent-state implementation requires a separate explicit decision. If approved, reuse the existing one-shot startupThread, preserve F65 LAN state independence, move preference access after foreground promotion, define finite event-driven retries, serialize owner handoff/writes, and add production-entry regressions. No second worker/scheduler or periodic polling.
+
+The Integration workstream and technical progress ledgers carry the detailed batch evidence; this Production entry records the authoritative cross-branch status and boundary.

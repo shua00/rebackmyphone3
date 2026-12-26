@@ -1411,3 +1411,13 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - Cost/energy: 11 files, +386/-13; runtime +102/-9, tests/contracts +284/-4. No new periodic resource/activity; no idle-power measurement.
 
 **Production boundary:** no runtime merge, deployment, APK installation or real-device operation. F61 PR #21 remains OPEN/unmerged pending separate approval. Production promotion requires its own explicit gate.
+
+
+## 1305. Integration F65 LAN Listener readiness closeout and next Core audit — 2026-12-26
+
+- **Status:** F65 `CLOSED_WITH_EVIDENCE` on Integration only; no Production promotion.
+- **Exact evidence:** tested SHA `b7edfa6a009db60182589364add7c4ff00b05dfb`; Build #4698 / Run `51955451274`, 10/10 Jobs success; Android 705 tests / 0 failures / 0 errors / 0 skipped; Debug and slim Release build, API30 process/SQLite and dual-AVD UDP smoke passed. E4 Gate 1 #167 / Run `51954664032` passed on runtime SHA `c053fa7dd434ec3d75ff34ebe16e531e031db916`.
+- **Implementation cost:** 2 runtime files +145/-0; 3 test files +85/-2. Separate LAN ingress state is persisted on state transitions and fenced by current Listener owner/generation. No protocol/schema/dependency/workflow changes or new periodic/runtime resource.
+- **Energy boundary:** event-driven state writes only; no added polling, timer, scan, network traffic, worker, Listener, Socket, WakeLock or MulticastLock lifetime. No idle-power measurement.
+- **Production boundary:** Production HEAD `441f4edb8390b8ad83a3cf32fb1a35ec123c9e69` unchanged; no runtime merge, PR, deploy, install or real-device validation.
+- **Next:** INIT-04 Core startup readiness has a separate read-only review on Integration, status `READ_ONLY_REVIEWED / ADAPTATION_REQUIRED`. Do not absorb candidate Core persistence/retry behavior as-is. It requires explicit approval after the audit's foreground ordering, retry budget, persistence tests, cross-instance writer serialization and full-worker READY gaps are addressed. Detailed review is in the Integration branch audit document.

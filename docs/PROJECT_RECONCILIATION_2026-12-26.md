@@ -29,12 +29,19 @@
 - WS-ARCH：PAUSED；Python Listener 静态审计不等于实施授权。
 - #4029 和 Rescue2 auth/ValueError 继续作为独立问题线，但按用户最新决定不再优先于功能收敛主线。
 
-## 当前唯一接续点
-1. **已完成：F50 最新 CI/AVD 结果已同步**到 Integration 累计台账、续接文档及权威治理文件，状态 CI_VERIFIED / AVD_VERIFIED。
-2. **当前：P0 F51 与 F46/F47/F07 依赖 currentization 已完成初步只读审查**；下一步设计确定性竞态测试 seam/matrix，再决定最小适配切片，不越过单项 runtime 授权边界。
-3. 以最新 integration HEAD 重新核实已审计分支的功能增量、依赖和 disposition；按依赖/风险优先推进吸收，不重复审计已被继承的历史代码。
-4. F48 等待完整 PathPlan/Primary Admission；F60/F61 独立 test-only，F61 先补 G-M26。
-5. 每个批次结束立即更新总控、工作流登记、路线图、专题主记录和下一接续文档。
+## 最新状态校准（2026-12-26；替代下方历史接续点）
+
+### F65
+- Integration F65 LAN Listener readiness 已关闭：tested SHA `b7edfa6a009db60182589364add7c4ff00b05dfb`；Build #4698 / Run `51955451274`，10/10 Jobs success；Android 705 tests / 0 failures / 0 errors / 0 skipped；API30 process/SQLite 与双 AVD UDP smoke 通过。
+- E4 Gate 1 #167 / Run `51954664032` 在最后 runtime SHA `c053fa7dd434ec3d75ff34ebe16e531e031db916` 通过。
+- Production HEAD `441f4edb8390b8ad83a3cf32fb1a35ec123c9e69` 未变更；无 merge、deploy、install 或真机/OEM 验收。
+
+### 当前唯一接续点
+1. INIT-04 Core startup readiness 增量已完成只读审计，状态 `READ_ONLY_REVIEWED / ADAPTATION_REQUIRED`；细节见 Integration 的 `DEVICE_FINDER_INIT04_CORE_STARTUP_READINESS_AUDIT_20261226.md`。
+2. 不直接吸收候选实现。先解决前台提升前 SharedPreferences 访问、startup retry 无专属上限、持久化断言缺失、跨 Service writer check/commit race、完整 worker 成功且 LAN 无 Path 时 Core READY 的测试缺口，以及 selfHeal 生产入口并发测试。
+3. 该 Core readiness 涉及新增持久化状态与重试语义，需用户另行明确批准后才可修改 runtime/tests；若批准，复用当前 one-shot startupThread，不增加第二 worker/scheduler。
+4. PR #21 仍 OPEN/unmerged，需独立批准；F61 G-M26 证据门已通过但不代表 PR 自动获批。
+5. 每个批次仍更新 Production 总控/工作线/路线图、Integration 专题记录和接续文档；通用冷启动提示词不随普通批次更新。
 
 ## 不得越过的边界
 不整分支合并、不覆盖 TrackingService 整文件、不引入重复 timer/worker 或高频轮询；不放宽认证、不改分片尺寸；不执行未获明确授权的 runtime/test/workflow 修改、PR merge、生产同步、安装、部署或设备操作。

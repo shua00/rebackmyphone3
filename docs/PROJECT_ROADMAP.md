@@ -466,3 +466,12 @@ F63 closed on Integration final tested SHA `6ee1609e80f6442f99662c5cbf9f6e86df29
 Evidence: Android 703 pass, Python 646 pass/1 skip, Debug/Release build, API30 process/SQLite, dual-AVD direct UDP; E4 natural discovery, long-message Inbox commits, fragment restart recovery, and ACK after lease revoke all pass. Cost +386/-13 across 11 files (runtime +102/-9; tests/contracts +284/-4). No new product thread/timer/polling/scan/listener/socket/multicast lock or periodic network activity; no idle-power measurement.
 
 **Next:** continue ancestry-first selective convergence on Integration. Keep PR #21 isolated until separately approved. Production remains the authority/governance branch; no runtime promotion is implied by Integration CI success.
+
+
+## 24.13 F65 Integration closeout and INIT-04 Core startup readiness gate — 2026-12-26
+
+F65 is closed with evidence on Integration only: tested SHA `b7edfa6a009db60182589364add7c4ff00b05dfb`, Build #4698 / Run `51955451274`, 10/10 Jobs success, Android 705 tests with zero failures/errors/skips, API30 process/SQLite isolation and dual-AVD direct UDP passed. E4 Gate 1 #167 also passed on the last runtime SHA. The slice adds separate persisted LAN Listener ingress readiness; it does not mark Core startup readiness, Production promotion, or device/OEM verification complete.
+
+The next candidate increment is INIT-04 Core startup readiness. Its read-only audit is `READ_ONLY_REVIEWED / ADAPTATION_REQUIRED`, not implementation authorization. Do not import the candidate TrackingService wholesale. Before any runtime work, resolve the foreground-service promotion ordering, explicit finite event-driven startup retry policy, actual SharedPreferences persistence tests, process-wide serialization of Service-instance ownership and state writes, full-worker Core READY with LAN UNAVAILABLE_NO_PATH proof, and production-entry selfHeal coalescing test. If approved, reuse the existing one-shot startupThread; do not add another worker, scheduler, timer, polling loop or scan.
+
+Production runtime remains unchanged. Integration CI is not a Production promotion gate; Production promotion requires its own explicit approval and acceptance.

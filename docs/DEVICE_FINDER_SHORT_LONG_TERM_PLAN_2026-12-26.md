@@ -86,3 +86,12 @@ Read-only comparison has identified unique candidate deltas F51/F46/F47/F07 that
 The first authorized Primary Listener test-seam scaffold is complete at the CI/dual-AVD level: Build Run `51908033563` passed 10/10 jobs; 663 Android unit tests passed with zero failures/errors/skips; E4 Gate 1 Run `51907829261` passed, including ROLE_READY/durable ACK, Wi-Fi recovery and callback-burst phases. The app-source change exists only on `integration/device-finder-mainline`; this production branch has received documentation currentization only.
 
 F51/F46/F47/F07 remain unresolved as runtime race/recovery work. Four seam tests validate delegation/injection only and must not be used as evidence that the race defects are fixed. The next work item is to design behavior-level deterministic tests, determine which minimal seams are needed, and obtain explicit authorization before any runtime behavior change.
+
+
+## 2026-12-26 branch-convergence update — F65 and INIT-04 Core audit
+
+- F51/F07/F46/F47 and the related Primary Listener lifecycle slices are already closed on Integration; F65 has now closed the separate LAN ingress readiness slice. Do not reopen these completed batches without new evidence.
+- F65 exact tested SHA: `b7edfa6a009db60182589364add7c4ff00b05dfb`; Build #4698 / Run `51955451274`, 10/10 Jobs success; Android 705 tests / zero failures, errors and skips; E4 Gate 1 #167 passed on runtime SHA `c053fa7dd434ec3d75ff34ebe16e531e031db916`.
+- Current next item is the read-only reviewed INIT-04 Core startup readiness increment. Status: `READ_ONLY_REVIEWED / ADAPTATION_REQUIRED`. It is not yet authorized for runtime implementation because it introduces persistent Core state and retry semantics. The candidate's foreground ordering, unbounded-per-wake retry behavior, missing SharedPreferences assertions, possible stale-writer race and lack of full-worker Core READY with LAN unavailable must be addressed first.
+- If separately approved, reuse the current one-shot startupThread, keep Core READY independent of F65 LAN READY, put preference access after foreground promotion, define finite event-driven retry semantics, serialize Service-owner handoff and persistence, and add real worker/persistence/concurrency tests. No second worker, scheduler, timer, polling or scan.
+- Production HEAD `441f4edb8390b8ad83a3cf32fb1a35ec123c9e69` remains unchanged. Integration evidence is not Production promotion or device verification. Full audit: `docs/repair-reviews/DEVICE_FINDER_INIT04_CORE_STARTUP_READINESS_AUDIT_20261226.md` on Integration.
