@@ -1,0 +1,159 @@
+# Device Finder 分支继承关系图与渐进收敛路线（2026-12-26）
+
+> 状态：第一版结构化路线图（基于既有 44 分支谱系/差异盘点；不是 44 分支全量增量审计，也不是合并授权）。
+> 集成基线：此前代码审计基线 `69a035faad62d96dd06499d46d29d7de0b2d80d0`；当前 Integration 文档 HEAD 已推进到 `68d0de93265748a88fccc4115b5e37dd9c18fb68`。两者之间为 docs-only 更新，功能/代码差异仍以 69a 基线及后续明确记录为准。
+> 生产权威：`feature/lan-p2p-v2-only`。本路线仅面向 `integration/device-finder-mainline`。
+
+## 1. 目的与方法
+
+采用 Branch Lineage-First Audit & Small-to-Large Convergence：
+1. 先依据 Git ancestry、merge-base 和已登记 compare 结果建立分支谱系；
+2. 完整继承的分支不重复审查已覆盖历史，只审查相邻节点独有增量；
+3. 按独有功能规模、耦合度、依赖和风险，而非简单按提交总数排序；
+4. 从小型、独立、可验证的增量逐步推进到更完整、更大型的后继分支；
+5. 分支继承只缩小审计范围，不构成代码质量证明或合并批准；
+6. 每项功能分别选择性处置，不整分支合并。
+
+## 2. 当前事实基线
+
+- GitHub 远端分支列表刷新结果：44 个分支，和累计台账登记数量一致。
+- 44 个分支的名称、历史 HEAD、相对旧 integration 基线的 ahead/behind、merge-base、changed-file 数量见累计台账 §10；该表是既有 2026-12-25 谱系快照，不把旧 SHA 伪装成当前 HEAD。
+- 当前 Integration HEAD：`68d0de93265748a88fccc4115b5e37dd9c18fb68`。
+- 既有代码审计基线：`69a035faad62d96dd06499d46d29d7de0b2d80d0`。其后更新为审计文档，不改变 runtime 审计基线。
+- 当前远端分支数刷新只确认数量与分支名快照；本轮未对全部 44 分支重新计算 compare，因此不宣称完成 44 个最新 HEAD 的全量 currentization。
+- 44/44 初始谱系盘点完成 ≠ 44/44 独有功能审计完成。
+
+## 3. 继承关系图（已登记谱系）
+
+### A. INIT-04 / Stage-0 主链
+
+```text
+test/zte-init04-ready-gate-20261216
+  -> test/lan-p2p-recovery-init04-integration-20261217
+  -> test/stage0-three-service-e2e-20261218
+  -> test/stage0-cross-platform-faults-20261218
+```
+
+已登记精确关系：INIT-04→Recovery 54 commits；Recovery→Three-Service 2 commits；Three-Service→Cross-Platform 39 commits。Cross-Platform 是这条线的最终演进审查入口；前三个节点保留阶段性独有增量和证据，不作为四个互不相关的整分支候选。Cross-Platform 与当前 integration 是分叉候选，不是当前 integration 的祖先。
+
+### B. Primary Snapshot / Multipath 主链
+
+```text
+test/primary-snapshot-base-20261210
+  -> fix/primary-snapshot-dispatch-20261210
+  -> test/network-refresh-idempotency-20261212
+  -> test/lan-multipath-acceptance-b-20261213
+  -> test/lan-multipath-runtime-c-20261213
+  -> test/lan-multipath-unified-repair-20261213
+  -> test/stage0-cross-platform-faults-20261218
+```
+
+`test/lan-ap-path-admission-d-20261213` 是 Unified Repair 的前序谱系节点。该线只选一个最终语义入口做完整审查；中间节点只在需要定位功能首次引入、判断增量大小或恢复阶段性证据时回看。不要重复搬运已被后续版本演进的旧实现。
+
+### C. B01 / Startup 主链
+
+```text
+test/init-b01-b12-fault-injection-20261212
+  -> fix/dialer-recovery-selfcheck-20261212
+  -> test/startup-ready-instance-isolation-20261212
+  -> test/trackingservice-network-snapshot-extraction-20261212
+  -> test/lan-p2p-log3776-recovery-20261215
+  -> test/stage0-cross-platform-faults-20261218
+```
+
+以 Cross-Platform 为最终演进入口，按功能首次引入点和后续演进差异分批处理。B12 已有明确测试结论；不重新审查其已完成部分。Dialer Recovery UX 是独立可选项，不应与 Listener/Path 核心吸收捆绑。
+
+### D. Build Identity / Header Safety 线
+
+```text
+fix/source-identity-header-safety-20261213
+  -> fix/rs-ch-minimal-packages-20261213
+```
+
+前者是后者祖先（45 commits）。以 RS/CH final 为最终审查入口，拆成 identity、minimal package、Header Tool、ADB batch 等独立功能批次。F54/F56/F57 安全问题未闭环前不吸收对应实现。
+
+### E. 平行分支（不得假设被上述主链继承）
+
+- `fix/p0-ts-net-01-primary-ingress-lease-20261203`：与 Cross-Platform 平行分叉；保留 F48–F51 等独有增量。Cross-Platform 具备部分相似语义，不代表完整继承。
+- `test/r-discovery-resource-characterization-20261210`：与 Unified Repair/Cross-Platform 平行分叉；部分 Snapshot/Primary 语义在 Cross-Platform 重实现，但不是完整 ancestry。
+- `test/zl03-batch-a/b/c/d-20261223`：各批次不能仅凭名称推断为 PR #17 的线性后继；分别按当前主线差异处置。Batch A 只留 F60 test-only；B/D 已被演进实现覆盖；C 不吸收。
+- `integration/rescue2-fragment-899-regression-20261225`：PR #21，单一测试增量 F61，独立于运行时分支吸收。
+- `test/fragment-build-observability-20261222`：独立 timing/WakeLock 候选；timing 可适配评估，WakeLock 延期。
+- P0 no-WiFi、R-ACK、TS Listener Gate、Rescue2 Diagnostics、PR20 等按台账标记为已存在/已合并/被替代，不重新排成待吸收分支。
+- Audit 分支是审计资产，不是整体吸收候选；archive、main、feature2、VPN filter 等历史/祖先分支不产生新吸收动作。
+
+## 4. 44 分支按谱系归组（索引）
+
+完整 44 项历史 HEAD 和 disposition 以累计审计台账 §10 为唯一细节表。本节只做路线索引，避免复制两份易漂移的 SHA 清单。
+
+| 分组 | 分支 |
+|---|---|
+| 历史/祖先/无需吸收 | archive/rescue2-diagnostics；feature/lan-p2p-v2-only2；fix/lan-p2p-vpn-path-filter；main；test/zl04-target-admission |
+| 生产/集成基线 | feature/lan-p2p-v2-only；integration/device-finder-mainline |
+| INIT-04 / Stage-0 | test/zte-init04-ready-gate；test/lan-p2p-recovery-init04-integration；test/stage0-three-service-e2e；test/stage0-cross-platform-faults |
+| Primary Snapshot / Multipath | test/primary-snapshot-base；fix/primary-snapshot-dispatch；test/network-refresh-idempotency；test/lan-multipath-acceptance-b；test/lan-multipath-runtime-c；test/lan-multipath-unified-repair；test/lan-ap-path-admission-d |
+| B01 / Startup | test/init-b01-b12-fault-injection；fix/dialer-recovery-selfcheck；test/startup-ready-instance-isolation；test/trackingservice-network-snapshot-extraction；test/lan-p2p-log3776-recovery |
+| P0 / Listener parallel | fix/p0-ts-net-01-primary-ingress-lease；fix/p0-ts-net-01-no-wifi-lease |
+| Build Identity | fix/source-identity-header-safety；fix/rs-ch-minimal-packages |
+| ZL03 | integration/zl03-a-d；test/zl03-batch-a；test/zl03-batch-b；test/zl03-batch-c；test/zl03-batch-d |
+| R-Discovery / ACK / Listener | test/r-discovery-resource-characterization；test/r-ack-receipt-race；test/r-ack-retry-gate-cleanup；integration/ts-lc-listener-ack；integration/ts-lc-listener-ack-gate；integration/ts-reg-03-unregister-cleanup；fix/ci-test-lifecycle-races |
+| Rescue2 / PR test | integration/rescue2-receive-regression；integration/rescue2-fragment-899-regression；test/rescue2-fragment-diagnostics |
+| 其他独立候选 | audit/lan-p2p-third-party-package；test/fragment-build-observability；fix/dialer-recovery-selfcheck |
+
+> 注：上表是分组索引，某些分支具有跨主题关系；44 项的准确唯一清单以 §10 为准。重复出现的主题归类不代表增加分支计数。
+
+## 5. 小到大收敛建议顺序
+
+以下是审查/吸收候选顺序，不是自动实施或合并授权。
+
+### Stage 0 — 已完成成果排除，先清理候选池
+
+- 不重复：P19 三项、NSP-01/02、ZL-03 A/B/D、ZL-04 B1–B4/B3.1-C、BATCH-AVD-01、PR #20、Rescue2 Fragment Diagnostics。
+- 不重复搬运已在 integration 的 ServiceRegistrationGate、ACK Receipt 核心、当前 Fragment PayloadCache/WindowBuilder、OutboxWakePlanner、FileLogger 等演进实现。
+- 先把已完成、已替代、已否决和未审查的状态从候选池分开。
+
+### Stage 1 — 小型独立增量（优先形成首批）
+
+1. **F60 — ZL03 Batch A Store race test-only**：仅补 ACK 在 build admission 后、attempt reservation 前到达的精确竞态测试；不搬运 Batch A runtime。
+2. **F61 — PR #21 899-byte chat.fragment test-only**：只考虑测试增量；先补 G-M26（invalid packet 使用唯一 message_id，并断言无 ACK、无 Inbox row、随后合法包仍成功），排除分支专属 workflow filter。PR #21 仍需独立用户批准后才吸收。
+3. **P0 F48–F51**：从平行 P0 Primary Listener 分支只提取当前 Cross-Platform 与 integration 均缺失的独立行为；不要 cherry-pick 146 commits 或替换 TrackingService 整文件。F48–F51 的依赖是完整 Path Plan/Primary Admission/Listener Lease 语义；按一个可验证的 Listener contract 子批次组织。
+4. **小型测试补充**：从已审计的 P0/Fragment/ACK 候选中，仅挑与当前主线接口兼容、可单独验证的测试意图；先确认未被现有测试覆盖。
+
+### Stage 2 — 中型基础功能线（逐项推进）
+
+1. **B01 / Startup / Ownership**：以 Cross-Platform 最终入口为参考，复用 B12 已确认成果；只处理当前缺失的 Owner fence、启动失败恢复、READY/STARTING 和 Snapshot-only rebind 增量。
+2. **Primary Snapshot / Multipath**：按 coherent snapshot → PathSet conflict isolation → Primary selection/fingerprint → Admission → listener rebind 的依赖顺序；旧中间分支不重复审查，聚焦最终演进实现与当前主线差异。
+3. **Fragment ACK/Retry**：在当前 Path A→B 真实发送路径上处理 U10 selective-hole/duplicate ACK bitmap progress、U11 attempt reservation identity、U12 quota fairness；不覆盖已完成 ACK Receipt 核心，不破坏 timeout-tail recovery。
+
+### Stage 3 — 大型跨模块集成分支
+
+1. **Cross-Platform / PR #19 Stage-0**：作为多条继承链的最终集成入口，按 Stage 2 已稳定的功能逐项提取；不整体合并 173 files/1407 historical commits。
+2. **Python Recovery / Endpoint Authority**：先解决 U39 observation provenance、U28 atomic Peer/Path/Lease snapshot 与 send authorization，再做 deadline/event worker、Stop Event、service lifecycle 和 port/DB isolation。保持窄组件接口，不把复杂度堆入 TrackingService。
+3. **Three-service E2E**：等运行时配置/生命周期 seam 可控后，组合 proxy/shared DB/378-517 fragments/rescue2 reverse send/all-service graceful shutdown。
+
+### Stage 4 — 独立安全/运维工作线
+
+1. Build Identity：先 F54 dependency closure 与 symlink integrity，再选择性吸收 identity/minimal package。
+2. Header Tool：先修 F56 backup-root symlink escape 和批量写入 rollback。
+3. ADB batch：F57 token host validation、下载/ZIP 解压资源上限未解决前不吸收。
+4. Diagnostic Bundle：最后处理，前置条件为脱敏、容量、上传 consent、失败隔离和内存边界。
+
+## 6. 当前推荐首批
+
+**推荐先进入 F60 + F61 + P0 F48–F51 的“候选适配审查批次”，但不把三者混成一个代码提交。**
+
+- F60/F61 是小型 test-only 增量，可先单独核对当前测试接口和 G-M26；是否吸收需用户批准。
+- P0 F48–F51 是小于 Cross-Platform 的独立 runtime delta，但必须先明确 Path Plan/Listener Admission 前置条件和逐项测试；不建议现在直接 cherry-pick。
+- 若目标是尽快推进 runtime 功能，P0 F48–F51 是第一条值得继续的实现审查线；若目标是先建立最小安全吸收闭环，先完成 F60/F61 测试候选审查。
+
+## 7. 尚未完成与风险边界
+
+- 44 分支最新 HEAD/compare 快照尚未全量 currentize；本轮刷新了分支数量和名称，但没有重算 44 个 compare。
+- B01、Multipath 两条继承链的所有相邻节点 ahead/behind 数字尚未在本版逐对重算；沿用既有台账谱系结论。
+- 仍未完成全部 44 个独有增量审计；特别是 Cross-Platform 173-path currentization/PR19、U39/U28/Python Worker、P0 F48–F51 的当前基线适配仍有工作。
+- Stage0 仍不是 Exit；WS-ARCH 仍 PAUSED。
+- 本路线不批准 PR merge、runtime 修改、部署或生产同步。
+
+## 8. 下一接续点
+
+下一步先做 **P0 F48–F51 的最小独有增量切分和依赖核实**，同时将 F60/F61 保持为独立 test-only 候选。先复核当前 integration 的 Path Plan/Primary Admission/Listener Lease 入口与 P0 对应方法，再形成按功能的适配清单、测试矩阵和建议批次。不要重新审计 P0 的 146 个提交，不要重新审计 Cross-Platform 的全部 1407 个提交，不要重做已完成的 P19/NSP/ZL03/ZL04/BATCH-AVD-01/PR20。
