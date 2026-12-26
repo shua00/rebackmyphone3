@@ -1,8 +1,10 @@
 # Device Finder Integration Continuation — 2026-12-26
 
 ## Latest verified baseline
-- Integration HEAD: 9c36de33b75b7caafd31d68b324ea22406a79f4c.
+- Integration branch HEAD after documentation closeout: f467b5ec529aec96a9d95cf1926a175aefa152af (docs-only; no runtime/test/workflow changes).
+- E4 Gate 1 tested Integration HEAD: 9c36de33b75b7caafd31d68b324ea22406a79f4c.
 - Runtime implementation baseline for F50: 43938e777c6c56c414f623357f9ff163e307243c.
+- F51 currentization source review was based on Integration HEAD 0e6ef033aebc4ecd0221542e947ae516830336de; the current TrackingService Blob remains fbb4d4d0148aca2ad29eb5ea1a54a6268ec8f104.
 - Build Run 51901351299: success, 10/10 Jobs.
 - E4 Gate 1 Run 51905571090: success; Job 160478760357 all steps success.
 - Artifact 17895267391, 236845 bytes, SHA-256 79b33b475b989d996097c2345a47f3a3a9a168a06482055a609ce5a58551f24f.
