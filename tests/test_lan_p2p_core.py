@@ -4562,6 +4562,26 @@ class PythonFixedTargetImmediateDispatchTests(unittest.TestCase):
             release_peer.set()
             dispatcher.close()
 
+    def test_bounded_packet_dispatcher_preserves_os_ingress_path_outside_wire_fields(self):
+        from lan_p2p_core import BoundedPacketDispatcher
+        received = queue.Queue()
+        ingress_path = object()
+
+        def handler(envelope, sock, addr):
+            received.put((envelope.get("type"), envelope.ingress_path,
+                          "_df_ingress_path" in envelope))
+
+        dispatcher = BoundedPacketDispatcher(handler, "test-ingress-path")
+        try:
+            self.assertTrue(dispatcher.submit(
+                {"type": "peer.ack"}, None, None, ingress_path=ingress_path))
+            packet_type, captured_path, wire_field_present = received.get(timeout=1)
+            self.assertEqual("peer.ack", packet_type)
+            self.assertIs(ingress_path, captured_path)
+            self.assertFalse(wire_field_present)
+        finally:
+            dispatcher.close()
+
     def test_bounded_packet_dispatcher_rejects_overflow_without_unbounded_queueing(self):
         from lan_p2p_core import BoundedPacketDispatcher
         message_started = threading.Event()
@@ -4590,6 +4610,9 @@ class PythonFixedTargetImmediateDispatchTests(unittest.TestCase):
                 source = (repo_root / filename).read_text(encoding="utf-8")
                 self.assertIn("BoundedPacketDispatcher(", source)
                 self.assertIn("_V2_PACKET_DISPATCHER.submit(envelope", source)
+                self.assertIn("enable_packet_info(", source)
+                self.assertIn("recv_datagram_with_path(", source)
+                self.assertIn("ingress_path=ingress_path", source)
                 listener = source[source.index("def udp_listener():"):]
                 listener = listener.split("\ndef ", 1)[0]
                 self.assertNotIn("_handle_authenticated_v2_packet(envelope,", listener)
