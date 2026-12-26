@@ -2,8 +2,8 @@ import unittest
 from pathlib import Path
 
 
-class DispatchFailureRouteRevocationContractTest(unittest.TestCase):
-    def test_real_primary_send_failure_revokes_only_exact_path_before_fallback(self):
+class DispatchFailureOutboundSuppressionContractTest(unittest.TestCase):
+    def test_real_primary_send_failure_suppresses_only_exact_path_before_fallback(self):
         tracking = Path(
             "app/src/main/java/com/example/devicefinder/TrackingService.java"
         ).read_text(encoding="utf-8")

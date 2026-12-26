@@ -239,3 +239,14 @@ Refresh the remaining candidate queue by ancestry and workstream registration, t
 - F61 G-M26 evidence gate remains closed on its isolated test branch; PR #21 remains OPEN/unmerged and still requires separate explicit approval before absorption.
 - Next: refresh the remaining candidate queue by Git ancestry and choose the next independent dependency-closed slice. Do not promote any of these Integration runtime changes to Production without the separate promotion gate.
 
+
+
+## Latest handoff refresh — 2026-12-26 (F63 Peer×Path dispatch suppression closeout)
+
+- F63 closed on Integration final tested SHA `8c46d8948f0136ad42dd985261966050745efae3`; Build #4682 / Run `51948334386` passed 10/10 jobs. Android 703/703 pass, Python 646 pass / 1 existing skip, Debug/Release build pass, API30 process/SQLite checks pass, and dual-AVD direct UDP smoke pass.
+- E4 Gate 1 #161 / Run `51948334398` passed: natural discovery admits one message-scoped recipient only after authenticated chat.ack; 2700-character delivery, receiver restart fragment recovery (bitmap 111111111), and ACK after lease revocation all pass. Gate #160 attempt 1 was a status-snapshot timing race; same-SHA attempt 2 passed, and #161 includes the stronger wait condition.
+- F63 keeps a failed Peer×Path route current for reverse ACK ingress but suppresses it from outbound selection. Partial fragment sends preserve route authority; exact current route identity prevents stale failure from suppressing a replacement. Single-listener cached-endpoint fallback cannot bypass suppression. Fresh authenticated peer.ack clears it.
+- F63 cost: 11 files, +386/-13 (runtime +102/-9; tests/contracts +284/-4). No new production resources or periodic activity; no idle-power measurement. Production runtime remains untouched.
+- F61 G-M26/PR #21 remains isolated and unmerged pending separate approval.
+- Next: refresh candidate queue by Git ancestry and take one dependency-closed slice at a time; no Production runtime promotion without its separate explicit gate.
+

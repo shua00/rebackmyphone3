@@ -54,8 +54,8 @@ final class LanChatRetryPolicy {
 
     /** Enforce the configured peer-discovery cooldown unless a real path reset set lastAt to zero. */
     /**
-     * Reopen discovery only when a concrete dispatch failure revoked its route and
-     * no other authenticated path remains for that peer.
+     * Reopen discovery only when a concrete dispatch failure suppressed its route for
+     * outbound selection and no other authenticated outbound path remains for that peer.
      */
     static boolean shouldResetDiscoveryAfterDispatchFailure(
             boolean routeSuppressed, boolean alternateRouteAvailable) {

@@ -290,3 +290,18 @@ Final Integration SHA `e45bb4f71e8c75fd9eae148de718e7f8ce100f1f`; four files, +2
 Energy review: no new product thread, scheduler, timer, polling, scan, listener/socket, multicast-lock or idle-network activity. New SQLite/DatagramSocket fixtures are test-only. No idle-power measurement. Production runtime remains untouched; no deployment/device operation.
 
 **Next:** continue ancestry-first selective convergence on the next independent candidate. Keep PR #21 gated and unabsorbed pending separate approval.
+
+
+## 20. F63 Peer×Path outbound suppression preserves reverse ACK authority (2026-12-26)
+
+The selected source was the later B→C→D multipath descendant `test/lan-multipath-unified-repair-20261213` (HEAD `81404edc6b0be905a943d72bed38e48c9823b9c0`, merge base `3f48995e857212dd42b94063f9e2e398511f8161`, 1038 ahead / 954 behind Integration). Only exact-path dispatch-failure handling was extracted; no branch-wide merge occurred.
+
+An initial implementation removed the failed Peer×Path route. The real send-entry fallback regression showed that this also removed authenticated reverse ACK authority: Path A's outbound send could fail while the peer still returned valid fragment ACKs over Path A after Path B delivered the message. The final design therefore marks only the exact current PeerRoute as outbound-suppressed, not deleted. The current Registry binding remains valid for ACK ingress. Primary and fallback selectors exclude suppressed routes; the send-boundary guard also prevents the single-listener SQLite cached-endpoint fallback from bypassing suppression. Partial dispatch keeps the route; a fresh authenticated peer.ack creates a new route and clears suppression. Stale failure cannot suppress a replacement route.
+
+If another authenticated outbound path exists, it is selected without discovery reset. If no alternate remains, the existing discovery cooldown is reset and the next Outbox wake/event may rediscover; no immediate scan or new timer is created.
+
+Final tested SHA `8c46d8948f0136ad42dd985261966050745efae3`; 11 files, +386/-13. Build #4682 Run `51948334386`: 10/10 success, Android 703 pass, Python 646 pass/1 skip, Debug/Release build, API30 E4 process/SQLite and dual-AVD direct UDP smoke pass. E4 Gate 1 #161 Run `51948334398` passed natural discovery, long-message delivery, fragment-restart recovery and ACK-after-lease-revoke. E4 Gate #160's initial failure was a test observation race; same-SHA rerun passed and the final test waits for the asserted cache state.
+
+Energy review: one in-memory route suppression flag and checks at existing selectors/send gate only. No new thread, scheduler, timer, polling, scan, listener, socket, multicast lock or periodic traffic. Listener lifetime is unchanged; no idle-power measurement.
+
+**Next:** ancestry-first selective convergence on the next independent candidate. PR #21 remains gated; Production runtime is not promoted.

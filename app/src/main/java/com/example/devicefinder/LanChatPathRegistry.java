@@ -340,8 +340,10 @@ public final class LanChatPathRegistry {
      * ownership at the send boundary and treat a failed check as a stale-path retry.
      */
     /**
-     * Record a real UDP dispatch failure against only the exact Peer×Path binding that
-     * failed. A stale caller cannot evict a replacement route, another peer, or another path.
+     * Record a real UDP dispatch failure against only the exact current Peer×Path binding.
+     * Suppress that endpoint for outbound selection while retaining its authenticated
+     * binding for reverse ACK ingress. A stale caller cannot suppress a replacement route,
+     * another peer, or another path.
      */
     public synchronized boolean recordDispatchFailure(RouteBinding failedBinding) {
         if (failedBinding == null || failedBinding.route == null || failedBinding.listener == null)
