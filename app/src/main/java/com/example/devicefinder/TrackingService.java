@@ -296,6 +296,8 @@ public class TrackingService extends Service implements LocationListener {
     public static volatile int GLOBAL_BATTERY_LEVEL = -1;
 
     private volatile boolean serviceDestroyed = false;
+    // [TS][2026-12-26][F66] Core readiness is independent of LAN Listener readiness.
+    private volatile boolean startupReady = false;
     // Serializes system callback/location registration with service teardown.
     private final Object singleLocationRequestLock = new Object();
     private final ServiceRegistrationGate registrationGate = new ServiceRegistrationGate();
