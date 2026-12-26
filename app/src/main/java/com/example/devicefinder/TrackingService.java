@@ -212,6 +212,18 @@ public class TrackingService extends Service implements LocationListener {
     private static final String PREF_LAN_LISTENER_STATE = "lan_listener_state_v1";
     private static final String PREF_LAN_LISTENER_DETAIL = "lan_listener_detail_v1";
     private static final String PREF_LAN_LISTENER_UPDATED_AT = "lan_listener_updated_at_v1";
+    private volatile String startupStage = "NOT_STARTED";
+    private volatile String startupOutcome = "NOT_STARTED";
+    private volatile String startupFailure = "";
+    private static final String PREF_STARTUP_STAGE = "startup_stage_v1";
+    private static final String PREF_STARTUP_OUTCOME = "startup_outcome_v1";
+    private static final String PREF_STARTUP_FAILURE = "startup_failure_v1";
+    private static final String PREF_STARTUP_UPDATED_AT = "startup_updated_at_v1";
+    private static final String PREF_STARTUP_INSTANCE = "startup_instance_v1";
+    private static final String PREF_STARTUP_ATTEMPTS = "startup_attempts_v1";
+    private static volatile String activeStartupServiceInstanceId = "";
+    private final Object startupStateLock = new Object();
+
     private AlarmManager alarmManager;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
@@ -284,6 +296,8 @@ public class TrackingService extends Service implements LocationListener {
     public static volatile int GLOBAL_BATTERY_LEVEL = -1;
 
     private volatile boolean serviceDestroyed = false;
+    // [TS][2026-12-26][F66] Core readiness is independent of LAN Listener readiness.
+    private volatile boolean startupReady = false;
     // Serializes system callback/location registration with service teardown.
     private final Object singleLocationRequestLock = new Object();
     private final ServiceRegistrationGate registrationGate = new ServiceRegistrationGate();
@@ -630,6 +644,14 @@ public class TrackingService extends Service implements LocationListener {
     private Thread watchdogThread;
     // Retain the one-shot startup worker so Service teardown can cancel it.
     private volatile Thread startupThread;
+    // F66: Core startup retries are bounded and triggered only by existing self-heal events.
+    private static final int MAX_STARTUP_ATTEMPTS_PER_SERVICE = 2;
+    private static final Object STARTUP_STATE_PROCESS_LOCK = new Object();
+    private volatile int startupAttemptCount = 0;
+    private volatile boolean startupWorkerRunning = false;
+    private final java.util.concurrent.atomic.AtomicBoolean selfHealPendingDuringStartup =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
 
     // ★ [核心优化] 2026-11-04 全局同步锁与键值，用于持久化“上次成功上报时间”，解决冷启动看门狗失效问题
     private static final Object FILE_LOCK = new Object();
@@ -927,12 +949,103 @@ public class TrackingService extends Service implements LocationListener {
                         + (detail == null || detail.isEmpty() ? "" : " " + detail));
     }
 
+
+    private void archivePreviousStartupStateLocked() {
+        try {
+            SharedPreferences prefs = getSharedPreferences("device_finder_prefs", MODE_PRIVATE);
+            String previousInstance = prefs.getString(PREF_STARTUP_INSTANCE, "");
+            String previousOutcome = prefs.getString(PREF_STARTUP_OUTCOME, "");
+            if (previousInstance.isEmpty() || serviceInstanceId.equals(previousInstance)
+                    || previousOutcome.isEmpty() || "NOT_STARTED".equals(previousOutcome)
+                    || "READY".equals(previousOutcome)) return;
+            prefs.edit()
+                    .putString("startup_previous_stage_v1",
+                            prefs.getString(PREF_STARTUP_STAGE, "UNKNOWN"))
+                    .putString("startup_previous_outcome_v1",
+                            "RUNNING".equals(previousOutcome) ? "INTERRUPTED" : previousOutcome)
+                    .putString("startup_previous_failure_v1",
+                            "RUNNING".equals(previousOutcome)
+                                    ? "Previous Service instance ended before READY"
+                                    : prefs.getString(PREF_STARTUP_FAILURE, ""))
+                    .putLong("startup_previous_updated_at_v1",
+                            prefs.getLong(PREF_STARTUP_UPDATED_AT, 0L))
+                    .apply();
+        } catch (Exception ignored) {
+            FileLogger.logD("SERVICE", "Previous startup state archive unavailable");
+        }
+    }
+
+    private boolean ownsStartupState() {
+        return serviceInstanceId.equals(activeStartupServiceInstanceId);
+    }
+
+    private void persistStartupStateLocked() {
+        // Caller may hold startupStateLock; process lock makes owner handoff and write atomic.
+        synchronized (STARTUP_STATE_PROCESS_LOCK) {
+            if (!ownsStartupState()) return;
+            try {
+                SharedPreferences.Editor editor =
+                        getSharedPreferences("device_finder_prefs", MODE_PRIVATE).edit()
+                                .putString(PREF_STARTUP_STAGE, startupStage)
+                                .putString(PREF_STARTUP_OUTCOME, startupOutcome)
+                                .putString(PREF_STARTUP_FAILURE, startupFailure)
+                                .putLong(PREF_STARTUP_UPDATED_AT, System.currentTimeMillis())
+                                .putString(PREF_STARTUP_INSTANCE, serviceInstanceId)
+                                .putInt(PREF_STARTUP_ATTEMPTS, startupAttemptCount);
+                if (Looper.myLooper() == Looper.getMainLooper()) editor.apply();
+                else if (!editor.commit()) {
+                    FileLogger.logD("SERVICE", "Startup state commit returned false");
+                }
+            } catch (Exception e) {
+                FileLogger.logD("SERVICE", "Startup state persistence unavailable: "
+                        + e.getClass().getSimpleName());
+            }
+        }
+    }
+
+    /** [TS][2026-12-26][F66] Test seam; production behavior is intentionally a no-op. */
+    void onStartupStageTransition(String stage) {
+        // Intentionally empty.
+    }
+
+    private void recordStartupStage(String stage) {
+        synchronized (startupStateLock) {
+            if (serviceDestroyed || "DESTROYED".equals(startupOutcome)
+                    || !ownsStartupState() || stage == null) return;
+            startupStage = stage;
+            startupOutcome = "RUNNING";
+            startupFailure = "";
+            persistStartupStateLocked();
+        }
+        onStartupStageTransition(stage);
+    }
+
+    static boolean shouldRetryStartupInitialization(
+            boolean ready, boolean workerRunning, boolean destroyed,
+            int attempts, int maxAttempts, String outcome) {
+        return !ready && !workerRunning && !destroyed && attempts < maxAttempts
+                && ("FAILED".equals(outcome) || "INTERRUPTED".equals(outcome)
+                    || "ABORTED".equals(outcome));
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
         // Foreground promotion is the only startup operation kept synchronous:
         // Android requires it immediately after startForegroundService().
         startForegroundNotification();
+        // F66: initialize persisted Core readiness only after foreground promotion.
+        synchronized (STARTUP_STATE_PROCESS_LOCK) {
+            activeStartupServiceInstanceId = serviceInstanceId;
+            archivePreviousStartupStateLocked();
+            startupReady = false;
+            startupStage = "SERVICE_CREATED";
+            startupOutcome = "RUNNING";
+            startupFailure = "";
+            startupAttemptCount = 0;
+            persistStartupStateLocked();
+        }
+
         // Persist UNKNOWN only after foreground promotion so preference initialization
         // cannot delay the Android foreground-service deadline.
         lanListenerState = "UNKNOWN";
@@ -960,14 +1073,32 @@ public class TrackingService extends Service implements LocationListener {
         // ran provider queries, network registration, package-manager changes and
         // scheduler IPC on the UI thread. Keep the UI responsive with one bounded,
         // one-shot worker. No periodic startup thread or polling is introduced.
-        startupThread = new Thread(() -> {
+        startStartupInitializationWorker();
+    }
+
+
+    private void startStartupInitializationWorker() {
+        synchronized (startupStateLock) {
+            if (serviceDestroyed || "DESTROYED".equals(startupOutcome) || startupWorkerRunning
+                    || startupAttemptCount >= MAX_STARTUP_ATTEMPTS_PER_SERVICE) return;
+            startupAttemptCount++;
+            startupWorkerRunning = true;
+            startupReady = false;
+            startupStage = "WORKER_START";
+            startupOutcome = "RUNNING";
+            startupFailure = "";
+            persistStartupStateLocked();
+        }
+        Thread worker = new Thread(() -> {
             long startupStartedAt = SystemClock.elapsedRealtime();
             try {
+                recordStartupStage("SELF_CHECK");
                 FileLogger.log(this, "SERVICE", "🚀 后台启动初始化开始");
                 logStartupSelfCheck();
 
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
 
+                recordStartupStage("POWER_AND_NETWORK_RESOURCES");
                 PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
                 if (pm != null) {
                     wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DeviceFinder::WakeLock");
@@ -986,6 +1117,7 @@ public class TrackingService extends Service implements LocationListener {
                 }
 
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                recordStartupStage("ALARM_AND_JOB_SCHEDULERS");
                 alarmManager = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
                 if (alarmManager != null) {
                     scheduleKeepAliveJob();
@@ -1006,6 +1138,7 @@ public class TrackingService extends Service implements LocationListener {
                 }
 
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                recordStartupStage("SENSOR_DISCOVERY");
                 sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
                 if (sensorManager != null) {
                     motionSensor = sensorManager.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION);
@@ -1022,9 +1155,15 @@ public class TrackingService extends Service implements LocationListener {
 
                 // Location registration and ConnectivityManager IPC run off the UI thread.
                 // Location callbacks are explicitly delivered on the main Looper.
+                recordStartupStage("LOCATION_AND_NETWORK_OBSERVERS");
                 requestSingleLocationAndReport();
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
                 registerNetworkCallback();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP
+                        && (!networkCallbacksRegistered || networkCallback == null
+                            || wifiLanNetworkCallback == null)) {
+                    throw new IllegalStateException("Required network observers were not registered");
+                }
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
                 registerLanHotspotStateReceiver();
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
@@ -1070,16 +1209,56 @@ public class TrackingService extends Service implements LocationListener {
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
                 KeepAliveJobService.scheduleJob(this);
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                recordStartupStage("READY_GATES");
                 startWatchdog();
+                if (!isForegroundStarted) {
+                    throw new IllegalStateException("Foreground service promotion did not succeed");
+                }
+                synchronized (startupStateLock) {
+                    if (!serviceDestroyed && !"DESTROYED".equals(startupOutcome) && ownsStartupState()) {
+                        startupReady = true;
+                        startupStage = "READY";
+                        startupOutcome = "READY";
+                        startupFailure = "";
+                        persistStartupStateLocked();
+                    }
+                }
                 FileLogger.log(this, "SERVICE", "后台启动初始化完成 elapsedMs="
                         + (SystemClock.elapsedRealtime() - startupStartedAt));
             } catch (Exception e) {
+                synchronized (startupStateLock) {
+                    if (!serviceDestroyed && !"DESTROYED".equals(startupOutcome) && ownsStartupState()) {
+                        startupReady = false;
+                        startupOutcome = "FAILED";
+                        startupFailure = e.getClass().getSimpleName() + ": "
+                                + (e.getMessage() == null ? "" : e.getMessage());
+                        if (startupFailure.length() > 256) startupFailure = startupFailure.substring(0, 256);
+                        persistStartupStateLocked();
+                    }
+                }
                 FileLogger.log(this, "SERVICE", "后台启动初始化异常: "
                         + e.getClass().getSimpleName() + ": " + e.getMessage());
+            } finally {
+                boolean replay;
+                synchronized (startupStateLock) {
+                    startupWorkerRunning = false;
+                    if (!serviceDestroyed && "RUNNING".equals(startupOutcome)) {
+                        startupOutcome = "ABORTED";
+                        startupFailure = "Startup worker exited before READY";
+                    }
+                    persistStartupStateLocked();
+                    replay = selfHealPendingDuringStartup.getAndSet(false);
+                }
+                if (replay && !serviceDestroyed) {
+                    handler.post(() -> {
+                        if (!serviceDestroyed) scheduleSelfHeal("startup-settled");
+                    });
+                }
             }
         }, "TrackingService-Startup");
-        startupThread.setPriority(Thread.NORM_PRIORITY - 1);
-        startupThread.start();
+        worker.setPriority(Thread.NORM_PRIORITY - 1);
+        startupThread = worker;
+        worker.start();
     }
 
     private void startWatchdog() {
@@ -1637,6 +1816,16 @@ public class TrackingService extends Service implements LocationListener {
             return;
         }
         try {
+        if (startupWorkerRunning) {
+            selfHealPendingDuringStartup.set(true);
+            return;
+        }
+        if (!startupReady && shouldRetryStartupInitialization(
+                false, startupWorkerRunning, serviceDestroyed,
+                startupAttemptCount, MAX_STARTUP_ATTEMPTS_PER_SERVICE, startupOutcome)) {
+            startStartupInitializationWorker();
+            return;
+        }
             try {
                 try { startForegroundNotification(); } catch (Exception ignored) {}
 
@@ -12111,6 +12300,13 @@ public class TrackingService extends Service implements LocationListener {
 
     @Override
     public void onDestroy() {
+        synchronized (startupStateLock) {
+            startupReady = false;
+            startupOutcome = "DESTROYED";
+            startupStage = "DESTROYED";
+            startupFailure = "Service onDestroy";
+            persistStartupStateLocked();
+        }
         // Close the registration fence before any teardown work can race a new platform registration.
         registrationGate.close();
         super.onDestroy();
