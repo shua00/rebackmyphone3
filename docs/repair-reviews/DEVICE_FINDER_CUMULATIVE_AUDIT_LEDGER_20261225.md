@@ -2480,3 +2480,15 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 
 ### 下一步
 按 production 权威路线：#4029 red/green → Rescue2 同包认证对照 → CI/AVD 矩阵补缺 → 阶段性真机 → PR19 逐行 currentize 后按 POSIX → Windows server2 → Windows Listener 推进。不得把本节视为实现或合并授权。
+
+
+## 27. 分支谱系优先审计与小到大收敛规则（2026-12-26）
+
+长期治理规则已由 production 权威文档确立：`docs/BRANCH_LINEAGE_FIRST_CONVERGENCE.md`。本台账后续执行必须遵守：
+- 先核实 Git ancestry、merge-base、继承完整性和相邻谱系节点，再审查独有增量；不得把 44 个分支默认当成 44 次互不相关的全量代码审计。
+- 完整继承的后续分支只对相对前序节点新增的代码、测试和语义做增量审查；对 cherry-pick/rebase/压缩提交/部分继承须额外核对 patch 与行为等价性。
+- 默认小型、独立、低耦合分支先行，再推进中型和大型、高集成度分支；依赖和风险可调整顺序。
+- 每项增量明确登记 ABSORB/PARTIAL/SUPERSEDED/REJECT/DEFER/NO_DELTA/UNREVIEWED；继承关系不等于质量证明，不等于批准合并。
+- 已吸收、已被主线演进替代或已否决的内容不重复搬运；只有基线变化或新证据推翻原结论时才重开，并记录原因。
+
+**本轮状态**：这是治理规则确认，不是 44 分支继承图/吸收排序已完成。下一项是复用现有清点和专题结果，整理“继承关系图 + 独有增量规模 + 依赖 + 小到大吸收顺序”。不重扫全部分支；不重做已完成 P19、NSP、ZL-03/04、BATCH-AVD-01、PR20 和已完成专题审计。
