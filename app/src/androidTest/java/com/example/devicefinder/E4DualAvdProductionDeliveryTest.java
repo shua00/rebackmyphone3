@@ -335,7 +335,8 @@ public final class E4DualAvdProductionDeliveryTest {
                     beforeAckCommit.getString("sendFailure", "").isEmpty());
             if (beforeAckCommit.getInt("ackIngressPacketsObserved") >= 1
                     && beforeAckCommit.getBoolean("routeBindingCurrent")
-                    && beforeAckCommit.getInt("peerRowCount") >= 1) break;
+                    && beforeAckCommit.getInt("peerRowCount") >= 1
+                    && beforeAckCommit.getBoolean("verifiedPeerCacheContains")) break;
             Thread.sleep(50L);
         }
         assertNotNull(beforeAckCommit);
