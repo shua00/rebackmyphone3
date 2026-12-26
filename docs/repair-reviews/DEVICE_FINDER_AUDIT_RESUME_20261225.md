@@ -543,3 +543,19 @@ Continue with PR19 173-row current-baseline currentization. Do not restart compl
 - Next: F51/F46/F47/F07 dependency currentization and race-matrix review, followed by orderly selective branch feature convergence. F48 waits for complete PathPlan/Primary Admission. F60/F61 remain separate test-only candidates; PR #21 requires G-M26 and separate approval.
 - The latest user decision supersedes earlier #4029-first queue: #4029 and Rescue2 auth/ValueError remain independent issue tracks but are not the current top priority ahead of feature convergence.
 - Continue updating this resume file, cumulative ledger, branch convergence map, P0 slice plan, and production-authoritative governance docs at each meaningful state transition.
+
+
+## 38. P0 lifecycle currentization and next test gate (2026-12-26)
+
+Integration source Blob fbb4d4d0148aca2ad29eb5ea1a54a6268ec8f104 (HEAD at review start 0e6ef033aebc4ecd0221542e947ae516830336de) was compared with P0 candidate Blob 42b94d5f778d8e567b11dfa28399823b935f502e (branch HEAD 6fec8eb5b8198e57c8f9e1939436fe4f9cd16648). Merge-base 74cce04635644a6e783254684bf1a93cfd835304; P0 ahead 146 / behind 1382.
+
+Findings:
+- F51: Integration checks isStopRequested after revoke has called requestStop; genuine listener failures may never increment backoff. P0 snapshots before cleanup.
+- F07: Integration anonymous delayed retry; P0 replaceable pending Runnable with identity checks and cancellation.
+- F46: Integration Thread.start failure cleans then rethrows; P0 distinguishes generation handoff from same-generation failure and retries.
+- F47: Integration pre-start attach/start admission failures can return without generation handoff; P0 retries admission if generation changed.
+- P0's Python static contract suite has 12 tests; the inspected Java backoff test is shared with Integration and only covers delay arithmetic. No deterministic Java race tests for these lifecycle cases were found.
+- P0 lock-release code predates F50 owner-aware MulticastLock changes. Any adaptation must preserve current F50 exact-owner release.
+- Status REVIEWED / ADAPTATION_REQUIRED; no runtime authorization.
+
+Next: design the dynamic test seam and race matrix before proposing the smallest F51/F46/F47/F07 adaptation slice. Keep #4029 and Rescue2 auth/ValueError separate from the current feature-convergence priority.

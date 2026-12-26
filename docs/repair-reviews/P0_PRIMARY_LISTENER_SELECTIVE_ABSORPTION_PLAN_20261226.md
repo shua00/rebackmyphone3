@@ -117,3 +117,21 @@ F50 now has CI_VERIFIED / AVD_VERIFIED evidence:
 Proceed with F51 failure accounting and its dependency-connected F46/F47/F07 lifecycle contract. Start read-only: compare current Integration source to P0 candidate, identify exact ownership/generation/lease semantics, and specify race tests for genuine failure vs intentional stop, stale Listener finally vs replacement, retry-budget accounting, and queued retry identity. Do not implement until the exact slice is separately authorized.
 
 F48 remains downstream of complete PathPlan/Primary Admission. F49 and F50 are not pending implementation slices. F60/F61 are separate test-only candidates and are not prerequisites for this P0 review.
+
+
+## 8. Currentization update: F50 complete, F51/F46/F47/F07 require adaptation (2026-12-26)
+
+F50 is CI_VERIFIED / AVD_VERIFIED; see Section 7 and the cumulative ledger. The P0 branch remains a parallel feature source, not an integration base.
+
+Latest comparison at review start:
+- Integration HEAD 0e6ef033aebc4ecd0221542e947ae516830336de; TrackingService Blob fbb4d4d0148aca2ad29eb5ea1a54a6268ec8f104.
+- P0 HEAD 6fec8eb5b8198e57c8f9e1939436fe4f9cd16648; TrackingService Blob 42b94d5f778d8e567b11dfa28399823b935f502e.
+- Merge-base 74cce04635644a6e783254684bf1a93cfd835304; P0 ahead 146 / behind 1382.
+
+Current Integration defects/deltas:
+- F51: stopRequested checked after revoke has set it, suppressing genuine failure accounting.
+- F07: anonymous delayed Handler callback; no replaceable callback identity.
+- F46: Thread.start failure cleanup then rethrow, without bounded recovery.
+- F47: pre-start attach/startAllowed failure can return without generation-changed handoff.
+
+P0 has static source-contract checks (12 cases) but no inspected deterministic Java race tests for these behaviors. Backoff arithmetic test is identical on both branches. Adaptation must preserve Integration F50 owner-aware MulticastLock release. Status REVIEWED / ADAPTATION_REQUIRED; no runtime changes until exact slice authorization.

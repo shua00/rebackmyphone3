@@ -29,3 +29,14 @@ Receiver ROLE_READY held=true exactOwner=true. Sender held=false is expected for
 
 ## Safety and governance
 No whole-branch merge, no TrackingService whole-file replacement, no duplicate timers/workers or high-frequency polling. No auth weakening or fragment-size change. No runtime/test/workflow implementation, PR merge, production sync, APK install, deployment or device action without the corresponding explicit authorization.
+
+
+## F51/F46/F47/F07 currentization completed — next gate is dynamic race-test design
+
+Current Integration source Blob fbb4d4d0148aca2ad29eb5ea1a54a6268ec8f104 and P0 candidate Blob 42b94d5f778d8e567b11dfa28399823b935f502e were compared from merge-base 74cce04635644a6e783254684bf1a93cfd835304. P0 is 146 commits ahead and 1382 behind; the compare reports 17 changed paths. No branch merge is proposed.
+
+F51: Integration reads stopRequested after revoke; P0 captures before cleanup. F07: P0 adds a replaceable identity-checked retry Runnable. F46/F47: P0 adds Thread.start failure recovery and pre-start generation handoff. P0's 12 Python static tests check source contracts, but no deterministic Java runtime tests for these races were found; Java backoff tests cover arithmetic only.
+
+Important compatibility constraint: retain Integration F50 exact-owner MulticastLock release; do not copy P0's old releaseLanMulticastLock() implementation.
+
+Next: specify and add deterministic tests for failure accounting, stop/snapshot race, stale Listener finalizer vs replacement, dequeued stale retry callback, Thread.start failure, and pre-start generation change. Then present the smallest adaptation slice for explicit authorization.

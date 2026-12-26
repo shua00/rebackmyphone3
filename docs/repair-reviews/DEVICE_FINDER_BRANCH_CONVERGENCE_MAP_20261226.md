@@ -172,3 +172,15 @@ This section supersedes the older Stage 1/Section 8 suggestion that treated F49 
 7. #4029 and Rescue2 authentication/ValueError remain separate issue tracks but are not the current top-priority gate for feature convergence, per latest user decision.
 
 Batch discipline: one cohesive implementation batch, one consolidated commit, all required CI jobs to terminal, then dual AVD and necessary device evidence; update authoritative docs and handoff at each state change.
+
+
+## 10. P0 lifecycle feature delta after F50 (2026-12-26)
+
+The P0 branch is still a parallel candidate, not a merge target. Current comparison against Integration reports merge-base 74cce04635644a6e783254684bf1a93cfd835304, P0 ahead 146 / behind 1382, and 17 changed paths.
+
+- F49 and F50 are already integrated and verified at CI/AVD level; do not absorb those historical implementations again.
+- Remaining P0 feature deltas for review are F51 failure accounting, F07 replaceable retry callback, F46 Thread.start failure recovery, and F47 pre-start generation handoff.
+- Integration currently checks stop intent after its own revoke, uses an anonymous Handler retry callback, rethrows Thread.start failure, and can return from pre-start failure without generation re-admission.
+- P0 contains a 12-case Python static contract suite, but deterministic Java race tests for these lifecycle cases were not found. Backoff arithmetic tests alone do not prove listener lifecycle wiring.
+- Adapt only feature slices; preserve Integration's F50 owner-aware MulticastLock identity and current Path/Lease/Generation architecture.
+- Next step: dynamic race-test design and test seam review, then smallest independently verifiable implementation proposal. No whole-branch cherry-pick, no TrackingService whole-file replacement, no runtime authorization.
