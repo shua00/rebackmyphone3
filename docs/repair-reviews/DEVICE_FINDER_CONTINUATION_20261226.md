@@ -2,23 +2,24 @@
 
 ## Latest verified baseline
 - Production authority HEAD rechecked: `441f4edb8390b8ad83a3cf32fb1a35ec123c9e69`. Production runtime remains unchanged.
-- Integration current HEAD rechecked: `60ea90160c6838d503030789e3a0491b0c48a79e`.
+- Integration current HEAD rechecked: `95fc39442b71e111ba58293fcb54d2ed02e63b5b` (F65 final code SHA `b7edfa6a009db60182589364add7c4ff00b05dfb`; commits after that SHA are documentation-only).
 - Last F63 runtime-tested SHA: `6ee1609e80f6442f99662c5cbf9f6e86df29ac71`; Build #4683 / Run `51949133173` completed 10/10 jobs success; E4 Gate 1 #162 / Run `51949133215` passed.
 - Current HEAD adds one test-only commit `60ea9016` after F63: only `tests/test_lan_p2p_core.py`, +62/-0. It adds stable fragment rejection classification and storage-rejection non-mutation tests; no runtime, workflow, schema or dependency change.
 - Build #4684 / Run `51950390158` tested the exact current HEAD: 9 jobs success, 1 path-gated Android build job skipped, all terminal. Python 648 tests passed / 1 existing skip. API30 independent-process/SQLite job and dual-AVD direct UDP topology smoke both passed.
 - F61 G-M26 isolated gate: `test/f61-gm26-no-ack-inbox-20261226`, tested SHA `51cc84666e392b1f69bf3fdddff6941dfff93196`; Build #4668 / Run `51941245697` completed 9 success / 1 path-gated build skip. The distinct invalid message ID received no UDP response and created no Inbox row; a following valid fragment was ACKed and persisted. This closes the G-M26 evidence gate only.
 - PR #21 remains OPEN/unmerged: base `integration/device-finder-mainline`, head `integration/rescue2-fragment-899-regression-20261225`, head SHA `bed89f22bcc81a6adc2afbd64d3766f8c92dd866`; no reviewers requested. Its two UDP integration test functions are byte-for-byte identical to the current Integration functions. Do not merge/close without the separate explicit approval already required by the user.
-- Cold-start prompt v4.2 remains structurally applicable and its Blob is identical on Production and Integration: `d15172aae9d4a464ab6aa513a6c869fb55d27ca3`. The continuation, not the generic prompt, was stale and is being currentized here.
+- Cold-start prompt v4.2 remains unchanged and its Blob is identical on Production and Integration: `d15172aae9d4a464ab6aa513a6c869fb55d27ca3`. It is a generic stable recovery instruction; current progress belongs in `WORKSTREAM_REGISTER.md` and the technical progress ledger.
 
 ## F50 evidence summary
 Receiver ROLE_READY held=true exactOwner=true. Sender held=false is expected for the non-listener sender role. Natural discovery, two 2700-character messages, receiver restart recovery of 8 unfinished fragments, Inbox persistence, ACK after lease revoke, N1 Wi-Fi loss/recovery and N2 callback burst passed. The route-readiness gate remained strict; only bounded environment Wi-Fi re-registration was used.
 
 ## Next short-term work
-1. Continue ancestry-first selective convergence; the live repository branch snapshot is now **45 branches**, not the historical 44. Always refresh dynamically.
-2. Next distinct audit candidate: INIT-04 Core/LAN readiness separation on `test/lan-p2p-recovery-init04-integration-20261217`. Audit only the readiness-state increment over its inherited `test/lan-p2p-log3776-recovery-20261215` base; do not copy its whole `TrackingService.java`. Current Integration has F02 complete-plan admission and F51/F46/F47 lifecycle fencing, but no persisted `lanListenerState` / `lan_listener_state_v1`. A narrow state-publication adaptation may improve ZTE diagnostics; obtain/confirm the exact implementation scope before runtime writes.
-3. Keep F61 G-M26 on its isolated test branch. PR #21 remains separate and unmerged pending explicit approval; its 899-byte test body is already present in Integration.
-4. Hold `test/fragment-build-observability-20261222` from direct absorption: it adds a 60-second partial CPU WakeLock per fragment build, while current Integration uses bounded fragment windows/cache. Reconsider only as no-WakeLock instrumentation adapted to the current builder if measurements are needed.
-5. Do not restart F51/F07/F02/F48/F49/F60/F62/F63 audits already closed. Do not promote Integration runtime to Production without a separate explicit promotion gate.
+1. Continue ancestry-first selective convergence; the live repository branch snapshot was **45 branches** at the last refresh. Refresh dynamically before each new candidate.
+2. F65 LAN Listener ingress readiness slice is CLOSED_WITH_EVIDENCE; see `WORKSTREAM_REGISTER.md` §1306, `LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md` §3.51 and `DEVICE_FINDER_F65_LAN_LISTENER_READINESS_20261226.md`.
+3. Next narrow audit: remaining INIT-04 Core startup readiness delta on `test/lan-p2p-recovery-init04-integration-20261217`. Current Integration already has a one-shot `startupThread`; determine whether Core startup readiness can reuse that lifecycle without introducing a second worker/scheduler. Do not port the candidate's whole `TrackingService.java`; if startup architecture or new persistent resources must change, stop at a design review and request approval.
+4. Keep F61 G-M26 on its isolated test branch. PR #21 remains separate and unmerged pending explicit approval; its 899-byte test body is already present in Integration.
+5. Hold `test/fragment-build-observability-20261222` from direct absorption: it adds a 60-second partial CPU WakeLock per fragment build, while current Integration uses bounded fragment windows/cache. Reconsider only as no-WakeLock instrumentation adapted to the current builder if measurements are needed.
+6. Do not restart F51/F07/F02/optional-AP/F48/F49/F60/F62/F63/F65 audits already closed. Do not promote Integration runtime to Production without a separate explicit promotion gate.
 
 ## Long-term work
 - Complete the live branch inventory's unique-delta audit/currentization; latest snapshot 45 branches, count is dynamic.
@@ -263,3 +264,13 @@ Refresh the remaining candidate queue by ancestry and workstream registration, t
 - INIT-04 readiness candidate is the next distinct item for a narrow design review. Candidate historical Run #4029 was 10/10 success, but this is not current Integration evidence. Current Integration does not yet persist a separate LAN Listener readiness state.
 - Fragment-build observability candidate is held because its per-build 60-second partial WakeLock is not justified by current bounded-window behavior and has no field energy measurement.
 - No production runtime merge, APK install, deployment, or real-device operation occurred.
+
+
+## Latest handoff refresh — 2026-12-26 (F65 LAN Listener ingress readiness closeout)
+
+- F65 final Integration code/test SHA: `b7edfa6a009db60182589364add7c4ff00b05dfb`; current Integration HEAD after documentation-only commits: `95fc39442b71e111ba58293fcb54d2ed02e63b5b`.
+- Build #4698 / Run `51955451274` tested the exact F65 final SHA and completed 10/10 jobs success. Android unit reports: 705 tests / 0 failures / 0 errors / 0 skipped. Debug and slim Release builds passed; API30 process/SQLite isolation and dual-AVD direct UDP passed.
+- E4 Gate 1 #167 / Run `51954664032` passed on the last runtime SHA `c053fa7dd434ec3d75ff34ebe16e531e031db916`; subsequent changes before the final SHA were tests only.
+- Production authority HEAD remains `441f4edb8390b8ad83a3cf32fb1a35ec123c9e69`; no Production runtime change, merge, PR close, deployment, APK install, service restart or real-device/OEM test.
+- F65 is the LAN ingress readiness slice only. The INIT-04 Core startup worker / Core READY increment remains unabsorbed and is now the next narrow read-only audit; reuse the existing one-shot `startupThread` if technically possible, and do not introduce a second worker/scheduler.
+- Cold-start prompt v4.2 was not edited. Progress authority is the Integration `WORKSTREAM_REGISTER.md` and LAN P2P technical progress ledger; this continuation is only a concise handoff pointer.
