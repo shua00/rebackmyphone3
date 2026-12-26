@@ -5660,7 +5660,6 @@ public class TrackingService extends Service implements LocationListener {
                 if (overrideUrl == null) {
                     consecutiveFailures++;
                     if (consecutiveFailures >= 1 && !serviceDestroyed) {
-                        triggerRescueListener();
                         fetchRemoteConfig();
                     }
                 }
