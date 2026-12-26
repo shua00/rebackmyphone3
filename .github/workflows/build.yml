@@ -16,6 +16,7 @@ on:
       - "test/zl04-target-admission-20261223"
       - "integration/device-finder-mainline"
       - "integration/rescue2-receive-regression-20261225"
+      - "test/f61-gm26-no-ack-inbox-20261226"
     paths:
       # Android source and build inputs
       - "app/**"
