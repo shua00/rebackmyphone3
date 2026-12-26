@@ -96,4 +96,45 @@ public class LanAdaptiveRouteSelectorTest {
         } finally { unicast.close(); broadcast.close(); }
     }
 
+    @Test public void outboundSelectorSkipsSuppressedRouteButPreservesItsIngressBinding()
+            throws Exception {
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        DatagramSocket sta = socket(), ap = socket();
+        try {
+            String s = "sta|wlan0|192.168.1.20/24";
+            String a = "ap|ap0|192.168.43.1/24";
+            registry.registerListener(s, sta, 31L);
+            registry.registerListener(a, ap, 32L);
+            registry.recordVerifiedPeer("peer", s, endpoint("192.168.1.31"),
+                    NOW + 20, NOW + 1000);
+            registry.recordVerifiedPeer("peer", a, endpoint("192.168.43.2"),
+                    NOW + 10, NOW + 1000);
+
+            LanChatPathRegistry.RouteBinding failed =
+                    LanAdaptiveRouteSelector.selectPrimaryBinding(registry, "peer", s, NOW + 30);
+            assertNotNull(failed);
+            assertEquals(s, failed.route.pathFingerprint);
+            assertTrue(registry.recordDispatchFailure(failed));
+
+            LanChatPathRegistry.RouteBinding retainedIngress =
+                    registry.getFreshPeerRouteBinding("peer", s, NOW + 31);
+            assertNotNull("failed outbound route remains authenticated for reverse ACK ingress",
+                    retainedIngress);
+            assertTrue(registry.isCurrentBinding(retainedIngress));
+            assertFalse(registry.isDispatchEligible(retainedIngress));
+
+            LanChatPathRegistry.RouteBinding selected =
+                    LanAdaptiveRouteSelector.selectPrimaryBinding(registry, "peer", s, NOW + 31);
+            assertNotNull(selected);
+            assertEquals("alternate AP route becomes outbound primary", a,
+                    selected.route.pathFingerprint);
+            assertTrue(registry.isDispatchEligible(selected));
+            assertTrue(LanAdaptiveRouteSelector.selectFallbackBindings(
+                    registry, "peer", selected, s, NOW + 31, 2).isEmpty());
+        } finally {
+            sta.close();
+            ap.close();
+        }
+    }
+
 }
