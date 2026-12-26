@@ -283,3 +283,12 @@ Refresh the remaining candidate queue by ancestry and workstream registration, t
 - The INIT-04 candidate Core startup increment is `READ_ONLY_REVIEWED / ADAPTATION_REQUIRED`, not absorbed. It adds persistent startup state and retry/selfHeal semantics; audit found foreground-promotion ordering, missing retry cap, missing SharedPreferences assertions, possible stale-writer check/commit race, and missing full-worker success proof.
 - Next gate: obtain explicit approval for a narrow Core readiness adaptation before any runtime/test change. Reuse the existing one-shot startupThread; no second worker/scheduler; define bounded event-driven retry; keep Core READY independent from F65 LAN READY.
 - Cold-start prompt remains unchanged; it is generic. Dynamic state is maintained in WORKSTREAM_REGISTER, LAN P2P progress, and this handoff; detailed findings are in the dedicated audit review.
+
+
+## F66 continuation update — 2026-12-26
+
+- F66 is now explicitly authorized and has an isolated implementation branch and open PR #22.
+- Current implementation checkpoint: `b65e0823d06025a1ca866a0769cd9f75849dce3d`; later commits in this branch are documentation-only.
+- F66 is implemented but NOT closed: exact-head Build APK CI and E4 Gate 1 dual-AVD remain pending because the workflows expose workflow_dispatch but the connected GitHub tools available here do not expose a dispatch action, and the build workflow does not automatically run for this temporary branch.
+- Next action: dispatch Build APK and E4 Gate 1 on `fix/f66-core-startup-readiness-20261226` at the exact code/test SHA; inspect every job to terminal state; repair failures and rerun. Do not merge PR #22 or promote to Production before evidence review.
+- See `DEVICE_FINDER_INIT04_CORE_STARTUP_READINESS_AUDIT_20261226.md` §7 for implementation, test coverage, diff cost, and energy/resource review.
