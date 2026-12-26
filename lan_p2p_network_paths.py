@@ -292,8 +292,10 @@ if sys.platform == "win32":
             data_buffer = ctypes.create_string_buffer(data, len(data))
             data_wsabuf = _WSABUF(len(data), ctypes.cast(data_buffer, ctypes.c_void_p))
             name_buffer = self._sockaddr_in(destination)
+            local_address = (path.local_address if isinstance(path, IngressPath)
+                             else path.address)
             info = _IN_PKTINFO(
-                struct.unpack("=I", socket.inet_aton(path.local_address))[0],
+                struct.unpack("=I", socket.inet_aton(local_address))[0],
                 int(path.interface_index))
             header_size = ctypes.sizeof(_WSACMSGHDR)
             cmsg_len = header_size + ctypes.sizeof(info)
