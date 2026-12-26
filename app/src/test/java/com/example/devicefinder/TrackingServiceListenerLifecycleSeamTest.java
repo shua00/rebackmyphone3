@@ -389,6 +389,16 @@ public class TrackingServiceListenerLifecycleSeamTest {
     }
 
     @Test
+    public void lanListenerReadinessStatesSeparatePathAvailabilityFromIngressHealth() {
+        assertEquals("UNKNOWN", TrackingService.resolveLanListenerState(false, false, false, false));
+        assertEquals("UNAVAILABLE_NO_PATH",
+                TrackingService.resolveLanListenerState(true, false, false, false));
+        assertEquals("STARTING", TrackingService.resolveLanListenerState(true, true, false, false));
+        assertEquals("READY", TrackingService.resolveLanListenerState(true, true, true, false));
+        assertEquals("DESTROYED", TrackingService.resolveLanListenerState(true, true, true, true));
+    }
+
+    @Test
     public void pathEventWakesAbsentPrimaryOnceAfterCompletePlanPublication() throws Exception {
         ServiceController<InjectableService> controller =
                 Robolectric.buildService(InjectableService.class).create();
@@ -399,6 +409,8 @@ public class TrackingServiceListenerLifecycleSeamTest {
             service.wakeAbsentPrimaryListenerAfterPathEvent("Wi-Fi fingerprint unchanged");
             assertEquals(1, service.startCount);
             assertTrue((Boolean) field(service, "isListeningForRescue"));
+            assertEquals("STARTING", field(service, "lanListenerState"));
+            assertFalse((Boolean) field(service, "lanListenerReady"));
             Thread admitted = service.observedThread;
 
             // A second network/hotspot event must not create a duplicate Listener.
@@ -425,6 +437,12 @@ public class TrackingServiceListenerLifecycleSeamTest {
             setField(service, "lanChatPathPlanReady", true);
             service.wakeAbsentPrimaryListenerAfterPathEvent("complete empty plan");
             assertEquals(0, service.startCount);
+            Method publishState = TrackingService.class.getDeclaredMethod(
+                    "recordLanListenerStateForCurrentPlan", String.class);
+            publishState.setAccessible(true);
+            publishState.invoke(service, "complete empty plan");
+            assertEquals("UNAVAILABLE_NO_PATH", field(service, "lanListenerState"));
+            assertFalse((Boolean) field(service, "lanListenerReady"));
         } finally {
             controller.destroy();
         }
@@ -471,6 +489,8 @@ public class TrackingServiceListenerLifecycleSeamTest {
             assertFalse((Boolean) field(service, "isListeningForRescue"));
             assertNull(field(service, "activeLanChatListenerInstance"));
             assertNull(field(service, "rescueListenerThread"));
+            assertEquals("FAILED", field(service, "lanListenerState"));
+            assertFalse((Boolean) field(service, "lanListenerReady"));
             assertEquals(0, service.handoffRequests);
         } finally {
             controller.destroy();
