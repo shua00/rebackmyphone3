@@ -223,3 +223,17 @@ F49 is already satisfied on Integration: sendReport() contains no triggerRescueL
 **P0 selective absorption status:** F49 no-op verified; F50 exact-owner lock semantics preserved; F51/F46/F47/F07 and F48 closed; F02 admission and optional AP ambiguity prerequisites closed. No remaining identified P0 Primary Listener runtime delta from this candidate branch is queued.
 
 **Next:** audit F60 (test/zl03-batch-a) as a separate test-only candidate. Verify branch ancestry/merge-base and compare only its incremental Store race test. Do not absorb runtime code. F61 (PR #21) remains separate and requires G-M26 plus separate explicit approval. #4029/Rescue2 remain separate/later tracks.
+
+
+
+## 15. F60 ZL03 Batch A Store race test absorbed; CI topology stabilized (2026-12-26)
+
+F60's narrow Store race delta is CLOSED on Integration SHA `31d638f28cf1848dab9d59297be9d14d8657c959`. Only `LanChatStorePersistenceTest.java` changed for the Store behavior (+39 lines): ACK committed between target build admission and attempt reservation rejects a new datagram; ACK committed after reservation does not retroactively revoke that already-reserved datagram but blocks subsequent attempts. No production Java copied.
+
+Build #4665 / Run `51938729455`: 10/10 jobs success. Android unit task, Debug/Release build, API30 independent process/SQLite, Python, Rescue2 model, Linux/Windows simulator, Windows socket binding and dual-AVD direct UDP passed. Final dual-AVD evidence includes association to Netsim AndroidWifi, distinct active Wi-Fi Network IDs 100/101, dynamic fwmark validation on each wlan0, bidirectional ping and actual UDP echo at both endpoints.
+
+The two earlier dual-AVD failures were CI topology/setup defects, not Store runtime failures: one assumed fixed Network ID 100; the next exposed cold-boot clients that scanned but did not associate. Workflow-only corrections now derive fwmark from active netId, explicitly request one-shot association to the known-open Netsim AP, and capture full connectivity state on address acquisition failure. No fake IP, relaxed route assertion, product runtime modification or extra product activity.
+
+Energy/maintenance assessment: +39 test lines; workflow-only harness repair. No production thread, timer, polling, scan, listener/socket/MulticastLock lifetime or idle network activity added. No idle-power measurement.
+
+**Next:** refresh the F60 candidate branch and ancestry to see whether any other independently scoped F60 increment remains. F61/PR #21 stays gated by G-M26 and separate approval; no branch-wide absorption.
