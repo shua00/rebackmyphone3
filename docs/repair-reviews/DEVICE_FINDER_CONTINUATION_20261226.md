@@ -219,3 +219,13 @@ Refresh the remaining candidate queue by ancestry and workstream registration, t
 - Next isolated gate: G-M26 must prove unique invalid message_id, no fragment/chat ACK, no Inbox/received-message row, and successful subsequent valid packet. Do not absorb PR #21 during this gate.
 - After G-M26 passes, pause for separate explicit approval before any PR #21 absorption. No branch-wide merge, runtime/protocol change, Production change, deployment or device operation.
 
+
+
+## Latest handoff refresh — 2026-12-26 (F61 G-M26 isolated gate closed)
+
+- F61's isolated G-M26 proof passed on `test/f61-gm26-no-ack-inbox-20261226`, final tested SHA `51cc84666e392b1f69bf3fdddff6941dfff93196`; Run #4668 completed: 9 success, 1 path-gated Android build skipped, no running jobs.
+- Python 643/643 with one skip; distinct invalid message ID produced no UDP response and no Inbox row; following valid fragment received fragment/final ACKs and was persisted/reassembled. API30 process/SQLite checks passed; dual-AVD direct UDP echo passed with sender `10.0.2.16` and receiver `10.0.2.17`.
+- This closes the **G-M26 evidence gate only**. PR #21 remains OPEN/unmerged and has not been modified/absorbed; its own diff still lacks the new no-ACK/no-Inbox proof. Separate explicit approval remains mandatory before absorption.
+- Test-only cost: +42/-4 in one UDP integration test and +1 CI branch-filter line. No product runtime or energy behavior changed; no idle-power measurement.
+- Next: continue Git-ancestry-based candidate queue refresh and audit the next independent, dependency-closed batch. Keep PR #21 outside Integration until separately approved. Production runtime remains untouched.
+
