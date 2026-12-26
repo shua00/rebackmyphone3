@@ -2592,3 +2592,20 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 The integration-only test-seam scaffold is CI and dual-AVD regression verified. Build Run `51908033563` passed 10/10 jobs on integration commit `369adf4fe55e52e1ffbe7007d46f127fa92f3cdc`; Android unit reports show 101 suites, 663 tests, 0 failures/errors/skips, including four passing `TrackingServiceListenerLifecycleSeamTest` cases. E4 Gate 1 Run `51907829261` passed on app source `d51e3c593473bb905b3ef4ccca82202ae269bbff`, with production receiver ROLE_READY, sender delivery/durable ACK, N1 Wi-Fi loss/recovery and N2 callback-burst phases passing. Independent dual-AVD UDP/long-message smoke and E4 process/SQLite isolation also passed.
 
 This closes only the package-private exact-delegation seam scaffold. It does **not** close F51/F46/F47/F07: current tests do not exercise failure accounting, stale finalizer ownership, dequeued retry callback identity/cancellation, start-failure recovery, or pre-start generation handoff. Those remain open for behavior-level deterministic coverage and separately authorized runtime adaptation. Production branch remains unchanged; evidence is recorded in integration branch continuation/currentization documents.
+
+
+## 4.2 Integration lifecycle closeout and next execution gate — 2026-12-26
+
+The active technical execution line is `integration/device-finder-mainline`; this production branch remains the authoritative production baseline. The current Integration implementation has now closed F46/F47 and the coupled F51/F07 Primary Listener lifecycle batch. Final tested Integration code HEAD: `2ac6c09c207bef39ed3cccc89eebaa41d57e8455`.
+
+Verification on that final code SHA:
+
+- Build workflow Run #4656 (`51926678975`): 10/10 jobs success; 682 Android unit tests and 636 Python contract tests passed.
+- Dual-AVD direct UDP echo passed on both independent API 30 guests.
+- API 30 process/SQLite isolation tests passed.
+- Standalone E4 Gate 1 Run #150 (`51926679044`) passed: production long-message delivery/durable ACK, N1 Wi-Fi loss/recovery, and N2 three-cycle Wi-Fi callback burst. Settled N2 cycles retained one Listener, one Lease, and one tracked Network while Network Generation/Path Revision advanced.
+- F51 stop-snapshot and exact-owner failure accounting are covered by production-listener finalizer tests. F07 uses one replaceable callback on the existing Handler and cancels stale work on admission/publication/destroy.
+
+This is Integration evidence only. No production runtime source was changed, no PR/merge or deployment occurred, and no APK was installed on a real device. The cold-start prompt is now v4.2 and distinguishes production authority from the Integration execution line.
+
+**Next execution gate:** selective branch feature convergence. Refresh branch genealogy and Git ancestry first, audit only incremental differences, and absorb one dependency-closed feature slice at a time. Whole-branch merges and repeated inherited-code audits remain out of scope. The prior user priority correction remains in force: #4029/Rescue2 are later independent tracks; F60/F61 remain separate.

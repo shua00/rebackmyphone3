@@ -1310,3 +1310,29 @@ WS-ARCH Python Listener 保持 PAUSED；其 12/26 成果为静态审计，不授
 - This is test infrastructure evidence only, not F51/F46/F47/F07 runtime closure. The race behaviors remain open and must not be described as fixed.
 - Integration evidence detail and artifact IDs are maintained in `docs/repair-reviews/DEVICE_FINDER_F51_F46_F47_F07_CURRENTIZATION_20261226.md` on `integration/device-finder-mainline`.
 - No production runtime source, branch sync, merge, install or deployment was performed.
+
+
+## 1298. Current queue refresh after F51/F07 closeout — 2026-12-26
+
+**Current next priority: selective branch feature convergence.** This supersedes the previous queue entry's statement that F51/F07 lifecycle review remained open.
+
+### Closed on Integration
+
+- F50 exact-owner MulticastLock release semantics remain preserved.
+- F46/F47 listener startup failure recovery and generation handoff: closed on Integration.
+- F51 Primary Listener failure accounting, pre-cleanup stop snapshot, exact-owner stale-finalizer protection: closed on Integration.
+- F07 single replaceable primary retry callback, callback identity, cancellation and admission/publication races: closed on Integration.
+
+Final tested Integration code HEAD: `2ac6c09c207bef39ed3cccc89eebaa41d57e8455`.
+
+Evidence: Build Run #4656 (`51926678975`) 10/10 jobs success; 682 Android unit tests and 636 Python contract tests pass; dual-AVD direct UDP and API 30 process/SQLite isolation pass; standalone E4 Gate 1 Run #150 (`51926679044`) passes production delivery/durable ACK, N1 Wi-Fi loss/recovery, and N2 three-cycle callback burst. See the Integration closeout in `docs/repair-reviews/DEVICE_FINDER_F51_F46_F47_F07_CURRENTIZATION_20261226.md` §12.
+
+### Next batch rules
+
+1. Refresh the 44-branch inventory and Git ancestry/merge-base relationships before opening source files.
+2. Prefer later, more integrated descendants when they fully inherit earlier work; inspect only incremental differences and avoid re-auditing inherited code.
+3. Select one independent, not-yet-absorbed, dependency-closed feature slice. Small/focused branches are a default ordering heuristic, not an absolute rule.
+4. Adapt selectively into `integration/device-finder-mainline`; do not merge whole feature branches or create speculative branch sprawl.
+5. For each absorbed slice, record dependencies, adaptation cost, tests, CI terminal status, dual-AVD evidence, and sensing/energy implications before closing the batch.
+
+#4029/Rescue2 remain independent later tracks under the prior user priority correction. F60/F61 remain separate. Stage-0/Armbian is not the default high-frequency validation path; retain it for its documented final-smoke role. No production runtime promotion is authorized by this queue refresh.
