@@ -178,3 +178,11 @@ When the user's selected task is Device Finder's 44-branch convergence, use the 
 10. At interruption, update the Integration batch record and handoff with exact refs/Blobs, completed steps, tested SHA/Run/all job conclusions, blockers, energy/resource assessment, authorization and the next single action.
 
 The canonical plan, not this generic prompt, owns the detailed technical batch steps and exit criteria. If the plan or linked audit is missing, do not reconstruct it from chat; report the missing source and recover it from GitHub.
+
+
+### Post-absorption issue recheck reminder
+
+- The 44-branch plan includes mandatory downstream BC-10 after BC-09: BC-10A rechecks third-party audit U-01–U-38 / AUDIT-001–004; BC-10B rechecks WS-FIELD PHONE-ISSUE-0001/#4029, LT-01–LT-24, ZTE long-message/Rescue2 ValueError, E4/E5 and recorded real-device feedback.
+- Read Integration canonical plan §8 and current WS-AUDIT/WS-FIELD registers before resuming this phase. Preserve PAUSE-007 original audit-material integrity/provenance gate.
+- Do not conflate branch convergence with audit/field issue closure. BC-09 may be complete while BC-10 is open. CI/AVD cannot close OEM/physical-device-only findings; unknown root cause stays UNKNOWN.
+- Distinguish `BRANCH_CONVERGENCE_COMPLETE`, `AUDIT_RECHECK_COMPLETE`, `FIELD_ISSUE_CLOSURE_COMPLETE`, and `DEVICE_VERIFICATION_COMPLETE`.
