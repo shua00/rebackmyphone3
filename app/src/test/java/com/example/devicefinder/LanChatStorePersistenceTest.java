@@ -121,6 +121,7 @@ public class LanChatStorePersistenceTest {
         assertTrue(store.enqueueWithRecipientSnapshot(
                 "retry-snapshot-message", "desktop-peer", "retry snapshot body", 1234L, routes));
 
+        long beforeAttempt = System.currentTimeMillis();
         assertTrue(store.markAttempt("retry-snapshot-message", "android-retry-snapshot",
                 "192.0.2.61:8888", ""));
         List<LanChatStore.Target> targets = store.loadTargets("retry-snapshot-message");
@@ -128,8 +129,8 @@ public class LanChatStorePersistenceTest {
         LanChatStore.Target target = targets.get(0);
         assertEquals(1, target.attemptCount);
         assertEquals("192.0.2.61:8888", target.lastAttemptEndpoint);
-        assertTrue("persisted attempt timestamp must be available to the prebuild snapshot",
-                target.lastAttemptAtMs > 0L);
+        assertTrue("persisted attempt timestamp must reflect this reservation",
+                target.lastAttemptAtMs >= beforeAttempt);
     }
 
     @Test
