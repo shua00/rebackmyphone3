@@ -6,6 +6,8 @@ import re
 import stat
 from pathlib import Path
 
+REQUIRED_RUNTIME_FILES = {"build_identity.py", "lan_p2p_core.py", "lan_p2p_network_paths.py"}
+
 
 def _unavailable(component, build_version, protocol_version, runtime_instance_id,
                  config_fingerprint, status="unavailable"):
@@ -81,8 +83,8 @@ def load_build_identity(component, build_version, protocol_version, source_path,
         if hashlib.sha256(source.read_bytes()).hexdigest() != expected_source:
             raise ValueError("component source hash mismatch")
         runtime_files = manifest.get("runtime_files")
-        if not isinstance(runtime_files, dict) or not runtime_files:
-            raise ValueError("runtime dependency hashes missing")
+        if not isinstance(runtime_files, dict) or set(runtime_files) != REQUIRED_RUNTIME_FILES:
+            raise ValueError("runtime dependency closure is incomplete or unexpected")
         for relative, metadata in runtime_files.items():
             if not isinstance(metadata, dict):
                 raise ValueError("invalid runtime dependency metadata")

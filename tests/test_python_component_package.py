@@ -10,6 +10,7 @@ import zipfile
 
 from build_identity import load_build_identity
 from tools.package_python_component import build_component_package
+from tools.generate_build_identity import generate_build_identity
 
 FIXED_TIME = "2026-12-27T12:00:00+08:00"
 COMMON = ("build_identity.py", "lan_p2p_core.py", "lan_p2p_network_paths.py")
@@ -94,6 +95,40 @@ class PythonComponentPackageTests(unittest.TestCase):
             (root / "build_identity.json").symlink_to(Path(temp) / "outside.json")
             result = load_build_identity("RS", "rs-test-r1", 2, root / "rescue2.py", "id", "cfg")
             self.assertEqual(result["build_identity_status"], "invalid")
+
+    def test_runtime_manifest_must_cover_exact_shared_dependency_closure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "repo"
+            deploy = Path(temp) / "deploy"
+            root.mkdir()
+            self.make_repo(root)
+            archive, _, _ = build_component_package(
+                root, Path(temp) / "dist", "RS", build_time_gmt8=FIXED_TIME)
+            with zipfile.ZipFile(archive) as package:
+                package.extractall(deploy)
+            manifest_path = deploy / "build_identity.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            del manifest["runtime_files"]["lan_p2p_core.py"]
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            result = load_build_identity("RS", "rs-test-r1", 2, deploy / "rescue2.py", "id", "cfg")
+            self.assertEqual(result["build_identity_status"], "invalid")
+
+    def test_build_identity_output_cannot_escape_or_follow_symlink(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "repo"
+            root.mkdir()
+            self.make_repo(root)
+            with self.assertRaisesRegex(ValueError, "inside source root|normalized"):
+                generate_build_identity(root, root / ".." / "outside.json",
+                                        build_time_gmt8=FIXED_TIME)
+            target = Path(temp) / "outside.json"
+            try:
+                (root / "build_identity.json").symlink_to(target)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks are unavailable on this runner")
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                generate_build_identity(root, root / "build_identity.json",
+                                        build_time_gmt8=FIXED_TIME)
 
     def test_missing_identity_is_unavailable_not_verified(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -52,6 +52,8 @@ def _safe_output(root, output_path):
         relative = candidate.absolute().relative_to(root)
     except ValueError:
         raise ValueError("build identity output must remain inside source root")
+    if not relative.parts or any(part in ("", ".", "..") for part in relative.parts):
+        raise ValueError("build identity output path is not normalized inside source root")
     current = root
     for part in relative.parts[:-1]:
         current = current / part

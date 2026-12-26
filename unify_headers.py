@@ -51,6 +51,8 @@ import sys
 import re
 import shutil
 import argparse
+import tempfile
+import ntpath
 
 # ============================ 配置区 ============================
 TARGET_BUILD_BATCH     = "20261111-2000"
