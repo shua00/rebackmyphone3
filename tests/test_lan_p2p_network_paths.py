@@ -62,10 +62,6 @@ class LanNetworkPathEnumerationTests(unittest.TestCase):
         self.assertEqual((), enumerate_ipv4_paths(object()))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class LanPeerPathIdentityTests(unittest.TestCase):
     def setUp(self):
         self.path_a = IPv4InterfacePath(
@@ -148,3 +144,6 @@ class LanPeerPathIdentityTests(unittest.TestCase):
         finally:
             receiver.close()
             sender.close()
+
+if __name__ == "__main__":
+    unittest.main()
