@@ -115,6 +115,18 @@ public class TrackingServiceCoreStartupReadinessTest {
                         false, false, false, 2, 2, "FAILED"));
         assertFalse(TrackingService.shouldRetryStartupInitialization(
                 true, false, false, 1, 2, "FAILED"));
+
+        Method selfHeal = TrackingService.class.getDeclaredMethod("selfHeal");
+        selfHeal.setAccessible(true);
+        selfHeal.invoke(service); // Existing self-heal wake is the only retry trigger.
+        joinStartup(service);
+        assertEquals(2, ((Integer) value(service, "startupAttemptCount")).intValue());
+        Thread secondWorker = (Thread) value(service, "startupThread");
+        selfHeal.invoke(service);
+        assertSame("exhausted retry budget must not start a third startup worker",
+                secondWorker, value(service, "startupThread"));
+        assertEquals(2, ((Integer) value(service, "startupAttemptCount")).intValue());
+        assertEquals(2, prefs.getInt("startup_attempts_v1", 0));
         controller.destroy();
     }
 
@@ -131,6 +143,12 @@ public class TrackingServiceCoreStartupReadinessTest {
         assertEquals("UNAVAILABLE_NO_PATH", value(service, "lanListenerState"));
         assertFalse("Core READY must not promote LAN Listener readiness",
                 (Boolean) value(service, "lanListenerReady"));
+        SharedPreferences prefs = service.getSharedPreferences("device_finder_prefs", 0);
+        assertEquals("READY", prefs.getString("startup_stage_v1", ""));
+        assertEquals("READY", prefs.getString("startup_outcome_v1", ""));
+        assertEquals(value(service, "serviceInstanceId"),
+                prefs.getString("startup_instance_v1", ""));
+        assertTrue(prefs.getLong("startup_updated_at_v1", 0L) > 0L);
         controller.destroy();
     }
 
