@@ -61,3 +61,33 @@ Integration has since added exact-owner MulticastLock release via releaseLanMult
 6. Reassess whether F51 should be separated from F07/F46/F47 or implemented as one lifecycle contract batch after the test seam reveals coupling.
 
 No implementation, merge, production sync, install, deployment or device action is authorized by this review.
+
+
+## 6. Proposed deterministic test seam (design only)
+
+Keep the seam narrow and reuse the existing Robolectric service test harness. Do not add a new runtime executor, timer, watchdog, polling loop or parallel scheduler.
+
+- **Failure classification:** extract a package-private pure decision helper receiving listenerFailed, serviceDestroyed, generationChanged, stopIntentCaptured and exactOwnerCurrent. Test that only a genuine failure from the still-current owner consumes the shared failure budget. The stop-intent snapshot is the classification linearization point: a stop request already visible at snapshot time wins; a stop arriving after the snapshot does not retroactively reclassify a failure already observed. If that semantic is unacceptable, replace the boolean with an explicit atomic terminal-cause transition before implementation.
+- **F51 snapshot race:** use a bounded CountDownLatch test barrier around the snapshot/cleanup boundary. Test stop-before-snapshot (no count), failure snapshot then stop (count once), and cleanup's own revoke (must not suppress the already-classified failure). No sleeps or timing guesses.
+- **Stale finalizer:** hold old Listener finalization, publish a replacement owner/lease/generation, then release old finalizer. Assert the replacement's failure budget, active owner, lease and MulticastLock are unchanged.
+- **F07 retry identity:** capture retry A, replace/cancel it with retry B, invoke A directly after it was dequeued; A must no-op. Verify B is the only pending retry, new Listener admission cancels it, and onDestroy makes it inert.
+- **F46 Thread.start failure:** add one package-private overridable start method whose production implementation calls Thread.start(). Test subclass throws a controlled RuntimeException. Assert exact old Owner/Lease/Socket/MulticastLock cleanup; same-generation failure is counted once and gets one bounded retry; changed generation gets one immediate event-driven handoff and no failure count; destroyed Service gets no retry.
+- **F47 pre-start handoff:** add a narrow attach/start barrier or wrapper so the test can advance Path/Service generation after Instance publication but before thread attachment/start. Assert exactly one re-admission for a changed generation, and no retry/re-admission for intentional same-generation stop or destroy.
+- **F50 compatibility:** all tests must assert old Listener cleanup cannot release a replacement owner's MulticastLock. Use the existing owner-identity release path; do not reintroduce an unowned release helper.
+
+### Acceptance matrix before runtime adaptation
+
+| Scenario | Expected result |
+|---|---|
+| Genuine bind/receive failure, current owner | failureCount +1 exactly once |
+| Intentional stop visible before snapshot | no failure increment |
+| Stop after failure snapshot | failure classification remains deterministic per documented linearization point |
+| Old Listener finalizer after replacement READY | no replacement state/budget/lock mutation |
+| Cancelled/dequeued stale retry A | no-op; retry B remains authoritative |
+| New admission or Service destroy with retry pending | retry cancelled/inert |
+| Thread.start throws, same generation | cleanup + one bounded retry |
+| Thread.start throws, generation changed | one event-driven handoff; no failure penalty |
+| Pre-start attach/start loses to new generation | exactly one new admission |
+| Old owner cleanup after new owner acquired lock | new owner lock remains held |
+
+These are implementation acceptance requirements, not evidence that the tests or runtime behavior already exist.
