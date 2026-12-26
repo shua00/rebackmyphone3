@@ -2675,3 +2675,13 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 - Close only the narrow seam scaffold gate as CI/dual-AVD verified. F51/F46/F47/F07 remain open because tests do not yet exercise their lifecycle races or recovery contracts. Next step is behavior-level deterministic harness design, not automatic runtime modification.
 - No production sync, merge, install, deployment or real-device test.
 
+
+
+### 28.12 F46/F47 minimal runtime adaptation — terminal evidence and cost (2026-12-26)
+
+- Integration commit `fb6acc2d50afbce0b860393ab6e9883979b67b49`; 3 files, +114/-1 (115 changed lines): TrackingService +51/-1, lifecycle test +40, Python contract test +23.
+- Build Run `51909618146` attempt 2: 10/10 jobs success; Android reports 668 tests, 0 failures/errors/skips. E4 Gate 1 Run `51909618209` attempt 2: success.
+- E4 dual-AVD proves natural discovery/route-cache population after authenticated chat.ack, durable ACK for two 2700-character messages, receiver restart recovery of 8 partial fragments, ACK after lease revoke, Wi-Fi loss/recovery, and callback-burst stability.
+- Five new Java decision tests plus four seam tests pass. Residual limitation: the five decision tests cover the pure recovery classifier; they do not force the entire private listener start/cleanup/retry path with an injected Thread.start failure. Keep F46/F47 classified as CI/AVD verified, not exhaustively race-proof.
+- Benefit: generation-aware immediate handoff and same-generation bounded retry selection without breaking F50 exact-owner MulticastLock semantics. Cost: 51 runtime lines net +50, 63 test lines; no dependency, new worker, polling, or module. Favorable localized trade-off with the above test-coverage caveat.
+- F51/F07 remain open; no production sync/merge/deployment/device operation.
