@@ -2515,3 +2515,18 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - **授权边界：** 本次仅做文档治理校准，不修改 runtime/tests/workflows/schema/build，不合并 PR、不触发 CI、不安装 APK、不部署、不启动真机测试，也不删除/归档分支。
 
 **状态：** `DOCUMENT_GOVERNANCE_CALIBRATED / BRANCH_INVENTORY_44 / TWO_MAINLINES_DIVERGED / P0_4029_NEXT / NO_RUNTIME_CHANGE`.
+
+
+## 3.120 12/25–12/26 对话恢复与工作成果校准（2026-12-26）
+
+本节以 `docs/PROJECT_RECONCILIATION_2026-12-26.md` 为本轮恢复后的综合状态入口；技术细节与精确证据仍以 integration 累计审计台账和专题报告为准。
+
+- **已完成且不重复：** P19 Peer Backoff、Hotspot Listener Fence、Outbox Eligibility Acceptance；NSP-01/02；ZL-03 A/B/D 选择性处理、C 不吸收；ZL-04 B1–B4/B3.1-C；BATCH-AVD-01；PR #20 Rescue2 receive-continuity test-only merge（Run #4632 10/10）。
+- **分支审计完成度：** 44/44 分支清点与谱系/初步处置登记完成；六组独有增量专题审计完成，另 PR #21 测试增量已审；不能声称所有分支独有增量均已审完。PR #19 173 路径 inventory 完成，但最新 integration 基线逐行 currentization 未完成。
+- **#4029 P0：** 原始 ZTE 日志已经提供并多轮分析，不得再说日志缺失或要求重新上传。Android 发送侧重复预构建逃逸已确认；Rescue2 899-byte 拒绝中 8 次 authentication_failed、5 次未分类 ValueError；现场规模 red/green、安装 APK SHA、逐包认证关联仍未闭环，P0 保持开放。
+- **Rescue2 PR：** PR #20 已合并；PR #21 仍 Open/Unmerged，10/10 checks 仅证明测试候选自身通过，不证明现场根因修复；未获明确批准不得合并。
+- **Stage-0：** Cross-Platform 三服务组合 E2E 仍缺 proxy/shared DB/长分片/Rescue2 反向发送/三服务优雅关闭等场景；U28/U39 endpoint authority 是启用新 Recovery Worker 前置条件。WS-ARCH Listener 静态审计已入库但保持 PAUSED；Stage-0 未 Exit。
+- **执行顺序：** #4029 Test Escape Review → Rescue2 同包认证对照/真实分片复现 → CI/双 AVD 矩阵补缺 → 阶段性真机 → PR #19 跨平台候选逐项收敛。不得跳过前置门槛。
+- **过程纪律：** 一批完整修改、一次集中提交、必要 CI 跟踪到全部 Jobs 终态；不再用多次小提交触发工作流；不增加 TrackingService 复杂度，保持事件驱动/近零空闲能耗。
+
+状态：`CONVERSATION_RECONCILED / P0_4029_OPEN / PR20_MERGED / PR21_TEST_ONLY_OPEN / BRANCH_AUDIT_PARTIAL / STAGE0_NOT_EXIT / WS_ARCH_PAUSED`。

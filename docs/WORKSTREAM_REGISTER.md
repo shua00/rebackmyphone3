@@ -1256,3 +1256,29 @@ Build #4556 `51690112082` 和 #4557 `51690329842` 均 10/10 Jobs success；E4 Ga
 - **本次范围：** 仅文档校准；无 runtime/tests/workflows/schema/build 修改，无 PR merge/CI trigger/APK install/deployment/device test。
 
 **状态：** `BRANCH_LEDGER_REFRESHED / ABSORPTION_DEDUPED / P0_4029_REMAINS_NEXT / WS_ARCH_PAUSED`.
+
+
+## 77. 12/25–12/26 对话恢复后的工作成果与待办校准（2026-12-26）
+
+综合状态入口：`docs/PROJECT_RECONCILIATION_2026-12-26.md`。
+
+### 已完成，不再重复
+- P19 Peer Backoff、Hotspot Listener Fence、Outbox Eligibility Acceptance；P19 Build APK #4630 10/10、E4 #133 通过。
+- NSP-01/02、BATCH-AVD-01；N1/N2/N4/N5/N6 已有通过证据，N3 CI 11/11。
+- ZL-03 A/B/D 选择性处理、C 明确不吸收；ZL-04 B1–B4/B3.1-C；PR #20 已合并，integration Run #4632 10/10。
+- Rescue2 Fragment Diagnostics 分支的诊断运行时代码及五个测试文件已在 integration，不再搬运。
+
+### 审计完成度边界
+- 44/44 分支清点、谱系和初步 disposition 已登记；六组独有增量专题审计及 PR #21 测试审查完成。
+- 全部 44 分支独有增量审计仍未完成；INIT-04/Stage-0 仍有组合 E2E 和 lifecycle 差异；PR #19 的 173 路径最新基线逐行 currentization 未完成。
+- PR #20 是测试连续性/原因分类，不是现场 ValueError 根因修复。PR #21 仍 Open/Unmerged，只有 test-only delta，未经批准不合并。
+
+### 当前唯一优先工作队列
+1. #4029 Test Escape Review：复用既有原始日志；完成 APK SHA、完整消息时间线、现场规模 known-bad red / corrected green 与强制 CI gate。
+2. Rescue2 认证一致性：关联 Android 发送端与 Rescue2 接收端同一 datagram、字段摘要和 HMAC 重算摘要；不得放宽认证或改分片尺寸。
+3. CI/双 AVD 矩阵：只补缺，复用已有通过证据；明确 SHA、skipped、artifact/XML。
+4. 前置门槛满足后做阶段性真机；最后按 POSIX → Windows server2 → Windows Listener 处理 PR #19 跨平台候选。
+
+WS-ARCH Python Listener 保持 PAUSED；其 12/26 成果为静态审计，不授权实施。Stage-0 仍 IN_PROGRESS / PARTIALLY_VERIFIED / NOT EXIT。
+
+本节只更新状态与恢复入口，不授权 runtime/test/workflow 修改、PR merge、生产晋级、APK 安装、部署或设备操作。

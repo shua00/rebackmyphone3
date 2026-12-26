@@ -398,3 +398,17 @@ INIT-04/Stage-0 由内部 PR #19 继续审查；ZL-03 A–D 由内部 PR #17 继
 - integration 是唯一日常集成基线；production 只接收明确授权的晋级成果。
 - 文档归属、当前 HEAD、测试 SHA、CI 终态、PR 状态必须分开记录。
 - 本路线图是执行顺序，不构成 runtime/test/workflow 修改、PR merge、生产同步、APK install、部署或真机操作授权。
+
+
+## 24.8 对话恢复后的工作成果与执行顺序校准（2026-12-26）
+
+详细状态、证据及防重复清单见 `docs/PROJECT_RECONCILIATION_2026-12-26.md`。
+
+1. **不重复已闭环批次：** P19、NSP-01/02、ZL-03 A/B/D、ZL-04 B1–B4/B3.1-C、BATCH-AVD-01、PR #20。
+2. **当前 P0：** #4029 Test Escape Review。原始日志已存在并完成多轮分析；Android 发送侧重复预构建逃逸已确认，但现场规模 red/green、APK SHA 和逐包消息时间线仍未闭环。
+3. **随后：** Rescue2 899-byte 认证失败同包对照。8 次 authentication_failed、5 次未分类 ValueError；PR #20 测试合并不等于现场根因修复，PR #21 测试候选仍未合并。
+4. **再后：** CI/双 AVD 覆盖矩阵补缺，复用 N1/N2/N4/N5/N6 和 N3 已有证据；门槛满足后才开展阶段性真机验收。
+5. **跨平台候选：** 先将 PR #19 173 路径逐行 currentize，再按 POSIX server2 → Windows server2 → Windows UDP Listener 逐项审查、适配、测试、完整 CI；不整体合并。
+6. **保持暂停：** WS-ARCH Python Listener 仅静态审计完成，仍 PAUSED；Stage-0 未 Exit。
+
+执行纪律：批次式修改、单一集中提交、Actions 全部 Jobs 到终态；不刷屏、不重复已完成测试、不增加 TrackingService 复杂度、不引入重复 Timer/Worker 或周期轮询。此路线图不构成 runtime/PR/生产晋级/设备操作授权。
