@@ -104,5 +104,51 @@ class PrimaryListenerPathAdmissionContractTests(unittest.TestCase):
         self.assertIn("scheduleNextReport()", report)
 
 
+    def test_path_generation_snapshot_precedes_retired_owner_revocation_under_path_write_gate(self):
+        refresh = self.method(
+            "private void refreshLanChatListenerPathPlan(",
+            "static boolean requiresPathOwnedPrimaryListenerRestart(",
+        )
+        self.assertIn("lanDispatchGate.withPathWrites(affected, () -> {", refresh)
+        reconcile = refresh.index(
+            "update[0] = lanPathLifecycle.reconcileCompletePlan(paths.paths());"
+        )
+        revoke = refresh.index(
+            "revokeRetiredLanPathOwnerTokens(update[0].retiredVersions);"
+        )
+        publish_plan = refresh.index("lanChatListenerPathPlan = nextPlan;")
+        self.assertLess(reconcile, revoke)
+        self.assertLess(revoke, publish_plan)
+
+    def test_multicast_lock_waits_for_current_published_ingress_lease(self):
+        start = self.method(
+            "private void startRescueListener()",
+            "private void releaseLanMulticastLock()",
+        )
+        capture = start.index(
+            "LanChatDispatchContext.capture(lanChatListenerRuntime, publishedSocket"
+        )
+        acquire = start.index("acquireLanMulticastLockForCurrentListener(")
+        self.assertLess(capture, acquire)
+
+        helper = self.method(
+            "private boolean acquireLanMulticastLockForCurrentListener(",
+            "private void releaseLanMulticastLock(",
+        )
+        for guard in (
+            "!listenerInstance.ownsSocket(publishedSocket)",
+            "!listenerInstance.ownsThread(listenerThread)",
+            "!listenerInstance.resourceOwner.isActive()",
+            "!lanPathLifecycle.isCurrent(listenerPathVersion)",
+            "!ingressContext.isCurrent()",
+        ):
+            self.assertIn(guard, helper)
+        self.assertLess(
+            helper.index("!ingressContext.isCurrent()"),
+            helper.index("multicastLock.acquire()"),
+        )
+
+
+
 if __name__ == "__main__":
     unittest.main()
