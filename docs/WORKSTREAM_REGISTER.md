@@ -930,5 +930,22 @@ This is a test-only Integration closeout; it does not change production runtime 
 - Build #4684 / Run `51950390158` tested the exact HEAD: 9 jobs success, 1 path-gated Android build job skipped; all jobs terminal. Python 648 pass / 1 existing skip. API30 independent-process/SQLite and dual-AVD direct UDP jobs passed.
 - Code/runtime cost: 1 test file, +62/-0; no Java/Python service runtime, Android app runtime, workflow, schema, dependency, listener, socket, thread, timer, polling, scan or network behavior changed. No idle-power measurement was needed or claimed.
 - F61 G-M26 remains an isolated passing evidence gate on SHA `51cc84666e392b1f69bf3fdddff6941dfff93196`, Build #4668 / Run `51941245697`; PR #21 remains OPEN/unmerged and separately approval-gated.
-- Branch inventory refresh returned 45 branches. INIT-04 readiness-state separation is the next distinct candidate for narrow review; fragment-build WakeLock instrumentation is held; no whole-branch merge or Production runtime promotion is authorized by this entry.
+- Branch inventory refresh returned 45 branches. INIT-04 readiness-state separation was subsequently handled by F65; see §1306 and `DEVICE_FINDER_F65_LAN_LISTENER_READINESS_20261226.md`. Fragment-build WakeLock instrumentation remains held; no whole-branch merge or Production runtime promotion is authorized.
+
+
+
+## 1306. Integration F65 — INIT-04 LAN Listener ingress readiness selective absorption — 2026-12-26
+
+- **状态：** `CLOSED_WITH_EVIDENCE`（Integration only）。不表示完整 INIT-04 branch absorption，也不表示 Production promotion 或 DEVICE_VERIFIED。
+- **基线 / 最终 SHA：** F64 baseline `60ea90160c6838d503030789e3a0491b0c48a79e`；F65 final Integration HEAD `b7edfa6a009db60182589364add7c4ff00b05dfb`。最后一笔运行时代码 SHA `c053fa7dd434ec3d75ff34ebe16e531e031db916`；其后仅测试夹具修正。
+- **候选来源：** `test/lan-p2p-recovery-init04-integration-20261217` HEAD `e2e72ea1e1b509f35fbc48379a6ec61fa4576908`，继承基线 `08e93e4e7dff2ddb2c6a5b4d34347402a8fc5131`。仅选择性吸收 LAN ingress readiness；候选中的 Core startup worker / startup READY 改造未吸收。
+- **实现：** 引入 `UNKNOWN`、`UNAVAILABLE_NO_PATH`、`STARTING`、`READY`、`FAILED`、`DESTROYED`。READY 以精确 Listener owner、bound Socket、live worker、当前 Lease / PathVersion 和 required exact-owner MulticastLock 为条件。状态转换在现有事件/锁序下持久化至 `device_finder_prefs`；旧 Listener generation/finalizer 不能覆盖新 Listener 状态。
+- **代码/测试成本：** Runtime 2 files +145/-0；tests 3 files +85/-2。无协议、SQLite schema、Python 服务、CI workflow、依赖或模块变化；无新增 timer、polling、worker、scan、socket、listener、WakeLock 或 MulticastLock。
+- **最终 CI：** Build #4698 / Run `51955451274`，精确 tested SHA `b7edfa6a009db60182589364add7c4ff00b05dfb`，10/10 Jobs success。Android 705 tests / 0 failures / 0 errors / 0 skipped；Debug unit/build 与 slim Release build 成功；API30 process/SQLite isolation 和 dual-AVD direct UDP smoke 成功。双 AVD Sender `SENDER_ECHO_OK`，Receiver `RECEIVED_AND_ECHOED`，双方 instrumentation `OK (1 test)`。
+- **独立 E4 Gate：** Gate 1 #167 / Run `51954664032`，tested runtime SHA `c053fa7dd434ec3d75ff34ebe16e531e031db916`，1/1 success。最终 SHA 后续只有测试变化。
+- **中间失败已修复并由最终 SHA 复测：** retry test startup race（awaitStartup 后注入故障）；反射 `Method` 类型未限定；awaitStartup checked exception 未声明；一次中间双 AVD UDP smoke 无 echo。最终 #4698 对精确最终 SHA 完整复测通过，705 项单测全绿且双 AVD echo 成功。详细 Run/Job 和失败原因见 F65 review。
+- **能耗复核：** 事件驱动、仅状态变化异步写 SharedPreferences；无新增周期性唤醒、轮询、扫描、网络流量或资源生命周期。未做真机 idle-power 测量，不声称实测近零能耗。
+- **专项证据：** `docs/repair-reviews/DEVICE_FINDER_F65_LAN_LISTENER_READINESS_20261226.md`；专题进度 `docs/LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md` §3.51。
+- **Production 边界：** Production authority HEAD `441f4edb8390b8ad83a3cf32fb1a35ec123c9e69` 未修改。无 PR merge、无部署、无 APK 安装、无服务重启、无真机/OEM 验收。
+- **下一项唯一主任务：** ancestry-first selective convergence；刷新分支谱系后窄审计 P0 Primary Ingress F48 / AP 候选差异，避免整分支合并或重复吸收已有 F02/F46/F47/F50/F51 语义。
 
