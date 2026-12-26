@@ -1374,3 +1374,15 @@ Evidence: Build Run #4656 (`51926678975`) 10/10 jobs success; 682 Android unit t
 - Production runtime untouched; no merge/deploy/install/real-device validation.
 
 **Next:** F49 HTTP/report failure must not wake the independent LAN UDP Primary Listener. Remove only that unrelated trigger while preserving report/config retry.
+
+
+## 1302. F49 HTTP/report and LAN Listener decoupling — already satisfied (2026-12-26)
+
+**Closed as existing Integration behavior; no runtime patch.** Final tested tree SHA 2df36a3a973fa0131649585c31edc9ae13105136.
+
+- sendReport() contains no triggerRescueListener(); report retry, fetchRemoteConfig() and scheduleNextReport() remain.
+- One Python source-contract test added (+11 lines). Build #4662: 9 success, Android Build skipped by change detection; Python 643 tests pass; dual-AVD direct UDP and API30 process/SQLite isolation pass.
+- Android unit tests and Gate 1 evidence remain valid from #4661/#153 on the identical runtime Blob.
+- No runtime code cost, new listener/socket/worker/timer/polling/scan or energy change.
+
+**Next:** audit F60 ZL03 Batch A Store race test-only candidate. F61 PR #21 requires G-M26 and separate approval.

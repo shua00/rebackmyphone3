@@ -2638,3 +2638,12 @@ F07 compatibility is preserved: a pending replaceable retry callback blocks even
 Verification: Build #4661 (`51933431803`) 10/10 jobs success; 694 Android unit tests and 642 Python tests pass; final-SHA dual-AVD direct UDP and API30 process/SQLite isolation pass. E4 Gate 1 #153 (`51932946073`) passed on the preceding tree with an identical production TrackingService Blob; it confirms durable long-message delivery/ACK, N1 Wi-Fi loss/recovery and N2 three-cycle callback-burst stability. No production runtime source was changed, merged, deployed or installed.
 
 The next Integration slice is F49: remove only the unrelated HTTP/report failure path's `triggerRescueListener()` call while preserving report and remote-config retry. Do not change F48/F02/F07 behavior or merge the P0 branch wholesale.
+
+
+## 4.6 F49 HTTP/report and LAN Listener decoupling — already satisfied on Integration (2026-12-26)
+
+The Integration line already contains the intended F49 behavior: the sendReport() method contains no triggerRescueListener() call. HTTP/report failure accounting, fetchRemoteConfig(), scheduleNextReport() and the existing report retry remain. The P0 candidate has the same behavior, so no runtime change was required.
+
+One 11-line Python source contract now protects the invariant. Build #4662 (51934535554) completed with 9 successful jobs and the Android Build job skipped by change detection because no Android source changed; Python 643 tests passed; dual-AVD direct UDP and API30 process/SQLite isolation passed. The identical Android runtime Blob passed Build #4661 (694 Android tests) and E4 Gate 1 #153.
+
+The P0 Primary Listener selective-absorption set F49/F50/F51/F46/F47/F07/F48 has no remaining identified runtime delta. Next Integration candidate is F60 ZL03 Batch A Store race test-only; F61 PR #21 remains gated by G-M26 and separate approval. No production runtime merge, deployment or installation occurred.
