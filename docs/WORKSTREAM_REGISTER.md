@@ -976,3 +976,19 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **详细 review：** `docs/repair-reviews/DEVICE_FINDER_F66_CORE_STARTUP_READINESS_20261226.md`。
 - **Production 边界：** Production runtime untouched；无 merge/promotion/deploy/install/service restart/real-device test。PR #22 closed/unmerged；临时远程 source branch 尚未删除（当前工具不支持删除），不再作为工作线。
 - **下一项：** 重新按 Git ancestry 刷新候选队列，选择一个依赖闭合的下一批；继续仅在 Integration 工作，不新建分支。
+
+
+## 1309. Integration F61 — G-M26 rejected UDP no-ACK/no-Inbox proof — 2026-12-26
+
+- **状态：** `CLOSED_WITH_EVIDENCE`（Integration only）。
+- **来源：** `test/f61-gm26-no-ack-inbox-20261226`，source HEAD `51cc84666e392b1f69bf3fdddff6941dfff93196`。三个 source-only commits 经文件内容对比后分类：authenticated-only receive-event counting 已存在；F61-only workflow trigger 不需要进入长期 Integration；真正缺少的是拒绝包无 UDP response / 无 Inbox row 的直接证明。
+- **吸收提交 / 测试 SHA：** `f8097ab3dd502ba83a2bff8a86a9756faa0d12a8`。
+- **代码成本：** 仅 `tests/test_rescue2_udp_listener_integration.py` 一个测试文件；运行时代码 0 行改动；协议/Schema/依赖/workflow 0 改动。
+- **测试补强：** 独立 invalid message ID `listener-invalid-899`；保持合法 schema 与 899-byte 长度，仅破坏 HMAC；等待 authentication_failed；断言无任何 UDP response；直接查 `received_chat_messages` 确认无 Inbox row；随后恢复 sender timeout 继续 valid-after-reject 回归。
+- **Build #4706：** Run `51966528787`，精确 SHA `f8097ab3dd502ba83a2bff8a86a9756faa0d12a8`，终态 success。9 个实际执行 Jobs 全部成功，条件 APK build job skipped。Python communication services、Rescue2 Linux/Windows、Windows socket binding、three-node Linux/Windows、Android E4 dual-AVD direct UDP smoke、Android E4 process/SQLite isolation 全部通过。
+- **历史来源证据：** F61 Build #4668 / Run `51941245697`，source SHA `51cc84666e392b1f69bf3fdddff6941dfff93196`，9 个执行 Jobs 成功；仅作来源佐证，最终吸收以 Build #4706 为准。
+- **收益：** 直接证明认证拒绝包不会产生 ACK/任何 UDP response，也不会写入 Inbox；唯一 message ID 避免把先前合法包 ACK 误判为拒绝包 ACK。
+- **能耗/资源：** 纯测试变更，不影响产品 runtime、idle CPU、wakeups、network traffic、polling/timer/scan、Listener/Socket/WakeLock/MulticastLock 生命周期；无功耗测量，也不作近零能耗测量声明。
+- **详细 review：** `docs/repair-reviews/DEVICE_FINDER_F61_GM26_NO_ACK_INBOX_20261226.md`。
+- **Production 边界：** Production runtime untouched；无 PR merge、deploy、APK install、service restart 或真机/OEM test。
+- **分支清理：** F61 剩余唯一未吸收差异为隔离分支专属 workflow 触发配置，已确认不是 Integration 需要的产品或测试增量。相关行为及验收证据已保存，F61 远程分支可删除（删除前仍需确认没有开放 PR 或其他外部依赖）。
