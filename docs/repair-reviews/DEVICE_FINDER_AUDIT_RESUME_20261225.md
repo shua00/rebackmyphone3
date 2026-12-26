@@ -481,3 +481,32 @@ Continue with PR19 173-row current-baseline currentization. Do not restart compl
 - F50 的审查焦点：MulticastLock acquisition timing 是否应从 Listener 初始化前移到 exact Ingress Lease / DispatchContext capture 且 currentness 验证之后、Thread.start 之前；同时核实 owner/lease/generation 对应的释放时机和异常路径。
 - 保持 F49 已 CLOSED，不重开；不重复 AVD-TOOL-01，不重复 F49 CI/AVD。
 - **唯一下一接续点：F50 read-only source/test adaptation review。**
+
+
+## 35. 2026-12-26 F50 read-only adaptation review complete
+
+### Exact source identity (verified)
+- Repository: `shua00/rebackmyphone3`
+- P0 source branch: `fix/p0-ts-net-01-primary-ingress-lease-20261203`
+- P0 branch HEAD: `6fec8eb5b8198e57c8f9e1939436fe4f9cd16648`
+- P0 TrackingService blob: `42b94d5f778d8e567b11dfa28399823b935f502e`
+- P0 static contract test blob: `a2eb86dd14a804d4c10d04a8084828d1810f3b4d`
+- Current Integration TrackingService blob: `479e82de7686f0d8129ac629ad8ca0a800c5faac`.
+
+### Important correction to prior F50 interpretation
+- Current Integration acquires MulticastLock in the outer `startRescueListener()` path immediately after Listener Instance admission, before Socket create/bind/publish and before exact DispatchContext capture.
+- P0 captures and validates exact DispatchContext after Socket publication, then acquires inside the Listener Thread Runnable. Although the source text places `multicastLock.acquire()` above the later `listenerThread.start()` call, it is inside the lambda and therefore executes **after Thread.start**, but before Listener `markReady()`, peer beacon/outbox scheduling, and first `receive()`.
+- P0 static test only asserts the text index of `capture()` is before `acquire()`; it does not validate runtime ordering, lock state, failure admission, or acquire/release races. Previous documentation saying P0 acquires before Thread.start was incorrect and is now corrected in the cumulative ledger.
+- Correct target: acquire after exact current Socket/Ingress Lease/Owner/Generation/DispatchContext validation, but before Listener READY and the first receive. It is not necessary to acquire before Thread.start because the Listener thread has not entered its receive loop yet.
+- Preserve current Integration's `LanChatListenerPathFingerprintPolicy.requiresIngressLease(listenerPathFingerprint)` gate. P0's acquisition block is unconditional when `multicastLock != null`, including a possible legacy/no-context path; do not copy that widening.
+- Keep acquisition outside Path Write Gate; revalidate serviceDestroyed, exact active Instance, socket ownership, Owner active, PathVersion current and DispatchContext current in the existing rescueLock/lifecycle synchronization boundary.
+- Existing release helper is serialized by `rescueLock`; keep release owner-specific and exactly once. A stale old Listener must never release a replacement owner's lock.
+
+### Test/AVD design
+- Current `TrackingServiceLanFallbackIntegrationTest` has no MulticastLock assertions; P0's Python contract test is static only.
+- Required deterministic coverage: rejected admission, bind failure, Lease capture failure, and stale Lease before acquire leave lock unheld; valid Listener acquires once before READY/first receive; destroy/retire releases exactly once; stale old Listener does not release replacement owner.
+- AVD is appropriate for this Android resource lifecycle: extend debug-only `E4CrossProcessSessionHarness` read-only status with `multicastLockHeld`; Gate1 receiver asserts held after ROLE_READY, released after N1 path retirement, reacquired after recovery. AVD does not prove actual OEM multicast power behavior; retain true-device Doze/screen-off/multicast verification for hardware-specific acceptance.
+- Status: `REVIEWED / SELECTIVE_ENERGY_CANDIDATE / APPROVAL_PENDING`. No F50 runtime or test code has been changed.
+
+### Unique next step
+- Obtain explicit approval for the corrected F50 implementation boundary and test/AVD scope. Until approved, do not modify TrackingService or start F50 implementation. AVD-TOOL-01 is already CLOSED; do not repeat it.
