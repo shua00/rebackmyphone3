@@ -444,3 +444,16 @@ P0 Primary Listener 分支已完成 F49/F50 的相应收敛；当前 Integration
 ## 2026-12-26 milestone status update
 
 The narrow primary-listener test-seam scaffold is now CI/dual-AVD verified (Build Run `51908033563`, E4 Gate 1 Run `51907829261`). Android unit reports confirm 663/663 tests passing, including the four new seam tests. This does not close F51/F46/F47/F07. The next planned step remains behavior-level deterministic lifecycle coverage and an explicit decision on the minimum runtime adaptation needed; no runtime fix is implied by the passing seam scaffold. Detailed evidence is in the integration branch currentization record.
+
+
+## 24.11 F60/F61/F62 Integration-only closeout and next branch-convergence gate (2026-12-26)
+
+The Integration line has now closed three bounded batches while Production runtime remains unchanged:
+
+1. **F60:** Store persistence-race timestamp assertion strengthened; test-only, Build #4666 success on `1a05bd5a`.
+2. **F61:** isolated G-M26 proof passed on `51cc8466`: distinct invalid message ID receives no UDP response and creates no Inbox row; subsequent valid fragment is ACKed and stored. PR #21 remains OPEN/unmerged pending its own proof and separate approval.
+3. **F62:** peer route admission no longer discards a current Peer×Path route when the one-row-per-peer SQLite compatibility marker loses a CAS race. Current ingress and exact Registry binding still gate waiter release; the marker gates only peer-wide cache promotion. Build #4671 10/10 success on `e45bb4f7`; Android 697 tests, Python 644 tests, API30 process/SQLite and dual-AVD UDP pass. E4 Gate 1 #155 rerun attempt 2 passed.
+
+F62 is a selective extraction from the later B→C→D multipath lineage, not a branch merge. Its four-file delta is +212/-19; no new product thread, timer, polling, scan, listener/socket, multicast-lock or idle-network behavior. No idle-power measurement was made.
+
+**Next:** refresh the remaining candidate queue by Git ancestry, select one independent dependency-closed slice, and keep PR #21 isolated until separately approved. Production remains a governance/authority branch; no runtime promotion is implied by Integration CI success.

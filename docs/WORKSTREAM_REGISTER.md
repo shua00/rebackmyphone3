@@ -1386,3 +1386,16 @@ Evidence: Build Run #4656 (`51926678975`) 10/10 jobs success; 682 Android unit t
 - No runtime code cost, new listener/socket/worker/timer/polling/scan or energy change.
 
 **Next:** audit F60 ZL03 Batch A Store race test-only candidate. F61 PR #21 requires G-M26 and separate approval.
+
+
+## 1303. Integration F60/F61/F62 closeout and Production non-promotion status — 2026-12-26
+
+This register records Integration evidence; it does **not** authorize or imply Production runtime absorption.
+
+- **F60** closed test-only on Integration SHA `1a05bd5acab04a2133bc43f5a2c20a8e1a883a37`, Build #4666 / Run `51939473037` success. Store runtime Blob unchanged; the persisted attempt timestamp assertion was strengthened to correspond to the current reservation.
+- **F61 / G-M26** isolated evidence gate passed on SHA `51cc84666e392b1f69bf3fdddff6941dfff93196`, Build #4668 / Run `51941245697` (9 success, one path-gated Android build skipped). Python 643 pass/1 skip. Distinct invalid ID: no UDP response, no Inbox row; following valid fragment: ACKs and persistence succeed. PR #21 remains OPEN/unmerged and requires separate explicit approval; its own branch still lacks these assertions.
+- **F62** selectively fixes the Peer×Path route admission vs one-row-per-peer SQLite compatibility-marker CAS race on Integration SHA `e45bb4f71e8c75fd9eae148de718e7f8ce100f1f`. Build #4671 / Run `51943406705` 10/10 success; Android 697 pass, Python 644 pass/1 skip, Debug/Release builds, API30 E4 process/SQLite and dual-AVD direct UDP pass. E4 Gate 1 #155 rerun attempt 2 passed and confirmed long-message delivery, receiver restart recovery and ACK-after-lease-revoke behavior.
+- F62 source lineage: `test/lan-multipath-unified-repair-20261213` B→C→D descendant; only the narrow route-admission behavior was extracted. No branch-wide merge. SQLite marker failure now withholds only peer-wide compatibility-cache promotion if the exact Peer×Path route and ingress remain current; stale ingress/path still blocks challenge-waiter release.
+- Cost/energy: 4 files, +212/-19; no new production thread/scheduler/timer/polling/scan/listener/socket/multicast-lock/idle-network behavior. No idle-power measurement.
+
+**Production boundary:** no runtime code merge, deployment, APK installation or real-device operation. Next work remains ancestry-first selective candidate convergence on Integration; Production promotion requires a separate explicit decision and acceptance gate.
