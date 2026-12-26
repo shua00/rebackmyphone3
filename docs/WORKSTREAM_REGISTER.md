@@ -845,3 +845,19 @@
 - Production runtime untouched; no merge, deploy, APK installation or real-device acceptance.
 
 **Next:** refresh F60 candidate ancestry and current Store coverage before considering any further F60 delta. Keep F61/PR #21 isolated behind G-M26 and its separate approval gate.
+
+
+### F60 final-SHA verification addendum — 2026-12-26
+
+The earlier #4665 closeout is superseded by this final verification. The final Integration tree is `1a05bd5acab04a2133bc43f5a2c20a8e1a883a37`; Build #4666 / Run `51939473037` completed with **10/10 jobs success** on this exact SHA.
+
+- Android unit report artifact `17909270369` was downloaded and parsed: **695 tests, 0 failures, 0 errors, 0 skipped**. Debug and Release APK builds passed.
+- Python validation: **643 tests**, successful (one explicitly skipped).
+- API30 process/SQLite isolation passed both required cases: independent service processes with independent SQLite ledgers; completed Inbox survives receiver-process death and uses a fresh service epoch.
+- Dual-AVD direct UDP passed: sender `10.0.2.17`, receiver `10.0.2.16`; instrumentation passed on both endpoints (`OK (1 test)` each); logs show `SENDER_ECHO_OK` and `RECEIVED_AND_ECHOED`. Both devices associated with the Netsim AndroidWifi; active Wi-Fi Network IDs were distinct (100/101), with dynamic fwmark routing validated.
+- Final precision improvement in `LanChatStorePersistenceTest.java`: capture `beforeAttempt` immediately before reservation and assert persisted `lastAttemptAtMs >= beforeAttempt`, so the test proves the timestamp belongs to this reservation rather than merely being positive. This is test-only; no Store production code changed.
+- F60 remains a **narrow test-only selective absorption**, not a branch-wide merge of ZL03 Batch A. The ancestry audit found the candidate branch contains additional separately scoped work, which remains outside this closeout.
+- Energy/architecture: no product runtime thread, scheduler, timer, polling, scan, socket/listener/MulticastLock lifecycle or idle network activity changed. CI's one-shot emulator Wi-Fi association is harness setup only. No idle-power measurement was performed; no measured near-zero-energy claim is made.
+- Production branch/runtime remains untouched: no merge, deployment, APK installation or real-device acceptance.
+
+**Next:** refresh candidate ancestry and continue with the next independently registered, dependency-closed small batch; keep F61/PR #21 gated by G-M26 and separate approval.
