@@ -10475,6 +10475,14 @@ public class TrackingService extends Service implements LocationListener {
         return handler.postDelayed(retryCallback, delayMs);
     }
 
+    boolean attachLanChatListenerThread(LanChatListenerInstance listenerInstance, Thread listenerThread) {
+        return listenerInstance.attachThread(listenerThread);
+    }
+
+    void requestLanChatListenerHandoff() {
+        triggerRescueListener();
+    }
+
     private void startRescueListener() {
         final long listenerGeneration = lanSocketGeneration.get();
         final LanChatListenerPathPlan listenerPlanSnapshot = lanChatListenerPathPlan;
@@ -10993,7 +11001,7 @@ public class TrackingService extends Service implements LocationListener {
                 if (rescueListenerThread == null && !serviceDestroyed && networkGenerationChanged) {
                     FileLogger.log(this, "NETWORK", "旧 UDP listener 代际已失效，立即重建 Wi-Fi LAN socket oldGeneration="
                             + listenerGeneration + " newGeneration=" + lanSocketGeneration.get());
-                    triggerRescueListener();
+                    requestLanChatListenerHandoff();
                 } else if (rescueListenerThread == null && !serviceDestroyed) {
                     // Genuine bind/receive failures retain exponential backoff; intentional
                     // network-generation handoff above never waits on this failure policy.
@@ -11008,13 +11016,13 @@ public class TrackingService extends Service implements LocationListener {
                             needRestart = !isListeningForRescue && !serviceDestroyed;
                         }
                         if (needRestart) {
-                            triggerRescueListener();
+                            requestLanChatListenerHandoff();
                         }
                     }, retryDelayMs);
                 }
             }
         }, "LAN-UDP-Listener-" + serviceInstanceId);
-        if (!listenerInstance.attachThread(listenerThread)) {
+        if (!attachLanChatListenerThread(listenerInstance, listenerThread)) {
             boolean stopRequestedBeforeCleanup = listenerInstance.isStopRequested();
             revokeLanChatListenerResource(listenerInstance);
             synchronized (rescueLock) {
@@ -11030,7 +11038,7 @@ public class TrackingService extends Service implements LocationListener {
                     serviceDestroyed, stopRequestedBeforeCleanup, listenerGeneration,
                     lanSocketGeneration.get(), false);
             if (recovery == PrimaryListenerStartRecovery.HANDOFF) {
-                triggerRescueListener();
+                requestLanChatListenerHandoff();
             }
             return;
         }
@@ -11056,7 +11064,7 @@ public class TrackingService extends Service implements LocationListener {
                     serviceDestroyed, stopRequestedBeforeCleanup, listenerGeneration,
                     lanSocketGeneration.get(), false);
             if (recovery == PrimaryListenerStartRecovery.HANDOFF) {
-                triggerRescueListener();
+                requestLanChatListenerHandoff();
             }
             return;
         }
@@ -11081,7 +11089,7 @@ public class TrackingService extends Service implements LocationListener {
             if (recovery == PrimaryListenerStartRecovery.HANDOFF) {
                 FileLogger.log(this, "NETWORK",
                         "Primary Listener start failed after path generation changed; hand off immediately");
-                triggerRescueListener();
+                requestLanChatListenerHandoff();
             } else if (recovery == PrimaryListenerStartRecovery.BACKOFF_RETRY) {
                 int failureCount = lanChatListenerRetryBackoff.recordFailure();
                 long retryDelayMs = lanChatListenerRetryBackoff.nextDelayMs();
@@ -11093,7 +11101,7 @@ public class TrackingService extends Service implements LocationListener {
                     synchronized (rescueLock) {
                         needRestart = !isListeningForRescue && !serviceDestroyed;
                     }
-                    if (needRestart) triggerRescueListener();
+                    if (needRestart) requestLanChatListenerHandoff();
                 }, retryDelayMs);
             }
         }

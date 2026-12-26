@@ -25,12 +25,36 @@ public class TrackingServiceListenerLifecycleSeamTest {
         Runnable observedRetry;
         long observedDelayMs;
         RuntimeException injectedStartFailure;
+        boolean failAttach;
+        boolean changeGenerationBeforeStartFailure;
+        int handoffRequests;
 
         @Override
         void startLanChatListenerThread(Thread listenerThread) {
             observedThread = listenerThread;
+            if (changeGenerationBeforeStartFailure) {
+                changeGenerationBeforeStartFailure = false;
+                incrementListenerGeneration(this);
+            }
             if (injectedStartFailure != null) throw injectedStartFailure;
             super.startLanChatListenerThread(listenerThread);
+        }
+
+        @Override
+        boolean attachLanChatListenerThread(LanChatListenerInstance instance, Thread listenerThread) {
+            if (failAttach) {
+                if (changeGenerationBeforeStartFailure) {
+                    changeGenerationBeforeStartFailure = false;
+                    incrementListenerGeneration(this);
+                }
+                return false;
+            }
+            return super.attachLanChatListenerThread(instance, listenerThread);
+        }
+
+        @Override
+        void requestLanChatListenerHandoff() {
+            handoffRequests++;
         }
 
         @Override
@@ -156,6 +180,122 @@ public class TrackingServiceListenerLifecycleSeamTest {
         assertEquals(TrackingService.PrimaryListenerStartRecovery.NONE,
                 TrackingService.classifyPrimaryListenerStartRecovery(
                         false, false, 7L, 7L, false));
+    }
+
+    private static void incrementListenerGeneration(TrackingService service) {
+        try {
+            java.lang.reflect.Field field = TrackingService.class.getDeclaredField("lanSocketGeneration");
+            field.setAccessible(true);
+            ((java.util.concurrent.atomic.AtomicLong) field.get(service)).incrementAndGet();
+        } catch (Exception failure) {
+            throw new AssertionError(failure);
+        }
+    }
+
+    private static Object field(TrackingService service, String name) {
+        try {
+            java.lang.reflect.Field field = TrackingService.class.getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(service);
+        } catch (Exception failure) {
+            throw new AssertionError(failure);
+        }
+    }
+
+    private static void invokeStartRescueListener(TrackingService service) {
+        try {
+            java.lang.reflect.Method method = TrackingService.class.getDeclaredMethod("startRescueListener");
+            method.setAccessible(true);
+            method.invoke(service);
+        } catch (java.lang.reflect.InvocationTargetException failure) {
+            throw new AssertionError(failure.getCause());
+        } catch (Exception failure) {
+            throw new AssertionError(failure);
+        }
+    }
+
+    @Test
+    public void sameGenerationStartFailureCleansOwnerAndSchedulesExactlyOneBackoff() {
+        ServiceController<InjectableService> controller =
+                Robolectric.buildService(InjectableService.class).create();
+        InjectableService service = controller.get();
+        service.injectedStartFailure = new IllegalStateException("start failed");
+        try {
+            invokeStartRescueListener(service);
+            LanChatListenerRetryBackoff backoff =
+                    (LanChatListenerRetryBackoff) field(service, "lanChatListenerRetryBackoff");
+            assertEquals(1, backoff.failureCount());
+            assertEquals(15_000L, service.observedDelayMs);
+            assertNotNull(service.observedRetry);
+            assertFalse((Boolean) field(service, "isListeningForRescue"));
+            assertNull(field(service, "activeLanChatListenerInstance"));
+            assertNull(field(service, "rescueListenerThread"));
+            assertEquals(0, service.handoffRequests);
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void generationChangeDuringStartFailureHandsOffWithoutBackoff() {
+        ServiceController<InjectableService> controller =
+                Robolectric.buildService(InjectableService.class).create();
+        InjectableService service = controller.get();
+        service.injectedStartFailure = new IllegalStateException("stale generation");
+        service.changeGenerationBeforeStartFailure = true;
+        try {
+            invokeStartRescueListener(service);
+            LanChatListenerRetryBackoff backoff =
+                    (LanChatListenerRetryBackoff) field(service, "lanChatListenerRetryBackoff");
+            assertEquals(0, backoff.failureCount());
+            assertNull(service.observedRetry);
+            assertEquals(1, service.handoffRequests);
+            assertFalse((Boolean) field(service, "isListeningForRescue"));
+            assertNull(field(service, "activeLanChatListenerInstance"));
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void failedAttachReAdmitsOnlyWhenGenerationChanged() {
+        ServiceController<InjectableService> controller =
+                Robolectric.buildService(InjectableService.class).create();
+        InjectableService service = controller.get();
+        service.failAttach = true;
+        service.changeGenerationBeforeStartFailure = true;
+        try {
+            invokeStartRescueListener(service);
+            LanChatListenerRetryBackoff backoff =
+                    (LanChatListenerRetryBackoff) field(service, "lanChatListenerRetryBackoff");
+            assertEquals(0, backoff.failureCount());
+            assertNull(service.observedRetry);
+            assertEquals(1, service.handoffRequests);
+            assertFalse((Boolean) field(service, "isListeningForRescue"));
+            assertNull(field(service, "activeLanChatListenerInstance"));
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void sameGenerationFailedAttachDoesNotScheduleRestart() {
+        ServiceController<InjectableService> controller =
+                Robolectric.buildService(InjectableService.class).create();
+        InjectableService service = controller.get();
+        service.failAttach = true;
+        try {
+            invokeStartRescueListener(service);
+            LanChatListenerRetryBackoff backoff =
+                    (LanChatListenerRetryBackoff) field(service, "lanChatListenerRetryBackoff");
+            assertEquals(0, backoff.failureCount());
+            assertNull(service.observedRetry);
+            assertEquals(0, service.handoffRequests);
+            assertFalse((Boolean) field(service, "isListeningForRescue"));
+            assertNull(field(service, "activeLanChatListenerInstance"));
+        } finally {
+            controller.destroy();
+        }
     }
 
 }
