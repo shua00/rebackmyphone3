@@ -2586,3 +2586,9 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - F51 snapshot 仍需审查 stop intent 与 snapshot 之间的并发窗口；必须证明迟到旧 Listener 不污染 replacement failure budget。F07 需测试已出队旧 Runnable 在 cancel/replacement/destroy 后 no-op。F46/F47 需可控 Thread start/attach seam。
 - P0 候选 MulticastLock release 仍是旧式无 owner 参数；Integration 已有 F50 exact owner release。适配时必须保留 Integration 当前 F50 锁 owner 语义，禁止复制旧 release 流程。
 - 当前处置：REVIEWED / ADAPTATION_REQUIRED；先补动态测试和最小适配方案，runtime 实现仍需对应切片明确授权。详见 integration 专题文档 DEVICE_FINDER_F51_F46_F47_F07_CURRENTIZATION_20261226.md。
+
+## Current milestone update — 2026-12-26: Primary Listener test-seam scaffold
+
+The integration-only test-seam scaffold is CI and dual-AVD regression verified. Build Run `51908033563` passed 10/10 jobs on integration commit `369adf4fe55e52e1ffbe7007d46f127fa92f3cdc`; Android unit reports show 101 suites, 663 tests, 0 failures/errors/skips, including four passing `TrackingServiceListenerLifecycleSeamTest` cases. E4 Gate 1 Run `51907829261` passed on app source `d51e3c593473bb905b3ef4ccca82202ae269bbff`, with production receiver ROLE_READY, sender delivery/durable ACK, N1 Wi-Fi loss/recovery and N2 callback-burst phases passing. Independent dual-AVD UDP/long-message smoke and E4 process/SQLite isolation also passed.
+
+This closes only the package-private exact-delegation seam scaffold. It does **not** close F51/F46/F47/F07: current tests do not exercise failure accounting, stale finalizer ownership, dequeued retry callback identity/cancellation, start-failure recovery, or pre-start generation handoff. Those remain open for behavior-level deterministic coverage and separately authorized runtime adaptation. Production branch remains unchanged; evidence is recorded in integration branch continuation/currentization documents.

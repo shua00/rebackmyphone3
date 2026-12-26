@@ -1303,3 +1303,10 @@ WS-ARCH Python Listener 保持 PAUSED；其 12/26 成果为静态审计，不授
 - 当前 Integration 仍缺 F51 pre-cleanup stop-intent snapshot，且在 cleanup revoke 后才检查 stop flag；F07 仍使用匿名 Handler delayed callback；F46/F47 的 start failure / pre-start generation handoff 恢复路径不完整。
 - P0 候选包含这些增量和 12 项 Python 静态契约检查，但没有找到覆盖上述 lifecycle races 的确定性 Java 运行时测试。Backoff Java 测试只验证延迟算法。
 - 处置：REVIEWED / ADAPTATION_REQUIRED。下一步是建立 F51/F46/F47/F07 动态竞态测试矩阵并核对 F50 exact-owner MulticastLock 兼容性；不整分支吸收，不覆盖 TrackingService，不开始未授权 runtime 修改。
+
+## 2026-12-26 currentization — Primary Listener test seam
+
+- Test-seam scaffold: CI_VERIFIED / DUAL_AVD_REGRESSION_VERIFIED. Integration Build Run `51908033563` passed 10/10 jobs; unit report: 663 tests, 0 failures/errors/skips, including 4/4 new seam tests. E4 Gate 1 Run `51907829261` passed; production ROLE_READY/durable ACK, N1 Wi-Fi recovery, N2 callback storm, and independent AVD UDP/long-message smoke passed.
+- This is test infrastructure evidence only, not F51/F46/F47/F07 runtime closure. The race behaviors remain open and must not be described as fixed.
+- Integration evidence detail and artifact IDs are maintained in `docs/repair-reviews/DEVICE_FINDER_F51_F46_F47_F07_CURRENTIZATION_20261226.md` on `integration/device-finder-mainline`.
+- No production runtime source, branch sync, merge, install or deployment was performed.

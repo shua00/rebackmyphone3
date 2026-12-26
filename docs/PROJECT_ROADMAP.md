@@ -440,3 +440,7 @@ INIT-04/Stage-0 由内部 PR #19 继续审查；ZL-03 A–D 由内部 PR #17 继
 P0 Primary Listener 分支已完成 F49/F50 的相应收敛；当前 Integration 对照仍显示 F51 failure accounting、F07 replaceable retry、F46 Thread.start recovery、F47 pre-start generation handoff 有独有增量。初步代码证据显示 Integration 的 finally 在 revoke 后检查 stop flag，可能抑制真实 failureCount；P0 通过 pre-cleanup snapshot 修正。P0 还有 12 项 Python 静态契约检查，但缺少关键并发路径的确定性 Java 运行时测试。
 
 **当前处置：REVIEWED / ADAPTATION_REQUIRED。** 先补动态竞态测试与 F50 exact-owner MulticastLock 适配审查，再决定最小 feature slice。不得 cherry-pick 整个 P0 分支或覆盖 TrackingService；不得在缺少对应授权时修改 runtime。专题证据见 docs/repair-reviews/P0_PRIMARY_LISTENER_F51_F46_F47_F07_CURRENTIZATION_20261226.md。
+
+## 2026-12-26 milestone status update
+
+The narrow primary-listener test-seam scaffold is now CI/dual-AVD verified (Build Run `51908033563`, E4 Gate 1 Run `51907829261`). Android unit reports confirm 663/663 tests passing, including the four new seam tests. This does not close F51/F46/F47/F07. The next planned step remains behavior-level deterministic lifecycle coverage and an explicit decision on the minimum runtime adaptation needed; no runtime fix is implied by the passing seam scaffold. Detailed evidence is in the integration branch currentization record.
