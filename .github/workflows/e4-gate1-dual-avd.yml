@@ -365,6 +365,13 @@ jobs:
             echo "FATAL_TOPOLOGY: $serial Wi-Fi Network did not install peer IPv4 route $peer_subnet in table wlan0." >&2
             echo "$route_table" >&2
             capture_network_state "$serial" "$own_ip" "$peer_ip" "$RUNNER_TEMP/e4-gate1-$serial-peer-route-failure.txt"
+            {
+              echo "--- netd route provisioning state (bounded ADB, 12s) ---"
+              timeout --signal=TERM --kill-after=5s 12 "$ADB" -s "$serial" shell dumpsys netd || true
+              echo "--- Wi-Fi/Connectivity IPv4 route provisioning logs (bounded ADB, 12s) ---"
+              timeout --signal=TERM --kill-after=5s 12 "$ADB" -s "$serial" logcat -b all -d -v threadtime \
+                -s Netd:V ConnectivityService:V IpClient:V WifiClientModeImpl:V WifiConfigManager:V || true
+            } >> "$RUNNER_TEMP/e4-gate1-$serial-peer-route-failure.txt" 2>&1
             return 1
           }
           # Emulator cold boot can leave Connectivity/LinkProperties and the main
