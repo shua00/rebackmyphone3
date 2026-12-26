@@ -263,6 +263,41 @@ public class TrackingServiceCoreStartupReadinessTest {
 
  
     @Test
+    public void previousServiceCannotStartRetryAfterReplacementTakesOwnership() throws Exception {
+        ServiceController<TrackingService> oldController =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService oldService = oldController.get();
+        Thread oldWorker = (Thread) value(oldService, "startupThread");
+        if (oldWorker != null) {
+            oldWorker.interrupt();
+            oldWorker.join(5000L);
+            assertFalse(oldWorker.isAlive());
+        }
+        int oldAttempts = ((Integer) value(oldService, "startupAttemptCount")).intValue();
+
+        ServiceController<TrackingService> newController =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService newService = newController.get();
+        Thread newWorker = (Thread) value(newService, "startupThread");
+        if (newWorker != null) {
+            newWorker.interrupt();
+            newWorker.join(5000L);
+            assertFalse(newWorker.isAlive());
+        }
+
+        Method startWorker = TrackingService.class.getDeclaredMethod("startStartupInitializationWorker");
+        startWorker.setAccessible(true);
+        startWorker.invoke(oldService);
+
+        assertSame("a replaced Service must not create a second startup worker",
+                oldWorker, value(oldService, "startupThread"));
+        assertEquals(oldAttempts,
+                ((Integer) value(oldService, "startupAttemptCount")).intValue());
+        oldController.destroy();
+        newController.destroy();
+    }
+
+    @Test
     public void destroyedServiceCannotBeRewrittenByUnwindingStartupWorker() throws Exception {
         ServiceController<BlockingStageService> controller =
                 Robolectric.buildService(BlockingStageService.class).create();
