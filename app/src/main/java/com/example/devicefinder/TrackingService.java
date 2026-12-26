@@ -10600,7 +10600,8 @@ public class TrackingService extends Service implements LocationListener {
             return;
         }
         // Close the race where a failure callback was posted after the initial cancel
-        // but before this admission published isListeningForRescue.
+        // but before this admission published isListeningForRescue. The second cancel
+        // is intentionally after publication so a retry cannot remain queued behind it.
         cancelLanChatListenerRetry();
         Thread listenerThread = new Thread(() -> {
             DatagramSocket rescueSocket = null;

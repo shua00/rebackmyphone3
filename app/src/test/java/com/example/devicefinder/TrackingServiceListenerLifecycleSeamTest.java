@@ -210,7 +210,7 @@ public class TrackingServiceListenerLifecycleSeamTest {
             invokeStartRescueListener(service);
             Runnable racedRetry = service.observedRetries.get(0);
 
-            assertTrue(service.isListeningForRescue);
+            assertTrue((Boolean) field(service, "isListeningForRescue"));
             assertNotNull(service.observedThread);
             assertNull("successful admission must cancel a retry posted during its publication window",
                     field(service, "pendingLanChatListenerRetry"));
