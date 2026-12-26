@@ -2664,3 +2664,14 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 - Retry Build APK Run: `51908033563`, head SHA `369adf4fe55e52e1ffbe7007d46f127fa92f3cdc`, in progress at this checkpoint. Its Android unit-test/build job has not yet reached terminal state.
 - E4 Gate 1 Run `51907829261`, tested app/source SHA `d51e3c593473bb905b3ef4ccca82202ae269bbff`, remains in progress. It tests the same Android app code as the retry SHA; the retry commit only changes a Python source-contract test.
 - Continue following all jobs in the retry Build and E4 Gate 1 runs to terminal state. Do not call the batch complete until the full Build passes, `testDebugUnitTest` reports the new Java seam test class, and the applicable E4 run is terminal.
+
+### 28.11 Listener test-seam CI and dual-AVD terminal evidence (2026-12-26)
+
+- Build Run `51908033563`: terminal success, 10/10 jobs. Tested commit `369adf4fe55e52e1ffbe7007d46f127fa92f3cdc`.
+- Android unit-test artifact `17895424674` parsed: 101 suites / 663 tests / 0 failures / 0 errors / 0 skipped. New `TrackingServiceListenerLifecycleSeamTest`: 4 tests, all passed.
+- Build artifacts: diagnostic/slim APKs `17896890335`; dual-AVD network diagnostics `17896910903`; process isolation reports `17896219001`.
+- E4 Gate 1 Run `51907829261`: terminal success on app source `d51e3c593473bb905b3ef4ccca82202ae269bbff`. Separate cold-boot API30 AVDs completed production receiver ROLE_READY and sender delivery/durable ACK; N1 Wi-Fi loss/recovery and N2 callback-burst phases succeeded. Diagnostics artifact `17896661104`.
+- Build-run dual-AVD UDP/long-message smoke and E4 process/SQLite isolation jobs passed. Phase durations and exact artifact refs are in `DEVICE_FINDER_F51_F46_F47_F07_CURRENTIZATION_20261226.md`.
+- Close only the narrow seam scaffold gate as CI/dual-AVD verified. F51/F46/F47/F07 remain open because tests do not yet exercise their lifecycle races or recovery contracts. Next step is behavior-level deterministic harness design, not automatic runtime modification.
+- No production sync, merge, install, deployment or real-device test.
+

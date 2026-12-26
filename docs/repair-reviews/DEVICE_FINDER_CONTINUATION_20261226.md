@@ -56,3 +56,9 @@ The earlier read-only checkpoint has advanced under explicit user authorization 
 - Retry Build APK Run: `51908033563`, head SHA `369adf4fe55e52e1ffbe7007d46f127fa92f3cdc`, in progress at this checkpoint. Its Android unit-test/build job has not yet reached terminal state.
 - E4 Gate 1 Run `51907829261`, tested app/source SHA `d51e3c593473bb905b3ef4ccca82202ae269bbff`, remains in progress. It tests the same Android app code as the retry SHA; the retry commit only changes a Python source-contract test.
 - Continue following all jobs in the retry Build and E4 Gate 1 runs to terminal state. Do not call the batch complete until the full Build passes, `testDebugUnitTest` reports the new Java seam test class, and the applicable E4 run is terminal.
+
+## Current execution checkpoint — 2026-12-26 (CI terminal)
+
+The listener test-seam scaffold and the corrected Python source-contract assertion are now CI-verified. Build Run `51908033563` passed 10/10 jobs on `369adf4fe55e52e1ffbe7007d46f127fa92f3cdc`. The archived Android unit-test report was downloaded and parsed: 101 suites, 663 tests, 0 failures, 0 errors, 0 skipped; the new seam test class is present with 4/4 passing. E4 Gate 1 Run `51907829261` passed on app source `d51e3c593473bb905b3ef4ccca82202ae269bbff`, including distinct API 30 AVDs, production receiver ROLE_READY, sender delivery/durable ACK, N1 Wi-Fi loss/recovery and N2 callback burst. Build-run dual-AVD UDP/long-message smoke and E4 process/SQLite isolation jobs also passed. Artifacts and phase durations are recorded in the currentization document.
+
+This closes the narrow **seam scaffold** CI/AVD gate only. F51/F46/F47/F07 remain open: the four new tests exercise delegation/injection points, not the actual lifecycle race contracts. Next: design a behavior-level deterministic harness or seek explicit authorization for a minimal runtime adaptation; do not infer those defects are fixed from this pass.

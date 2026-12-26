@@ -114,3 +114,24 @@ These are implementation acceptance requirements, not evidence that the tests or
 - Retry Build APK Run: `51908033563`, head SHA `369adf4fe55e52e1ffbe7007d46f127fa92f3cdc`, in progress at this checkpoint. Its Android unit-test/build job has not yet reached terminal state.
 - E4 Gate 1 Run `51907829261`, tested app/source SHA `d51e3c593473bb905b3ef4ccca82202ae269bbff`, remains in progress. It tests the same Android app code as the retry SHA; the retry commit only changes a Python source-contract test.
 - Continue following all jobs in the retry Build and E4 Gate 1 runs to terminal state. Do not call the batch complete until the full Build passes, `testDebugUnitTest` reports the new Java seam test class, and the applicable E4 run is terminal.
+
+## 9. CI / dual-AVD terminal evidence — 2026-12-26
+
+### Build APK
+- Workflow Run `51908033563`, terminal conclusion `success`, tested commit `369adf4fe55e52e1ffbe7007d46f127fa92f3cdc`; all 10/10 jobs succeeded.
+- Build job `160487028817`: `testDebugUnitTest assembleDebug` and `assembleRelease -PincludeDiagnostics=false` both completed successfully; diagnostic and production-slim APK variants uploaded.
+- Downloaded and inspected artifact `17895424674` (`android-unit-test-reports`). Parsed 101 XML test suites: **663 tests, 0 failures, 0 errors, 0 skipped**. New `TrackingServiceListenerLifecycleSeamTest` XML is present with 4 tests, 0 failures/errors/skips; HTML class report is also present.
+- Other artifacts: `17896890335` (`app-diagnostic-and-slim-apks`), `17896910903` (`e4-dual-avd-network-diagnostics`), `17896219001` (`android-e4-process-isolation-reports`).
+
+### E4 Gate 1 and dual-AVD acceptance
+- E4 Gate 1 Run `51907829261`, terminal conclusion `success`, app source commit `d51e3c593473bb905b3ef4ccca82202ae269bbff`; job `160485957897` succeeded.
+- Distinct cold-boot API 30 sender/receiver AVDs were created. Gate phases all returned success: AVD boot/guest readiness (52,074 ms), guest network/route readiness (15,513 ms), install (4,438 ms), topology UDP preflight (5,536 ms), production receiver startup/ROLE_READY (1,203 ms), production sender delivery/durable ACK (21,639 ms), receiver completion join (14 ms), N1 Wi-Fi loss/recovery (6,456 ms), N2 network callback burst (30,134 ms). Cleanup was best-effort (3,024 ms).
+- Gate 1 diagnostics artifact: `17896661104` (`e4-gate1-dual-avd-diagnostics`).
+- Build-run dual-AVD topology smoke job `160486598879` succeeded: direct guest-to-guest UDP echo plus production long-message delivery between independent AVDs. E4 process/SQLite isolation job `160486598711` succeeded, and its workflow verified both required process/SQLite isolation test cases.
+- These results establish CI and dual-AVD acceptance for the current F50 baseline plus the test-seam-only code. They are not real-device/OEM verification and do not establish F51/F46/F47/F07 lifecycle race correctness.
+
+### Disposition / next work
+- The narrow seam scaffold is **CI_VERIFIED / DUAL_AVD_REGRESSION_VERIFIED**. Its four tests verify exact default delegation and deterministic injection/capture only.
+- Do not label F51/F46/F47/F07 fixed or fully tested. Remaining missing behavior-level tests include failure-accounting/stop snapshot races, stale finalizer vs replacement ownership, dequeued stale retry callback identity/cancellation, start-failure cleanup and bounded recovery, and pre-start generation-change re-admission.
+- Next technical step is a separately reviewed, behavior-level deterministic test design. The existing two seams alone are not sufficient evidence for those race contracts; decide whether to introduce a richer test harness / narrow injectable collaborators, or move to an explicitly authorized minimal runtime adaptation with tests. No runtime adaptation is included in this completed batch.
+- No production branch sync, PR merge, APK installation, deployment, or real-device operation occurred.
