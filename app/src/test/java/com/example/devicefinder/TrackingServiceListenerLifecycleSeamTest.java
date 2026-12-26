@@ -76,7 +76,8 @@ public class TrackingServiceListenerLifecycleSeamTest {
             service.startLanChatListenerThread(worker);
             assertTrue("default seam must start the supplied worker",
                     ran.await(5, TimeUnit.SECONDS));
-            assertFalse(worker.isAlive());
+            worker.join(1000L);
+            assertFalse("worker must terminate after its task completes", worker.isAlive());
         } finally {
             worker.join(1000L);
             controller.destroy();
