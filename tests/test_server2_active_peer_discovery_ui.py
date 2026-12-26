@@ -28,7 +28,8 @@ class Server2ActivePeerDiscoveryUiTests(unittest.TestCase):
 
     def test_rescue2_startup_discovery_uses_each_active_interface_broadcast(self):
         source = RESCUE2.read_text(encoding="utf-8")
-        self.assertIn("from lan_p2p_network_paths import enumerate_ipv4_paths, directed_broadcast_addresses", source)
+        self.assertIn("from lan_p2p_network_paths import (enumerate_ipv4_paths, directed_broadcast_addresses,", source)
+        self.assertIn("enable_packet_info, recv_datagram_with_path", source)
         self.assertIn("directed_broadcast_addresses(enumerate_ipv4_paths())", source)
         self.assertIn("def get_subnet_broadcasts()", source)
         self.assertIn("subnet_broadcasts = get_subnet_broadcasts()", source)
