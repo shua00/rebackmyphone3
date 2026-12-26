@@ -510,3 +510,15 @@ Continue with PR19 173-row current-baseline currentization. Do not restart compl
 
 ### Unique next step
 - Obtain explicit approval for the corrected F50 implementation boundary and test/AVD scope. Until approved, do not modify TrackingService or start F50 implementation. AVD-TOOL-01 is already CLOSED; do not repeat it.
+
+
+## 36. 2026-12-26 F50 implementation complete; Gate1 verification pending
+
+- User approved F50 implementation.
+- Runtime + Robolectric + debug harness + E4 instrumentation changes are committed in e25e351f20e9bff67c800d70e782bd906fee90d9.
+- Follow-up test contract and unpublished Socket test commits: 4cdd8c2ed26f9babe32a9202d66e72ac8c35d3e9, de96731942e06c548690b474010b8488e32c2a48.
+- Latest Build APK Run #142 / 51899695510: all Jobs success; 659 Android unit tests pass (0 failures/errors/skips); F50 suite 16/16 pass. E4 direct UDP topology smoke and Debug process/SQLite isolation success.
+- E4 Gate1 Run #139 / 51899481803 attempt 1 failed before production tests because receiver table wlan0 did not contain the IPv4 peer route; diagnostic artifact 17893247636 confirms Wi-Fi LinkProperties had the route while the kernel per-network table did not. No application lock assertion ran; route gate remains strict.
+- Gate1 attempt 2 is currently running on Job 160461140854; current active step at last check: Build Debug app and instrumentation APKs. Do not close F50 until Gate1 roles + N1 lock release/reacquire assertions finish successfully.
+- F50 runtime implementation status: INTEGRATED / CI_PENDING / AVD_GATE1_PENDING.
+- Unique next step: continue monitoring Gate1 Run #139 attempt 2 to terminal; if it succeeds, inspect lock assertions and timing artifact, then close F50; if it fails again at route readiness, diagnose AVD guest per-network route installation rather than relaxing the route gate.
