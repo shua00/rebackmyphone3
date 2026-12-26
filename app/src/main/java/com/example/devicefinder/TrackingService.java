@@ -9208,14 +9208,12 @@ public class TrackingService extends Service implements LocationListener {
                                     System.currentTimeMillis(), verifiedPathFingerprint,
                                     verifiedListenerGeneration, serviceInstanceId);
                             if (!registryMarkerCommitted) {
-                                // The SQLite row is a one-row-per-peer compatibility hint. A
-                                // concurrent peer.hello on another path may replace it after
-                                // this exact Peer×Path route has already been authenticated.
-                                // Keep the live route; only withhold the peer-wide cache mirror.
-                                FileLogger.log(this, "CHAT", "P2P peer route compatibility marker not committed; "
-                                        + "retaining exact path-scoped route peer=" + senderId
-                                        + " path=" + verifiedPathFingerprint
-                                        + " generation=" + verifiedListenerGeneration);
+                                // Preserve correlated diagnostics, but do not abort a still-current
+                                // Peer×Path route merely because the one-row compatibility hint lost
+                                // a compare-and-set race with another path's peer.hello.
+                                logPeerChallengeStageFailure(challengeTraceId, "registry_marker",
+                                        senderId, "cas_failed", verifiedPathFingerprint,
+                                        verifiedListenerGeneration);
                             }
                             boolean ingressStillCurrent = verifiedIngressContext != null
                                     && verifiedIngressContext.isCurrent();
