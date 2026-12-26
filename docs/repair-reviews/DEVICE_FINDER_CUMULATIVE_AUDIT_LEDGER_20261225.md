@@ -2537,7 +2537,7 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 ### 28.4 当前销项记录（初始化）
 | Feature | 来源 | 功能切片 / 吸收边界 | 处置 | 当前状态 | 集成/CI/验收证据 | 未关闭项 / 下一动作 |
 |---|---|---|---|---|---|---|
-| F49 | `test/p0-primary-listener-20261215`（P0 Primary Listener；与 Cross-Platform 平行） | 仅移除 `sendReport()` failure 分支对 `triggerRescueListener()` 的调用；保留 `consecutiveFailures`、`fetchRemoteConfig()`、report queue/retry、过载退避、overrideUrl 和所有独立 Network/Hotspot/Path admission。不得整分支/整文件替换。 | `PARTIAL`（计划选择性吸收） | `APPROVED` | 适配审查：TrackingService Blob `9a5cc9075b8cb39fc27b44c8a13276e505bd76b9`；LAN fallback test Blob `cd8c8a2000c4a51bdcdccd6c19dcb2b08c3f2a6a`；用户于 2026-12-26 明确批准实现。 | 尚未修改代码/测试；需新增确定性 HTTP failure → no Primary admission 测试，验证 remote-config/report retry 保留及 Network/Hotspot/Path admission 独立有效；集中提交后追踪所有 Actions Jobs，再按适用验收门槛推进。 |
+| F49 | `test/p0-primary-listener-20261215`（P0 Primary Listener；与 Cross-Platform 平行） | 仅移除 `sendReport()` failure 分支对 `triggerRescueListener()` 的调用；保留 `consecutiveFailures`、`fetchRemoteConfig()`、report queue/retry、过载退避、overrideUrl 和所有独立 Network/Hotspot/Path admission。不得整分支/整文件替换。 | `PARTIAL`（计划选择性吸收） | `INTEGRATED / CI_PENDING` | 适配审查基线 TrackingService Blob `9a5cc9075b8cb39fc27b44c8a13276e505bd76b9`；实现提交 `58eb95bc33d2544e2a2a564d9e9f8f3c5a7d305b`；runtime Blob `479e82de7686f0d8129ac629ad8ca0a800c5faac`；新增测试 Blob `6806815fd33b2e979cec6602e544a2c2aac21aa1`；用户于 2026-12-26 明确批准。Build APK Run `4636`（ID `51893082582`）与 E4 Gate 1 Run `135`（ID `51893082578`）已触发，尚未终态。 | 必须跟踪两个 Runs 的全部 Jobs；重点确认 `testDebugUnitTest`、Android instrumentation、双 AVD 验收结果。未到终态前不得标记 CI/AVD verified 或 CLOSED。 |
 
 ### 28.5 迁移规则与防重复
 - 本表先为当前执行中的 F49 建立完整生命周期记录；不把历史 F01–F52 的旧状态自动推定为已关闭。

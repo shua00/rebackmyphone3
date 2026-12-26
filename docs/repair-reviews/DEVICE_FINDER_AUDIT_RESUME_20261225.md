@@ -410,3 +410,18 @@ Continue with PR19 173-row current-baseline currentization. Do not restart compl
 - 用户于 2026-12-26 明确批准 F49 实现。当前 F49 状态由 `REVIEWED` 更新为 `APPROVED`；仍未修改 runtime/tests，尚未提交实现，也没有 CI/AVD 验收证据。
 - F49 来源：P0 Primary Listener 分支；只吸收 HTTP/report failure 与本地 UDP Listener admission 解耦这一功能切片，不 cherry-pick 整个 P0 分支，不替换 TrackingService 整文件。
 - **唯一下一接续点：开始 F49 实现批次。** 在最新 Integration HEAD 上先复核源码/测试 Blob 未变化，再完成最小 runtime 调整和确定性测试；确保 report retry、remote config fetch、Network/Hotspot/Path 独立 admission 不退化。整个批次完成后集中提交一次，跟踪精确提交的全部 Actions Jobs 至终态，并更新 F49 销项状态。不得把代码进入 Integration 当作销项关闭。
+
+
+## 32. 2026-12-26 F49 实现提交与 CI 跟踪
+
+- 用户已明确批准 F49；本批次已按单一功能切片实现并一次性提交，没有整分支 cherry-pick/merge。
+- Integration 实现提交：`58eb95bc33d2544e2a2a564d9e9f8f3c5a7d305b`。
+- runtime 只删除 `sendReport()` failure branch 中的 `triggerRescueListener()`；保留 failure counter 与 `fetchRemoteConfig()`，没有改动其他 Listener admission 入口。
+- 新增 `TrackingServiceReportFailureIsolationTest`：本地 HTTP fixture 返回 report 503 并提供 config GET；断言 config fetch 仍发生、failure counter 保留、没有 Primary Listener owner/admission。
+- runtime Blob：`479e82de7686f0d8129ac629ad8ca0a800c5faac`；新增测试 Blob：`6806815fd33b2e979cec6602e544a2c2aac21aa1`。
+- 该提交触发两项工作流：
+  - Build APK Run #4636 / ID `51893082582`；
+  - E4 Gate 1 Dual-AVD Production Delivery Run #135 / ID `51893082578`。
+- 当前状态：两个 Runs 均为 `in_progress`；部分 Python/三节点/Windows socket validation Jobs 已 success，Android build/unit test 与 AVD Jobs 尚未到终态。不得提前宣称本轮 CI 通过。
+- F49 销项状态为 `INTEGRATED / CI_PENDING`，不是 `CLOSED`。CI 完成后按精确提交 SHA 记录全部 Job 终态；若失败，定位并修复后重新跑到全绿。E4 Gate 1 仅在完整双 AVD 场景通过后标记 `AVD_VERIFIED`。
+- **唯一下一接续点：持续跟踪 Run #4636 和 #135 至全部 Jobs 终态，重点核对新增 Robolectric report-failure 测试结果；必要时修复并重测。**
