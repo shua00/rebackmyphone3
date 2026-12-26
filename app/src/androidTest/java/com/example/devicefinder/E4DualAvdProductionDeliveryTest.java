@@ -71,6 +71,10 @@ public final class E4DualAvdProductionDeliveryTest {
             assertEquals("sender".equals(role) ? 8887 : 8888,
                     "sender".equals(role) ? configured.getInt("ackPort")
                             : configured.getInt("listenerPort"));
+            assertTrue("ROLE_READY requires the exact primary Listener to hold MulticastLock",
+                    configured.getBoolean(role + "MulticastLockHeld"));
+            Log.i(TAG, "MULTICAST_LOCK_ROLE_READY role=" + role
+                    + " held=" + configured.getBoolean(role + "MulticastLockHeld"));
             assertRoleProcessIsolation(context, role, serviceClass, configured);
             assertEquals("N5 starts with no persisted peer rows", 0, configured.getInt("peerRowCount"));
             assertFalse("N5 starts without a preseeded verified route",

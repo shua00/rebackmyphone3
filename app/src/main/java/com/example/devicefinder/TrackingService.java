@@ -208,6 +208,8 @@ public class TrackingService extends Service implements LocationListener {
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
     private WifiManager.MulticastLock multicastLock;
+    /** Exact Listener incarnation that currently owns the Service-wide MulticastLock. */
+    private LanChatListenerInstance multicastLockOwner;
     private PendingIntent alarmPendingIntent;
 
     private SensorManager sensorManager;
@@ -10508,22 +10510,6 @@ public class TrackingService extends Service implements LocationListener {
             listenerInstance.requestStop();
             return;
         }
-        // Acquire outside the Gate, but under rescueLock. onDestroy's Service Write has
-        // already serialized against Path-scoped admission and will release this lock later.
-        synchronized (rescueLock) {
-            if (!serviceDestroyed && activeLanChatListenerInstance == listenerInstance
-                    && LanChatListenerPathFingerprintPolicy.requiresIngressLease(listenerPathFingerprint)
-                    && (listenerResourceOwner == null || listenerResourceOwner.isActive())
-                    && multicastLock != null && !multicastLock.isHeld()) {
-                try {
-                    multicastLock.acquire();
-                    FileLogger.log(this, "UDP", "🔓 MulticastLock 已获取");
-                } catch (Exception e) {
-                    FileLogger.log(this, "UDP", "⚠️ MulticastLock 获取失败: " + e.getMessage());
-                }
-            }
-        }
-
         Thread listenerThread = new Thread(() -> {
             DatagramSocket rescueSocket = null;
             boolean listenerFailed = false;
@@ -10622,6 +10608,13 @@ public class TrackingService extends Service implements LocationListener {
                                 listenerPathFingerprint, listenerIngressGeneration) : null;
                 if (primaryIngressLeaseRequired && primaryIngressContext == null) {
                     throw new java.net.SocketException("Primary ingress Lease became stale after publication");
+                }
+                // Acquire only after the exact published Socket, current Lease, PathVersion
+                // and ResourceOwner have been revalidated; never acquire for legacy/no-owner.
+                if (primaryIngressLeaseRequired) {
+                    acquireLanMulticastLockForCurrentListener(listenerInstance, publishedSocket,
+                            Thread.currentThread(), listenerGeneration, listenerPathVersion,
+                            primaryIngressContext, true);
                 }
                 // A published Socket is not a ready Listener until its exact ingress Lease
                 // has been captured and validated. Only this point resets failure backoff.
@@ -10944,7 +10937,7 @@ public class TrackingService extends Service implements LocationListener {
                         isListeningForRescue = false;
                         // Release before another start can acquire this Service's lock.
                         // A stale/non-owner thread must never release a replacement owner's lease.
-                        releaseLanMulticastLock();
+                        releaseLanMulticastLock(listenerInstance);
                     }
                     // A deliberate Wi-Fi path replacement is not a socket failure. Its old
                     // listener must hand off immediately instead of entering the 5s+ backoff.
@@ -10999,7 +10992,7 @@ public class TrackingService extends Service implements LocationListener {
                     activeLanChatListenerInstance = null;
                     rescueListenerThread = null;
                     isListeningForRescue = false;
-                    releaseLanMulticastLock();
+                    releaseLanMulticastLock(listenerInstance);
                 }
             }
             lanChatListenerRuntime.removeInstance(listenerInstance);
@@ -11018,7 +11011,7 @@ public class TrackingService extends Service implements LocationListener {
                     activeLanChatListenerInstance = null;
                     rescueListenerThread = null;
                     isListeningForRescue = false;
-                    releaseLanMulticastLock();
+                    releaseLanMulticastLock(listenerInstance);
                 }
             }
             lanChatListenerRuntime.removeInstance(listenerInstance);
@@ -11034,7 +11027,7 @@ public class TrackingService extends Service implements LocationListener {
                     activeLanChatListenerInstance = null;
                     rescueListenerThread = null;
                     isListeningForRescue = false;
-                    releaseLanMulticastLock();
+                    releaseLanMulticastLock(listenerInstance);
                 }
             }
             lanChatListenerRuntime.removeInstance(listenerInstance);
@@ -11043,11 +11036,63 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     /**
-     * Serialize release with listener admission so onDestroy and listener finally
-     * cannot both release the same MulticastLock or race a late acquire.
+     * Acquire only for the exact current primary Listener after its receive Lease is captured.
+     * This runs on the Listener worker before READY/first receive and outside Path Write Gate.
      */
+    private boolean acquireLanMulticastLockForCurrentListener(
+            LanChatListenerInstance listenerInstance, DatagramSocket publishedSocket,
+            Thread listenerThread, long listenerGeneration, LanPathVersion listenerPathVersion,
+            LanChatDispatchContext ingressContext, boolean ingressLeaseRequired) {
+        if (!ingressLeaseRequired || listenerInstance == null || publishedSocket == null
+                || listenerThread == null || listenerPathVersion == null || ingressContext == null
+                || listenerInstance.pathVersion != listenerPathVersion
+                || listenerInstance.resourceOwner == null
+                || ingressContext.socket != publishedSocket
+                || ingressContext.pathVersion != listenerPathVersion
+                || ingressContext.resourceOwner != listenerInstance.resourceOwner
+                || !LanChatListenerPathFingerprintPolicy.requiresIngressLease(
+                        listenerInstance.pathFingerprint)) return false;
+        synchronized (rescueLock) {
+            if (serviceDestroyed || activeLanChatListenerInstance != listenerInstance
+                    || rescueSocketRef != publishedSocket
+                    || !listenerInstance.ownsSocket(publishedSocket)
+                    || !listenerInstance.ownsThread(listenerThread)
+                    || listenerInstance.isStopRequested()
+                    || listenerGeneration != lanSocketGeneration.get()
+                    || !listenerInstance.resourceOwner.isActive()
+                    || !lanPathLifecycle.isCurrent(listenerPathVersion)
+                    || !ingressContext.isCurrent()) return false;
+            if (multicastLock == null) return false;
+            if (multicastLockOwner == listenerInstance && multicastLock.isHeld()) return true;
+            if (multicastLockOwner != null || multicastLock.isHeld()) return false;
+            try {
+                multicastLock.acquire();
+                if (!multicastLock.isHeld()) return false;
+                multicastLockOwner = listenerInstance;
+                FileLogger.log(this, "UDP", "🔓 MulticastLock 已获取");
+                return true;
+            } catch (RuntimeException e) {
+                FileLogger.log(this, "UDP", "⚠️ MulticastLock 获取失败: " + e.getMessage());
+                return false;
+            }
+        }
+    }
+
+    /** Release only when the caller still owns this exact Listener incarnation's lock. */
+    private void releaseLanMulticastLock(LanChatListenerInstance expectedOwner) {
+        synchronized (rescueLock) {
+            if (expectedOwner == null || multicastLockOwner != expectedOwner) return;
+            multicastLockOwner = null;
+            if (multicastLock != null && multicastLock.isHeld()) {
+                try { multicastLock.release(); } catch (RuntimeException ignored) {}
+            }
+        }
+    }
+
+    /** Service teardown is the sole unconditional release path. */
     private void releaseLanMulticastLock() {
         synchronized (rescueLock) {
+            multicastLockOwner = null;
             if (multicastLock != null && multicastLock.isHeld()) {
                 try { multicastLock.release(); } catch (RuntimeException ignored) {}
             }

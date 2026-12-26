@@ -77,7 +77,8 @@ public final class E4NetworkSwitchIntegrationTest {
                             && status.getBoolean("activeListenerSocketOpen")
                             && status.getBoolean("activeListenerPathCurrent")
                             && status.getBoolean("activeListenerOwnerActive")
-                            && !status.getBoolean("activeListenerStopRequested"));
+                            && !status.getBoolean("activeListenerStopRequested")
+                            && status.getBoolean("multicastLockHeld"));
             long baselineNetworkGeneration = baseline.getLong("publishedNetworkGeneration");
             long baselinePathRevision = baseline.getLong("pathRevision");
             String baselineListenerFingerprint =
@@ -86,6 +87,8 @@ public final class E4NetworkSwitchIntegrationTest {
                     baseline.getLong("activeListenerPathGeneration", -1L);
             assertTrue("initial listener PathVersion must be observable",
                     !baselineListenerFingerprint.isEmpty() && baselineListenerPathGeneration >= 0L);
+            assertTrue("current primary Listener must hold MulticastLock",
+                    baseline.getBoolean("multicastLockHeld"));
 
             String disableOutput = executeShellCommand("svc wifi disable");
             Log.i(TAG, "WIFI_DISABLE commandOutput=" + disableOutput);
@@ -94,13 +97,16 @@ public final class E4NetworkSwitchIntegrationTest {
                             && status.getBoolean("snapshotComplete")
                             && "NO_WIFI".equals(status.getString("wifiLanFingerprint"))
                             && status.getLong("publishedNetworkGeneration") > baselineNetworkGeneration
-                            && status.getLong("pathRevision") > baselinePathRevision);
+                            && status.getLong("pathRevision") > baselinePathRevision
+                            && !status.getBoolean("multicastLockHeld"));
             assertEquals("disabling the only enabled guest transport must publish OFFLINE",
                     "OFFLINE", offline.getString("snapshotTransport"));
             assertTrue("Wi-Fi loss must advance the Service Network Generation",
                     offline.getLong("publishedNetworkGeneration") > baselineNetworkGeneration);
             assertTrue("Wi-Fi loss must reconcile the complete LAN Path Set",
                     offline.getLong("pathRevision") > baselinePathRevision);
+            assertFalse("retired primary Listener must release MulticastLock",
+                    offline.getBoolean("multicastLockHeld"));
             String offlineListenerFingerprint =
                     offline.getString("activeListenerPathFingerprint", "");
             if (baselineListenerFingerprint.equals(offlineListenerFingerprint)
@@ -143,6 +149,8 @@ public final class E4NetworkSwitchIntegrationTest {
                     restored.getBoolean("activeListenerSocketOpen")
                             && restored.getBoolean("activeListenerPathCurrent")
                             && restored.getBoolean("activeListenerOwnerActive"));
+            assertTrue("replacement Listener must reacquire MulticastLock",
+                    restored.getBoolean("multicastLockHeld"));
             String restoredListenerFingerprint =
                     restored.getString("activeListenerPathFingerprint", "");
             long restoredListenerPathGeneration =

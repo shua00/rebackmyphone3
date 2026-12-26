@@ -3,6 +3,7 @@ package com.example.devicefinder;
 import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.net.wifi.WifiManager;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -1154,6 +1155,126 @@ public class TrackingServiceLanFallbackIntegrationTest {
         assertEquals(Long.MAX_VALUE, timer.deadlineAtMs());
         assertFalse("a destroyed Service timer cannot accept another wake",
                 timer.scheduleAt(System.currentTimeMillis() + 1L));
+    }
+
+    @Test
+    public void currentVersionedIngressLeaseAcquiresAndReleasesMulticastLockExactlyOnce() throws Exception {
+        LockProbe probe = prepareLockProbe(primarySocket);
+        WifiManager.MulticastLock lock = (WifiManager.MulticastLock) getField(service, "multicastLock");
+        assertNotNull(lock);
+        assertFalse("quiesced startup must not retain a Listener lock", lock.isHeld());
+        assertTrue("current exact Listener/Socket/Lease/Owner may acquire", acquireLock(probe, true));
+        assertTrue("lock must be held before READY/receive", lock.isHeld());
+        assertSame(probe.instance, getField(service, "multicastLockOwner"));
+        releaseLock(probe.instance);
+        assertFalse("owner retirement releases lock", lock.isHeld());
+        assertNull(getField(service, "multicastLockOwner"));
+        releaseLock(probe.instance);
+        assertFalse("duplicate release is idempotent", lock.isHeld());
+    }
+
+    @Test
+    public void rejectedAdmissionStaleLeaseAndLegacyNoLeaseNeverAcquireMulticastLock() throws Exception {
+        LockProbe probe = prepareLockProbe(primarySocket);
+        WifiManager.MulticastLock lock = (WifiManager.MulticastLock) getField(service, "multicastLock");
+        assertFalse("legacy/no-lease admission must not acquire", acquireLock(probe, false));
+        assertFalse(lock.isHeld());
+        assertFalse("missing exact DispatchContext must not acquire", invokeAcquire(probe, null, true));
+        assertFalse(lock.isHeld());
+        probe.instance.requestStop();
+        assertFalse("revoked/stale Lease must not acquire", acquireLock(probe, true));
+        assertFalse(lock.isHeld());
+        setField(service, "activeLanChatListenerInstance", null);
+        assertFalse("rejected/replaced admission must not acquire", acquireLock(probe, true));
+        assertFalse(lock.isHeld());
+    }
+
+    @Test
+    public void staleListenerReleaseCannotReleaseReplacementOwnersMulticastLock() throws Exception {
+        LockProbe oldProbe = prepareLockProbe(primarySocket);
+        assertTrue(acquireLock(oldProbe, true));
+        releaseLock(oldProbe.instance);
+        LanChatListenerRuntime runtime = (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
+        LanChatListenerRuntime.Lease replacementLease = null;
+        for (LanChatListenerRuntime.Lease lease : runtime.snapshot()) {
+            if (lease.socket == fallbackSocket) replacementLease = lease;
+        }
+        assertNotNull("Path B must expose its exact Runtime Lease", replacementLease);
+        LanChatListenerInstance replacement = new LanChatListenerInstance(
+                replacementLease.pathFingerprint, replacementLease.pathVersion, replacementLease.resourceOwner);
+        assertTrue(replacement.attachSocket(fallbackSocket));
+        Thread replacementThread = new Thread(() -> { }, "test-replacement-listener");
+        assertTrue(replacement.attachThread(replacementThread));
+        setField(service, "activeLanChatListenerInstance", replacement);
+        setField(service, "rescueListenerThread", replacementThread);
+        setField(service, "rescueSocketRef", fallbackSocket);
+        setField(service, "rescueSocketPathFingerprint", replacement.pathFingerprint);
+        LockProbe replacementProbe = new LockProbe(replacement, fallbackSocket, replacementThread,
+                replacementLease.pathVersion, LanChatDispatchContext.capture(runtime, fallbackSocket,
+                        replacementLease.pathFingerprint, replacementLease.generation));
+        assertNotNull(replacementProbe.context);
+        assertTrue("replacement current owner may acquire after old owner releases",
+                acquireLock(replacementProbe, true));
+        WifiManager.MulticastLock lock = (WifiManager.MulticastLock) getField(service, "multicastLock");
+        assertTrue(lock.isHeld());
+        releaseLock(oldProbe.instance);
+        assertTrue("stale old Listener must not release replacement owner's lock", lock.isHeld());
+        assertSame(replacement, getField(service, "multicastLockOwner"));
+        releaseLock(replacement);
+        assertFalse(lock.isHeld());
+    }
+
+    private LockProbe prepareLockProbe(DatagramSocket socket) throws Exception {
+        LanChatListenerInstance instance =
+                (LanChatListenerInstance) getField(service, "activeLanChatListenerInstance");
+        assertNotNull("synthetic Path A Listener must be installed", instance);
+        LanChatListenerRuntime runtime = (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
+        LanChatListenerRuntime.Lease lease = runtime.get(instance.pathFingerprint, instance.role);
+        assertNotNull("Path A must have a current Runtime Lease", lease);
+        Thread thread = new Thread(() -> { }, "test-primary-listener");
+        assertTrue(instance.attachThread(thread));
+        setField(service, "rescueListenerThread", thread);
+        setField(service, "rescueSocketRef", socket);
+        LanChatDispatchContext context = LanChatDispatchContext.capture(runtime, socket,
+                instance.pathFingerprint, lease.generation);
+        assertNotNull(context);
+        return new LockProbe(instance, socket, thread, lease.pathVersion, context);
+    }
+
+    private boolean acquireLock(LockProbe probe, boolean required) throws Exception {
+        return invokeAcquire(probe, probe.context, required);
+    }
+
+    private boolean invokeAcquire(LockProbe probe, LanChatDispatchContext context, boolean required)
+            throws Exception {
+        Method method = TrackingService.class.getDeclaredMethod(
+                "acquireLanMulticastLockForCurrentListener", LanChatListenerInstance.class,
+                DatagramSocket.class, Thread.class, long.class, LanPathVersion.class,
+                LanChatDispatchContext.class, boolean.class);
+        method.setAccessible(true);
+        long generation = ((AtomicLong) getField(service, "lanSocketGeneration")).get();
+        return (Boolean) method.invoke(service, probe.instance, probe.socket, probe.thread,
+                generation, probe.pathVersion, context, required);
+    }
+
+    private void releaseLock(LanChatListenerInstance owner) throws Exception {
+        Method method = TrackingService.class.getDeclaredMethod(
+                "releaseLanMulticastLock", LanChatListenerInstance.class);
+        method.setAccessible(true);
+        method.invoke(service, owner);
+    }
+
+    private static final class LockProbe {
+        final LanChatListenerInstance instance;
+        final DatagramSocket socket;
+        final Thread thread;
+        final LanPathVersion pathVersion;
+        final LanChatDispatchContext context;
+        LockProbe(LanChatListenerInstance instance, DatagramSocket socket, Thread thread,
+                LanPathVersion pathVersion, LanChatDispatchContext context) {
+            this.instance = instance; this.socket = socket; this.thread = thread;
+            this.pathVersion = pathVersion; this.context = context;
+        }
     }
 
     /** Path A remains a valid bound lease but deterministically fails only at send(). */

@@ -5,6 +5,7 @@ import android.net.ConnectivityManager;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -148,6 +149,7 @@ final class E4CrossProcessSessionHarness {
         result.putString("snapshotGatewayIp", snapshot.getGatewayIp());
         result.putBoolean("snapshotComplete", snapshot.isComplete());
         result.putBoolean("snapshotValidated", snapshot.isValidated());
+        result.putBoolean("multicastLockHeld", multicastLockHeld());
         result.putLong("publishedNetworkGeneration",
                 ((Number) field("networkGeneration")).longValue());
         result.putLong("publishedNetworkChangedAt",
@@ -777,7 +779,13 @@ final class E4CrossProcessSessionHarness {
         result.putString("receiverRecentLogs", FileLogger.getMemoryLogs().replace("\n", " || "));
     }
 
+    private boolean multicastLockHeld() throws Exception {
+        Object lock = field("multicastLock");
+        return lock instanceof WifiManager.MulticastLock && ((WifiManager.MulticastLock) lock).isHeld();
+    }
+
     private void publishE4NetworkDiagnostics(Bundle result, String role) throws Exception {
+        result.putBoolean(role + "MulticastLockHeld", multicastLockHeld());
         Object socketValue = field("rescueSocketRef");
         if (socketValue instanceof DatagramSocket) {
             DatagramSocket socket = (DatagramSocket) socketValue;
