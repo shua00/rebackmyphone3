@@ -39,7 +39,9 @@ class HeaderBatchSafetyTests(unittest.TestCase):
                 with mock.patch.object(sys, "argv", ["unify_headers.py", "--root", str(root)]):
                     output = io.StringIO()
                     with contextlib.redirect_stdout(output):
-                        unify_headers.main()
+                        with self.assertRaises(SystemExit) as raised:
+                            unify_headers.main()
+            self.assertEqual(raised.exception.code, 0)
             self.assertEqual((root / "A.java").read_bytes(), original)
             self.assertFalse((root / unify_headers.BACKUP_DIR).exists())
             self.assertIn("read-only", output.getvalue())

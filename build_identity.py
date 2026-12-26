@@ -62,6 +62,9 @@ def load_build_identity(component, build_version, protocol_version, source_path,
     except FileNotFoundError:
         return _unavailable(component, build_version, protocol_version,
                              runtime_instance_id, config_fingerprint)
+    except Exception:
+        return _unavailable(component, build_version, protocol_version,
+                             runtime_instance_id, config_fingerprint, "invalid")
     try:
         if manifest.get("schema_version") != 1:
             raise ValueError("unsupported schema")
