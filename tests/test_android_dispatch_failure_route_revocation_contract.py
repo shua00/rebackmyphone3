@@ -60,7 +60,7 @@ class DispatchFailureRouteRevocationContractTest(unittest.TestCase):
         eligibility_start = registry.index("public synchronized boolean isDispatchEligible(")
         eligibility_end = registry.index("public synchronized boolean isCurrentBinding(", eligibility_start)
         self.assertIn("!binding.route.dispatchSuppressed", registry[eligibility_start:eligibility_end])
-        self.assertIn("return routeRevoked && !alternateRouteAvailable;", policy)
+        self.assertIn("return routeSuppressed && !alternateRouteAvailable;", policy)
 
     def test_fallback_integration_enters_through_real_service_send_api(self):
         test_source = Path(
