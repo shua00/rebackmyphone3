@@ -103,6 +103,8 @@ jobs:
           CURRENT_PHASE=""
           CURRENT_PHASE_START_NS=""
           CURRENT_PHASE_START_UTC=""
+          RECEIVER_ROLE_START_NS=""
+          RECEIVER_ROLE_START_UTC=""
           phase_start() {
             CURRENT_PHASE="$1"
             CURRENT_PHASE_START_NS="$(date +%s%N)"
@@ -119,6 +121,15 @@ jobs:
             CURRENT_PHASE=""
             CURRENT_PHASE_START_NS=""
             CURRENT_PHASE_START_UTC=""
+          }
+          phase_record() {
+            local name="$1" started_ns="$2" started_utc="$3" result="$4"
+            local ended_ns ended_utc elapsed_ms
+            ended_ns="$(date +%s%N)"
+            ended_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            elapsed_ms=$(((ended_ns - started_ns) / 1000000))
+            printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$started_utc" "$ended_utc" "$elapsed_ms" "$result" >> "$PHASE_TIMINGS"
+            echo "E4_PHASE_END phase=$name duration_ms=$elapsed_ms result=$result"
           }
           PACKAGE="com.example.devicefinder.test/androidx.test.runner.AndroidJUnitRunner"
           TEST_CLASS="com.example.devicefinder.E4DualAvdProductionDeliveryTest#productionLongMessageDeliveryAcrossIndependentAvds"
@@ -161,6 +172,11 @@ jobs:
           cleanup() {
             local exit_status=$?
             set +e
+            if [[ -n "$RECEIVER_ROLE_START_NS" ]]; then
+              phase_record "production_receiver_role_total" "$RECEIVER_ROLE_START_NS" "$RECEIVER_ROLE_START_UTC" "interrupted"
+              RECEIVER_ROLE_START_NS=""
+              RECEIVER_ROLE_START_UTC=""
+            fi
             if [[ -n "$CURRENT_PHASE" ]]; then phase_end "interrupted"; fi
             phase_start "cleanup"
             stop_receiver_instrumentation
@@ -170,7 +186,7 @@ jobs:
             terminate_process_group "$RECEIVER_PID"
             SENDER_PID=""
             RECEIVER_PID=""
-            phase_end "success"
+            phase_end "best_effort"
             return "$exit_status"
           }
           trap cleanup EXIT
@@ -489,6 +505,8 @@ jobs:
           done
 
           phase_start "production_receiver_startup_and_role_ready"
+          RECEIVER_ROLE_START_NS="$(date +%s%N)"
+          RECEIVER_ROLE_START_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           setsid timeout --signal=TERM --kill-after=5s 360 "$ADB" -s emulator-5556 shell am instrument -w -r \
             -e class "$TEST_CLASS" -e e4Role receiver -e e4Nonce "$NONCE" \
             -e e4OwnIp "$RECEIVER_IP" -e e4PeerIp "$SENDER_IP" "$PACKAGE" \
@@ -625,7 +643,7 @@ jobs:
           stop_traffic_counter_poll
           phase_end "success"
 
-          phase_start "receiver_inbox_and_finalization"
+          phase_start "receiver_completion_join"
           set +e
           wait "$RECEIVER_TEST_PID"
           RECEIVER_INSTRUMENTATION_STATUS=$?
@@ -647,6 +665,9 @@ jobs:
             exit 1
           fi
           RECEIVER_TEST_PID=""
+          phase_record "production_receiver_role_total" "$RECEIVER_ROLE_START_NS" "$RECEIVER_ROLE_START_UTC" "success"
+          RECEIVER_ROLE_START_NS=""
+          RECEIVER_ROLE_START_UTC=""
           phase_end "success"
           bounded_logcat emulator-5554 -s E4Gate1:I
           bounded_logcat emulator-5556 -s E4Gate1:I
@@ -717,8 +738,8 @@ jobs:
             if [[ -f "$timing_file" ]]; then
               echo "| Phase | Start UTC | End UTC | Duration (ms) | Result |"
               echo "|---|---|---|---:|---|"
-              tail -n +2 "$timing_file" | while IFS=$'\\t' read -r phase started ended duration result; do
-                printf '| %s | %s | %s | %s | %s |\\n' "$phase" "$started" "$ended" "$duration" "$result"
+              tail -n +2 "$timing_file" | while IFS=$'\t' read -r phase started ended duration result; do
+                printf '| %s | %s | %s | %s | %s |\n' "$phase" "$started" "$ended" "$duration" "$result"
               done
             else
               echo "Timing file was not created; inspect the failed setup step."
