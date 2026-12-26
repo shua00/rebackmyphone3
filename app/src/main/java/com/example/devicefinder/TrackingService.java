@@ -8194,6 +8194,9 @@ public class TrackingService extends Service implements LocationListener {
                         // primary dispatch can use the exact same message bytes on a verified path.
                         byte[] peerData = preparedPeerPackets.get(peerId);
                         LanChatFragmentWindowBuilder.Window peerFragments = preparedPeerFragmentPackets.get(peerId);
+                        // The catch path must know whether any datagram was already dispatched;
+                        // partial fragment delivery keeps the authenticated route for ACK ingress.
+                        boolean dispatchedAny = false;
                         try {
                             // Resolve the immutable packet before charging the durable send budget.
                             // A missing prebuilt frame is a local preparation failure, not a UDP attempt.
@@ -8236,7 +8239,6 @@ public class TrackingService extends Service implements LocationListener {
                                 }
                             }
                             if (!targetAttemptAllowed) continue;
-                            boolean dispatchedAny = false;
                             if (peerData != null) {
                                 DatagramPacket p = new DatagramPacket(peerData, peerData.length,
                                         peer.getAddress(), peer.getPort());
