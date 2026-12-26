@@ -2618,3 +2618,12 @@ The Integration execution line has closed F02 complete PathPlan / Primary Admiss
 Verification: Build Run #4658 (`51930618638`) 10/10 jobs success; 689 Android unit tests and 639 Python tests pass; final-SHA dual-AVD direct UDP and API30 process/SQLite isolation pass. E4 Gate 1 #151 (`51930163000`) passed on the immediately preceding tree, with an identical production TrackingService Blob; it confirms production long-message delivery/durable ACK, N1 Wi-Fi loss/recovery and N2 three-cycle callback-burst stability. No production runtime source was changed, merged, deployed or installed.
 
 The next bounded Integration slice is the optional AP ambiguity behavior in `LanTransferPathSet`: retain validated Android Network/STA paths when multiple optional unrepresented AP candidates are ambiguous, while still failing closed when no verified Android path exists. F48 absent-primary event wake follows only after that slice. Whole P0 branch merge remains prohibited.
+
+
+## 4.4 Optional AP ambiguity preservation closed on Integration — 2026-12-26
+
+The Integration line has also closed the narrow optional AP ambiguity slice at tested code SHA `096304116174fda58b6045943db47a84204f9926`. `LanTransferPathSet.select()` now discards multiple ambiguous unrepresented interface candidates when a validated Android Network/STA path already exists, preserving that known-good path. If no verified Android path exists, ambiguity remains fail-closed. Cellular/VPN-only inputs cannot create a LAN path.
+
+Verification: Build #4659 (`51931712460`) 10/10 jobs success; 691 Android tests and 639 Python tests pass; final-SHA dual-AVD direct UDP, API30 process/SQLite isolation and E4 Gate 1 #152 (`51931712342`) pass. Gate 1 confirms production long-message delivery/durable ACK, N1 Wi-Fi loss/recovery and N2 three-cycle callback-burst stability with one Listener/Lease/Network after each settled cycle.
+
+This is Integration-only work. No production runtime source, merge, deployment or installation occurred. The next Integration batch is F48 event-driven absent-primary wake, guarded by F02 complete-plan readiness and preserving F50/F51/F07 ownership.
