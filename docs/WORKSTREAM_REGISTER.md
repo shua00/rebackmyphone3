@@ -961,3 +961,18 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **Resource review:** one existing one-shot worker, no new scheduler/timer/polling/scan/Listener/Socket/lock lifetime. Stage persistence adds startup-time disk commits; repeated event-triggered full retries can repeat initialization. No idle-power measurement.
 - **Decision:** do not absorb as-is or copy the candidate TrackingService. A minimal Integration adaptation may reuse the existing startupThread, but it introduces a new persistent Core readiness model and retry semantics; obtain explicit approval before implementation.
 - Detailed evidence: `docs/repair-reviews/DEVICE_FINDER_INIT04_CORE_STARTUP_READINESS_AUDIT_20261226.md`.
+
+
+## F66 — Core startup readiness (2026-12-26 authorization checkpoint)
+
+- Status: `IMPLEMENTED_ON_ISOLATED_BRANCH / CI_AND_AVD_PENDING`; do not mark closed.
+- User explicitly authorized F66 after the INIT-04 read-only audit.
+- Implementation branch: `fix/f66-core-startup-readiness-20261226`; PR #22 targets `integration/device-finder-mainline`, open/unmerged.
+- Code/test checkpoint SHA: `b65e0823d06025a1ca866a0769cd9f75849dce3d`; Integration base `50209af457d1a067091b8b0de60d6cded8f9d71e`; 10 commits ahead / 0 behind.
+- Delta: TrackingService +198/-3; new Core startup readiness test +263; total +461/-3. No protocol/schema/dependency/build/workflow/Python changes.
+- Semantics: per-Service Core READY independent from F65 LAN Listener READY; foreground-first preference access; process-wide owner/write lock; persisted stage/outcome/failure/instance/attempt; max two startup attempts per Service instance, retry only on existing self-heal wake; in-flight self-heal coalescing.
+- Added tests cover persisted failure and retry budget, full worker Core READY with LAN unavailable, production-entry self-heal coalescing, prior-instance interruption archive, and stale writer/owner handoff.
+- CI and E4 dual-AVD are NOT YET VERIFIED on the exact code/test SHA. Current workflows use a fixed push-branch allowlist plus workflow_dispatch; the available GitHub connection cannot dispatch workflows. Do not claim the batch complete until exact-head Build APK and E4 Gate 1 runs reach terminal success.
+- Energy review: no new timer, polling, scan, worker, scheduler, listener, socket, WakeLock, or MulticastLock lifecycle. At most one event-triggered retry; stage writes occur only during startup. No idle power measurement; no measured near-zero-energy claim.
+- Production runtime remains unchanged; no merge, deploy, APK install, service restart, or real-device/OEM validation.
+- Detailed review: `docs/repair-reviews/DEVICE_FINDER_INIT04_CORE_STARTUP_READINESS_AUDIT_20261226.md`.
