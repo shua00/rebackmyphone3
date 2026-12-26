@@ -94,3 +94,47 @@ If separately approved, implement a narrow adaptation on current Integration:
 7. complete full CI and dual-AVD acceptance on the exact resulting SHA.
 
 No runtime or test code was changed by this audit. Production remains unchanged; no PR, merge, APK installation, deployment, service restart, or real-device/OEM test occurred.
+
+
+## 7. F66 implementation after explicit authorization (2026-12-26)
+
+- User authorization: approved the narrow F66 Core startup readiness adaptation; this does not authorize Production promotion.
+- Implementation branch: `fix/f66-core-startup-readiness-20261226`.
+- PR: #22, open and not merged: https://github.com/shua00/rebackmyphone3/pull/22.
+- Current code/test head at this checkpoint: `b65e0823d06025a1ca866a0769cd9f75849dce3d`.
+- Integration base: `50209af457d1a067091b8b0de60d6cded8f9d71e`; branch is 10 commits ahead, 0 behind.
+- Exact diff against Integration: `TrackingService.java` +198/-3; new `TrackingServiceCoreStartupReadinessTest.java` +263; total +461/-3. No protocol, database schema, dependency, build, Python, or workflow changes.
+
+### Implemented adaptation
+
+1. Core `startupReady` is an instance-scoped capability and remains independent from F65 LAN Listener state.
+2. Existing one-shot startup sequence is extracted into a reusable start method; no parallel startup worker is added.
+3. Foreground promotion occurs before startup preference reads/writes and prior-instance archival.
+4. Persisted stage/outcome/failure/updated-at/instance/attempt fields are written on transitions.
+5. A single process-wide lock serializes active Service owner handoff with the owner check and preference commit.
+6. Startup is bounded to two attempts per Service instance (initial attempt plus at most one recovery attempt). A retry can occur only on an already-existing self-heal wake; no retry timer or periodic loop is added.
+7. Self-heal events arriving during startup are coalesced into at most one follow-up health pass.
+
+### Added regression coverage
+
+- Persisted failure stage/outcome/failure and attempt count; exercise the existing self-heal entry for the single permitted retry and assert no third attempt.
+- Run the startup worker to Core READY while a test-injected LAN state is `UNAVAILABLE_NO_PATH`, proving Core READY does not depend on LAN Listener READY.
+- Multiple self-heal entries during an in-flight startup retain the same worker and coalesce.
+- Replacement Service archives an unfinished prior startup as INTERRUPTED.
+- Deterministic process-lock owner handoff ensures a stale writer cannot publish after replacement ownership.
+
+### Validation status at this checkpoint
+
+- Source/test changes are committed on the isolated F66 branch and PR #22 is open.
+- No Actions run has been observed for the exact branch head yet. The current Build APK workflow is configured for path-filtered pushes to a fixed branch allowlist and workflow_dispatch; the available GitHub connection exposes run reads but not workflow_dispatch. The E4 Gate 1 workflow is similarly integration-push/workflow_dispatch based. Therefore no CI or dual-AVD pass is claimed. Exact-head Build APK and E4 Gate 1 dispatch remain required before closeout.
+- No Production runtime or documentation promotion, merge, deployment, APK installation, service restart, or real-device/OEM test has occurred.
+
+### Updated resource/energy review
+
+- No second worker, scheduler, timer, polling loop, scan, or new idle wake source was added.
+- Retry uses existing self-heal wake events and is bounded to one recovery attempt per Service instance.
+- Self-heal events during startup are coalesced; no duplicate resource repair runs in parallel with the startup worker.
+- Startup persistence performs bounded transition writes (including background commits) during startup only; no per-packet or periodic state writes were introduced.
+- No new Listener, Socket, WakeLock, or MulticastLock lifecycle was introduced by Core readiness state.
+- The startup worker retains existing resource acquisition/release behavior; repeated initialization is limited to one retry after a failed/incomplete first attempt.
+- No idle CPU, wakeup, disk-I/O, or power measurement has been performed. Near-zero-energy behavior is not claimed as measured.
