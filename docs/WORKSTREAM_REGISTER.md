@@ -1282,3 +1282,16 @@ Build #4556 `51690112082` 和 #4557 `51690329842` 均 10/10 Jobs success；E4 Ga
 WS-ARCH Python Listener 保持 PAUSED；其 12/26 成果为静态审计，不授权实施。Stage-0 仍 IN_PROGRESS / PARTIALLY_VERIFIED / NOT EXIT。
 
 本节只更新状态与恢复入口，不授权 runtime/test/workflow 修改、PR merge、生产晋级、APK 安装、部署或设备操作。
+
+
+## 当前工作队列校准（2026-12-26）
+
+此前“当前唯一优先工作队列”中将 #4029 排第一的顺序已被用户最新决定取代。当前执行顺序如下：
+
+1. **F50 closeout**：CI Run 51901351299（Integration runtime baseline 43938e777c6c56c414f623357f9ff163e307243c）与 E4 Gate 1 Run 51905571090（HEAD 9c36de33b75b7caafd31d68b324ea22406a79f4c）均成功；标记 CI_VERIFIED / AVD_VERIFIED，不等同 DEVICE_VERIFIED/生产发布。
+2. **P0 Primary Listener 后续切片**：继续 F51 failure accounting 与 F46/F47/F07 生命周期恢复依赖审查；先核对当前 Integration 基线、状态 owner、generation/lease 竞态和测试 seam，形成可独立验收的最小切片。F48 依赖完整 PathPlan/Admission，后置。
+3. **分支功能收敛**：基于已登记的 44 分支谱系和六组专题审计，按独有功能增量推进；每个切片单独记录依赖、适配、测试、CI、AVD 和处置，不整分支吸收。
+4. **独立测试候选**：F60/F61 不与 runtime 混批；F61 补 G-M26 后再评估，PR #21 需独立批准。
+5. **Stage-0 / Cross-Platform**：PR #19 173 路径 currentization、U28/U39、Python recovery worker 和三服务 E2E 作为长期阶段性工作；WS-ARCH 继续 PAUSED，Stage-0 未 Exit。
+
+#4029 与 Rescue2 认证问题仍需有序解决，但不再作为当前主线收敛的前置阻塞项。不得因本队列校准而放宽认证、改分片尺寸或跳过安全证据。所有 runtime/test/workflow 修改、PR merge、生产同步、APK 安装、部署和设备操作仍受各专题明确授权边界约束。

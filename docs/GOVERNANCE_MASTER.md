@@ -2540,3 +2540,32 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - 重要耗时分析、决策、否决理由、提交 SHA、测试/CI 终态和唯一接续点必须写入项目文档，不能只留在聊天记录。
 - 专题规则：`docs/BRANCH_LINEAGE_FIRST_CONVERGENCE.md`；综合状态与接续点：`docs/PROJECT_RECONCILIATION_2026-12-26.md` §9；技术证据仍以 integration 累计审计台账为准。
 - 下一步：复用已登记的 44 分支谱系，整理继承关系图、独有增量规模、依赖关系和小到大吸收顺序。此整理尚未完成；不重扫全部分支、不重做已完成专题。
+
+
+## 3.122 当前执行计划与F50验收状态校准（2026-12-26）
+
+本节覆盖此前总控中仍将 #4029 Test Escape Review 排在第一位的旧执行顺序。用户最新决定是：优先有序推进已审计分支的功能收敛与选择性吸收；#4029 不再作为当前首要工作，不得继续沿用旧队列阻塞主线收敛。
+
+### F50 最新验收结论
+- Integration 运行时代码基线：43938e777c6c56c414f623357f9ff163e307243c；Build Run 51901351299 completed/success，10/10 Jobs 成功。
+- 双 AVD E4 Gate 1：Run 51905571090 completed/success，唯一 Job 160478760357 全部步骤成功；被测 Integration HEAD 9c36de33b75b7caafd31d68b324ea22406a79f4c。该提交为 netd route readiness 诊断增强，不改变 Android runtime 行为。
+- Artifact 17895267391（e4-gate1-dual-avd-diagnostics，236845 bytes），SHA-256 79b33b475b989d996097c2345a47f3a3a9a168a06482055a609ce5a58551f24f。
+- 日志确认 Receiver ROLE_READY 时 held=true exactOwner=true；Sender held=false exactOwner=false 是非 Primary Listener 发送角色的预期状态。自然发现、2700 字符消息、接收进程重启后 8 个未完成分片恢复、Inbox 提交、Lease revoke 后 ACK 持久化均成功；N1 Wi-Fi loss/recovery 与 N2 callback burst 均成功。
+- F50 状态：CI_VERIFIED / AVD_VERIFIED。不代表真机/OEM/Doze 验证，不代表生产同步或发布；仍需按阶段性设备验收计划补齐硬件环境证据。
+
+### 当前短期执行顺序
+1. 完成 F50 文档关闭记录与证据索引（不再重复执行已通过的 F50 测试）。
+2. 以当前 Integration HEAD 为基线，继续审查 P0 Primary Listener 的 F51、F46/F47/F07 依赖闭环；先完成差异 currentization、竞态矩阵与最小功能切片设计。未经对应切片明确授权，不修改 runtime。
+3. 按 Git ancestry 和已完成专题审计结果，继续推进分支独有功能增量的选择性吸收；先处理依赖已满足、低耦合、可独立验收的切片，依赖和风险优先于机械的小到大排序。
+4. F48 继续等待完整 PathPlan/Primary Admission 前置条件；不得以不完整计划或 pathless 状态启动 Listener。
+5. F60/F61 保持独立 test-only 候选；F61 先补 G-M26，不与 Primary Listener runtime 批次捆绑。PR #21 未获独立批准不得吸收或合并。
+
+### 长期执行方向
+- 持续把 44 分支清单从“初步 disposition”推进到“独有增量审计完成、依赖已核实、逐项吸收/拒绝/延期有证据”；不重复审计已被后继分支完整继承的历史代码。
+- 以 integration/device-finder-mainline 作为唯一日常集成主线，按 feature slice 吸收；不整分支合并，不 cherry-pick 大段历史，不覆盖整个 TrackingService。
+- 继续完善双 AVD Gate 1/网络切换/回调突发/重启恢复能力；真实设备只用于 OEM、硬件、Doze、屏幕关闭、复杂无线和发布关键风险验收。
+- Stage-0 继续保持 IN_PROGRESS / PARTIALLY_VERIFIED / NOT EXIT；先补 U28/U39 endpoint authority 和三服务组合 E2E 缺口，再讨论架构解冻。WS-ARCH 保持 PAUSED。
+- #4029、Rescue2 认证/ValueError 保留为独立问题线，按最新证据推进；不得弱化认证、改变分片尺寸或把旧优先级覆盖用户最新决策。
+
+### 持续更新规则
+每个批次开始、实现完成、CI/AVD/设备验收终态、阻塞变化和交接时，更新本总控、工作流登记、路线图及对应专题主记录/续接文档。每条记录必须绑定日期、分支、HEAD/代码 SHA、Run ID、结论、证据边界、剩余风险和唯一下一步。任何 HEAD 改变后重新核实 CI 绑定，不继承旧 SHA 的通过结论。

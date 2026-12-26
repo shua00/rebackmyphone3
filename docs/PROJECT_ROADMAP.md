@@ -412,3 +412,24 @@ INIT-04/Stage-0 由内部 PR #19 继续审查；ZL-03 A–D 由内部 PR #17 继
 6. **保持暂停：** WS-ARCH Python Listener 仅静态审计完成，仍 PAUSED；Stage-0 未 Exit。
 
 执行纪律：批次式修改、单一集中提交、Actions 全部 Jobs 到终态；不刷屏、不重复已完成测试、不增加 TrackingService 复杂度、不引入重复 Timer/Worker 或周期轮询。此路线图不构成 runtime/PR/生产晋级/设备操作授权。
+
+
+## 24.9 短期与长期执行计划（2026-12-26）
+
+本节为当前有效路线，覆盖此前把 #4029 放在首位的旧队列。详细责任、证据和续接入口见 docs/DEVICE_FINDER_SHORT_LONG_TERM_PLAN_2026-12-26.md 与 docs/PROJECT_RECONCILIATION_2026-12-26.md。
+
+### 短期（当前连续工作批次）
+1. F50 只做文档 closeout：Build Run 51901351299、E4 Gate 1 Run 51905571090 已成功；不重复跑已通过测试，不将 AVD 证据写成真机证据。
+2. P0 Primary Listener：审查 F51 failure accounting、F46/F47 Thread/start-generation handoff、F07 replaceable retry scheduler 的依赖和竞态；形成最小可测试切片。F48 等待完整 PathPlan/Admission。
+3. 分支收敛：从已审计候选的独有增量开始逐项 currentize、适配和验收；依赖关系与风险优先，small-first 仅为默认排序启发式。
+4. F60/F61 作为独立 test-only 项目处理；PR #21 的 G-M26 未补齐且未获批准前不得吸收/合并。
+
+### 中长期（持续迭代）
+- 完成 44 分支全部独有增量的差异审计和 disposition，优先复用后继分支的完整继承关系，避免重复分析历史代码。
+- 稳定 integration 主线的 feature-slice 集成与双 AVD 日常验收；每个批次完整 CI 到终态、AVD 验收和证据归档。
+- 按依赖推进 Cross-Platform/Stage-0：U28/U39 endpoint authority、Python recovery 生命周期、proxy/shared DB、长分片、Rescue2 reverse send、三服务 graceful shutdown。
+- 完成 Build Identity、Header Tool、ADB batch、Diagnostic Bundle 等独立安全/运维工作线的安全前置条件后再决定吸收。
+- 保留真实设备专项验收，覆盖 OEM、热点/STA+AP、VPN、多路径、Doze、屏幕关闭及复杂无线环境。
+
+### 批次门禁
+每个功能切片依次记录：差异审计 → 依赖/设计 → 明确授权 → 实现 → 单元/集成测试 → 全部 CI Jobs 终态 → 双 AVD → 必要时真机 → 文档 closeout。任一阶段失败或证据不足，不推进到下一阶段。一个完整批次集中提交；避免零散提交造成 CI 重复消耗。路线图本身不自动授权 runtime、PR merge 或生产晋级。
