@@ -19,9 +19,17 @@ import static org.junit.Assert.*;
 @Config(sdk = 34)
 public class TrackingServiceCoreStartupReadinessTest {
     private static Field field(Class<?> type, String name) throws Exception {
-        Field field = type.getDeclaredField(name);
-        field.setAccessible(true);
-        return field;
+        Class<?> current = type;
+        while (current != null) {
+            try {
+                Field field = current.getDeclaredField(name);
+                field.setAccessible(true);
+                return field;
+            } catch (NoSuchFieldException missingHere) {
+                current = current.getSuperclass();
+            }
+        }
+        throw new NoSuchFieldException(name);
     }
 
     private static Object value(Object target, String name) throws Exception {
@@ -130,7 +138,9 @@ public class TrackingServiceCoreStartupReadinessTest {
         assertSame("self-heal must defer rather than create a parallel startup worker",
                 original, value(service, "startupThread"));
         assertTrue((Boolean) value(service, "startupWorkerRunning"));
-        assertTrue((Boolean) value(service, "selfHealPendingDuringStartup"));
+        java.util.concurrent.atomic.AtomicBoolean pending =
+                (java.util.concurrent.atomic.AtomicBoolean) value(service, "selfHealPendingDuringStartup");
+        assertTrue(pending.get());
 
         service.allowStage.countDown();
         joinStartup(service);
