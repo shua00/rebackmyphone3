@@ -30,9 +30,9 @@
 - #4029 和 Rescue2 auth/ValueError 继续作为独立问题线，但按用户最新决定不再优先于功能收敛主线。
 
 ## 当前唯一接续点
-1. 将 F50 最新 CI/AVD 结果同步到 Integration 累计台账和续接文档，并将 F50 状态设为 CI_VERIFIED / AVD_VERIFIED。
-2. 继续 P0 F51 与 F46/F47/F07 依赖 currentization 和竞态测试矩阵；先审查，不越过单项 runtime 授权边界。
-3. 以当前 integration HEAD 重新核实已审计分支的功能增量、依赖和 disposition；按依赖/风险优先推进吸收，不重复审计已被继承的历史代码。
+1. **已完成：F50 最新 CI/AVD 结果已同步**到 Integration 累计台账、续接文档及权威治理文件，状态 CI_VERIFIED / AVD_VERIFIED。
+2. **当前：P0 F51 与 F46/F47/F07 依赖 currentization 已完成初步只读审查**；下一步设计确定性竞态测试 seam/matrix，再决定最小适配切片，不越过单项 runtime 授权边界。
+3. 以最新 integration HEAD 重新核实已审计分支的功能增量、依赖和 disposition；按依赖/风险优先推进吸收，不重复审计已被继承的历史代码。
 4. F48 等待完整 PathPlan/Primary Admission；F60/F61 独立 test-only，F61 先补 G-M26。
 5. 每个批次结束立即更新总控、工作流登记、路线图、专题主记录和下一接续文档。
 

@@ -1288,7 +1288,7 @@ WS-ARCH Python Listener 保持 PAUSED；其 12/26 成果为静态审计，不授
 
 此前“当前唯一优先工作队列”中将 #4029 排第一的顺序已被用户最新决定取代。当前执行顺序如下：
 
-1. **F50 closeout**：CI Run 51901351299（Integration runtime baseline 43938e777c6c56c414f623357f9ff163e307243c）与 E4 Gate 1 Run 51905571090（HEAD 9c36de33b75b7caafd31d68b324ea22406a79f4c）均成功；标记 CI_VERIFIED / AVD_VERIFIED，不等同 DEVICE_VERIFIED/生产发布。
+1. **F50 已完成（CI_VERIFIED / AVD_VERIFIED）**：CI Run 51901351299（Integration runtime baseline 43938e777c6c56c414f623357f9ff163e307243c）与 E4 Gate 1 Run 51905571090（HEAD 9c36de33b75b7caafd31d68b324ea22406a79f4c）均成功；不等同 DEVICE_VERIFIED/生产发布，不重复跑已通过验收。
 2. **P0 Primary Listener 后续切片**：继续 F51 failure accounting 与 F46/F47/F07 生命周期恢复依赖审查；先核对当前 Integration 基线、状态 owner、generation/lease 竞态和测试 seam，形成可独立验收的最小切片。F48 依赖完整 PathPlan/Admission，后置。
 3. **分支功能收敛**：基于已登记的 44 分支谱系和六组专题审计，按独有功能增量推进；每个切片单独记录依赖、适配、测试、CI、AVD 和处置，不整分支吸收。
 4. **独立测试候选**：F60/F61 不与 runtime 混批；F61 补 G-M26 后再评估，PR #21 需独立批准。

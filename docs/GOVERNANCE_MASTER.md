@@ -2554,7 +2554,7 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - F50 状态：CI_VERIFIED / AVD_VERIFIED。不代表真机/OEM/Doze 验证，不代表生产同步或发布；仍需按阶段性设备验收计划补齐硬件环境证据。
 
 ### 当前短期执行顺序
-1. 完成 F50 文档关闭记录与证据索引（不再重复执行已通过的 F50 测试）。
+1. **已完成：F50 文档关闭与证据索引**。Build 51901351299、E4 Gate 1 51905571090 和 artifact 17895267391 已写入总控、工作流登记、路线图及 Integration 专题台账；不重复执行已通过的 F50 测试。
 2. 以当前 Integration HEAD 为基线，继续审查 P0 Primary Listener 的 F51、F46/F47/F07 依赖闭环；先完成差异 currentization、竞态矩阵与最小功能切片设计。未经对应切片明确授权，不修改 runtime。
 3. 按 Git ancestry 和已完成专题审计结果，继续推进分支独有功能增量的选择性吸收；先处理依赖已满足、低耦合、可独立验收的切片，依赖和风险优先于机械的小到大排序。
 4. F48 继续等待完整 PathPlan/Primary Admission 前置条件；不得以不完整计划或 pathless 状态启动 Listener。

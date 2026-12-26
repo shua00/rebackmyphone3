@@ -15,8 +15,8 @@
 
 ## 二、短期计划（下一批次）
 
-### S0 — F50 文档 closeout
-- 将精确 SHA、Run、Job、artifact、关键日志和证据边界同步到累计审计台账、续接文档、工作流登记。
+### S0 — F50 文档 closeout <badge>已完成</badge>
+- 精确 SHA、Run、Job、artifact、关键日志和证据边界已同步到累计审计台账、续接文档、工作流登记和权威治理文档。
 - 验收：证据可从 GitHub Actions 和 artifact 追溯；状态为 CI_VERIFIED / AVD_VERIFIED；不宣称真机或生产发布完成。
 - 禁止：重复运行已通过测试；把 Sender 的 held=false 误记为失败；生产同步/安装/部署。
 

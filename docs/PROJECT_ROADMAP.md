@@ -419,7 +419,7 @@ INIT-04/Stage-0 由内部 PR #19 继续审查；ZL-03 A–D 由内部 PR #17 继
 本节为当前有效路线，覆盖此前把 #4029 放在首位的旧队列。详细责任、证据和续接入口见 docs/DEVICE_FINDER_SHORT_LONG_TERM_PLAN_2026-12-26.md 与 docs/PROJECT_RECONCILIATION_2026-12-26.md。
 
 ### 短期（当前连续工作批次）
-1. F50 只做文档 closeout：Build Run 51901351299、E4 Gate 1 Run 51905571090 已成功；不重复跑已通过测试，不将 AVD 证据写成真机证据。
+1. **F50 文档 closeout 已完成**：Build Run 51901351299、E4 Gate 1 Run 51905571090 和 artifact 17895267391 已记录；F50 为 CI_VERIFIED / AVD_VERIFIED，不将 AVD 证据写成真机证据，也不重复跑已通过测试。
 2. P0 Primary Listener：审查 F51 failure accounting、F46/F47 Thread/start-generation handoff、F07 replaceable retry scheduler 的依赖和竞态；形成最小可测试切片。F48 等待完整 PathPlan/Admission。
 3. 分支收敛：从已审计候选的独有增量开始逐项 currentize、适配和验收；依赖关系与风险优先，small-first 仅为默认排序启发式。
 4. F60/F61 作为独立 test-only 项目处理；PR #21 的 G-M26 未补齐且未获批准前不得吸收/合并。
