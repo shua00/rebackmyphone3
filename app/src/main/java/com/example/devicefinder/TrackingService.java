@@ -1079,7 +1079,8 @@ public class TrackingService extends Service implements LocationListener {
 
     private void startStartupInitializationWorker() {
         synchronized (startupStateLock) {
-            if (serviceDestroyed || "DESTROYED".equals(startupOutcome) || startupWorkerRunning
+            if (serviceDestroyed || "DESTROYED".equals(startupOutcome) || !ownsStartupState()
+                    || startupWorkerRunning
                     || startupAttemptCount >= MAX_STARTUP_ATTEMPTS_PER_SERVICE) return;
             startupAttemptCount++;
             startupWorkerRunning = true;
