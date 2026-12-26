@@ -1,27 +1,27 @@
 # Device Finder Integration Continuation — 2026-12-26
 
 ## Latest verified baseline
-- Documentation-only Integration commits after the tested runtime HEAD include f467b5ec529aec96a9d95cf1926a175aefa152af and 1d0d4e14c9208391c88aaa2dee4a9b428d3a50cb; neither changes runtime/test/workflow. Re-read the branch ref on every resume rather than treating a handoff SHA as perpetually current.
-- E4 Gate 1 tested Integration HEAD: 9c36de33b75b7caafd31d68b324ea22406a79f4c.
-- Runtime implementation baseline for F50: 43938e777c6c56c414f623357f9ff163e307243c.
-- F51 currentization source review was based on Integration HEAD 0e6ef033aebc4ecd0221542e947ae516830336de; the current TrackingService Blob remains fbb4d4d0148aca2ad29eb5ea1a54a6268ec8f104.
-- Build Run 51901351299: success, 10/10 Jobs.
-- E4 Gate 1 Run 51905571090: success; Job 160478760357 all steps success.
-- Artifact 17895267391, 236845 bytes, SHA-256 79b33b475b989d996097c2345a47f3a3a9a168a06482055a609ce5a58551f24f.
-- F50 = CI_VERIFIED / AVD_VERIFIED; not DEVICE_VERIFIED and not production-synced.
+- Production authority HEAD rechecked: `441f4edb8390b8ad83a3cf32fb1a35ec123c9e69`. Production runtime remains unchanged.
+- Integration current HEAD rechecked: `60ea90160c6838d503030789e3a0491b0c48a79e`.
+- Last F63 runtime-tested SHA: `6ee1609e80f6442f99662c5cbf9f6e86df29ac71`; Build #4683 / Run `51949133173` completed 10/10 jobs success; E4 Gate 1 #162 / Run `51949133215` passed.
+- Current HEAD adds one test-only commit `60ea9016` after F63: only `tests/test_lan_p2p_core.py`, +62/-0. It adds stable fragment rejection classification and storage-rejection non-mutation tests; no runtime, workflow, schema or dependency change.
+- Build #4684 / Run `51950390158` tested the exact current HEAD: 9 jobs success, 1 path-gated Android build job skipped, all terminal. Python 648 tests passed / 1 existing skip. API30 independent-process/SQLite job and dual-AVD direct UDP topology smoke both passed.
+- F61 G-M26 isolated gate: `test/f61-gm26-no-ack-inbox-20261226`, tested SHA `51cc84666e392b1f69bf3fdddff6941dfff93196`; Build #4668 / Run `51941245697` completed 9 success / 1 path-gated build skip. The distinct invalid message ID received no UDP response and created no Inbox row; a following valid fragment was ACKed and persisted. This closes the G-M26 evidence gate only.
+- PR #21 remains OPEN/unmerged: base `integration/device-finder-mainline`, head `integration/rescue2-fragment-899-regression-20261225`, head SHA `bed89f22bcc81a6adc2afbd64d3766f8c92dd866`; no reviewers requested. Its two UDP integration test functions are byte-for-byte identical to the current Integration functions. Do not merge/close without the separate explicit approval already required by the user.
+- Cold-start prompt v4.2 remains structurally applicable and its Blob is identical on Production and Integration: `d15172aae9d4a464ab6aa513a6c869fb55d27ca3`. The continuation, not the generic prompt, was stale and is being currentized here.
 
 ## F50 evidence summary
 Receiver ROLE_READY held=true exactOwner=true. Sender held=false is expected for the non-listener sender role. Natural discovery, two 2700-character messages, receiver restart recovery of 8 unfinished fragments, Inbox persistence, ACK after lease revoke, N1 Wi-Fi loss/recovery and N2 callback burst passed. The route-readiness gate remained strict; only bounded environment Wi-Fi re-registration was used.
 
 ## Next short-term work
-1. F51 failure accounting currentization and race matrix.
-2. F07 single replaceable retry scheduler dependency audit; F46/F47 are closed on Integration and must not be re-audited as open work.
-3. Selective branch feature convergence based on current Integration deltas and genealogy; no whole-branch merges.
-4. F48 only after complete PathPlan/Primary Admission.
-5. Keep F60/F61 as separate test-only candidates; F61 requires G-M26 and separate PR #21 approval.
+1. Continue ancestry-first selective convergence; the live repository branch snapshot is now **45 branches**, not the historical 44. Always refresh dynamically.
+2. Next distinct audit candidate: INIT-04 Core/LAN readiness separation on `test/lan-p2p-recovery-init04-integration-20261217`. Audit only the readiness-state increment over its inherited `test/lan-p2p-log3776-recovery-20261215` base; do not copy its whole `TrackingService.java`. Current Integration has F02 complete-plan admission and F51/F46/F47 lifecycle fencing, but no persisted `lanListenerState` / `lan_listener_state_v1`. A narrow state-publication adaptation may improve ZTE diagnostics; obtain/confirm the exact implementation scope before runtime writes.
+3. Keep F61 G-M26 on its isolated test branch. PR #21 remains separate and unmerged pending explicit approval; its 899-byte test body is already present in Integration.
+4. Hold `test/fragment-build-observability-20261222` from direct absorption: it adds a 60-second partial CPU WakeLock per fragment build, while current Integration uses bounded fragment windows/cache. Reconsider only as no-WakeLock instrumentation adapted to the current builder if measurements are needed.
+5. Do not restart F51/F07/F02/F48/F49/F60/F62/F63 audits already closed. Do not promote Integration runtime to Production without a separate explicit promotion gate.
 
 ## Long-term work
-- Complete 44-branch unique-delta audit/currentization.
+- Complete the live branch inventory's unique-delta audit/currentization; latest snapshot 45 branches, count is dynamic.
 - Cross-Platform/Stage-0: U28/U39 endpoint authority, Python recovery lifecycle, proxy/shared DB, long fragments, Rescue2 reverse send, three-service graceful shutdown.
 - Strengthen dual AVD as daily integration acceptance; reserve real devices for OEM, hardware, complex wireless, Doze/screen-off and release-critical risks.
 - Keep WS-ARCH PAUSED and Stage-0 NOT EXIT until explicit gates pass.
@@ -250,3 +250,16 @@ Refresh the remaining candidate queue by ancestry and workstream registration, t
 - F61 G-M26/PR #21 remains isolated and unmerged pending separate approval.
 - Next: refresh candidate queue by Git ancestry and take one dependency-closed slice at a time; no Production runtime promotion without its separate explicit gate.
 
+
+
+## Latest handoff refresh — 2026-12-26 (F64 CI and ancestry-first candidate queue)
+
+- F64 test-only commit `60ea90160c6838d503030789e3a0491b0c48a79e` adds:
+  - `test_fragment_rejection_reason_classifies_metadata_encoding_and_length`;
+  - `test_fragment_storage_rejection_reasons_are_specific_and_non_mutating`.
+  The second test checks metadata conflict, content conflict, session limit and cache limit rejection reasons, and verifies rejected data does not mutate retained fragment state.
+- Exact current-HEAD CI: Build #4684 / Run `51950390158`, 9 success / 1 path-gated Android build skipped. Python 648 pass / 1 skip; API30 process/SQLite and dual-AVD UDP jobs passed. No product runtime change.
+- Branch refresh: 45 current branches. `integration/rescue2-receive-regression-20261225` and `test/rescue2-fragment-diagnostics-20261222` have no additional compatible runtime behavior to absorb; their relevant code/tests are already represented or their remaining contracts are stale. ZL03 A/B/C/D mechanisms are represented in current Integration by per-target build admission, one coalesced Outbox wake timer, bounded fragment-window construction/cache, and FileLogger batching; do not re-import their older implementations.
+- INIT-04 readiness candidate is the next distinct item for a narrow design review. Candidate historical Run #4029 was 10/10 success, but this is not current Integration evidence. Current Integration does not yet persist a separate LAN Listener readiness state.
+- Fragment-build observability candidate is held because its per-build 60-second partial WakeLock is not justified by current bounded-window behavior and has no field energy measurement.
+- No production runtime merge, APK install, deployment, or real-device operation occurred.
