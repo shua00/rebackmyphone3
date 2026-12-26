@@ -252,6 +252,124 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
                 self.assertEqual((0,), invalid_row,
                                  "rejected invalid message created an Inbox row")
                 sender.settimeout(5.0)
+
+                # A schema-valid 899-byte chat.fragment with a full 300-byte
+                # payload must pass the real listener, persist, and receive
+                # both the fragment receipt ACK and the final stored ACK.
+                fragment_message_id = "listener-valid-899-fragment"
+                fragment_packet = fragment_chat_message(
+                    fragment_message_id, receiver_id, "f" * 300,
+                    created_at_ms=1766400000002)[0]
+                fragment_packet.update({
+                    "sender_peer_id": sender_id,
+                    "sender_peer_type": "android",
+                    "service_id": "android-main",
+                })
+                valid_fragment_raw = None
+                for padding_size in range(400):
+                    fragment_packet["display_name"] = "d" * padding_size
+                    candidate = encode_packet(fragment_packet, secret)
+                    if len(candidate) == 899:
+                        valid_fragment_raw = candidate
+                        break
+                    if len(candidate) > 899:
+                        break
+                self.assertIsNotNone(
+                    valid_fragment_raw,
+                    "could not construct a schema-valid 899-byte chat.fragment")
+                self.assertEqual(899, len(valid_fragment_raw))
+                sender.sendto(valid_fragment_raw, listener_addr)
+                fragment_ack = receive_packet("chat.fragment.ack")
+                self.assertEqual(fragment_message_id, fragment_ack.get("message_id"))
+                self.assertEqual(0, fragment_ack.get("fragment_index"))
+                self.assertEqual("received", fragment_ack.get("status"))
+                self.assertEqual(sender_id, fragment_ack.get("target_peer_id"))
+                fragment_final_ack = receive_packet("chat.ack")
+                self.assertEqual(fragment_message_id, fragment_final_ack.get("message_id"))
+                self.assertEqual("stored", fragment_final_ack.get("status"))
+                self.assertEqual(sender_id, fragment_final_ack.get("target_peer_id"))
+
+                fragment_cached = load_incoming_chat_fragments(
+                    db_path, "rescue2", sender_id, fragment_message_id)
+                self.assertEqual(1, len(fragment_cached))
+                self.assertEqual("f" * 300, assemble_chat_fragments(fragment_cached))
+                with contextlib.closing(sqlite3.connect(db_path)) as conn:
+                    fragment_inbox = conn.execute(
+                        "SELECT content FROM received_chat_messages "
+                        "WHERE receiver_scope='rescue2' AND message_key=?",
+                        (fragment_message_id,),
+                    ).fetchone()
+                self.assertEqual(("f" * 300,), fragment_inbox,
+                                 "final chat.ack must follow durable Inbox persistence")
+
+                # A distinct, same-size chat.fragment with a corrupted HMAC
+                # must be rejected before dispatch and receive no ACK.
+                invalid_fragment_id = "listener-invalid-899-fragment"
+                invalid_fragment_packet = dict(fragment_packet)
+                invalid_fragment_packet["message_id"] = invalid_fragment_id
+                invalid_fragment_raw = None
+                for padding_size in range(400):
+                    invalid_fragment_packet["display_name"] = "x" * padding_size
+                    candidate = encode_packet(invalid_fragment_packet, secret)
+                    if len(candidate) == 899:
+                        invalid_fragment_raw = bytearray(candidate)
+                        break
+                    if len(candidate) > 899:
+                        break
+                self.assertIsNotNone(
+                    invalid_fragment_raw,
+                    "could not construct a schema-valid bad-HMAC 899-byte chat.fragment")
+                self.assertEqual(899, len(invalid_fragment_raw))
+                marker_auth = b'"auth":"'
+                auth_start = invalid_fragment_raw.index(marker_auth) + len(marker_auth)
+                invalid_fragment_raw[auth_start] = (
+                    ord("0") if invalid_fragment_raw[auth_start] != ord("0") else ord("1"))
+                sender.sendto(bytes(invalid_fragment_raw), listener_addr)
+
+                fragment_rejected = threading.Event()
+                for _ in range(100):
+                    rejected_count = sum(
+                        1 for name, fields in events
+                        if name == "udp_v2_packet_rejected"
+                        and fields.get("reason_code") == "authentication_failed"
+                        and fields.get("bytes") == 899)
+                    if rejected_count >= 2:
+                        fragment_rejected.set()
+                        break
+                    threading.Event().wait(0.02)
+                self.assertTrue(
+                    fragment_rejected.is_set(),
+                    "899-byte bad-HMAC chat.fragment was not diagnosed")
+                self.assertEqual(2, len([
+                    1 for name, fields in events
+                    if name == "udp_v2_packet_received"
+                    and fields.get("bytes") == 899
+                ]))
+                self.assertEqual(2, len([
+                    1 for name, fields in events
+                    if name == "udp_v2_packet_rejected"
+                    and fields.get("bytes") == 899
+                    and fields.get("reason_code") == "authentication_failed"
+                ]))
+                sender.settimeout(0.25)
+                try:
+                    unexpected_raw, _ = sender.recvfrom(4096)
+                    self.fail(
+                        "rejected bad-HMAC chat.fragment produced a UDP response "
+                        f"({len(unexpected_raw)} bytes)")
+                except socket.timeout:
+                    pass
+                self.assertEqual([], load_incoming_chat_fragments(
+                    db_path, "rescue2", sender_id, invalid_fragment_id))
+                with contextlib.closing(sqlite3.connect(db_path)) as conn:
+                    invalid_fragment_inbox = conn.execute(
+                        "SELECT COUNT(*) FROM received_chat_messages "
+                        "WHERE receiver_scope='rescue2' AND message_key=?",
+                        (invalid_fragment_id,),
+                    ).fetchone()
+                self.assertEqual((0,), invalid_fragment_inbox,
+                                 "bad-HMAC fragment must not create an Inbox row")
+                sender.settimeout(5.0)
                 # A rejected datagram must not poison or stop the receive loop.
                 # The next valid fragment must still be stored and acknowledged.
                 post_reject_message_id = "listener-fragment-after-reject"
