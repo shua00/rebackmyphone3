@@ -522,3 +522,11 @@ Continue with PR19 173-row current-baseline currentization. Do not restart compl
 - Gate1 attempt 2 is currently running on Job 160461140854; current active step at last check: Build Debug app and instrumentation APKs. Do not close F50 until Gate1 roles + N1 lock release/reacquire assertions finish successfully.
 - F50 runtime implementation status: INTEGRATED / CI_PENDING / AVD_GATE1_PENDING.
 - Unique next step: continue monitoring Gate1 Run #139 attempt 2 to terminal; if it succeeds, inspect lock assertions and timing artifact, then close F50; if it fails again at route readiness, diagnose AVD guest per-network route installation rather than relaxing the route gate.
+
+
+## 36. F50 Gate1 retry outcome and next action (2026-12-26)
+
+- Build Run 51901351299 targeted retry Job 160473521113: completed success; all 10 Jobs in the run are success. The previous FileLogger pending-queue test failure did not recur.
+- Gate1 Run 51901351355 Job 160473532356: terminal failure in guest network/route readiness, before production Sender/Receiver instrumentation. Artifact 17895315824 confirms Wi-Fi CONNECTED and LinkProperties/main-table IPv4 route, but missing IPv4 route in policy table wlan0; peer route lookup returns ENETUNREACH. Previous attempt showed the same defect on the opposite guest.
+- Do not loosen the route gate. Apply only the one-time, bounded Wi-Fi re-registration in the E4 workflow, require wlan0 IPv4 removal before re-enable, refresh both guest addresses/subnets, and repeat the exact strict kernel policy-route checks. Then follow the new Gate1 run to terminal status and inspect production ROLE_READY MulticastLockHeld, N1 release/reacquire, and N2 callback-burst results.
+- F50 remains open; no production sync, PR merge, or deployment.

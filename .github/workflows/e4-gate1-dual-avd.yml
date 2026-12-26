@@ -367,8 +367,51 @@ jobs:
             capture_network_state "$serial" "$own_ip" "$peer_ip" "$RUNNER_TEMP/e4-gate1-$serial-peer-route-failure.txt"
             return 1
           }
-          wait_wifi_peer_route emulator-5554 "$RECEIVER_SUBNET"
-          wait_wifi_peer_route emulator-5556 "$SENDER_SUBNET"
+          # Emulator cold boot can leave Connectivity/LinkProperties and the main
+          # route table populated while the Wi-Fi Network's policy table lacks
+          # its IPv4 route. Give the framework one bounded re-registration chance;
+          # never synthesize routes or relax the kernel data-plane gate.
+          if ! wait_wifi_peer_route emulator-5554 "$RECEIVER_SUBNET" || \
+             ! wait_wifi_peer_route emulator-5556 "$SENDER_SUBNET"; then
+            echo "WARN: peer IPv4 policy route missing; performing one bounded Wi-Fi re-registration on both guests."
+            for serial in emulator-5554 emulator-5556; do
+              timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell svc wifi disable
+            done
+            for serial in emulator-5554 emulator-5556; do
+              wifi_down=0
+              for _ in $(seq 1 20); do
+                if ! "$ADB" -s "$serial" shell ip -4 addr show dev wlan0 2>/dev/null | grep -q 'inet '; then
+                  wifi_down=1
+                  break
+                fi
+                sleep 1
+              done
+              if [[ "$wifi_down" != "1" ]]; then
+                echo "FATAL_TOPOLOGY: $serial wlan0 retained IPv4 after bounded Wi-Fi disable; refusing stale-address recovery." >&2
+                exit 1
+              fi
+            done
+            sleep 2
+            for serial in emulator-5554 emulator-5556; do
+              timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell svc wifi enable
+            done
+            SENDER_IP="$(wait_wlan_ip emulator-5554)"
+            RECEIVER_IP="$(wait_wlan_ip emulator-5556)"
+            echo "Gate1 re-registered sender: emulator-5554 wlan0=$SENDER_IP"
+            echo "Gate1 re-registered receiver: emulator-5556 wlan0=$RECEIVER_IP"
+            if [[ "$SENDER_IP" == "$RECEIVER_IP" ]]; then
+              echo "FATAL_TOPOLOGY: Wi-Fi re-registration produced duplicate guest IPv4 address $SENDER_IP" >&2
+              exit 1
+            fi
+            SENDER_SUBNET="$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]+"/24").network)' "$SENDER_IP")"
+            RECEIVER_SUBNET="$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]+"/24").network)' "$RECEIVER_IP")"
+            if [[ "$SENDER_SUBNET" != "$RECEIVER_SUBNET" ]]; then
+              echo "FATAL_TOPOLOGY: Wi-Fi re-registration moved AVD guests to different IPv4 subnets: sender=$SENDER_SUBNET receiver=$RECEIVER_SUBNET" >&2
+              exit 1
+            fi
+            wait_wifi_peer_route emulator-5554 "$RECEIVER_SUBNET"
+            wait_wifi_peer_route emulator-5556 "$SENDER_SUBNET"
+          fi
           phase_end "success"
           capture_network_state emulator-5554 "$SENDER_IP" "$RECEIVER_IP" "$RUNNER_TEMP/e4-gate1-sender-network.txt"
           capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-receiver-network.txt"

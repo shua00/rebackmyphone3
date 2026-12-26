@@ -2608,3 +2608,13 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 - F50 is not closed until Gate1 completes successfully. No production branch sync, PR merge or deployment.
 
 **Next action:** continue monitoring Run 51899481803 attempt 2 / Job 160461140854; only after its terminal result update F50 to CI/AVD verified or record the remaining blocker.
+
+
+### 28.9 F50 E4 Gate1 AVD route-environment blocker and bounded recovery (2026-12-26)
+
+- Build retry for Run 51901351299 completed successfully: all 10 Jobs success; the earlier FileLogger pending-queue failure did not reproduce. This is a successful retry, not grounds to alter FileLogger production logic.
+- E4 Gate1 Run 51901351355 / Job 160473532356 failed before either production-role instrumentation began. The failing phase was `guest_network_and_route_ready`.
+- Artifact 17895315824 (SHA256 `f585e110a1c04314ef8733c4a86ba90bc659207df4dc3f2c083665d93279a655`) shows emulator-5554 wlan0=10.0.2.17 and peer=10.0.2.16. Wi-Fi Network 100 was CONNECTED; LinkProperties and the main route table listed 10.0.2.0/24 via wlan0, but `ip route show table wlan0` contained IPv6 routes only and `ip route get 10.0.2.16 from 10.0.2.17` returned Network is unreachable. Previous Gate1 attempt had the same mismatch on the other guest. This is a repeatable AVD policy-route initialization fault, not an application UDP or MulticastLock assertion.
+- The strict gate remains unchanged: it still requires the IPv4 peer subnet route in the actual wlan0 policy table; no route is injected and no LinkProperties/main-table fallback is accepted.
+- Environment-only recovery: if either guest fails the strict route check, perform one bounded Wi-Fi disable/enable cycle on both guests. Confirm each wlan0 loses its IPv4 address before re-enabling, refresh both addresses and /24 subnets, require distinct addresses and a shared subnet, then rerun the same strict active-Wi-Fi + policy-route check for both guests. If recovery fails, the job remains failed with diagnostics.
+- No Android runtime behavior changed in this correction. F50 remains `CI_VERIFIED / AVD_GATE1_PENDING`; production-role lock assertions and N1/N2 acceptance have not yet run in this attempt.
