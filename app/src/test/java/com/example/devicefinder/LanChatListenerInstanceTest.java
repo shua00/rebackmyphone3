@@ -27,6 +27,34 @@ public class LanChatListenerInstanceTest {
         }
     }
 
+    @Test public void ingressReadyRequiresBoundSocketAndLiveAttachedWorker() throws Exception {
+        LanChatListenerInstance instance = new LanChatListenerInstance("ready-path", 12L);
+        DatagramSocket socket = new DatagramSocket(0);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread worker = new Thread(() -> {
+            try { release.await(); } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        try {
+            assertTrue(instance.attachSocket(socket));
+            assertTrue(instance.attachThread(worker));
+            assertFalse("a NEW worker cannot publish ingress READY", instance.markIngressReady());
+            worker.start();
+            assertTrue("the exact bound socket and live worker may publish READY",
+                    instance.markIngressReady());
+            assertTrue(instance.isIngressReady());
+            assertFalse("READY is a one-way transition for this Listener incarnation",
+                    instance.markIngressReady());
+            instance.requestStop();
+            assertFalse("retirement revokes ingress readiness", instance.isIngressReady());
+        } finally {
+            release.countDown();
+            worker.join(1000L);
+            socket.close();
+        }
+    }
+
     @Test public void stopPreventsLateSocketOrThreadAttachment() throws Exception {
         LanChatListenerInstance instance = new LanChatListenerInstance("ap|192.168.43.1/24", 8L);
         DatagramSocket candidate = socket();
