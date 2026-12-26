@@ -17,17 +17,34 @@ import socket
 import threading
 import datetime
 import json
+import hashlib
 import time                                      # [F1] 子网广播重试间隔需要
 import uuid
 import urllib.request
 import os
 import sqlite3
+from build_identity import load_build_identity
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 # ================= 配置区 =================
 WEB_PORT = 8082
 UDP_DEVICE_PORT = 8888
 UDP_PORT = 8890  # 独立监听端口，避免与 server2/rescue2 冲突
+BUILD_VERSION = "20261122-P2P-r2"
+PROTOCOL_VERSION = 2
+RUNTIME_INSTANCE_ID = uuid.uuid4().hex
+
+
+def _build_identity_fields():
+    config = {"web_port": WEB_PORT, "udp_device_port": UDP_DEVICE_PORT,
+              "udp_listen_port": UDP_PORT}
+    fingerprint = hashlib.sha256(
+        json.dumps(config, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()[:16]
+    return load_build_identity(
+        "CH", BUILD_VERSION, PROTOCOL_VERSION, __file__,
+        RUNTIME_INSTANCE_ID, fingerprint
+    )
 UDP_LISTENER_SOCKET = None
 UDP_CHAT_SEND_LOCK = threading.Lock()
 _V2_RECOVERY_RETRY_PEERS = set()
@@ -892,6 +909,9 @@ class RequestHandler(BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     PROXY_MODE = is_server2_running()
+    identity_fields = _build_identity_fields()
+    print('Build identity: status={} commit={}'.format(
+        identity_fields.get('build_identity_status'), identity_fields.get('git_commit')))
 
     print("=" * 50)
     if PROXY_MODE:

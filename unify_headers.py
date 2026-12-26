@@ -611,144 +611,240 @@ def process_file(path, cfg):
     return (status, new_content)
 
 
+def _safe_relative_path(value):
+    raw = str(value or "").replace("\\", "/")
+    drive, _ = ntpath.splitdrive(raw)
+    parts = raw.split("/")
+    if not raw or drive or raw.startswith("/") or any(part in ("", ".", "..") for part in parts):
+        raise ValueError("unsafe repository-relative path")
+    return "/".join(parts)
+
+
+def _assert_safe_repo_path(root, relative, allow_missing=True):
+    relative = _safe_relative_path(relative)
+    current = root
+    parts = relative.split("/")
+    for index, part in enumerate(parts):
+        current = os.path.join(current, part)
+        try:
+            info = os.lstat(current)
+        except FileNotFoundError:
+            if allow_missing:
+                return current
+            raise
+        if os.path.islink(current):
+            raise ValueError("symlink path rejected: " + relative)
+        if index < len(parts) - 1 and not os.path.isdir(current):
+            raise ValueError("non-directory parent: " + relative)
+    return current
+
+
+def _ensure_backup_root(root, create=False):
+    path = os.path.join(root, BACKUP_DIR)
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        if not create:
+            return path
+        os.mkdir(path)
+        info = os.lstat(path)
+    if os.path.islink(path) or not os.path.isdir(path):
+        raise ValueError("backup root must be a real directory inside repository")
+    if os.path.commonpath([root, os.path.realpath(path)]) != root:
+        raise ValueError("backup root escapes repository")
+    return path
+
+
+def _atomic_write_bytes(path, data, mode):
+    parent = os.path.dirname(path) or "."
+    descriptor, temporary = tempfile.mkstemp(prefix=".unify_headers_", dir=parent)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if mode is not None:
+            os.chmod(temporary, mode)
+        os.replace(temporary, path)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
 # ==================== 主流程 ====================
 
 def main():
     parser = argparse.ArgumentParser(description="一键统一项目头部注释（双层架构）")
     parser.add_argument("--root", default=".", help="项目根目录")
     parser.add_argument("--dry-run", action="store_true", help="仅预览")
-    parser.add_argument("--restore", metavar="FILE",
-                        help="从 .header_backup/ 恢复指定文件（如 TrackingService.java）")
+    parser.add_argument("--restore", metavar="REPO_RELATIVE_PATH",
+                        help="按仓库相对路径从 .header_backup/ 精确恢复")
     args = parser.parse_args()
+    root = os.path.realpath(os.path.abspath(args.root))
 
-    root = os.path.abspath(args.root)
-
-    # ---- 恢复模式 ----
     if args.restore:
-        matches = []
-        for dirpath, dirnames, filenames in os.walk(os.path.join(root, BACKUP_DIR)):
-            for fn in filenames:
-                if fn == args.restore:
-                    matches.append(os.path.join(dirpath, fn))
-        if not matches:
-            print(f"✗ 备份中未找到 {args.restore}，请检查 .header_backup/ 目录")
+        try:
+            rel = _safe_relative_path(args.restore)
+            backup_root = _ensure_backup_root(root, create=False)
+            backup = _assert_safe_repo_path(root, BACKUP_DIR + "/" + rel, allow_missing=False)
+            target = _assert_safe_repo_path(root, rel, allow_missing=False)
+            if os.path.commonpath([backup_root, os.path.realpath(backup)]) != backup_root:
+                raise ValueError("backup escapes backup root")
+            if not os.path.isfile(backup) or not os.path.isfile(target):
+                raise FileNotFoundError("exact backup or target missing")
+            if args.dry_run:
+                print("DRY-RUN restore plan: " + rel)
+                return
+            with open(backup, "rb") as stream:
+                data = stream.read()
+            _atomic_write_bytes(target, data, os.stat(backup).st_mode & 0o777)
+            print("restored " + rel)
+        except Exception as exc:
+            print("restore failed: " + str(exc))
             sys.exit(1)
-        for backup_path in matches:
-            rel = os.path.relpath(backup_path, os.path.join(root, BACKUP_DIR))
-            target = os.path.join(root, rel)
-            shutil.copy2(backup_path, target)
-            print(f"✓ 已恢复 {rel}")
-        sys.exit(0)
+        return
 
     mode = "DRY-RUN（仅预览）" if args.dry_run else "执行"
-
     print("=" * 64)
     print("  unify_headers.py（双层架构 v3）")
     print("=" * 64)
-    print(f"  项目根目录  : {root}")
-    print(f"  构建批次    : {TARGET_BUILD_BATCH}")
-    print(f"  协议版本    : {TARGET_PROTOCOL}")
-    print(f"  新条目      : {TARGET_CHANGE_TIME}  {TARGET_CHANGE_SUMMARY}")
-    print(f"  历史上限    : {MAX_HISTORY}")
-    print(f"  模式        : {mode}")
+    print("  项目根目录  : " + root)
+    print("  构建批次    : " + str(TARGET_BUILD_BATCH))
+    print("  协议版本    : " + str(TARGET_PROTOCOL))
+    print("  新条目      : " + str(TARGET_CHANGE_TIME) + "  " + str(TARGET_CHANGE_SUMMARY))
+    print("  历史上限    : " + str(MAX_HISTORY))
+    print("  模式        : " + mode)
     print("=" * 64)
-    print()
-
-    if not args.dry_run:
-        os.makedirs(os.path.join(root, BACKUP_DIR), exist_ok=True)
 
     stats = {"changed": 0, "migrated": 0, "added": 0,
              "unchanged": 0, "skip": 0, "fail": 0}
     found_names = set()
     migrated_files = []
+    plans = []
 
+    # Complete preflight before creating backups or changing any source file.
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and
+                       not os.path.islink(os.path.join(dirpath, d))]
         for fn in filenames:
             if fn not in FILES_CONFIG:
                 continue
             found_names.add(fn)
             path = os.path.join(dirpath, fn)
-            rel = os.path.relpath(path, root)
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
             try:
+                _assert_safe_repo_path(root, rel, allow_missing=False)
                 status, new_content = process_file(path, FILES_CONFIG[fn])
-            except Exception as e:
-                print(f"  ✗ {rel}\n      处理失败: {e}")
-                stats["fail"] += 1
-                continue
-
-            if status == "unchanged":
-                print(f"  · {rel}   (无需修改)")
-                stats["unchanged"] += 1
-            elif status == "skip":
-                print(f"  ? {rel}   (跳过)")
-                stats["skip"] += 1
-            else:
-                tag = {"changed": "更新", "migrated": "迁移(双层)",
-                       "added": "新增"}[status]
-                if args.dry_run:
-                    print(f"  ✓ {rel}   (预览: {tag})")
-                    preview_lines = new_content.splitlines()[:14]
-                    for line in preview_lines:
-                        print(f"      | {line}")
+                if status != "unchanged":
+                    backup_rel = BACKUP_DIR + "/" + rel
+                    backup = _assert_safe_repo_path(root, backup_rel, allow_missing=True)
+                    if os.path.lexists(backup):
+                        raise FileExistsError("backup already exists; refusing overwrite: " + rel)
+                    plans.append((rel, path, backup, status, new_content))
                 else:
-                    backup_path = os.path.join(root, BACKUP_DIR, rel)
-                    os.makedirs(os.path.dirname(backup_path), exist_ok=True)
-                    shutil.copy2(path, backup_path)
-                    with open(path, "w", encoding="utf-8", newline="") as f:
-                        f.write(new_content)
-                    print(f"  ✓ {rel}   ({tag})")
+                    stats["unchanged"] += 1
+                    print("  · " + rel + "   (无需修改)")
+            except Exception as exc:
+                print("  ✗ " + rel + "\n      处理失败: " + str(exc))
+                stats["fail"] += 1
+
+    missing = [fn for fn in FILES_CONFIG if fn not in found_names]
+    if stats["fail"]:
+        print("Preflight failed; no source files or backups changed.")
+        sys.exit(1)
+
+    for rel, path, backup, status, content in plans:
+        tag = {"changed": "更新", "migrated": "迁移(双层)", "added": "新增"}[status]
+        if args.dry_run:
+            print("  ✓ " + rel + "   (预览: " + tag + ")")
+            for line in content.splitlines()[:14]:
+                print("      | " + line)
+            stats[status] += 1
+            if status == "migrated":
+                migrated_files.append(rel)
+
+    if not args.dry_run and plans:
+        created_backups = []
+        written = []
+        originals = {}
+        try:
+            backup_root = _ensure_backup_root(root, create=True)
+            # Create every backup before the first source write.
+            for rel, path, backup, status, content in plans:
+                backup_rel = BACKUP_DIR + "/" + rel
+                backup = _assert_safe_repo_path(root, backup_rel, allow_missing=True)
+                parent_rel = os.path.dirname(backup_rel).replace(os.sep, "/")
+                if parent_rel and parent_rel != BACKUP_DIR:
+                    current = backup_root
+                    for part in parent_rel.split("/")[1:]:
+                        current = os.path.join(current, part)
+                        if not os.path.exists(current):
+                            os.mkdir(current)
+                        if os.path.islink(current) or not os.path.isdir(current):
+                            raise ValueError("unsafe backup parent: " + rel)
+                _assert_safe_repo_path(root, backup_rel, allow_missing=True)
+                if os.path.lexists(backup):
+                    raise FileExistsError("backup already exists: " + rel)
+                with open(path, "rb") as stream:
+                    original = stream.read()
+                mode_bits = os.stat(path).st_mode & 0o777
+                descriptor = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(descriptor, "wb") as stream:
+                    stream.write(original)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.chmod(backup, mode_bits)
+                created_backups.append(backup)
+                originals[path] = (original, mode_bits)
+
+            # Atomic per-file replacement; if any replacement fails, restore all
+            # already-written files from their in-memory pre-transaction bytes.
+            for rel, path, backup, status, content in plans:
+                _atomic_write_bytes(path, content.encode("utf-8"), originals[path][1])
+                written.append(path)
+                print("  ✓ " + rel + "   (" +
+                      {"changed": "更新", "migrated": "迁移(双层)", "added": "新增"}[status] + ")")
                 stats[status] += 1
                 if status == "migrated":
                     migrated_files.append(rel)
+        except Exception as exc:
+            rollback_errors = []
+            for path in reversed(written):
+                original, mode_bits = originals[path]
+                try:
+                    _atomic_write_bytes(path, original, mode_bits)
+                except Exception as rollback_exc:
+                    rollback_errors.append(path + ": " + str(rollback_exc))
+            if not written:
+                for backup in reversed(created_backups):
+                    try:
+                        os.unlink(backup)
+                    except OSError:
+                        pass
+            message = "write transaction failed; rollback " + (
+                "completed" if not rollback_errors else "INCOMPLETE: " + "; ".join(rollback_errors))
+            print(message + ": " + str(exc))
+            sys.exit(1)
 
-    missing = [fn for fn in FILES_CONFIG if fn not in found_names]
     print()
     print("-" * 64)
-    print(f"  统计: 更新 {stats['changed']} | 迁移 {stats['migrated']} "
-          f"| 新增 {stats['added']} | 无变化 {stats['unchanged']} "
-          f"| 跳过 {stats['skip']} | 失败 {stats['fail']}")
+    print("  统计: 更新 {} | 迁移 {} | 新增 {} | 无变化 {} | 跳过 {} | 失败 {}".format(
+        stats["changed"], stats["migrated"], stats["added"],
+        stats["unchanged"], stats["skip"], stats["fail"]))
     if missing:
-        print(f"  未找到以下文件（请确认路径或调整 FILES_CONFIG）:")
+        print("  未找到以下文件（请确认路径或调整 FILES_CONFIG）:")
         for fn in missing:
-            print(f"    - {fn}")
-    if not args.dry_run and (stats["changed"] + stats["migrated"] + stats["added"]) > 0:
-        print(f"  备份目录: {os.path.join(root, BACKUP_DIR)}")
+            print("    - " + fn)
+    if not args.dry_run and plans:
+        print("  备份目录: " + os.path.join(root, BACKUP_DIR))
     print("-" * 64)
-    print()
-
     if migrated_files and not args.dry_run:
-        print("=" * 64)
-        print("  ⚠️  以下文件已完成【双层迁移】，请手动做一次清理：")
-        print("=" * 64)
-        print()
-        print("  第二块（详细说明层）是原混合型头部原样保留，其中可能仍含旧")
-        print("  元数据行（如 \"构建版本 : 20261107-2311\"）。请打开以下文件，")
-        print("  在第二块中手动删除这些已过时的元数据行，只保留正文：")
-        print()
+        print("  ⚠️ 以下文件已完成双层迁移，请手动清理第二块中旧元数据：")
         for rel in migrated_files:
-            print(f"    · {rel}")
-        print()
-        print("  需要删除的行模式（Java 示例）：")
-        print("      *  构建版本 : 20261107-2311 (...)")
-        print("      *  协议版本 : v2 (...)")
-        print("      *  最后修改 : 2026-11-07")
-        print()
-        print("  第二块开头的 \"/* ============...\" 分隔线也建议精简为一行说明：")
-        print("      /*  【架构加固说明 / ADB 运维手册 / ...】")
-        print()
-        print("  ★ 只想快速恢复原文件？运行：")
-        for rel in migrated_files:
-            fn = os.path.basename(rel)
-            print(f"      python unify_headers.py --restore {fn}")
-        print()
-
-    if not args.dry_run and (stats["changed"] + stats["added"]) > 0:
-        print("提示（本脚本不动代码字面量，以下需手动处理）:")
-        print("  · 若 rescue2.py / server2.py 头部第一块写入 3 版本名（历史遗留），")
-        print("    脚本会按 FILES_CONFIG 中的 title 刷成 2 版本名。")
-        print()
-
+            print("    · " + rel)
     sys.exit(0 if stats["fail"] == 0 else 1)
 
 

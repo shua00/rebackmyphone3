@@ -76,6 +76,8 @@ import sqlite3
 import uuid
 import sys
 import json as _json
+import hashlib
+from build_identity import load_build_identity
 import gzip
 import os
 import re
@@ -127,6 +129,22 @@ DEFAULT_CONFIG_URL = "https://your-config-url.com/config.txt"
 LOG_PORT = 9090
 UDP_DEVICE_PORT = 8888
 UDP_PORT = 8889  # 独立监听端口，避免与 server2.py 的 8888 冲突
+RUNTIME_INSTANCE_ID = uuid.uuid4().hex
+
+
+def _build_identity_fields():
+    config = {
+        "log_port": LOG_PORT,
+        "udp_device_port": UDP_DEVICE_PORT,
+        "udp_listen_port": UDP_PORT,
+    }
+    fingerprint = hashlib.sha256(
+        _json.dumps(config, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()[:16]
+    return load_build_identity(
+        "RS", BUILD_VERSION, PROTOCOL_VERSION, __file__,
+        RUNTIME_INSTANCE_ID, fingerprint
+    )
 UDP_LISTENER_SOCKET = None
 UDP_CHAT_SEND_LOCK = threading.Lock()
 _V2_RECOVERY_RETRY_PEERS = set()
@@ -2446,9 +2464,11 @@ if __name__ == "__main__":
     print(f"   环境: {env_name()}")
     print(f"   本机 IP: {get_local_ip()}")
     print(f"   运行日志: {_DIAG_LOG_PATH}")
+    identity_fields = _build_identity_fields()
     _diag_event("rescue2_startup", build_version=BUILD_VERSION,
                 protocol_version=PROTOCOL_VERSION, environment=env_name(),
-                local_ip=get_local_ip(), pid=os.getpid(), log_path=_DIAG_LOG_PATH)
+                local_ip=get_local_ip(), pid=os.getpid(), log_path=_DIAG_LOG_PATH,
+                **identity_fields)
     restored_chat = _restore_chat_history()
     if restored_chat:
         print(f"\n{I.chat} 已恢复最近 {len(restored_chat)} 条本机对讲记录：")
