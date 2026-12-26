@@ -2492,3 +2492,56 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 - 已吸收、已被主线演进替代或已否决的内容不重复搬运；只有基线变化或新证据推翻原结论时才重开，并记录原因。
 
 **本轮状态**：这是治理规则确认，不是 44 分支继承图/吸收排序已完成。下一项是复用现有清点和专题结果，整理“继承关系图 + 独有增量规模 + 依赖 + 小到大吸收顺序”。不重扫全部分支；不重做已完成 P19、NSP、ZL-03/04、BATCH-AVD-01、PR20 和已完成专题审计。
+
+
+## 28. 功能吸收与销项闭环台账（2026-12-26）
+
+### 28.1 台账定位与防重复原则
+本节作为累计审计台账内唯一的**功能级销项闭环登记区**，不另建平行总表。现有 §10 `BRANCH_DISPOSITION` 继续管理来源分支谱系/分支处置；既有 `FEATURE_ABSORPTION_LEDGER` 继续保留 F01 起的功能审计历史；`INTEGRATION_GAP_REGISTER` 管理尚存缺口；§13 `TEST_CI_EVIDENCE_INDEX` 管理精确 SHA 的测试/CI 证据。本节将这些维度连接为可审计的功能关闭记录，不复制它们的全部细节。
+
+**吸收原则：以功能切片为吸收单位，以分支谱系为审计范围与来源追溯依据。** 分支 ancestry/merge-base 只减少重复审查，不构成质量证明或吸收批准。禁止仅因某分支完整继承已审节点，就整分支合并；每项功能独立评估、独立处置、独立验证。
+
+### 28.2 功能项生命周期状态
+每个功能项应使用以下阶段状态之一，并记录变更日期和证据：
+- `UNREVIEWED`：尚未完成源码/行为审查。
+- `REVIEWED`：已完成差异审查，但未批准实现/吸收。
+- `APPROVED`：用户已批准进入实现批次；不表示代码已改。
+- `IMPLEMENTING`：正在当前集成分支实施。
+- `INTEGRATED`：代码已进入 Integration；不表示 CI 或功能验收通过。
+- `CI_VERIFIED`：精确集成提交的全部适用 Actions Jobs 到终态且通过；需列出 Run/Job 证据。
+- `AVD_VERIFIED`：规定的双 AVD/集成场景验收通过；需列出 Gate/Run/场景。
+- `DEVICE_VERIFIED`：需要真实设备验证的项目完成指定设备/OEM/网络场景；不是所有功能的强制阶段。
+- `CLOSED`：所需阶段全部满足，验收标准通过，残余风险/限制已记录，关闭依据明确。
+- `BLOCKED`：存在未解决依赖、失败或证据缺口。
+- `DEFERRED`：明确延期，记录重启条件。
+- `REJECTED` / `SUPERSEDED` / `NO_DELTA`：分别记录拒绝、被更新实现替代、对当前基线无独立增量；必须保留原因和依据。
+
+不得把 `INTEGRATED`、`CI_VERIFIED`、`AVD_VERIFIED`、`DEVICE_VERIFIED` 混为一谈。CI 通过不自动等于设备验收；代码进入 Integration 不自动等于吸收销项关闭。PR merged 也不自动替代功能验收。
+
+### 28.3 每项功能的必填销项字段
+后续功能行至少记录：
+1. Feature ID / 简短名称；
+2. 来源分支及来源 HEAD/关键 commit（可多个）；
+3. 谱系父节点、merge-base 或平行分支关系；
+4. 当前 Integration 基线及审查 Blob/commit；
+5. 功能边界、明确不吸收内容、依赖项；
+6. 处置：`ABSORB` / `PARTIAL` / `SUPERSEDED` / `REJECT` / `DEFER` / `NO_DELTA` / `UNREVIEWED`；
+7. 用户授权记录（需要时）；
+8. 实现 commit、变更文件/Blob；
+9. 测试清单与结果；
+10. 精确 SHA 对应 Actions Run、全部 Jobs 终态；
+11. AVD/真实设备验收（适用时）；
+12. 剩余风险、回滚/恢复说明；
+13. 最终状态、关闭日期和关闭依据。
+
+### 28.4 当前销项记录（初始化）
+| Feature | 来源 | 功能切片 / 吸收边界 | 处置 | 当前状态 | 集成/CI/验收证据 | 未关闭项 / 下一动作 |
+|---|---|---|---|---|---|---|
+| F49 | `test/p0-primary-listener-20261215`（P0 Primary Listener；与 Cross-Platform 平行） | 仅移除 `sendReport()` failure 分支对 `triggerRescueListener()` 的调用；保留 `consecutiveFailures`、`fetchRemoteConfig()`、report queue/retry、过载退避、overrideUrl 和所有独立 Network/Hotspot/Path admission。不得整分支/整文件替换。 | `PARTIAL`（计划选择性吸收） | `APPROVED` | 适配审查：TrackingService Blob `9a5cc9075b8cb39fc27b44c8a13276e505bd76b9`；LAN fallback test Blob `cd8c8a2000c4a51bdcdccd6c19dcb2b08c3f2a6a`；用户于 2026-12-26 明确批准实现。 | 尚未修改代码/测试；需新增确定性 HTTP failure → no Primary admission 测试，验证 remote-config/report retry 保留及 Network/Hotspot/Path admission 独立有效；集中提交后追踪所有 Actions Jobs，再按适用验收门槛推进。 |
+
+### 28.5 迁移规则与防重复
+- 本表先为当前执行中的 F49 建立完整生命周期记录；不把历史 F01–F52 的旧状态自动推定为已关闭。
+- 后续每当一个功能进入实现/验证/关闭阶段，更新本节对应行，并同步 §13 精确 SHA 证据索引、§10 分支处置（仅在分支整体处置变化时）和恢复入口。
+- 已完成批次（P19、NSP-01/02、ZL03 A/B/D、ZL04、BATCH-AVD-01、PR20 等）沿用原有详细证据，不重新执行；需要纳入销项闭环视图时，只做证据引用映射，不重跑审计/测试。
+- 对尚未逐项审完的 44 分支独有增量，状态必须保持 `UNREVIEWED` 或当前真实审查状态，不得因本表建立而整体改成已销项。
+- 所有功能必须有唯一 Feature ID；同一功能跨分支重实现时，通过来源关系/实现证据关联，不重复创建语义相同的吸收任务。
