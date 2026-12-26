@@ -992,3 +992,15 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **详细 review：** `docs/repair-reviews/DEVICE_FINDER_F61_GM26_NO_ACK_INBOX_20261226.md`。
 - **Production 边界：** Production runtime untouched；无 PR merge、deploy、APK install、service restart 或真机/OEM test。
 - **分支清理：** F61 剩余唯一未吸收差异为隔离分支专属 workflow 触发配置，已确认不是 Integration 需要的产品或测试增量。相关行为及验收证据已保存，F61 远程分支可删除（删除前仍需确认没有开放 PR 或其他外部依赖）。
+
+
+## 1310. 44-branch second-pass lineage-first audit checkpoint — 2026-12-27
+
+- **Status:** `PASS_A_COMPLETE / PASS_B_FEATURE_CURRENTIZATION_PENDING`; this is not a declaration that all 42 source branches' feature semantics are closed.
+- **Exact pre-audit baseline:** Integration `9f4b45b9b0e3ba9aeecde84f0e4ff130a4516d0c`; Production `1327b49f9768554cbab9b6e9927e8c630acea86b`; remote inventory 44 total / 42 source branches.
+- **Completed in Pass A:** recomputed current Integration compare metadata for all 42 source branches; directly verified INIT-04/Stage-0, Snapshot/Multipath, B01/Startup, and Source Identity/RS-CH ancestry; verified ZL03 A/B/C ancestry and D/PR17 divergence; identified stale B01 direction and stale PR17 row-19 disposition.
+- **Important open nodes:** Cross-Platform/PR #19 (173 changed paths; Draft/Open/Unmerged); P0 Primary parallel candidate (146 ahead / 17 changed paths, with completed F48–F51/F46/F47/F07 slices excluded); RS/CH final (910 ahead / 100 changed paths); PR #17 ZL03 aggregate (199 ahead / 45 changed paths; Open/Unmerged); PR #21 899-byte chat.fragment positive-path test (Open/Unmerged); Fragment Build Observability (16 commits / 4 paths unique relative to Cross-Platform; WakeLock deferred).
+- **Already closed work excluded from re-absorption:** F02, optional-AP ambiguity, F07, F46/F47, F48–F51, F60–F63, F65 and F66 unless concrete new regression evidence appears. F61 G-M26 does not close PR #21's separate chat.fragment positive-path gap.
+- **Next:** Pass B feature-level currentization using the later endpoint of each verified lineage; do not repeat fully inherited predecessor reviews. Preserve the 173-path PR #19 inventory and existing PR17/ZL03 A-D feature dispositions. No whole-branch merge, no new branch, and no Production runtime change.
+- **Detailed record:** `docs/repair-reviews/DEVICE_FINDER_44_BRANCH_SECOND_PASS_AUDIT_20261227.md`; lineage map and cumulative-ledger corrections are appended to their existing Integration documents.
+- **Resource boundary:** this checkpoint is documentation-only; no runtime resources or idle-energy behavior changed. No idle-power measurement or near-zero-energy claim.
