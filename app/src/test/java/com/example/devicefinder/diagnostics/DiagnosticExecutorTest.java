@@ -206,7 +206,17 @@ public class DiagnosticExecutorTest {
         assertEquals(DiagnosticRun.Status.TIMEOUT, run.cases.get(0).status);
         assertFalse(DiagnosticJsonReport.toJson(run).contains("10.0.0.1"));
     }
-    @Test public void ioAndSecurityFailuresHaveDifferentStableCodes() {
+    private static void awaitProbeWorkerSlot() throws Exception {
+        java.lang.reflect.Field field = DiagnosticExecutor.class.getDeclaredField("PROBE_WORKER_SLOT");
+        field.setAccessible(true);
+        java.util.concurrent.Semaphore slot =
+                (java.util.concurrent.Semaphore) field.get(null);
+        assertTrue("prior diagnostic probe must release its worker slot",
+                slot.tryAcquire(10, java.util.concurrent.TimeUnit.SECONDS));
+        slot.release();
+    }
+
+    @Test public void ioAndSecurityFailuresHaveDifferentStableCodes() throws Exception {
         for (Exception failure : Arrays.asList(new IOException("socket"), new SecurityException("auth"))) {
             DiagnosticExecutor.TestCase probe = new DiagnosticExecutor.TestCase(
                     "case_" + failure.getClass().getSimpleName(),
@@ -214,6 +224,7 @@ public class DiagnosticExecutorTest {
                 public boolean isSupported() { return true; }
                 public Map<String, Long> execute() throws Exception { throw failure; }
             });
+            awaitProbeWorkerSlot();
             DiagnosticRun run = DiagnosticExecutor.execute(metadata(),
                     Collections.singletonList(probe), 1, null, null);
             assertEquals(failure instanceof IOException ? "IO_FAILURE" : "SECURITY_REJECTED",
