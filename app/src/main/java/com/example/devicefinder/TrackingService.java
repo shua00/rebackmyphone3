@@ -11046,7 +11046,7 @@ public class TrackingService extends Service implements LocationListener {
                     // listener must hand off immediately instead of entering the 5s+ backoff.
                     networkGenerationChanged = ownsListener
                             && listenerGeneration != lanSocketGeneration.get();
-                    // Record while rescueLock still serializes this owner with replacement admission/READY.
+                    // Linearize failure accounting with owner retirement before replacement admission/READY.
                     recordedFailureCount = shouldRecordPrimaryListenerFailure(listenerFailed,
                             serviceDestroyed, networkGenerationChanged,
                             stopRequestedBeforeCleanup, ownsListener)

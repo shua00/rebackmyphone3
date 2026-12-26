@@ -492,27 +492,50 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
         return (Inet4Address) InetAddress.getByAddress(bytes);
     }
 
+    private static Field findField(Class<?> type, String name) throws NoSuchFieldException {
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+            try {
+                return current.getDeclaredField(name);
+            } catch (NoSuchFieldException ignored) {
+                // Test services subclass TrackingService; continue through the superclass chain.
+            }
+        }
+        throw new NoSuchFieldException(name);
+    }
+
+    private static Method findMethod(Class<?> type, String name, Class<?>... parameterTypes)
+            throws NoSuchMethodException {
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+            try {
+                return current.getDeclaredMethod(name, parameterTypes);
+            } catch (NoSuchMethodException ignored) {
+                // Private production seams are declared on TrackingService, not the test subclass.
+            }
+        }
+        throw new NoSuchMethodException(name);
+    }
+
     private static Object getField(Object target, String name) throws Exception {
-        Field field = target.getClass().getDeclaredField(name);
+        Field field = findField(target.getClass(), name);
         field.setAccessible(true);
         return field.get(target);
     }
 
     private static void setField(Object target, String name, Object value) throws Exception {
-        Field field = target.getClass().getDeclaredField(name);
+        Field field = findField(target.getClass(), name);
         field.setAccessible(true);
         field.set(target, value);
     }
 
     private static Object invoke(Object target, String name,
             Class<?>[] parameterTypes, Object... arguments) throws Exception {
-        Method method = target.getClass().getDeclaredMethod(name, parameterTypes);
+        Method method = findMethod(target.getClass(), name, parameterTypes);
         method.setAccessible(true);
         return method.invoke(target, arguments);
     }
 
     private static Object invoke(Object target, String name) throws Exception {
-        Method method = target.getClass().getDeclaredMethod(name);
+        Method method = findMethod(target.getClass(), name);
         method.setAccessible(true);
         return method.invoke(target);
     }
