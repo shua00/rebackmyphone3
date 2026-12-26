@@ -217,7 +217,8 @@ def is_server2_running():
 
 
 # [F1] 仅从本机活动接口枚举子网；不探测公网、不猜测 /24。
-from lan_p2p_network_paths import enumerate_ipv4_paths, directed_broadcast_addresses
+from lan_p2p_network_paths import (enumerate_ipv4_paths, directed_broadcast_addresses,
+                                    enable_packet_info, recv_datagram_with_path)
 
 
 def get_subnet_broadcasts():
@@ -760,6 +761,13 @@ def udp_listener():
         udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         try:
             udp_sock.bind(('0.0.0.0', UDP_PORT))
+            try:
+                packet_info_enabled = enable_packet_info(udp_sock)
+            except Exception as path_error:
+                packet_info_enabled = False
+                print("⚠️ chat.py UDP Path metadata unavailable: " + type(path_error).__name__)
+            if not packet_info_enabled:
+                print("⚠️ chat.py UDP ingress has no Path metadata; unicast route authorization is disabled")
             UDP_LISTENER_SOCKET = udp_sock
             _start_v2_recovery_retry_worker()
             subnet_broadcasts = list(get_subnet_broadcasts())
@@ -773,12 +781,16 @@ def udp_listener():
             print(f"📡 chat.py startup peer beacon sent={announced}")
             while True:
                 # [B2] 1024 → 4096，避免长消息被 UDP 层截断
-                data, addr = udp_sock.recvfrom(4096)
+                if packet_info_enabled:
+                    data, addr, ingress_path = recv_datagram_with_path(udp_sock, 4096)
+                else:
+                    data, addr = udp_sock.recvfrom(4096)
+                    ingress_path = None
                 if data[:1] == b"{":
                     try: envelope = decode_packet(data, RESCUE_SECRET)
                     except ValueError: envelope = None
                     if envelope is not None:
-                        if not _V2_PACKET_DISPATCHER.submit(envelope, udp_sock, addr):
+                        if not _V2_PACKET_DISPATCHER.submit(envelope, udp_sock, addr, ingress_path=ingress_path):
                             print("⚠️ chat.py LAN packet queue full; sender retry required: " + str(envelope.get("type")))
                         continue
         except OSError as e:
