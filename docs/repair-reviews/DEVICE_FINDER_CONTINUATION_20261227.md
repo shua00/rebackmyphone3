@@ -69,3 +69,16 @@ Before stopping or switching batches, update the Integration register and this h
 - next single action.
 
 If a tool call may have committed before interruption, inspect the remote commit and file contents before retrying. Never infer success from the attempted call alone.
+
+
+## Post-absorption mandatory issue recheck — BC-10
+
+After BC-09 branch convergence closeout, perform BC-10 as a separate downstream quality-closure phase:
+- **BC-10A / WS-AUDIT:** recheck U-01–U-38 and AUDIT-001–004 against the post-absorption Integration Blobs. Recover original audit material and honor PAUSE-007 provenance/integrity gate. Do not assume every finding is a defect or still open; preserve original IDs and explicitly classify fixed/reconfirmed/refuted/conditional/superseded/open/deferred/duplicate.
+- **BC-10B / WS-FIELD:** recheck PHONE-ISSUE-0001/#4029, LT-01–LT-24, ZTE long-message evidence, Rescue2 899/660-byte ValueError, E4/E5 gaps and all recorded ZTE/Note8/Redmi field feedback. Build message_id-level delivery traces where relevant. Do not say logs are missing without checking the latest evidence inventory; do not claim field resolution from CI/AVD alone.
+- Every issue needs source ID, original evidence/hash, current Integration commit/Blob, expected/actual behavior, reproduction, root cause confidence, regression test, exact tested SHA/Run/all jobs, device evidence tier/installed APK SHA if tested, residual risk, energy/resource assessment and final disposition or deferral gate.
+- A confirmed defect needs a minimal approved fix and regression proof. Unknown root cause remains UNKNOWN. Not reproduced / no device access is not FIXED.
+- Physical-device verification requires explicit user authorization and exact device/build/network/log evidence.
+- **Status separation:** BC-09 may close `BRANCH_CONVERGENCE_COMPLETE` while BC-10 remains open. Never claim `AUDIT_RECHECK_COMPLETE`, `FIELD_ISSUE_CLOSURE_COMPLETE` or `DEVICE_VERIFICATION_COMPLETE` until each respective evidence gate is met. Branch absorption does not auto-close audit/field issues.
+- BC-10 is sequenced after BC-09 to preserve the user's current priority to finish branch convergence first; it does not delete or downgrade existing WS-AUDIT / WS-FIELD priorities.
+- See canonical plan §8 for the complete issue-by-issue process and closure criteria.
