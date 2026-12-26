@@ -202,11 +202,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Validate Windows interface binding
+      - name: Validate Windows interface and Path binding
         shell: pwsh
         run: |
-          python -m py_compile lan_p2p_socket_binding.py tests/test_lan_p2p_socket_binding.py
+          python -m py_compile lan_p2p_socket_binding.py tests/test_lan_p2p_socket_binding.py lan_p2p_network_paths.py tests/test_lan_p2p_network_paths.py
           python -m unittest discover -s tests -p test_lan_p2p_socket_binding.py -v
+          python -m unittest discover -s tests -p test_lan_p2p_network_paths.py -v
   validate-three-node-simulator:
     name: Validate three-node simulator (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
