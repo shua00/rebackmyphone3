@@ -284,6 +284,11 @@ public class TrackingServiceListenerLifecycleSeamTest {
         Runnable stale = service.observedRetries.get(0);
         controller.destroy();
 
+        assertEquals("DESTROYED", field(service, "lanListenerState"));
+        assertFalse((Boolean) field(service, "lanListenerReady"));
+        assertEquals("DESTROYED", service.getSharedPreferences(
+                "device_finder_prefs", android.content.Context.MODE_PRIVATE)
+                .getString("lan_listener_state_v1", ""));
         stale.run();
         assertEquals(0, service.handoffRequests);
         assertNull(field(service, "pendingLanChatListenerRetry"));
@@ -554,6 +559,8 @@ public class TrackingServiceListenerLifecycleSeamTest {
             assertEquals(0, service.handoffRequests);
             assertFalse((Boolean) field(service, "isListeningForRescue"));
             assertNull(field(service, "activeLanChatListenerInstance"));
+            assertEquals("FAILED", field(service, "lanListenerState"));
+            assertFalse((Boolean) field(service, "lanListenerReady"));
         } finally {
             controller.destroy();
         }
