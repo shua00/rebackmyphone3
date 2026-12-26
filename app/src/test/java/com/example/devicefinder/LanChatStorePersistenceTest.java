@@ -24,6 +24,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -820,6 +821,44 @@ public class LanChatStorePersistenceTest {
         assertEquals(1, targets.size());
         assertEquals("android-atomic-peer", targets.get(0).peerId);
         assertEquals("acked", targets.get(0).status);
+    }
+
+    @Test
+    public void ackBetweenBuildAdmissionAndAttemptReservationRejectsNewDispatch() throws Exception {
+        String messageId = "android-prebuild-ack-race";
+        String peerId = "android-prebuild-race-peer";
+        InetSocketAddress endpoint = new InetSocketAddress("192.0.2.71", 8888);
+        assertTrue(store.enqueueWithRecipientSnapshot(messageId, "desktop-peer",
+                "prebuilt before ACK", 1234L, Collections.singletonMap(peerId, endpoint)));
+
+        AtomicInteger buildCallbacks = new AtomicInteger();
+        AtomicInteger dispatches = new AtomicInteger();
+        List<LanChatStore.Target> targets = store.loadTargets(messageId);
+        LanChatTargetBuildAdmission.Result admission = LanChatTargetBuildAdmission.buildEligibleTargets(
+                targets, Collections.singletonMap(peerId, endpoint), 1234L,
+                new LanChatTargetBuildAdmission.TargetAccess<LanChatStore.Target>() {
+                    @Override public String peerId(LanChatStore.Target target) { return target.peerId; }
+                    @Override public String status(LanChatStore.Target target) { return target.status; }
+                    @Override public int attemptCount(LanChatStore.Target target) { return target.attemptCount; }
+                    @Override public String lastAttemptEndpoint(LanChatStore.Target target) {
+                        return target.lastAttemptEndpoint;
+                    }
+                    @Override public long lastAttemptAtMs(LanChatStore.Target target) {
+                        return target.lastAttemptAtMs;
+                    }
+                    @Override public boolean isAcked(String id) { return store.isTargetAcked(messageId, id); }
+                },
+                (target, route) -> buildCallbacks.incrementAndGet());
+
+        assertEquals(Collections.singleton(peerId), admission.admittedPeerIds);
+        assertEquals(1, buildCallbacks.get());
+        assertTrue("ACK arrives after the builder callback but before durable attempt reservation",
+                store.acknowledge(messageId, peerId));
+        if (store.markAttempt(messageId, peerId, "192.0.2.71:8888", "")) dispatches.incrementAndGet();
+        assertEquals("the final transactional ACK gate must prevent a prebuilt target from dispatching",
+                0, dispatches.get());
+        assertEquals(0, store.loadTargets(messageId).get(0).attemptCount);
+        assertEquals("acked", store.loadTargets(messageId).get(0).status);
     }
 
     @Test
