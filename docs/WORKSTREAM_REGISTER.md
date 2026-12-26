@@ -789,3 +789,16 @@
 - Production runtime untouched. No production merge/deploy/install/real-device validation.
 
 **Next:** selective absorption of the narrow optional-AP ambiguity behavior in `LanTransferPathSet` (retain validated STA when optional AP candidates are ambiguous; fail closed if no verified STA exists), then F48 event-driven wake for an absent Primary Listener.
+
+
+## 31. Optional AP ambiguity preservation — Integration closeout (2026-12-26)
+
+**Closed on Integration only.** Final tested SHA: `096304116174fda58b6045943db47a84204f9926`.
+
+- Multiple ambiguous optional unrepresented interfaces now cause only those candidates to be discarded when validated Android Network/STA paths already exist. If no verified Android path exists, ambiguity still fails closed. Cellular/VPN-only inputs cannot create a LAN path.
+- Two files, +31/-4. `LanTransferPathSetTest` has 12 passing tests.
+- Build #4659 (`51931712460`) 10/10 jobs success; Android 691/0/0/0; Python 639 tests pass. Dual-AVD direct UDP, API30 process/SQLite isolation and E4 Gate 1 #152 (`51931712342`) pass.
+- Gate 1 confirms long-message delivery/durable ACK, N1 Wi-Fi loss/recovery, and N2 three-cycle callback bursts with one Listener/Lease/Network after each settled cycle.
+- No new listener/socket/worker/timer/polling/scan/network traffic. No idle-power measurement.
+
+**Next:** F48 absent-primary event wake, retaining F02 complete-plan admission and F50/F51/F07 ownership semantics. No production promotion.

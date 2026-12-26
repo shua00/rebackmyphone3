@@ -130,3 +130,18 @@ Refresh the branch inventory and Git ancestry against the Integration HEAD befor
 Adapt only `LanTransferPathSet.select()` and its focused tests: if more than one unrepresented local candidate exists, discard the ambiguous optional candidates but retain any already validated Android Network paths; if there is no validated Android path, continue throwing/failing closed. This prevents an uncertain AP candidate set from taking down an otherwise valid STA path. Do not add a scan or interface role guess.
 
 After that batch, implement F48 event-driven absent-primary wake. F02 is its prerequisite and is now closed. #4029/Rescue2, F60/F61 and Stage-0 remain separate/later tracks under the production priority record.
+
+
+## Latest handoff refresh — 2026-12-26 (after optional AP ambiguity closeout)
+
+- Active Integration branch: `integration/device-finder-mainline`.
+- Final tested Integration code SHA: `096304116174fda58b6045943db47a84204f9926`.
+- F46/F47, F51/F07, F02 Primary Admission and optional AP ambiguity preservation are closed on Integration. F50 exact-owner MulticastLock semantics remain preserved.
+- Build #4659 (`51931712460`): 10/10 jobs success; Android 691 tests / 0 failures / 0 errors / 0 skipped; Python 639 tests pass. Dual-AVD direct UDP, API30 process/SQLite isolation, and E4 Gate 1 #152 (`51931712342`) pass.
+- Gate 1 confirms production long-message delivery/durable ACK, N1 Wi-Fi loss/recovery, and N2 three-cycle callback-burst stability with one Listener/Lease/Network after each settle.
+- Artifacts: unit reports `17904764757`; APKs `17905642078`; dual-AVD direct UDP `17905892019`; process/SQLite `17905787848`; Gate 1 `17905034168`.
+- Production runtime remains untouched; no merge/PR/deploy/install/real-device test.
+
+### Next batch — F48 absent-primary event wake
+
+With F02 admission and optional AP ambiguity handling now closed, implement F48 as a separate event-driven batch. Wake an absent Primary Listener when a complete non-empty PathPlan is published, including the Wi-Fi fingerprint-unchanged path and hotspot/tethering callbacks. Cover no-primary startup, Wi-Fi path appearance, AP-only path appearance, and already-listening no-duplicate behavior. Keep the F02 ready/planned-primary gate. Do not add polling, recurring retry, scans or a second scheduler.

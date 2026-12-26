@@ -198,3 +198,12 @@ F51/F07 and their prerequisites F46/F47 are closed on Integration. The next Prim
 Final Build Run #4658 (`51930618638`) passed 10/10 jobs on the final Integration SHA; 689 Android tests and 639 Python tests passed. Dual-AVD direct UDP and process/SQLite isolation passed. Gate 1 #151 (`51930163000`) passed on the same `TrackingService.java` Blob; the intervening commit changed only a test fixture. See currentization review §13 and Workstream Register §30.
 
 Do not mark F48 complete from F02 readiness alone. Do not merge whole P0 branch or re-audit inherited code.
+
+
+## 12. Current branch-convergence state after optional AP ambiguity closeout (2026-12-26)
+
+The optional AP ambiguity slice is now CLOSED at Integration SHA `096304116174fda58b6045943db47a84204f9926`. The path-set selector retains already validated Android Network/STA paths when multiple optional unrepresented candidates are ambiguous, discards those optional candidates, and remains fail-closed when no validated Android path exists. Cellular/VPN-only inputs still produce no LAN path.
+
+Evidence: Build #4659 (`51931712460`) 10/10 jobs success; 691 Android tests and 639 Python tests pass; final-SHA dual-AVD direct UDP, API30 process/SQLite isolation and E4 Gate 1 #152 (`51931712342`) pass. Gate 1 confirms long-message delivery/durable ACK, N1 Wi-Fi loss/recovery and N2 three-cycle callback-burst stability with one Listener/Lease/Network after each settled cycle.
+
+**Next and only next P0 slice: F48 absent-primary event wake.** With F02 complete-plan admission and optional AP ambiguity handling closed, wake an absent Primary Listener only when a complete non-empty PathPlan becomes available. Cover Wi-Fi fingerprint-unchanged, Wi-Fi path appearance, hotspot/tethering callbacks, no-primary startup, and already-listening no-duplicate behavior. Preserve F02 readiness and F50/F51/F07 lifecycle ownership. No polling, timer, scan, recurring retry or second scheduler.

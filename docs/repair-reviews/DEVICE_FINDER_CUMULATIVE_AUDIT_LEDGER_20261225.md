@@ -2697,3 +2697,14 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 - Energy: event-driven readiness only; no new idle work. No idle-power measurement; no measured near-zero-energy claim.
 - Initial Build #4657 had two two-Service setup failures because the test fixture omitted ready publication after installing a synthetic complete PathPlan; fixed in #4658 without relaxing production admission.
 - F02 is now the prerequisite satisfied for F48; next absorb only optional-AP ambiguity preservation, then F48 absent-primary event wake. No production promotion/merge/deploy/install/real-device validation.
+
+
+### 28.14 Optional AP ambiguity preservation — Integration closeout (2026-12-26)
+
+- Integration final tested SHA: `096304116174fda58b6045943db47a84204f9926`.
+- `LanTransferPathSet.select()` now discards multiple ambiguous optional unrepresented candidates only when already-validated Android Network paths exist; the verified STA set is preserved. Without a verified Android path, ambiguity remains an IOException/fail-closed result. Cellular/VPN-only candidates remain excluded.
+- Two files, +31/-4. `LanTransferPathSetTest`: 12 tests, 0 failures.
+- Build #4659 (`51931712460`) 10/10 jobs success; Android 691/0/0/0; Python 639 tests. Dual-AVD direct UDP, API30 process/SQLite isolation and Gate1 #152 (`51931712342`) passed.
+- Gate1 diagnostics artifact `17905034168`: long-message delivery/durable ACK, N1 Wi-Fi loss/recovery and N2 three Wi-Fi cycles; settled state retained one Listener/Lease/Network while generation/path revision advanced.
+- No TrackingService change, new dependency/class/module, worker, scheduler, timer, polling, scan, socket, Listener or MulticastLock change. This is a snapshot selection fix only; no new idle work or network traffic. No idle-power measurement.
+- Next: F48 event-driven absent-primary wake; preserve F02 readiness and F50/F51/F07 ownership. No production promotion/merge/deploy/install/real-device validation.

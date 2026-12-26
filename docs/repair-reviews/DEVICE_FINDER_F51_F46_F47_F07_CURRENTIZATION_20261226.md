@@ -289,3 +289,35 @@ The first Build Run #4657 on `4e30c0ac` had two failures in `TrackingServiceTwoI
 ### Next dependency gate
 
 F02 now satisfies the prerequisite that F48 must not start a Listener on an incomplete/pathless plan. Before implementing F48 event wake, absorb the separate narrow `LanTransferPathSet` behavior: when multiple optional unrepresented AP candidates are ambiguous, preserve already-validated Android STA paths but continue failing closed if no verified Wi-Fi path exists. Then implement F48's event-driven absent-primary wake across Wi-Fi fingerprint-unchanged and hotspot/tethering events. Keep these as separate batches.
+
+
+## 14. Optional AP ambiguity preservation — Integration closeout (2026-12-26)
+
+**Status: CLOSED on Integration only.** Final tested code SHA: `096304116174fda58b6045943db47a84204f9926`.
+
+### Behavior
+
+- `LanTransferPathSet.select()` no longer lets multiple ambiguous unrepresented local-interface candidates invalidate already validated Android Network/STA paths.
+- When more than one optional candidate remains and `selected` already contains validated Android paths, the ambiguous optional candidate set is cleared; validated paths remain.
+- When no validated Android path exists, multiple unrepresented candidates still throw `IOException`. A single unrepresented candidate remains eligible for the existing AP-only path behavior.
+- Cellular/VPN-only interfaces remain excluded and cannot manufacture a LAN primary.
+
+### Evidence
+
+- Only two files changed: `LanTransferPathSet.java` and `LanTransferPathSetTest.java`, **+31/-4 lines**.
+- `LanTransferPathSetTest`: **12 tests**, all passed, including STA preservation, fail-closed with no validated path, and cellular/VPN-only rejection.
+- Build Run **#4659 / ID `51931712460`**, final SHA above: **10/10 jobs success**; Android unit reports artifact `17904764757`: **691 tests / 0 failures / 0 errors / 0 skipped**; Python validation: **639 tests**, passed.
+- Dual-AVD direct guest UDP job `160562001117`, artifact `17905892019`: sender and receiver instrumentation each `OK (1 test)`, with `SENDER_ECHO_OK` and `RECEIVED_AND_ECHOED`.
+- API 30 process/SQLite isolation job `160562001111`, artifact `17905787848`: both applicable independent-process/SQLite tests passed; five tests were intentionally skipped by dedicated-workflow assumptions.
+- E4 Gate 1 **Run #152 / ID `51931712342`** passed on the exact final code SHA; diagnostics artifact `17905034168`. Production long-message delivery/durable ACK passed. N1 Wi-Fi loss/recovery advanced Network Generation/Path Revision from 2 to 3 and restored the current Wi-Fi Listener/Lease. N2 completed three Wi-Fi disable/enable cycles; settled states advanced generation/revision through 3, 5, 7 and retained exactly one Listener, one Lease and one tracked Network.
+
+### Cost and energy
+
+- Runtime/test cost is localized to two files, **+31/-4**. No `TrackingService` change, new dependency, class, module, listener, socket, worker, scheduler, timer, polling, scan or interface-role guess.
+- Benefit: an ambiguous optional AP candidate set can no longer take down a known-good STA LAN path. Fail-closed behavior remains when no verified path exists.
+- Trade-off: when AP candidates are ambiguous but a validated STA exists, all optional candidates are discarded for that snapshot; AP-only discovery waits for an unambiguous candidate set.
+- Sensing/energy: this is selection over an already collected snapshot; it performs no additional enumeration or network activity. It may retain the existing STA path rather than suppressing it. No idle-power measurement was made; no measured near-zero-energy claim.
+
+### Next
+
+Proceed to F48: event-driven wake of an absent Primary Listener after a complete non-empty PathPlan becomes available, including Wi-Fi fingerprint-unchanged and hotspot/tethering events. Preserve the F02 readiness gate and F50/F51/F07 ownership semantics. No production merge/PR/deploy/install/real-device validation.

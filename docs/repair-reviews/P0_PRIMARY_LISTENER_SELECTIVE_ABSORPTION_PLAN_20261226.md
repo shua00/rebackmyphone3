@@ -148,3 +148,21 @@ F02 is now CLOSED on Integration HEAD `7714233479a1bffafa74f63fbaf60b3b2e076f89`
 3. Preserve F50 exact-owner lock release and F51/F07 lifecycle ownership/retry state. No whole-file or whole-branch merge.
 
 No production runtime promotion is authorized by this closeout.
+
+
+## 10. Optional AP ambiguity preservation closed; F48 is next (2026-12-26)
+
+The narrow P0 `LanTransferPathSet` delta is now absorbed on Integration SHA `096304116174fda58b6045943db47a84204f9926`: ambiguous optional unrepresented AP candidates no longer discard validated Android Network/STA paths; if no verified Android path exists, the selector still fails closed. Cellular/VPN-only inputs produce an empty path set. Two files, +31/-4; `LanTransferPathSetTest` 12 tests pass.
+
+Build #4659 (`51931712460`) 10/10 jobs success; 691 Android unit tests and 639 Python tests pass. Final-SHA dual-AVD direct UDP, API30 process/SQLite isolation and E4 Gate 1 #152 (`51931712342`) pass. See currentization review §14.
+
+### F48 scope
+
+Implement only event-driven absent-primary wake:
+- When a complete non-empty PathPlan is published and no primary Listener exists, admit one start.
+- Wi-Fi path refresh must wake even when the Wi-Fi fingerprint is unchanged but the complete PathPlan changed from empty to non-empty.
+- Hotspot/tethering callbacks must wake an AP-only primary after the complete plan is published.
+- Already-listening state must remain a no-op; generation/lease handoff and F07 retry identity stay with existing lifecycle code.
+- No polling, periodic timer, interface scan, recurring retry or second scheduler. Add deterministic event/production-entry tests before changing runtime.
+
+No production runtime promotion is authorized.
