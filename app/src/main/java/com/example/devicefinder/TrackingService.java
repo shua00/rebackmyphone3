@@ -8462,16 +8462,17 @@ public class TrackingService extends Service implements LocationListener {
      */
     // TS 2026-12-23 ZL-05B-6: primary send exceptions and service-level fault injection share this handler.
     /**
-     * Revoke only the exact failed path. If another authenticated route remains,
-     * keep discovery cooldown intact; otherwise reopen the gate for the next existing
-     * Outbox wake. This does not create a timer or immediate scan.
+     * Suppress only the exact failed endpoint for outbound dispatch. Keep its authenticated
+     * Listener/Peer×Path binding usable for reverse ACK ingress. If no alternate outbound
+     * route remains, reopen discovery cooldown for the next existing Outbox wake only.
+     * This does not create a timer or immediate scan.
      */
     private void recordLanChatDispatchFailure(LanChatPathRegistry.RouteBinding failedBinding) {
         if (failedBinding == null || failedBinding.route == null) return;
         String peerId = failedBinding.route.peerId;
-        boolean revoked = lanChatPathRegistry.recordDispatchFailure(failedBinding);
+        boolean suppressed = lanChatPathRegistry.recordDispatchFailure(failedBinding);
         boolean alternateRouteAvailable = false;
-        if (revoked) {
+        if (suppressed) {
             LanChatPathRegistry.RouteBinding alternate =
                     LanAdaptiveRouteSelector.selectPrimaryBinding(lanChatPathRegistry,
                             peerId, rescueSocketPathFingerprint,
@@ -8480,7 +8481,7 @@ public class TrackingService extends Service implements LocationListener {
                     && lanChatPathRegistry.isCurrentBinding(alternate);
         }
         if (LanChatRetryPolicy.shouldResetDiscoveryAfterDispatchFailure(
-                revoked, alternateRouteAvailable)) {
+                suppressed, alternateRouteAvailable)) {
             lastPeerDiscoveryAt = 0L;
         }
     }
@@ -9670,6 +9671,14 @@ public class TrackingService extends Service implements LocationListener {
         String pathFingerprint = rescueSocketPathFingerprint;
         if (pathFingerprint == null || pathFingerprint.isEmpty()) return false;
         LanChatListenerRuntime.Lease lease = lanChatListenerRuntime.get(pathFingerprint);
+        LanChatPathRegistry.RouteBinding retainedRoute =
+                lanChatPathRegistry.getFreshPeerRouteBinding(peerId, pathFingerprint,
+                        android.os.SystemClock.elapsedRealtime());
+        if (retainedRoute != null && !lanChatPathRegistry.isDispatchEligible(retainedRoute)) {
+            // Do not let the legacy SQLite cached-endpoint path bypass an in-memory
+            // outbound suppression marker. The binding remains valid for inbound ACKs.
+            return false;
+        }
         LanChatListenerPathPlan plan = lanChatListenerPathPlan;
         LanNetworkPath path = plan == null ? null : plan.primary();
         long pathGeneration = lease == null || lease.pathVersion == null

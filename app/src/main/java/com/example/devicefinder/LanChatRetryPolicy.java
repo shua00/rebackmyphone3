@@ -58,8 +58,8 @@ final class LanChatRetryPolicy {
      * no other authenticated path remains for that peer.
      */
     static boolean shouldResetDiscoveryAfterDispatchFailure(
-            boolean routeRevoked, boolean alternateRouteAvailable) {
-        return routeRevoked && !alternateRouteAvailable;
+            boolean routeSuppressed, boolean alternateRouteAvailable) {
+        return routeSuppressed && !alternateRouteAvailable;
     }
 
     static boolean shouldRunPeerDiscovery(long nowElapsedMs, long lastDiscoveryAt,

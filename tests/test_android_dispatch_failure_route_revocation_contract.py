@@ -45,6 +45,12 @@ class DispatchFailureRouteRevocationContractTest(unittest.TestCase):
         self.assertIn("shouldResetDiscoveryAfterDispatchFailure", revoke)
         self.assertIn("lastPeerDiscoveryAt = 0L", revoke)
 
+        target_binding_start = tracking.index("private boolean isCurrentLanChatTargetBinding(")
+        target_binding_end = tracking.index("void executeLanChatFragmentAdvance(", target_binding_start)
+        target_binding = tracking[target_binding_start:target_binding_end]
+        self.assertIn("getFreshPeerRouteBinding(peerId, pathFingerprint", target_binding)
+        self.assertIn("isDispatchEligible(retainedRoute)", target_binding)
+
         registry_start = registry.index("public synchronized boolean recordDispatchFailure(")
         registry_end = registry.index("public synchronized boolean isCurrentBinding(", registry_start)
         registry_method = registry[registry_start:registry_end]
