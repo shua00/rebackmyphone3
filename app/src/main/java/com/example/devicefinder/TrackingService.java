@@ -8576,7 +8576,7 @@ public class TrackingService extends Service implements LocationListener {
                         LanAdaptiveRouteSelector.MAX_FALLBACK_ROUTES);
         for (LanChatPathRegistry.RouteBinding fallback : fallbacks) {
             if (fallback == null || !fallback.isCurrentAndUsable()
-                    || !lanChatPathRegistry.isCurrentBinding(fallback)) continue;
+                    || !lanChatPathRegistry.isDispatchEligible(fallback)) continue;
             java.net.InetSocketAddress endpoint = fallback.route.endpoint;
             if (endpoint == null || endpoint.getAddress() == null
                     || !isCurrentLanChatTargetBinding(fallback, rescueSocketRef,
@@ -9647,7 +9647,8 @@ public class TrackingService extends Service implements LocationListener {
     private boolean isCurrentLanChatSendBinding(LanChatPathRegistry.RouteBinding binding,
             DatagramSocket fallbackSocket, long fallbackGeneration) {
         if (binding != null) {
-            return binding.isCurrentAndUsable() && lanChatPathRegistry.isCurrentBinding(binding);
+            return binding.isCurrentAndUsable()
+                    && lanChatPathRegistry.isDispatchEligible(binding);
         }
         // A peer-wide persisted endpoint has no authenticated local path identity.
         // It may seed a directed challenge, but can never authorize chat payload dispatch.

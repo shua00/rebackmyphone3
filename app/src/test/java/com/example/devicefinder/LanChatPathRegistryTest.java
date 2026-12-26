@@ -603,7 +603,7 @@ public class LanChatPathRegistryTest {
         } finally { oldBroadcast.close(); newBroadcast.close(); unicast.close(); }
     }
 
-    @Test public void dispatchFailureRevokesOnlyExactPeerPathRoute() throws Exception {
+    @Test public void dispatchFailureSuppressesOnlyExactPeerPathOutboundRouteButRetainsIngress() throws Exception {
         LanChatPathRegistry registry = new LanChatPathRegistry();
         String staPath = "sta|wlan0|192.168.1.20/24";
         String apPath = "ap|ap0|192.168.43.1/24";
@@ -620,9 +620,14 @@ public class LanChatPathRegistryTest {
                             endpoint("192.168.1.31"), NOW + 1L);
             assertNotNull(staBinding);
             assertTrue(registry.recordDispatchFailure(staBinding));
-            assertNull(registry.getFreshPeerRouteBinding("same-peer", staPath, NOW + 2L));
+            LanChatPathRegistry.RouteBinding retainedIngress =
+                    registry.getFreshPeerRouteBinding("same-peer", staPath, NOW + 2L);
+            assertNotNull("authenticated ACK ingress binding must remain current", retainedIngress);
+            assertTrue(registry.isCurrentBinding(retainedIngress));
+            assertFalse("failed endpoint is no longer eligible for outbound selection",
+                    registry.isDispatchEligible(retainedIngress));
             assertNotNull(registry.getFreshPeerRouteBinding("same-peer", apPath, NOW + 2L));
-            assertSame("listener lease remains owned; only peer route is revoked",
+            assertSame("listener lease remains owned; only outbound selection is suppressed",
                     sta, registry.getListener(staPath).socket);
             assertFalse(registry.recordDispatchFailure(staBinding));
         } finally {
@@ -651,6 +656,8 @@ public class LanChatPathRegistryTest {
             assertNotNull(replacement);
             assertFalse(registry.recordDispatchFailure(stale));
             assertTrue(registry.isCurrentBinding(replacement));
+            assertTrue("replacement route must remain outbound eligible",
+                    registry.isDispatchEligible(replacement));
             assertNotNull(registry.getFreshPeerRouteBinding("same-peer", path, NOW + 4L));
         } finally {
             listener.close();
@@ -674,9 +681,17 @@ public class LanChatPathRegistryTest {
                             endpoint("192.168.1.31"), NOW + 1L);
             assertNotNull(failed);
             assertTrue(registry.recordDispatchFailure(failed));
+            LanChatPathRegistry.RouteBinding retained =
+                    registry.getFreshPeerRouteBinding("same-peer", staPath, NOW + 2L);
+            assertNotNull(retained);
+            assertFalse(registry.isDispatchEligible(retained));
             registry.recordVerifiedPeer("same-peer", staPath, endpoint("192.168.1.33"),
                     NOW + 2L, NOW + 120002L, sta, 101L);
-            assertNotNull(registry.getFreshPeerRouteBinding("same-peer", staPath, NOW + 3L));
+            LanChatPathRegistry.RouteBinding reauthenticated =
+                    registry.getFreshPeerRouteBinding("same-peer", staPath, NOW + 3L);
+            assertNotNull(reauthenticated);
+            assertTrue("fresh authenticated route clears outbound suppression",
+                    registry.isDispatchEligible(reauthenticated));
             assertNotNull(registry.getFreshPeerRouteBinding("same-peer", apPath, NOW + 3L));
         } finally {
             sta.close();

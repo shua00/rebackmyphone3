@@ -46,6 +46,9 @@ public final class LanChatPathRegistry {
         public final long verifiedAtMs;
         public final long expiresAtMs;
         public final long listenerGeneration;
+        // A failed outbound UDP send suppresses future dispatch selection, but does not
+        // erase authenticated ingress/ACK authority on this still-current Listener lease.
+        private boolean dispatchSuppressed;
         private PeerRoute(String peer, String path, InetSocketAddress endpoint,
                 long verifiedAt, long expiresAt, long listenerGeneration) {
             this.peerId = peer; this.pathFingerprint = path; this.endpoint = endpoint;
@@ -349,10 +352,17 @@ public final class LanChatPathRegistry {
         Map<String, PeerRoute> peerRoutes = routes.get(peer);
         if (currentListener != failedBinding.listener || peerRoutes == null
                 || peerRoutes.get(path) != failedBinding.route
-                || !failedBinding.isCurrentAndUsable()) return false;
-        peerRoutes.remove(path);
-        if (peerRoutes.isEmpty()) routes.remove(peer);
+                || !isCurrentBinding(failedBinding)) return false;
+        failedBinding.route.dispatchSuppressed = true;
         return true;
+    }
+
+    /**
+     * Outbound eligibility is distinct from authenticated ingress authority. A route can
+     * remain current for ACK validation after its UDP send endpoint is suppressed.
+     */
+    public synchronized boolean isDispatchEligible(RouteBinding binding) {
+        return isCurrentBinding(binding) && !binding.route.dispatchSuppressed;
     }
 
     public synchronized boolean isCurrentBinding(RouteBinding binding) {

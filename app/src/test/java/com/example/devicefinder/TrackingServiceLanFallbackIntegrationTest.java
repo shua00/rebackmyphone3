@@ -1070,10 +1070,15 @@ public class TrackingServiceLanFallbackIntegrationTest {
         LanChatPathRegistry registry =
                 (LanChatPathRegistry) getField(service, "lanChatPathRegistry");
         long routeCheckAt = android.os.SystemClock.elapsedRealtime();
-        assertNull("real Path A IOException must revoke only its exact Peer×Path route",
-                registry.getFreshPeerRouteBinding(PEER_ID, primaryFingerprint, routeCheckAt));
-        assertNotNull("verified Path B route must remain current",
-                registry.getFreshPeerRouteBinding(PEER_ID, fallbackLease.pathFingerprint, routeCheckAt));
+        LanChatPathRegistry.RouteBinding failedPrimary =
+                registry.getFreshPeerRouteBinding(PEER_ID, primaryFingerprint, routeCheckAt);
+        assertNotNull("Path A remains a valid authenticated ingress route for reverse ACKs", failedPrimary);
+        assertFalse("Path A is suppressed only for future outbound dispatch",
+                registry.isDispatchEligible(failedPrimary));
+        LanChatPathRegistry.RouteBinding verifiedFallback =
+                registry.getFreshPeerRouteBinding(PEER_ID, fallbackLease.pathFingerprint, routeCheckAt);
+        assertNotNull("verified Path B route must remain current", verifiedFallback);
+        assertTrue(registry.isDispatchEligible(verifiedFallback));
     }
 
     @Test

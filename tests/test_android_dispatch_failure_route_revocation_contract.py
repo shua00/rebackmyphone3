@@ -50,7 +50,10 @@ class DispatchFailureRouteRevocationContractTest(unittest.TestCase):
         registry_method = registry[registry_start:registry_end]
         self.assertIn("currentListener != failedBinding.listener", registry_method)
         self.assertIn("peerRoutes.get(path) != failedBinding.route", registry_method)
-        self.assertIn("failedBinding.isCurrentAndUsable()", registry_method)
+        self.assertIn("failedBinding.route.dispatchSuppressed = true", registry_method)
+        eligibility_start = registry.index("public synchronized boolean isDispatchEligible(")
+        eligibility_end = registry.index("public synchronized boolean isCurrentBinding(", eligibility_start)
+        self.assertIn("!binding.route.dispatchSuppressed", registry[eligibility_start:eligibility_end])
         self.assertIn("return routeRevoked && !alternateRouteAvailable;", policy)
 
     def test_fallback_integration_enters_through_real_service_send_api(self):

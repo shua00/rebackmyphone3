@@ -24,7 +24,9 @@ public final class LanAdaptiveRouteSelector {
 
         // Keep the common ordinary-router path allocation-free beyond the returned binding.
         if (registry.unicastListenerCount() <= 1) {
-            return registry.getFreshPeerRouteBinding(peerId, preferredPath, nowElapsedMs);
+            LanChatPathRegistry.RouteBinding only =
+                    registry.getFreshPeerRouteBinding(peerId, preferredPath, nowElapsedMs);
+            return registry.isDispatchEligible(only) ? only : null;
         }
 
         List<LanChatPathRegistry.RouteBinding> bindings =
@@ -33,11 +35,11 @@ public final class LanAdaptiveRouteSelector {
         if (preferredPath != null && !preferredPath.isEmpty()) {
             for (LanChatPathRegistry.RouteBinding binding : bindings) {
                 if (preferredPath.equals(binding.route.pathFingerprint)
-                        && registry.isCurrentBinding(binding)) return binding;
+                        && registry.isDispatchEligible(binding)) return binding;
             }
         }
         for (LanChatPathRegistry.RouteBinding binding : bindings) {
-            if (registry.isCurrentBinding(binding)) return binding;
+            if (registry.isDispatchEligible(binding)) return binding;
         }
         return null;
     }
@@ -65,7 +67,7 @@ public final class LanAdaptiveRouteSelector {
                 && (primary == null || !preferredPath.equals(primary.route.pathFingerprint))) {
             for (LanChatPathRegistry.RouteBinding binding : available) {
                 if (preferredPath.equals(binding.route.pathFingerprint)
-                        && registry.isCurrentBinding(binding)) {
+                        && registry.isDispatchEligible(binding)) {
                     result.add(binding);
                     break;
                 }
@@ -82,7 +84,7 @@ public final class LanAdaptiveRouteSelector {
                     break;
                 }
             }
-            if (!duplicate && registry.isCurrentBinding(binding)) result.add(binding);
+            if (!duplicate && registry.isDispatchEligible(binding)) result.add(binding);
         }
         return result.isEmpty() ? Collections.emptyList()
                 : Collections.unmodifiableList(result);
