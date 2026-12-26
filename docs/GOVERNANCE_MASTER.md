@@ -2530,3 +2530,13 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 - **过程纪律：** 一批完整修改、一次集中提交、必要 CI 跟踪到全部 Jobs 终态；不再用多次小提交触发工作流；不增加 TrackingService 复杂度，保持事件驱动/近零空闲能耗。
 
 状态：`CONVERSATION_RECONCILED / P0_4029_OPEN / PR20_MERGED / PR21_TEST_ONLY_OPEN / BRANCH_AUDIT_PARTIAL / STAGE0_NOT_EXIT / WS_ARCH_PAUSED`。
+
+
+## 3.121 分支谱系优先审计与小到大收敛（2026-12-26）
+
+- 长期规则：分支审计先看 Git ancestry、merge-base、继承完整性和相邻谱系节点的独有增量；不默认对每个分支从零重复审查。
+- 收敛顺序：默认从小型、独立、低耦合、可单独验证的增量开始，逐步推进到更完整、更大型、高集成度分支；依赖和风险优先于机械规模排序。
+- 吸收原则：继承关系仅用于减少重复审计，不是质量证明或合并批准；逐项选择性吸收并记录 ABSORB/PARTIAL/SUPERSEDED/REJECT/DEFER/NO_DELTA/UNREVIEWED。
+- 重要耗时分析、决策、否决理由、提交 SHA、测试/CI 终态和唯一接续点必须写入项目文档，不能只留在聊天记录。
+- 专题规则：`docs/BRANCH_LINEAGE_FIRST_CONVERGENCE.md`；综合状态与接续点：`docs/PROJECT_RECONCILIATION_2026-12-26.md` §9；技术证据仍以 integration 累计审计台账为准。
+- 下一步：复用已登记的 44 分支谱系，整理继承关系图、独有增量规模、依赖关系和小到大吸收顺序。此整理尚未完成；不重扫全部分支、不重做已完成专题。

@@ -156,3 +156,12 @@ BATCH-AVD-01 已完成；N1/N2/N4/N5/N6 有通过证据，N3 有 CI 11/11 的生
 - 不整文件覆盖 `TrackingService.java`；优先窄职责组件，避免增加 TrackingService 复杂度。
 - 保持事件驱动、近零空闲能耗；不新增重复 Timer/Worker，不以 1 秒轮询替代 deadline/event。
 - 生产 runtime 冻结，除非候选证据满足门禁且另获明确晋级授权。
+
+
+## 9. 分支谱系优先审计与小到大收敛（2026-12-26）
+
+长期规则见 [BRANCH_LINEAGE_FIRST_CONVERGENCE.md](BRANCH_LINEAGE_FIRST_CONVERGENCE.md)。后续不默认逐个分支从零审计：先核实 Git ancestry/merge-base/继承完整性，再审查相邻谱系节点的独有增量，并与当前 integration 代码、测试和已吸收成果对照。
+
+默认从小型、独立、低耦合、可单独验证的增量开始，逐步推进到中型和大型、高集成度分支。顺序受依赖与风险约束，不机械按代码量排序；继承关系不构成质量证明或合并批准。每项增量明确记录 ABSORB、PARTIAL、SUPERSEDED、REJECT、DEFER、NO_DELTA 或 UNREVIEWED。
+
+下一接续点：复用现有 44 分支清点和专题审计结果，整理“继承关系图 + 独有增量规模 + 依赖 + 小到大吸收顺序”。此项尚未完成，不能把规则建立误报为分支图已完成。
