@@ -61,11 +61,32 @@ public class LanTransferPathSetTest {
         assertEquals(1, paths.size());
     }
 
-    @Test(expected = java.io.IOException.class)
-    public void rejectsMultipleUnrepresentedCandidates() throws Exception {
-        LanTransferPathSet.select(Collections.singletonList(wifi("wlan0", "192.168.1.20", 1)),
+    @Test public void ambiguousUnrepresentedCandidatesDoNotDiscardValidatedWifiPath() throws Exception {
+        LanNetworkPath sta = wifi("wlan0", "192.168.1.20", 1);
+        LanTransferPathSet paths = LanTransferPathSet.select(Collections.singletonList(sta),
                 Arrays.asList(ap("ap0", "192.168.43.1"), ap("eth0", "192.168.44.1")),
                 Collections.<String>emptySet());
+        assertEquals(1, paths.size());
+        assertSame(sta, paths.paths().get(0));
+        assertTrue(paths.containsFingerprint(sta.diagnosticFingerprint()));
+        assertFalse(paths.containsFingerprint(ap("ap0", "192.168.43.1").diagnosticFingerprint()));
+    }
+
+    @Test(expected = java.io.IOException.class)
+    public void rejectsMultipleUnrepresentedCandidatesWhenNoVerifiedWifiPathExists() throws Exception {
+        LanTransferPathSet.select(Collections.<LanNetworkPath>emptyList(),
+                Arrays.asList(ap("ap0", "192.168.43.1"), ap("eth0", "192.168.44.1")),
+                Collections.<String>emptySet());
+    }
+
+    @Test public void cellularOnlyOrVpnOnlyCannotCreateAnyLanPathOrPrimaryAdmission() throws Exception {
+        LanTransferPathSet paths = LanTransferPathSet.select(
+                Collections.<LanNetworkPath>emptyList(),
+                Arrays.asList(ap("rmnet_data0", "10.0.0.2"), ap("tun0", "10.8.0.2")),
+                new HashSet<>(Arrays.asList("rmnet_data0", "tun0")));
+        assertEquals(0, paths.size());
+        assertFalse(LanChatListenerPathAdmissionPolicy.canStart(
+                true, false, false, "NO_WIFI"));
     }
 
     @Test public void acceptsCompleteEmptyPathSet() throws Exception {
