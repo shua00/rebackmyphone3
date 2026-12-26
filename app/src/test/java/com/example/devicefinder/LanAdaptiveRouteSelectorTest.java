@@ -137,4 +137,31 @@ public class LanAdaptiveRouteSelectorTest {
         }
     }
 
+    @Test public void singleListenerFastPathSkipsSuppressedOutboundRouteButKeepsIngress()
+            throws Exception {
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        DatagramSocket sta = socket();
+        try {
+            String path = "sta|wlan0|192.168.1.20/24";
+            registry.registerListener(path, sta, 41L);
+            registry.recordVerifiedPeer("peer", path, endpoint("192.168.1.31"),
+                    NOW + 10, NOW + 1000);
+
+            LanChatPathRegistry.RouteBinding selected =
+                    LanAdaptiveRouteSelector.selectPrimaryBinding(registry, "peer", path, NOW + 20);
+            assertNotNull(selected);
+            assertTrue(registry.recordDispatchFailure(selected));
+
+            LanChatPathRegistry.RouteBinding retainedIngress =
+                    registry.getFreshPeerRouteBinding("peer", path, NOW + 21);
+            assertNotNull(retainedIngress);
+            assertTrue(registry.isCurrentBinding(retainedIngress));
+            assertFalse(registry.isDispatchEligible(retainedIngress));
+            assertNull("single-path fast path must not resend on a suppressed endpoint",
+                    LanAdaptiveRouteSelector.selectPrimaryBinding(registry, "peer", path, NOW + 21));
+        } finally {
+            sta.close();
+        }
+    }
+
 }
