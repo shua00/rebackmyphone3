@@ -4993,16 +4993,19 @@ class AndroidLanStoreLifecycleTests(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         create = extract_java_method(source, "public void onCreate()")
+        worker = extract_java_method(source, "private void startStartupInitializationWorker()")
         destroy = extract_java_method(source, "public void onDestroy()")
         self.assertIn("private volatile Thread startupThread", source)
-        self.assertIn("startupThread = new Thread(", create)
-        self.assertIn("startupThread.start()", create)
+        self.assertIn("startStartupInitializationWorker();", create)
+        self.assertIn("Thread worker = new Thread(() ->", worker)
+        self.assertIn("startupThread = worker;", worker)
+        self.assertIn("worker.start();", worker)
         self.assertIn("startupThread.interrupt()", destroy)
         self.assertIn("startupThread = null", destroy)
         self.assertGreaterEqual(
-            create.count("Thread.currentThread().isInterrupted()"), 8
+            worker.count("Thread.currentThread().isInterrupted()"), 8
         )
-        self.assertIn("if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;", create)
+        self.assertIn("if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;", worker)
 
     def test_service_destroy_drains_communication_executors_before_closing_sqlite(self):
         repo_root = Path(__file__).resolve().parents[1]
