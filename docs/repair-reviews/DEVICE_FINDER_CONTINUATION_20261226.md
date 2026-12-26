@@ -295,3 +295,15 @@ Refresh the remaining candidate queue by ancestry and workstream registration, t
 - Detailed closeout: `DEVICE_FINDER_F66_CORE_STARTUP_READINESS_20261226.md`; register §1308.
 - Production runtime remains untouched. No PR merge, deployment, APK installation, service restart or real-device/OEM test. PR #22 is closed/unmerged; its temporary remote branch still exists and must be manually deleted unless a supported deletion action becomes available.
 - Next: refresh the candidate queue by Git ancestry and absorb one dependency-closed slice at a time on the existing Integration branch; do not create a new branch absent necessity and explicit approval.
+
+
+## Latest handoff refresh — F61 G-M26 no-ACK Inbox proof closeout (2026-12-26)
+
+- F61 source branch `test/f61-gm26-no-ack-inbox-20261226`, source HEAD `51cc84666e392b1f69bf3fdddff6941dfff93196`, contained three unique commits by ancestry. Content audit found authenticated-only receive-event counting already present in Integration; F61-only workflow trigger adjustment was not needed; only missing functional evidence was no response/no Inbox row after bad-HMAC rejection.
+- Selective test-only absorption committed to existing Integration as `f8097ab3dd502ba83a2bff8a86a9756faa0d12a8`; no new branch.
+- Test now uses distinct `listener-invalid-899`, retains valid schema and 899-byte size while corrupting HMAC, awaits authentication rejection, asserts no UDP response, queries SQLite for zero `received_chat_messages` rows, and continues valid-after-reject path.
+- Build #4706 / Run `51966528787`: exact SHA, terminal success. 9 executed jobs passed; conditional APK build skipped. Python, Rescue2 Linux/Windows, Windows socket binding, three-node Linux/Windows, dual-AVD direct UDP topology smoke, and API30 process/SQLite isolation passed.
+- Runtime code changes: 0. One Python integration test file only. No protocol/schema/dependency/workflow/runtime resource lifecycle changes. This is test-only and adds no polling/timer/scan/worker/socket/listener/wakelock/multicast-lock behavior; no power measurement claimed.
+- Detailed review: `DEVICE_FINDER_F61_GM26_NO_ACK_INBOX_20261226.md`; register §1309.
+- F61's only remaining unabsorbed difference is its isolated-branch workflow trigger configuration, deliberately not ported. Relevant functional behavior and CI evidence are preserved in Integration. F61 branch is eligible for deletion once no open PR or external dependency remains.
+- Production remains untouched; no promotion/deploy/install/service restart/real-device test.
