@@ -278,6 +278,8 @@ This is a required downstream quality-closure phase before claiming the broader 
 
 **Do not restart or blindly reopen old work.** This phase is a fresh current-baseline verification of previously recorded findings, not a repetition of the original audits. Completed findings stay closed unless the new baseline reveals a regression or new evidence. A candidate branch, historical CI pass, static source observation, or successful simulator run is not sufficient proof that a field issue is fixed.
 
+**Concurrent issue closure during BC-01–BC-09 (mandatory; do not wait for BC-10):** At the start and closeout of every convergence batch, cross-map the batch's changed/absorbed/superseded feature slices to relevant third-party IDs (U-01–U-38, AUDIT-001–004) and field IDs (PHONE-ISSUE-0001/#4029, LT-01–LT-24 and linked device findings). If the exact current Integration implementation, regression tests, exact-SHA CI and required evidence tier already prove an issue resolved, record its issue-level disposition and close it in that batch's closeout; preserve the original source ID and evidence chain. Do not defer a verified fix merely to BC-10. If a finding needs OEM/physical-device evidence, close only the code/CI portion and keep device verification open until separately authorized device evidence exists. A batch must not claim an entire issue fixed when only one layer is verified. BC-10 remains mandatory after BC-09 as the comprehensive residual sweep for every audit/field item not already closed with evidence, plus independent confirmation that no IDs were lost during convergence.
+
 ### BC-10A — Third-party audit findings
 
 **Sources to reconcile**
