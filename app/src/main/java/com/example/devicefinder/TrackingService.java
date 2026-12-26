@@ -1208,6 +1208,7 @@ public class TrackingService extends Service implements LocationListener {
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
                 KeepAliveJobService.scheduleJob(this);
                 if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;
+                recordStartupStage("READY_GATES");
                 startWatchdog();
                 if (!isForegroundStarted) {
                     throw new IllegalStateException("Foreground service promotion did not succeed");
