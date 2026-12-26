@@ -91,3 +91,8 @@ After BC-09 branch convergence closeout, perform BC-10 as a separate downstream 
 - Read-only F54/F56/F57/F55 currentization is complete for this checkpoint. F54 and F56 remain security-blocked; F57 current implementation is rejected; F55 is partial evidence only. F56 is inherited from the Source Identity predecessor, not part of RS/CH's 45 unique commits.
 - Candidate Run #3768 / ID `49317220470` is associated with the exact RS/CH HEAD: 10 jobs success, Android Build skipped. It predates any remediation and is not a remediation acceptance run.
 - **Next single action:** obtain explicit scope approval for Integration-only F54 and F56 code/tooling plus regression-test changes. No code/test/workflow change, PR action, Production promotion, APK install, service restart or device test has been performed or authorized by this checkpoint.
+
+
+## Concurrent issue-closure rule — 2026-12-27
+
+During each BC-01–BC-09 batch, cross-map the touched feature slices to relevant third-party audit and field issue IDs. If exact current Integration code, regression tests, exact-SHA CI and the required evidence tier prove an issue resolved, record its issue-level closure in that batch; do not defer a proven fix to BC-10. Keep any OEM/physical-device verification layer open until separately authorized device evidence exists. BC-10 remains the mandatory comprehensive residual sweep after BC-09 for every issue not already closed with evidence.
