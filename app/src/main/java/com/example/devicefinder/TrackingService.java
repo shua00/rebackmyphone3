@@ -11047,6 +11047,7 @@ public class TrackingService extends Service implements LocationListener {
                     networkGenerationChanged = ownsListener
                             && listenerGeneration != lanSocketGeneration.get();
                     // Linearize failure accounting with owner retirement before replacement admission/READY.
+                    // Holding rescueLock through recordFailure prevents a new owner from resetting the budget first.
                     recordedFailureCount = shouldRecordPrimaryListenerFailure(listenerFailed,
                             serviceDestroyed, networkGenerationChanged,
                             stopRequestedBeforeCleanup, ownsListener)

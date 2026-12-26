@@ -323,25 +323,26 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
         service.allowStopSnapshot = new CountDownLatch(1);
         service.scheduledRetry = null;
         DatagramSocket replacementSocket = null;
+        LanChatListenerInstance replacementInstance = null;
         try {
             oldSocket.close();
             assertTrue(service.stopSnapshotEntered.await(5, TimeUnit.SECONDS));
 
             // Model a replacement owner becoming authoritative while this old finalizer is paused.
             assertTrue(runtime.removeInstance(oldInstance));
-            LanChatListenerInstance replacement =
+            replacementInstance =
                     new LanChatListenerInstance("replacement-primary-path", 77L);
             replacementSocket = new DatagramSocket(0);
             Thread replacementWorker = new Thread(() -> { }, "replacement-primary-listener");
-            assertTrue(replacement.attachSocket(replacementSocket));
-            assertTrue(replacement.attachThread(replacementWorker));
-            assertTrue(runtime.installInstance(replacement));
-            setField(service, "activeLanChatListenerInstance", replacement);
+            assertTrue(replacementInstance.attachSocket(replacementSocket));
+            assertTrue(replacementInstance.attachThread(replacementWorker));
+            assertTrue(runtime.installInstance(replacementInstance));
+            setField(service, "activeLanChatListenerInstance", replacementInstance);
             setField(service, "rescueListenerThread", replacementWorker);
             setField(service, "isListeningForRescue", true);
             setField(service, "rescueSocketRef", replacementSocket);
-            setField(service, "rescueSocketPathFingerprint", replacement.pathFingerprint);
-            setField(service, "multicastLockOwner", replacement);
+            setField(service, "rescueSocketPathFingerprint", replacementInstance.pathFingerprint);
+            setField(service, "multicastLockOwner", replacementInstance);
 
             service.allowStopSnapshot.countDown();
             awaitThreadStopped(oldWorker);
@@ -351,13 +352,16 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
             assertEquals("a stale owner must not charge the replacement's failure budget",
                     0, backoff.failureCount());
             assertNull("a stale owner must not schedule a replacement retry", service.scheduledRetry);
-            assertSame(replacement, getField(service, "activeLanChatListenerInstance"));
+            assertSame(replacementInstance, getField(service, "activeLanChatListenerInstance"));
             assertSame(replacementWorker, getField(service, "rescueListenerThread"));
             assertSame(replacementSocket, getField(service, "rescueSocketRef"));
-            assertSame(replacement, getField(service, "multicastLockOwner"));
+            assertSame(replacementInstance, getField(service, "multicastLockOwner"));
             assertFalse(replacementSocket.isClosed());
         } finally {
             service.allowStopSnapshot.countDown();
+            // This synthetic replacement is only an ownership-race fixture, not a live
+            // Path registration; remove its registry entry before the shared Service teardown.
+            if (replacementInstance != null) runtime.removeInstance(replacementInstance);
             if (replacementSocket != null) replacementSocket.close();
         }
     }
