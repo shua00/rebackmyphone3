@@ -430,7 +430,9 @@ jobs:
           wait_wifi_peer_route() {
             local serial="$1"
             local peer_subnet="$2"
-            local snapshot active active_line route_table
+            local peer_ip="$3"
+            local own_ip="$4"
+            local snapshot active active_line route_table route_get
             for _ in $(seq 1 60); do
               snapshot="$("$ADB" -s "$serial" shell dumpsys connectivity | tr -d '\r')"
               active="$(awk '/Active default network:/ {print $4; exit}' <<< "$snapshot")"
@@ -443,14 +445,45 @@ jobs:
               fi
               sleep 1
             done
-            echo "FATAL_TOPOLOGY: $serial Wi-Fi Network did not install peer IPv4 route $peer_subnet in table wlan0." >&2
+
+            # Emulator 36.5+ can publish the connected IPv4 route in Android
+            # LinkProperties/main while omitting it from the fwmark-selected
+            # wlan0 policy table. Repair only this proven harness inconsistency:
+            # active default is Wi-Fi, its LinkProperties advertise the peer
+            # route on wlan0, and wlan0 owns the expected local IPv4.
+            snapshot="$("$ADB" -s "$serial" shell dumpsys connectivity | tr -d '\r')"
+            active="$(awk '/Active default network:/ {print $4; exit}' <<< "$snapshot")"
+            active_line="$(grep -F "network{$active}" <<< "$snapshot" | head -n 1 || true)"
+            if [[ -n "$active" && "$active_line" == *"Transports: WIFI"* ]] && \
+               grep -Fq "$peer_subnet -> 0.0.0.0 wlan0" <<< "$active_line" && \
+               grep -Eq "inet $own_ip/24" < <("$ADB" -s "$serial" shell ip -4 addr show dev wlan0 | tr -d '\r'); then
+              echo "HARNESS_ROUTE_REPAIR: $serial active Wi-Fi Network=$active advertises $peer_subnet on wlan0 but policy table lacks it."
+              "$ADB" -s "$serial" shell ip route replace "$peer_subnet" dev wlan0 scope link src "$own_ip" table wlan0
+              route_table="$("$ADB" -s "$serial" shell ip route show table wlan0 2>&1 | tr -d '\r')"
+              if grep -Fq "$peer_subnet dev wlan0" <<< "$route_table"; then
+                for mark in 0x10064 0x64; do
+                  route_get="$("$ADB" -s "$serial" shell ip route get "$peer_ip" from "$own_ip" mark "$mark" 2>&1 | tr -d '\r' || true)"
+                  echo "HARNESS_ROUTE_VERIFY: $serial mark=$mark $route_get"
+                  if [[ "$route_get" != *"dev wlan0"* ]]; then
+                    echo "FATAL_TOPOLOGY: $serial fwmark=$mark did not select wlan0 after harness route repair." >&2
+                    echo "$route_table" >&2
+                    capture_network_state "Wi-Fi policy route repair failed ($serial)" "$serial"
+                    return 1
+                  fi
+                done
+                echo "HARNESS_ROUTE_REPAIRED: $serial peer=$peer_ip subnet=$peer_subnet table=wlan0"
+                return 0
+              fi
+            fi
+
+            echo "FATAL_TOPOLOGY: $serial Wi-Fi Network did not install peer IPv4 route $peer_subnet in table wlan0, and safe harness repair preconditions were not met or repair failed." >&2
             echo "$route_table" >&2
             "$ADB" -s "$serial" shell dumpsys connectivity || true
             capture_network_state "Wi-Fi peer route not ready ($serial)" "$serial"
             return 1
           }
-          wait_wifi_peer_route emulator-5554 "$RECEIVER_SUBNET"
-          wait_wifi_peer_route emulator-5556 "$SENDER_SUBNET"
+          wait_wifi_peer_route emulator-5554 "$RECEIVER_SUBNET" "$RECEIVER_IP" "$SENDER_IP"
+          wait_wifi_peer_route emulator-5556 "$SENDER_SUBNET" "$SENDER_IP" "$RECEIVER_IP"
           "$ADB" -s emulator-5554 shell ip route
           "$ADB" -s emulator-5556 shell ip route
           # Record the guest routing tables; the instrumentation test binds sockets to
