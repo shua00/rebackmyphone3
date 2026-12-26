@@ -219,7 +219,9 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
                         break
                     threading.Event().wait(0.02)
                 self.assertTrue(rejected.is_set(), "899-byte bad-HMAC packet not diagnosed")
-                self.assertEqual(2, len([
+                # Only the authenticated 899-byte packet reaches the
+                # received event; the bad-HMAC datagram is rejection-only.
+                self.assertEqual(1, len([
                     1 for name, fields in events
                     if name == "udp_v2_packet_received"
                     and fields.get("bytes") == 899
