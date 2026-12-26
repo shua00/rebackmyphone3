@@ -183,9 +183,40 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
                 valid_ack = receive_packet("chat.ack")
                 self.assertEqual("listener-valid-899", valid_ack.get("message_id"))
 
-                # Same datagram size, invalid HMAC: it must be rejected before
-                # dispatcher submission and must not produce a message ACK.
-                invalid_raw = bytearray(valid_raw)
+                # A real chat.fragment with a full 300-byte payload must also
+                # traverse the listener at the same 899-byte wire length.
+                fragment_message_id = "listener-valid-899-fragment"
+                fragment_packet = fragment_chat_message(
+                    fragment_message_id, receiver_id, "f" * 300,
+                    created_at_ms=1766400000002)[0]
+                fragment_packet.update({
+                    "sender_peer_id": sender_id,
+                    "sender_peer_type": "android",
+                    "service_id": "android-main",
+                })
+                valid_fragment_raw = None
+                for padding_size in range(400):
+                    fragment_packet["display_name"] = "d" * padding_size
+                    candidate = encode_packet(fragment_packet, secret)
+                    if len(candidate) == 899:
+                        valid_fragment_raw = candidate
+                        break
+                    if len(candidate) > 899:
+                        break
+                self.assertIsNotNone(
+                    valid_fragment_raw,
+                    "could not construct a schema-valid 899-byte chat.fragment")
+                self.assertEqual(899, len(valid_fragment_raw))
+                sender.sendto(valid_fragment_raw, listener_addr)
+                fragment_ack = receive_packet("chat.fragment.ack")
+                self.assertEqual(fragment_message_id, fragment_ack.get("message_id"))
+                self.assertEqual(0, fragment_ack.get("fragment_index"))
+                fragment_final_ack = receive_packet("chat.ack")
+                self.assertEqual(fragment_message_id, fragment_final_ack.get("message_id"))
+
+                # Same 899-byte chat.fragment, invalid HMAC: reject before
+                # dispatcher submission and do not emit a fragment/message ACK.
+                invalid_raw = bytearray(valid_fragment_raw)
                 marker = b'"auth":"'
                 auth_start = invalid_raw.index(marker) + len(marker)
                 invalid_raw[auth_start] = (
@@ -203,7 +234,7 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
                         break
                     threading.Event().wait(0.02)
                 self.assertTrue(rejected.is_set(), "899-byte bad-HMAC packet not diagnosed")
-                self.assertEqual(1, len([
+                self.assertEqual(2, len([
                     1 for name, fields in events
                     if name == "udp_v2_packet_received"
                     and fields.get("bytes") == 899
