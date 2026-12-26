@@ -10450,6 +10450,21 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    enum PrimaryListenerStartRecovery { NONE, HANDOFF, BACKOFF_RETRY }
+
+    // Generation change wins over a stop flag caused by resource revocation: the old
+    // admission must hand off to the new path. A same-generation intentional stop is inert.
+    static PrimaryListenerStartRecovery classifyPrimaryListenerStartRecovery(
+            boolean serviceDestroyed, boolean stopRequestedBeforeCleanup,
+            long listenerGeneration, long currentGeneration, boolean retrySameGeneration) {
+        if (serviceDestroyed) return PrimaryListenerStartRecovery.NONE;
+        if (listenerGeneration != currentGeneration) return PrimaryListenerStartRecovery.HANDOFF;
+        if (stopRequestedBeforeCleanup || !retrySameGeneration) {
+            return PrimaryListenerStartRecovery.NONE;
+        }
+        return PrimaryListenerStartRecovery.BACKOFF_RETRY;
+    }
+
     // TS 2026-12-26: package-private lifecycle seams for deterministic tests.
     // Defaults intentionally delegate to the same Thread/Handler operations as before.
     void startLanChatListenerThread(Thread listenerThread) {
@@ -11000,6 +11015,7 @@ public class TrackingService extends Service implements LocationListener {
             }
         }, "LAN-UDP-Listener-" + serviceInstanceId);
         if (!listenerInstance.attachThread(listenerThread)) {
+            boolean stopRequestedBeforeCleanup = listenerInstance.isStopRequested();
             revokeLanChatListenerResource(listenerInstance);
             synchronized (rescueLock) {
                 if (activeLanChatListenerInstance == listenerInstance) {
@@ -11010,6 +11026,12 @@ public class TrackingService extends Service implements LocationListener {
                 }
             }
             lanChatListenerRuntime.removeInstance(listenerInstance);
+            PrimaryListenerStartRecovery recovery = classifyPrimaryListenerStartRecovery(
+                    serviceDestroyed, stopRequestedBeforeCleanup, listenerGeneration,
+                    lanSocketGeneration.get(), false);
+            if (recovery == PrimaryListenerStartRecovery.HANDOFF) {
+                triggerRescueListener();
+            }
             return;
         }
         boolean startAllowed;
@@ -11019,6 +11041,7 @@ public class TrackingService extends Service implements LocationListener {
             if (startAllowed) rescueListenerThread = listenerThread;
         }
         if (!startAllowed) {
+            boolean stopRequestedBeforeCleanup = listenerInstance.isStopRequested();
             revokeLanChatListenerResource(listenerInstance);
             synchronized (rescueLock) {
                 if (activeLanChatListenerInstance == listenerInstance) {
@@ -11029,11 +11052,18 @@ public class TrackingService extends Service implements LocationListener {
                 }
             }
             lanChatListenerRuntime.removeInstance(listenerInstance);
+            PrimaryListenerStartRecovery recovery = classifyPrimaryListenerStartRecovery(
+                    serviceDestroyed, stopRequestedBeforeCleanup, listenerGeneration,
+                    lanSocketGeneration.get(), false);
+            if (recovery == PrimaryListenerStartRecovery.HANDOFF) {
+                triggerRescueListener();
+            }
             return;
         }
         try {
             startLanChatListenerThread(listenerThread);
         } catch (RuntimeException startFailure) {
+            boolean stopRequestedBeforeCleanup = listenerInstance.isStopRequested();
             revokeLanChatListenerResource(listenerInstance);
             synchronized (rescueLock) {
                 if (rescueListenerThread == listenerThread
@@ -11045,7 +11075,27 @@ public class TrackingService extends Service implements LocationListener {
                 }
             }
             lanChatListenerRuntime.removeInstance(listenerInstance);
-            throw startFailure;
+            PrimaryListenerStartRecovery recovery = classifyPrimaryListenerStartRecovery(
+                    serviceDestroyed, stopRequestedBeforeCleanup, listenerGeneration,
+                    lanSocketGeneration.get(), true);
+            if (recovery == PrimaryListenerStartRecovery.HANDOFF) {
+                FileLogger.log(this, "NETWORK",
+                        "Primary Listener start failed after path generation changed; hand off immediately");
+                triggerRescueListener();
+            } else if (recovery == PrimaryListenerStartRecovery.BACKOFF_RETRY) {
+                int failureCount = lanChatListenerRetryBackoff.recordFailure();
+                long retryDelayMs = lanChatListenerRetryBackoff.nextDelayMs();
+                FileLogger.log(this, "UDP", "Primary Listener worker start failed; retry in "
+                        + (retryDelayMs / 1000) + "s, consecutive failures=" + failureCount
+                        + " error=" + startFailure.getClass().getSimpleName());
+                postLanChatListenerRetry(() -> {
+                    boolean needRestart;
+                    synchronized (rescueLock) {
+                        needRestart = !isListeningForRescue && !serviceDestroyed;
+                    }
+                    if (needRestart) triggerRescueListener();
+                }, retryDelayMs);
+            }
         }
     }
 

@@ -118,4 +118,44 @@ public class TrackingServiceListenerLifecycleSeamTest {
             controller.destroy();
         }
     }
+
+
+    @Test
+    public void sameGenerationThreadStartFailureSelectsBoundedBackoff() {
+        assertEquals(TrackingService.PrimaryListenerStartRecovery.BACKOFF_RETRY,
+                TrackingService.classifyPrimaryListenerStartRecovery(
+                        false, false, 7L, 7L, true));
+    }
+
+    @Test
+    public void changedGenerationWinsOverRevocationStopAndSelectsHandoff() {
+        assertEquals(TrackingService.PrimaryListenerStartRecovery.HANDOFF,
+                TrackingService.classifyPrimaryListenerStartRecovery(
+                        false, true, 7L, 8L, true));
+    }
+
+    @Test
+    public void destroyedServiceNeverSchedulesRecovery() {
+        assertEquals(TrackingService.PrimaryListenerStartRecovery.NONE,
+                TrackingService.classifyPrimaryListenerStartRecovery(
+                        true, false, 7L, 8L, true));
+    }
+
+    @Test
+    public void sameGenerationIntentionalStopDoesNotConsumeFailureBudget() {
+        assertEquals(TrackingService.PrimaryListenerStartRecovery.NONE,
+                TrackingService.classifyPrimaryListenerStartRecovery(
+                        false, true, 7L, 7L, true));
+    }
+
+    @Test
+    public void preStartAdmissionLossOnlyHandsOffWhenGenerationChanged() {
+        assertEquals(TrackingService.PrimaryListenerStartRecovery.HANDOFF,
+                TrackingService.classifyPrimaryListenerStartRecovery(
+                        false, false, 7L, 8L, false));
+        assertEquals(TrackingService.PrimaryListenerStartRecovery.NONE,
+                TrackingService.classifyPrimaryListenerStartRecovery(
+                        false, false, 7L, 7L, false));
+    }
+
 }

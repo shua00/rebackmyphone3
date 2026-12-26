@@ -283,6 +283,29 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("lanChatListenerRuntime.getInstance(fingerprint, role) == instance", finally_block)
         self.assertIn("scheduleSecondaryLanChatListenerRetry(path, fingerprint, pathVersion, role)", finally_block)
 
+    def test_primary_listener_start_failure_and_pre_start_handoff_recovery_contract(self):
+        primary = self._method(
+            "private void startRescueListener()",
+            "private void parseResponse(",
+        )
+        self.assertIn("classifyPrimaryListenerStartRecovery(", primary)
+        attach = primary[primary.index("if (!listenerInstance.attachThread(listenerThread))"):
+                        primary.index("boolean startAllowed;")]
+        self.assertIn("PrimaryListenerStartRecovery.HANDOFF", attach)
+        self.assertIn("triggerRescueListener();", attach)
+        start_gate = primary[primary.index("if (!startAllowed)"):
+                             primary.index("try {\n            startLanChatListenerThread")]
+        self.assertIn("PrimaryListenerStartRecovery.HANDOFF", start_gate)
+        self.assertIn("triggerRescueListener();", start_gate)
+        failure_start = primary.index("} catch (RuntimeException startFailure)")
+        failure_end = primary.index("\n    }", failure_start)
+        failure = primary[failure_start:failure_end]
+        self.assertIn("PrimaryListenerStartRecovery.BACKOFF_RETRY", failure)
+        self.assertIn("lanChatListenerRetryBackoff.recordFailure()", failure)
+        self.assertIn("postLanChatListenerRetry(", failure)
+        self.assertNotIn("throw startFailure", failure)
+        self.assertIn("releaseLanMulticastLock(listenerInstance)", primary)
+
     def test_primary_listener_rechecks_destroy_state_before_thread_start_and_socket_bind(self):
         primary = self._method(
             "private void startRescueListener()",
