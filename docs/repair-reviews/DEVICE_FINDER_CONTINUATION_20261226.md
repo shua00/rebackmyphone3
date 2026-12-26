@@ -15,7 +15,7 @@ Receiver ROLE_READY held=true exactOwner=true. Sender held=false is expected for
 
 ## Next short-term work
 1. F51 failure accounting currentization and race matrix.
-2. F46 Thread.start failure recovery, F47 generation handoff, F07 single replaceable retry scheduler dependency audit.
+2. F07 single replaceable retry scheduler dependency audit; F46/F47 are closed on Integration and must not be re-audited as open work.
 3. Selective branch feature convergence based on current Integration deltas and genealogy; no whole-branch merges.
 4. F48 only after complete PathPlan/Primary Admission.
 5. Keep F60/F61 as separate test-only candidates; F61 requires G-M26 and separate PR #21 approval.
@@ -72,3 +72,23 @@ This closes the narrow **seam scaffold** CI/AVD gate only. F51/F46/F47/F07 remai
 - F46/F47 minimal runtime implementation is CI_VERIFIED / DUAL_AVD_REGRESSION_VERIFIED. The five deterministic Java additions test recovery classification; they do not yet force the complete private listener-start path through a Thread.start exception or attach/start race. Keep this narrower test-coverage limitation visible.
 - Benefit/cost: 51 runtime lines (+51/-1), 63 test lines, 3 files; no dependency, extra worker, polling loop or module. See `DEVICE_FINDER_F51_F46_F47_F07_CURRENTIZATION_20261226.md` section 10 for full matrix and timings.
 - F51/F07 remain separate open items. No production branch update, merge, install, deployment, or real-device test.
+
+
+## F46/F47 integration batch closed — current terminal checkpoint (2026-12-26)
+
+> This section supersedes earlier checkpoint statements in this handoff that kept F46/F47's production-entry failure tests open. Those statements remain historical snapshots only.
+
+- Runtime implementation baseline: fb6acc2d50afbce0b860393ab6e9883979b67b49. No production runtime file changed in the final acceptance iterations.
+- Harness route repair commit: a803639910632a67408c5c7d1c12898afec32992, workflow-only +37/-4. It conditionally repairs a missing peer IPv4 route in the emulator's wlan0 policy table only when active Wi-Fi Network, LinkProperties route and local wlan0 address all agree; it verifies fwmark 0x10064 and 0x64 before UDP.
+- Test timing correction: 2150756b1e2194ef1e894e081e8c0f17047be5ea, test-only +2/-1. The worker is joined before asserting termination, eliminating a CountDownLatch/thread-exit race without weakening the assertion.
+- Run #4649 / 51922515158: AVD direct UDP and process/SQLite isolation passed; Build failed only at defaultThreadSeamStartsTheSuppliedThread due to the test race above. This was repaired and retested.
+- Final Run #4650 / 51922925860: tested SHA 2150756b1e2194ef1e894e081e8c0f17047be5ea; 10/10 jobs success. Android unit reports artifact 17902162300: 672 tests, 0 failures, 0 errors, 0 skipped. All four actual startRescueListener() failure/attach production-entry scenarios passed. Debug and slim Release build succeeded.
+- Dual-AVD job 160534238840 reproduced the missing receiver wlan0 policy route, applied the guarded repair, verified both fwmarks route via wlan0, then passed sender/receiver bound-network UDP echo. Process/SQLite job 160534238741 passed both required tests, including receiver process death and fresh Service Epoch recovery.
+- Artifacts: dual-AVD diagnostics 17902631599; process isolation 17902506396; unit reports 17902162300; diagnostic/slim APKs 17902092540.
+- Cost: 2 files, +39/-5 total; workflow +37/-4, test +2/-1. No TrackingService runtime changes, dependencies, new modules, threads, timers, polling or scans. Harness route repair is one-shot and CI-only. No real-device idle-power measurement was made.
+- Status: F46/F47 = IMPLEMENTATION + PRODUCTION-ENTRY FAILURE TESTS + FULL CI + DUAL-AVD REGRESSION VERIFIED on Integration. Not production-synced, not installed outside CI, not OEM/device verified. F51 and F07 remain open and separate.
+- Detailed evidence: docs/repair-reviews/DEVICE_FINDER_F51_F46_F47_F07_CURRENTIZATION_20261226.md §11; workstream record: WORKSTREAM_REGISTER.md §28.
+
+## Next gate
+
+Proceed with F51/F07 only as a separate small batch after refreshing current Integration ancestry and checking the existing lifecycle tests. Preserve F50 exact-owner MulticastLock release, avoid adding another scheduler/worker, and use deterministic callback identity/race tests before any runtime adaptation. No whole-branch merge or production promotion.
