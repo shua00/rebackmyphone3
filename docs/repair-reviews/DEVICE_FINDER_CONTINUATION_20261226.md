@@ -274,3 +274,12 @@ Refresh the remaining candidate queue by ancestry and workstream registration, t
 - Production authority HEAD remains `441f4edb8390b8ad83a3cf32fb1a35ec123c9e69`; no Production runtime change, merge, PR close, deployment, APK install, service restart or real-device/OEM test.
 - F65 is the LAN ingress readiness slice only. The INIT-04 Core startup worker / Core READY increment remains unabsorbed and is now the next narrow read-only audit; reuse the existing one-shot `startupThread` if technically possible, and do not introduce a second worker/scheduler.
 - Cold-start prompt v4.2 was not edited. Progress authority is the Integration `WORKSTREAM_REGISTER.md` and LAN P2P technical progress ledger; this continuation is only a concise handoff pointer.
+
+
+## Latest handoff refresh — 2026-12-26 (INIT-04 Core startup readiness read-only audit)
+
+- F65 remains closed on exact tested SHA `b7edfa6a009db60182589364add7c4ff00b05dfb`; Build #4698 / Run `51955451274` passed 10/10 Jobs, Android 705 tests with zero failures/errors/skips, API30 process/SQLite and dual-AVD UDP smoke passed.
+- Integration review baseline before this documentation-only audit: `7b129f8ca311e28e46a8953ffdc0e227c866d0fe`; Production authority HEAD: `441f4edb8390b8ad83a3cf32fb1a35ec123c9e69`.
+- The INIT-04 candidate Core startup increment is `READ_ONLY_REVIEWED / ADAPTATION_REQUIRED`, not absorbed. It adds persistent startup state and retry/selfHeal semantics; audit found foreground-promotion ordering, missing retry cap, missing SharedPreferences assertions, possible stale-writer check/commit race, and missing full-worker success proof.
+- Next gate: obtain explicit approval for a narrow Core readiness adaptation before any runtime/test change. Reuse the existing one-shot startupThread; no second worker/scheduler; define bounded event-driven retry; keep Core READY independent from F65 LAN READY.
+- Cold-start prompt remains unchanged; it is generic. Dynamic state is maintained in WORKSTREAM_REGISTER, LAN P2P progress, and this handoff; detailed findings are in the dedicated audit review.

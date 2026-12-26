@@ -2906,3 +2906,13 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 详细审计和逐项 Run 失败—修复证据见 `docs/repair-reviews/DEVICE_FINDER_F65_LAN_LISTENER_READINESS_20261226.md`；批次状态见 `docs/WORKSTREAM_REGISTER.md` §1306。
 - 下一项：窄审计 INIT-04 候选中尚未吸收的 Core startup readiness 状态增量。当前 Integration 已有 one-shot `startupThread`，先确认能否复用现有 worker 发布状态，不引入第二 worker/scheduler；若需改变启动架构则另行决策。F02、optional-AP ambiguity、F48、F49、F51/F07 等已关闭项不重复吸收。
 
+
+
+## 3.52 INIT-04 Core startup readiness selective audit (2026-12-26)
+
+- Integration F65 already provides a separately persisted LAN ingress state; Core Service readiness remains a distinct, not-yet-implemented Integration capability.
+- Read-only candidate review: `test/lan-p2p-recovery-init04-integration-20261217` HEAD `e2e72ea1e1b509f35fbc48379a6ec61fa4576908`; historical Run #4029 tested SHA `6bd346eb9cbd642e920212b5c62a048d19ce18f4`. Relevant startup method bodies and named startup test bodies remain text-identical, but the candidate branch is 58 commits ahead and has no current whole-branch CI result.
+- Candidate benefits: persisted Core stage/outcome/failure, explicit Core READY gate, startup-worker/selfHeal coalescing, and retry on a later existing wake. It does not need LAN READY to publish Core READY.
+- Adaptation required: move preference access after foreground promotion; specify a finite event-driven startup retry budget; test actual SharedPreferences persistence; serialize old/new Service writer ownership; prove full-worker Core READY with LAN UNAVAILABLE_NO_PATH; add production-entry selfHeal coalescing regression.
+- No runtime/test/workflow changes. One existing startup worker only; no added periodic timer, polling, scan, Listener, Socket, WakeLock or MulticastLock. Startup commits and repeat event-triggered attempts are non-idle costs; no power measurement.
+- Status: `READ_ONLY_REVIEWED / ADAPTATION_REQUIRED`. Implementation is a separate persistent-state/retry-semantics decision and requires explicit approval. Detailed report: `DEVICE_FINDER_INIT04_CORE_STARTUP_READINESS_AUDIT_20261226.md`.

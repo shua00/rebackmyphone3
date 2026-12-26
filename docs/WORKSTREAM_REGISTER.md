@@ -949,3 +949,15 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **Production 边界：** Production authority HEAD `441f4edb8390b8ad83a3cf32fb1a35ec123c9e69` 未修改。无 PR merge、无部署、无 APK 安装、无服务重启、无真机/OEM 验收。
 - **下一项唯一主任务：** ancestry-first selective convergence；窄审计 INIT-04 候选中尚未吸收的 Core startup readiness 状态增量。当前 Integration 已有 one-shot `startupThread`，先确认能否复用现有 worker 发布状态，不得引入第二 worker/scheduler。F02、optional-AP ambiguity、F48、F49、F51/F07 等已关闭项不得重复吸收。
 
+
+
+## 1307. INIT-04 Core startup readiness selective audit — 2026-12-26
+
+- **Status:** `READ_ONLY_REVIEWED / ADAPTATION_REQUIRED`; no runtime/test/workflow changes.
+- **Baseline:** Integration review HEAD `7b129f8ca311e28e46a8953ffdc0e227c866d0fe`; F65 remains closed on tested code/test SHA `b7edfa6a009db60182589364add7c4ff00b05dfb`, Build #4698 / Run `51955451274`, 10/10 Jobs success, Android 705 tests / 0 failures / 0 errors / 0 skipped.
+- **Candidate:** `test/lan-p2p-recovery-init04-integration-20261217` HEAD `e2e72ea1e1b509f35fbc48379a6ec61fa4576908`; historical Build #4029 / Run `49858388723` tested `6bd346eb9cbd642e920212b5c62a048d19ce18f4`, 10/10 success. Candidate is 58 commits ahead of that tested SHA; targeted startup method bodies/tests are unchanged, but the current candidate branch as a whole has no corresponding current full-CI claim.
+- **Increment:** Core startup stage/outcome/failure persistence, Service-instance writer ownership, startupReady, one-shot worker lifecycle gate, selfHeal coalescing and event-triggered full-startup retry. F65 already provides the separate LAN ingress state; Core READY must not depend on LAN READY.
+- **Adaptation blockers:** (1) candidate reads/writes startup SharedPreferences before foreground promotion; (2) startup retries have no startup-specific attempt cap/backoff; (3) tests named “persisted” do not read persisted startup keys; (4) stale-writer owner check and commit are not serialized across Service instances; (5) no full worker success test proves Core READY with LAN UNAVAILABLE_NO_PATH; (6) selfHeal helper tests need a production-entry concurrency regression.
+- **Resource review:** one existing one-shot worker, no new scheduler/timer/polling/scan/Listener/Socket/lock lifetime. Stage persistence adds startup-time disk commits; repeated event-triggered full retries can repeat initialization. No idle-power measurement.
+- **Decision:** do not absorb as-is or copy the candidate TrackingService. A minimal Integration adaptation may reuse the existing startupThread, but it introduces a new persistent Core readiness model and retry semantics; obtain explicit approval before implementation.
+- Detailed evidence: `docs/repair-reviews/DEVICE_FINDER_INIT04_CORE_STARTUP_READINESS_AUDIT_20261226.md`.
