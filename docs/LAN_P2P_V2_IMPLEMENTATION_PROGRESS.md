@@ -2904,5 +2904,5 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - INIT-04 的 Core startup worker / Core READY 改造仍未吸收；F65 的 READY 只代表 LAN ingress 能力，不等于 Service 全部初始化完成、Peer 在线或聊天投递成功。
 - Production authority HEAD `441f4edb8390b8ad83a3cf32fb1a35ec123c9e69` 未修改。无 PR merge、无部署、无 APK 安装、无服务重启、无真机/OEM 验收。
 - 详细审计和逐项 Run 失败—修复证据见 `docs/repair-reviews/DEVICE_FINDER_F65_LAN_LISTENER_READINESS_20261226.md`；批次状态见 `docs/WORKSTREAM_REGISTER.md` §1306。
-- 下一项：刷新分支谱系后，窄审计 P0 Primary Ingress F48 / AP 候选增量；不整分支合并，不重复吸收当前 F02/F46/F47/F50/F51 已有机制。
+- 下一项：窄审计 INIT-04 候选中尚未吸收的 Core startup readiness 状态增量。当前 Integration 已有 one-shot `startupThread`，先确认能否复用现有 worker 发布状态，不引入第二 worker/scheduler；若需改变启动架构则另行决策。F02、optional-AP ambiguity、F48、F49、F51/F07 等已关闭项不重复吸收。
 
