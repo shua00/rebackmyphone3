@@ -160,3 +160,21 @@ Device Finder 目前采用“生产治理权威 + Integration 日常集成”的
 5. 只有在独立读取者能按入口找到所需内容、恢复结果无关键错误、并能识别未知项时，才可标记 `COLD_START_REHEARSAL_PASSED`。仅更新提示词不等于演练通过。
 
 **现在开始：**先读取并核验上述权威文档和 GitHub 当前事实，再汇报恢复摘要；不要直接开始代码修改。
+
+
+## 10. Conditional resume route — 44-branch convergence programme (2026-12-27)
+
+When the user's selected task is Device Finder's 44-branch convergence, use the following programme-specific route **in addition to**, not instead of, the generic dual-branch cold-start process above:
+
+1. Read Production `GOVERNANCE_MASTER.md` §4.10 and Production `WORKSTREAM_REGISTER.md` §1311 for current global priority, authorization and the programme pointer.
+2. Read Integration `WORKSTREAM_REGISTER.md` §1311.
+3. Read the canonical Integration plan: `docs/repair-reviews/DEVICE_FINDER_44_BRANCH_CONVERGENCE_COMPLETION_PLAN_20261227.md`.
+4. Read the Integration second-pass audit: `docs/repair-reviews/DEVICE_FINDER_44_BRANCH_SECOND_PASS_AUDIT_20261227.md`, plus its linked convergence map and cumulative audit ledger.
+5. Refresh live Production/Integration HEADs and the source branch/PR refs, current file Blobs, PR base/head, tested SHAs and all relevant Actions job conclusions. Historical snapshots in the plan are audit anchors, not current state.
+6. Recover the exact BC batch status from Integration WORKSTREAM_REGISTER and the canonical plan. Check whether a previous write/action succeeded before retrying it. Resume only the first incomplete batch and one batch at a time.
+7. The plan's initial resume target is BC-01 (RS/CH F54/F56/F57/F55 currentization), but a verified dependency, user priority change, or new security/regression evidence may require a documented reorder.
+8. Do not reuse F62/F63 for Cross-Platform three-service E2E or Python Recovery Worker: those IDs already identify closed Integration Peer×Path slices. Use the descriptive feature names in the plan until the authoritative ledger assigns unique IDs.
+9. Treat plan existence as documentation only. It does not authorize implementation, tests/workflows/schema/build changes, PR merge/closure, Production promotion, branch deletion, deployment, APK installation, service restart or device operation. Follow the existing explicit-authorization gates.
+10. At interruption, update the Integration batch record and handoff with exact refs/Blobs, completed steps, tested SHA/Run/all job conclusions, blockers, energy/resource assessment, authorization and the next single action.
+
+The canonical plan, not this generic prompt, owns the detailed technical batch steps and exit criteria. If the plan or linked audit is missing, do not reconstruct it from chat; report the missing source and recover it from GitHub.
