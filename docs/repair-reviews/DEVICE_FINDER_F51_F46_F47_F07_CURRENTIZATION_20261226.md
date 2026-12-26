@@ -160,6 +160,8 @@ These are implementation acceptance requirements, not evidence that the tests or
 
 ## 11. F46/F47 production-entry failure-path tests and E4 harness route repair — terminal evidence (2026-12-26)
 
+> 本节更新并 supersede §10 中“缺少真实 startRescueListener() failure side-effect test”的残余项：新增的四个生产入口 Robolectric 场景已在 Run #4650 全部通过；§10 保留为此前验收时点的历史记录。
+
 ### CI and Android unit tests
 
 - E4 harness route-preflight commit: `a803639910632a67408c5c7d1c12898afec32992` (workflow only; `.github/workflows/build.yml` +37/-4).
