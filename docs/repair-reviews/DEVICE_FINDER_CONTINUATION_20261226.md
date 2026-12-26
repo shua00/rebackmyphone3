@@ -268,7 +268,7 @@ Refresh the remaining candidate queue by ancestry and workstream registration, t
 
 ## Latest handoff refresh — 2026-12-26 (F65 LAN Listener ingress readiness closeout)
 
-- F65 final Integration code/test SHA: `b7edfa6a009db60182589364add7c4ff00b05dfb`; current Integration HEAD after documentation-only commits: `95fc39442b71e111ba58293fcb54d2ed02e63b5b`.
+- F65 final Integration code/test SHA: `b7edfa6a009db60182589364add7c4ff00b05dfb`; Integration documentation baseline at this handoff refresh: `4cbb111e1e3a9a4210d1786a5f00065fd5b0627a` (seven documentation-only commits after the F65 tested code/test SHA).
 - Build #4698 / Run `51955451274` tested the exact F65 final SHA and completed 10/10 jobs success. Android unit reports: 705 tests / 0 failures / 0 errors / 0 skipped. Debug and slim Release builds passed; API30 process/SQLite isolation and dual-AVD direct UDP passed.
 - E4 Gate 1 #167 / Run `51954664032` passed on the last runtime SHA `c053fa7dd434ec3d75ff34ebe16e531e031db916`; subsequent changes before the final SHA were tests only.
 - Production authority HEAD remains `441f4edb8390b8ad83a3cf32fb1a35ec123c9e69`; no Production runtime change, merge, PR close, deployment, APK install, service restart or real-device/OEM test.
