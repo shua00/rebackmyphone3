@@ -209,3 +209,13 @@ Refresh the F60 candidate branch ancestry and compare only its remaining increme
 ### Next gate
 
 Refresh the remaining candidate queue by ancestry and workstream registration, then take one bounded dependency-closed batch. F61/PR #21 remains isolated until G-M26 passes and separate explicit approval is given.
+
+
+## Latest handoff refresh — 2026-12-26 (F61 / PR #21 G-M26 gate audit)
+
+- F60 is closed on final tested Integration SHA `1a05bd5acab04a2133bc43f5a2c20a8e1a883a37`; the docs-only closeout commits follow it.
+- PR #21 remains OPEN/unmerged. Its candidate branch is 1 commit ahead / 172 behind current Integration, merge base `69a035faad62d96dd06499d46d29d7de0b2d80d0`; net diff is one UDP listener test (+35/-4) and one workflow-filter line (+1).
+- The 899-byte fragment and bad-HMAC test is useful but does not pass G-M26: invalid packet retains the valid packet's message_id; no explicit no-ACK assertion or no-Inbox-row assertion exists for a distinct invalid ID. Existing Integration test has the same gap.
+- Next isolated gate: G-M26 must prove unique invalid message_id, no fragment/chat ACK, no Inbox/received-message row, and successful subsequent valid packet. Do not absorb PR #21 during this gate.
+- After G-M26 passes, pause for separate explicit approval before any PR #21 absorption. No branch-wide merge, runtime/protocol change, Production change, deployment or device operation.
+
