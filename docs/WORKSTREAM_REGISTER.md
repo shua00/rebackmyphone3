@@ -961,3 +961,18 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **Resource review:** one existing one-shot worker, no new scheduler/timer/polling/scan/Listener/Socket/lock lifetime. Stage persistence adds startup-time disk commits; repeated event-triggered full retries can repeat initialization. No idle-power measurement.
 - **Decision:** do not absorb as-is or copy the candidate TrackingService. A minimal Integration adaptation may reuse the existing startupThread, but it introduces a new persistent Core readiness model and retry semantics; obtain explicit approval before implementation.
 - Detailed evidence: `docs/repair-reviews/DEVICE_FINDER_INIT04_CORE_STARTUP_READINESS_AUDIT_20261226.md`.
+
+
+## 1308. Integration F66 — Core startup readiness selective absorption closeout — 2026-12-26
+
+- **状态：** `CLOSED_WITH_EVIDENCE`（Integration only）；不表示 Production promotion、部署或设备验收。
+- **基线 / 最终代码测试 SHA：** 基线 `50209af457d1a067091b8b0de60d6cded8f9d71e`；最终 F66 代码/测试树 `cda257f706b5eeb2dae74fda826bb78a14cf77cf`，7 commits ahead / 0 behind。
+- **实现范围：** Core startup readiness 与 F65 LAN Listener ingress readiness 分离；复用既有 one-shot `startupThread`；前台提升后访问 startup SharedPreferences；持久化 stage/outcome/failure/Service owner/attempt；每 Service instance 最多两次尝试；已有 selfHeal event 驱动恢复并 coalesce；通过 process-wide lock 串行化 owner handoff、worker admission 与持久化写入。
+- **代码成本：** 3 files，合计 +561/-7。Runtime `TrackingService.java` +203/-3；新增 `TrackingServiceCoreStartupReadinessTest.java` +351；Python source contract `tests/test_lan_p2p_core.py` +7/-4。无协议、SQLite schema、依赖、Python 服务 runtime 或 workflow 改动。
+- **Build #4705：** Run `51962711255`，精确 SHA `cda257f706b5eeb2dae74fda826bb78a14cf77cf`，10/10 Jobs success；Android 712 tests / 0 failures / 0 errors / 0 skipped；F66 专项 7 tests 全通过。Debug/Release build、API30 process/SQLite isolation、dual-AVD direct UDP smoke、Python、Windows socket binding、three-node simulation、Rescue2 Windows/Linux validation 均通过。
+- **E4 Gate 1 #170：** Run `51962680859`，runtime SHA `383b88c762b8b91a2ed70c58d961b2cf6bd3e60c`，Attempt 2 终态成功。两个独立冷启动 AVD 的生产 UDP delivery 通过。Attempt 1 同 SHA 曾触发 Wi-Fi-loss Path Revision assertion；未改断言，同 SHA Attempt 2 通过，保留其时序敏感/偶发风险，不宣称竞态绝不可能。E4 runtime `TrackingService.java` blob 与 Build #4705 最终树一致，后续差异仅测试/静态 contract。
+- **收益：** 明确且持久化 Core readiness；无 LAN path 时 Core 仍可 READY；启动失败和重试状态可诊断；重试有界；避免重复 selfHeal wake；旧 Service instance 无法越权发布状态或 admission worker。
+- **能耗/资源：** 事件驱动 one-shot；无第二 worker、scheduler、periodic timer、polling、scan；无新增 Listener/Socket/WakeLock/MulticastLock 生命周期；持久化仅在 startup transition。未测 idle CPU/wakeups/network traffic/battery，不声称实测近零能耗。VPN/mobile/hotspot/OEM 组合路径未由本批 E4 专项覆盖。
+- **详细 review：** `docs/repair-reviews/DEVICE_FINDER_F66_CORE_STARTUP_READINESS_20261226.md`。
+- **Production 边界：** Production runtime untouched；无 merge/promotion/deploy/install/service restart/real-device test。PR #22 closed/unmerged；临时远程 source branch 尚未删除（当前工具不支持删除），不再作为工作线。
+- **下一项：** 重新按 Git ancestry 刷新候选队列，选择一个依赖闭合的下一批；继续仅在 Integration 工作，不新建分支。
