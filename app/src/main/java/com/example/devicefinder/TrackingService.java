@@ -3507,12 +3507,17 @@ public class TrackingService extends Service implements LocationListener {
                     FileLogger.logD("CHAT", "Wi-Fi LAN fingerprint unavailable; retaining verified peer routes");
                     return;
                 }
+                final boolean fingerprintUnchanged;
                 synchronized (rescueLock) {
                     String previous = wifiLanFingerprint;
-                    if (previous == null || previous.equals(current)) {
-                        wifiLanFingerprint = current;
-                        return;
-                    }
+                    fingerprintUnchanged = previous == null || previous.equals(current);
+                    if (fingerprintUnchanged) wifiLanFingerprint = current;
+                }
+                if (fingerprintUnchanged) {
+                    // PathPlan may have changed from empty to non-empty while the STA
+                    // fingerprint stayed the same (for example, an AP interface appeared).
+                    wakeAbsentPrimaryListenerAfterPathEvent(reason);
+                    return;
                 }
                 final DatagramSocket oldSocket =
                         retireActivePrimaryListenerForRestart(true, current);
@@ -3546,6 +3551,7 @@ public class TrackingService extends Service implements LocationListener {
         synchronized (lanPathReconcileLock) {
             ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
             refreshLanChatListenerPathPlan(cm, "user requested device refresh");
+            wakeAbsentPrimaryListenerAfterPathEvent("user requested device refresh");
             refreshLanTransferTcpListener("user requested device refresh");
             for (LanTransferDiscovery discovery : lanTransferDiscoveries.values()) discovery.announceNow();
             sendBroadcast(new Intent("ACTION_LAN_TRANSFER_PEERS_UPDATED").setPackage(getPackageName()));
@@ -4886,6 +4892,8 @@ public class TrackingService extends Service implements LocationListener {
                     if (cm != null) {
                         String reason = "hotspot/tethering event: " + action;
                         refreshLanChatListenerPathPlan(cm, reason);
+                        // AP-only plans may appear without changing the STA fingerprint.
+                        wakeAbsentPrimaryListenerAfterPathEvent(reason);
                         // OEM hotspot interfaces may not surface as ConnectivityManager
                         // Networks, so the broadcast must also reconcile transfer resources.
                         refreshLanTransferTcpListener(reason);
@@ -6627,6 +6635,8 @@ public class TrackingService extends Service implements LocationListener {
                 FileLogger.logD("UDP", "Primary Listener start deferred: no validated LAN path; waiting for network event");
                 return;
             }
+            // Event wake must not bypass the existing bounded same-generation failure backoff.
+            if (hasPendingLanChatListenerRetry()) return;
             boolean alreadyListening;
             synchronized (rescueLock) {
                 alreadyListening = isListeningForRescue;
@@ -10507,6 +10517,12 @@ public class TrackingService extends Service implements LocationListener {
         return handler.postDelayed(retryCallback, delayMs);
     }
 
+    private boolean hasPendingLanChatListenerRetry() {
+        synchronized (lanChatListenerRetryLock) {
+            return pendingLanChatListenerRetry != null;
+        }
+    }
+
     void cancelLanChatListenerRetry() {
         synchronized (lanChatListenerRetryLock) {
             Runnable pending = pendingLanChatListenerRetry;
@@ -10552,6 +10568,17 @@ public class TrackingService extends Service implements LocationListener {
 
     void requestLanChatListenerHandoff() {
         triggerRescueListener();
+    }
+
+    /** Event-only wake for an absent primary after a complete non-empty PathPlan is published. */
+    void wakeAbsentPrimaryListenerAfterPathEvent(String reason) {
+        synchronized (lanPathReconcileLock) {
+            if (serviceDestroyed || !lanChatPathPlanReady) return;
+            LanChatListenerPathPlan currentPlan = lanChatListenerPathPlan;
+            if (currentPlan == null || currentPlan.primary() == null) return;
+            FileLogger.logD("UDP", "Path event may wake absent Primary Listener reason=" + reason);
+            triggerRescueListener();
+        }
     }
 
     private void startRescueListener() {

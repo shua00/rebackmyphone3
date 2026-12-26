@@ -54,5 +54,44 @@ class PrimaryListenerPathAdmissionContractTests(unittest.TestCase):
         self.assertIn("isUsableFingerprint(candidatePathFingerprint)", start)
 
 
+    def test_wifi_fingerprint_unchanged_path_event_can_wake_absent_primary(self):
+        network = self.method(
+            "private void refreshWifiLanTransport(",
+            "private void refreshLanTransferDiscoveryNow(",
+        )
+        self.assertIn("refreshLanChatListenerPathPlan(cm, reason)", network)
+        unchanged = network.index("if (fingerprintUnchanged)")
+        self.assertIn("wakeAbsentPrimaryListenerAfterPathEvent(reason)", network[unchanged:])
+
+    def test_hotspot_and_user_refresh_events_wake_absent_primary(self):
+        hotspot = self.method(
+            "private void registerLanHotspotStateReceiver()",
+            "private void registerNetworkCallback()",
+        )
+        user_refresh = self.method(
+            "private void refreshLanTransferDiscoveryNow()",
+            "private void publishPendingLanPairingSessions()",
+        )
+        self.assertIn("refreshLanChatListenerPathPlan(cm, reason)", hotspot)
+        self.assertIn("wakeAbsentPrimaryListenerAfterPathEvent(reason)", hotspot)
+        self.assertIn("refreshLanChatListenerPathPlan(cm, \"user requested device refresh\")", user_refresh)
+        self.assertIn("wakeAbsentPrimaryListenerAfterPathEvent(\"user requested device refresh\")", user_refresh)
+
+    def test_event_wake_preserves_plan_readiness_and_pending_retry(self):
+        wake = self.method(
+            "void wakeAbsentPrimaryListenerAfterPathEvent(String reason)",
+            "private void startRescueListener()",
+        )
+        trigger = self.method(
+            "private void triggerRescueListener()",
+            "private void sendLocalUdpMessage(",
+        )
+        self.assertIn("lanChatPathPlanReady", wake)
+        self.assertIn("currentPlan.primary()", wake)
+        self.assertIn("hasPendingLanChatListenerRetry()", trigger)
+        self.assertNotIn("handler.postDelayed", wake)
+        self.assertNotIn("scheduleLanChatTask", wake)
+
+
 if __name__ == "__main__":
     unittest.main()

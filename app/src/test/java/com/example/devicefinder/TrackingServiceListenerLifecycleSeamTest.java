@@ -27,6 +27,7 @@ public class TrackingServiceListenerLifecycleSeamTest {
 
     public static class InjectableService extends TrackingService {
         Thread observedThread;
+        int startCount;
         Runnable observedRetry;
         long observedDelayMs;
         final List<Runnable> observedRetries = new ArrayList<>();
@@ -41,6 +42,7 @@ public class TrackingServiceListenerLifecycleSeamTest {
         @Override
         void startLanChatListenerThread(Thread listenerThread) {
             observedThread = listenerThread;
+            startCount++;
             if (changeGenerationBeforeStartFailure) {
                 changeGenerationBeforeStartFailure = false;
                 incrementListenerGeneration(this);
@@ -349,20 +351,33 @@ public class TrackingServiceListenerLifecycleSeamTest {
         }
     }
 
+    private static void awaitStartup(TrackingService service) throws Exception {
+        Thread startup = (Thread) field(service, "startupThread");
+        if (startup != null) {
+            startup.join(5000L);
+            assertFalse("service startup worker must finish before the event-wake fixture is installed",
+                    startup.isAlive());
+        }
+    }
+
+    private static void installSyntheticPrimaryPathPlan(TrackingService service) throws Exception {
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate(
+                "robolectric-primary", (Inet4Address) InetAddress.getByName("192.168.1.8"),
+                24, (Inet4Address) InetAddress.getByName("192.168.1.255"));
+        LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(
+                LanTransferPathSet.select(Collections.<LanNetworkPath>emptyList(),
+                        Collections.singletonList(path), Collections.<String>emptySet()));
+        ((LanPathLifecycle) field(service, "lanPathLifecycle"))
+                .reconcileCompletePlan(Collections.singletonList(path));
+        setField(service, "lanChatListenerPathPlan", plan);
+        setField(service, "lanChatPathPlanReady", true);
+        setField(service, "wifiLanFingerprint", "robolectric-primary-path");
+    }
+
     private static void invokeStartRescueListener(TrackingService service) {
         // Exercise the production primary admission path with a complete synthetic LAN plan.
         try {
-            LanNetworkPath path = LanNetworkPath.localInterfaceCandidate(
-                    "robolectric-primary", (Inet4Address) InetAddress.getByName("192.168.1.8"),
-                    24, (Inet4Address) InetAddress.getByName("192.168.1.255"));
-            LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(
-                    LanTransferPathSet.select(Collections.<LanNetworkPath>emptyList(),
-                            Collections.singletonList(path), Collections.<String>emptySet()));
-            ((LanPathLifecycle) field(service, "lanPathLifecycle"))
-                    .reconcileCompletePlan(Collections.singletonList(path));
-            setField(service, "lanChatListenerPathPlan", plan);
-            setField(service, "lanChatPathPlanReady", true);
-            setField(service, "wifiLanFingerprint", "robolectric-primary-path");
+            installSyntheticPrimaryPathPlan(service);
             java.lang.reflect.Method method = TrackingService.class.getDeclaredMethod("startRescueListener");
             method.setAccessible(true);
             method.invoke(service);
@@ -370,6 +385,73 @@ public class TrackingServiceListenerLifecycleSeamTest {
             throw new AssertionError(failure.getCause());
         } catch (Exception failure) {
             throw new AssertionError(failure);
+        }
+    }
+
+    @Test
+    public void pathEventWakesAbsentPrimaryOnceAfterCompletePlanPublication() throws Exception {
+        ServiceController<InjectableService> controller =
+                Robolectric.buildService(InjectableService.class).create();
+        InjectableService service = controller.get();
+        try {
+            awaitStartup(service);
+            installSyntheticPrimaryPathPlan(service);
+            service.wakeAbsentPrimaryListenerAfterPathEvent("Wi-Fi fingerprint unchanged");
+            assertEquals(1, service.startCount);
+            assertTrue((Boolean) field(service, "isListeningForRescue"));
+            Thread admitted = service.observedThread;
+
+            // A second network/hotspot event must not create a duplicate Listener.
+            service.wakeAbsentPrimaryListenerAfterPathEvent("hotspot callback");
+            assertEquals(1, service.startCount);
+            assertSame(admitted, service.observedThread);
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void pathEventDoesNotWakeBeforeReadinessOrForACompleteEmptyPlan() throws Exception {
+        ServiceController<InjectableService> controller =
+                Robolectric.buildService(InjectableService.class).create();
+        InjectableService service = controller.get();
+        try {
+            awaitStartup(service);
+            setField(service, "lanChatListenerPathPlanReady", false);
+            setField(service, "lanChatListenerPathPlan", null);
+            service.wakeAbsentPrimaryListenerAfterPathEvent("plan not ready");
+            assertEquals(0, service.startCount);
+
+            setField(service, "lanChatListenerPathPlanReady", true);
+            service.wakeAbsentPrimaryListenerAfterPathEvent("complete empty plan");
+            assertEquals(0, service.startCount);
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void pathEventDoesNotBypassPendingFailureBackoff() throws Exception {
+        ServiceController<InjectableService> controller =
+                Robolectric.buildService(InjectableService.class).create();
+        InjectableService service = controller.get();
+        try {
+            awaitStartup(service);
+            installSyntheticPrimaryPathPlan(service);
+            service.scheduleLanChatListenerRetry(30_000L);
+            Runnable scheduledRetry = service.observedRetry;
+            assertNotNull(scheduledRetry);
+
+            service.wakeAbsentPrimaryListenerAfterPathEvent("same-fingerprint network callback");
+            assertEquals(0, service.startCount);
+            assertSame(scheduledRetry, service.observedRetry);
+
+            // The existing retry identity remains authoritative until its own callback fires.
+            scheduledRetry.run();
+            assertEquals(1, service.handoffRequests);
+            assertEquals(0, service.startCount);
+        } finally {
+            controller.destroy();
         }
     }
 
