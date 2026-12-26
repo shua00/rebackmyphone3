@@ -89,3 +89,41 @@ Run #10 showed similar setup/build times: host libraries 17s, Emulator/image ins
 ## Batch boundary
 
 This is a read-only audit report. No production code, tests, workflow YAML, build configuration, AVD settings, branch topology, or device state was changed. No workflow was cancelled or rerun. P0 remains IN_PROGRESS until the Gate1 runs are terminal and missing phase timings are instrumented or otherwise evidenced.
+
+
+---
+
+## 2026-12-26 Addendum — F49 Gate Completion and AVD Tool Follow-up
+
+### New terminal evidence
+
+| Lane | Run | Exact head SHA | Terminal result |
+|---|---:|---|---|
+| Build APK #4636 | `51893082582` | `58eb95bc33d2544e2a2a564d9e9f8f3c5a7d305b` | success; 10/10 Jobs |
+| E4 Gate 1 #135 | `51893082578` | `58eb95bc33d2544e2a2a564d9e9f8f3c5a7d305b` | success; 1/1 Job |
+
+Build artifact `17890521736` contains 100 JUnit XML suites: 656 tests, 0 failures, 0 errors, 0 skipped. F49's `TrackingServiceReportFailureIsolationTest` is 1/1 passing.
+
+Gate1 artifact `17889749134` confirms both sender and receiver roles passed `productionLongMessageDeliveryAcrossIndependentAvds`; sender instrumentation elapsed 20.301s, receiver 17.515s. The suite also passed AVD-N1 Wi-Fi loss/recovery (4.471s) and AVD-N2 callback-burst stability (28.072s). Each of the two sequential 2700-byte messages is asserted as nine fragments, with durable ACK bitmap `111111111`, authenticated final ACK, exact receiver Inbox body, and zero partial fragments. Gate0 topology smoke sender/receiver instrumentation elapsed 0.052s / 1.831s. Process/SQLite isolation Job also succeeded.
+
+### Tool applicability and gap
+
+F49's unique HTTP 503 control-flow isolation is directly and deterministically covered by the Robolectric local-HTTP fixture; duplicating that fixture in AVD would add setup cost without adding hardware/network coverage. The same-SHA Gate1 run remains broad production UDP/network regression evidence, not an HTTP 503-specific AVD test.
+
+The current E4 harness is functionally substantial and already captures network/process/log diagnostics. The remaining measurable gap is **phase-level observability**: parts of boot, network readiness, APK install, receiver readiness, production delivery and cleanup are bundled into long workflow shell steps. Instrumentation test durations alone do not identify which setup phase causes run-to-run variance.
+
+### Next tooling batch: AVD-TOOL-01
+
+Implement instrumentation-only phase timing in the existing Gate1 workflow:
+1. AVD boot and guest boot-complete;
+2. Wi-Fi/IP/network readiness;
+3. APK install on both guests;
+4. receiver role configuration and `ROLE_READY`;
+5. sender production delivery and durable completion;
+6. receiver Inbox/finalization;
+7. N1 Wi-Fi loss/recovery;
+8. N2 callback burst;
+9. teardown/cleanup;
+10. artifact upload/job total where available from Actions metadata.
+
+Emit a machine-readable timing artifact and concise Job Summary. Preserve the existing test assertions, production code path, timeouts, diagnostic-on-failure behavior, cold-boot isolation and guest cleanup. Do not add another harness, reuse guests across independent runs, or optimize SDK caching before measurements justify it. Run the complete Build APK and Gate1 workflows to terminal state after the tooling patch. No production runtime change is part of this tooling batch.

@@ -425,3 +425,21 @@ Continue with PR19 173-row current-baseline currentization. Do not restart compl
 - 当前状态：两个 Runs 均为 `in_progress`；部分 Python/三节点/Windows socket validation Jobs 已 success，Android build/unit test 与 AVD Jobs 尚未到终态。不得提前宣称本轮 CI 通过。
 - F49 销项状态为 `INTEGRATED / CI_PENDING`，不是 `CLOSED`。CI 完成后按精确提交 SHA 记录全部 Job 终态；若失败，定位并修复后重新跑到全绿。E4 Gate 1 仅在完整双 AVD 场景通过后标记 `AVD_VERIFIED`。
 - **唯一下一接续点：持续跟踪 Run #4636 和 #135 至全部 Jobs 终态，重点核对新增 Robolectric report-failure 测试结果；必要时修复并重测。**
+
+
+## 33. 2026-12-26 F49 全部验收完成与 AVD 工具下一批
+
+### F49 最终销项
+- 精确实现 SHA：`58eb95bc33d2544e2a2a564d9e9f8f3c5a7d305b`。
+- Build APK #4636 / Run `51893082582`：completed / success，10/10 Jobs 全部 success。JUnit XML 汇总 656 tests、0 failures、0 errors、0 skipped；`TrackingServiceReportFailureIsolationTest` 定向测试 1/1 pass。
+- E4 Gate 1 #135 / Run `51893082578`：completed / success，1/1 Job success。两侧真实 production UDP instrumentation 均通过；两条 2700-byte、各 9 fragments 的消息完成 durable ACK bitmap `111111111`、authenticated final ACK 和 Inbox 持久化；N1 Wi-Fi loss/recovery 与 N2 NetworkCallback burst 均通过。
+- 证据 artifacts：Build unit tests `17890521736`；Gate1 dual-AVD diagnostics `17889749134`。
+- F49 状态更新为 `CLOSED`，累计台账 §28.4/§28.6 已记录完整证据。F49 的 HTTP 503 控制流隔离由确定性 Robolectric 测试直接覆盖；该 fixture 不需要复制到 AVD。Gate1 是同 SHA 的生产 UDP/Network lifecycle regression，不声称为 HTTP 503 专项 AVD 测试。
+- F49 不需要额外真机/OEM 验收；没有 production runtime sync、PR merge 或部署。
+
+### AVD 验收工具复核与增强方向
+- 已复核 `E4_AVD_PLATFORM_EFFICIENCY_AUDIT_20261224.md`、Gate1 workflow 与本次 diagnostics artifact；现有双 AVD 工具已覆盖真实 production Listener/Outbox/ACK/Inbox、两条 2700-byte 长消息、Wi-Fi loss/recovery、NetworkCallback burst、独立进程/SQLite 及失败诊断采集。
+- 本次真实 instrumentation 时间：sender 20.301s、receiver 17.515s、N1 4.471s、N2 28.072s；但 workflow 仍把 guest boot、network readiness、APK install、receiver readiness、sender/receiver delivery 等阶段部分合并在长 shell step 中，缺少统一 phase timing summary。
+- **AVD-TOOL-01（下一批，instrumentation-only）**：在现有 E4 Gate1 workflow 中加入阶段计时和机器可读 timing artifact/Job Summary，至少区分 AVD boot/readiness、network/IP readiness、APK install、receiver ROLE_READY、sender production delivery、receiver finalization、N1、N2、cleanup、artifact upload。保持当前所有断言、超时、失败分类、诊断采集和 clean-boot 行为不变；不改生产 runtime、不引入第二套 AVD harness、不先做 SDK cache 优化。先在 Integration 单批实施，完整 CI/双 AVD 到终态并核对 timings 后再决定后续缓存/复用优化。
+- F50 Primary Listener Lock timing 暂不启动；先完成 AVD-TOOL-01，以免同时改动两个批次。
+- **唯一下一接续点：只读拆解 `.github/workflows/e4-gate1-dual-avd.yml` 的阶段边界与清理路径，形成 AVD-TOOL-01 最小 patch 设计；确认计时不会改变执行顺序/失败语义后，再集中实施一个批次。**

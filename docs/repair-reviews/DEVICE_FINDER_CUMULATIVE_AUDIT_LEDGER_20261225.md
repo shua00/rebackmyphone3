@@ -2537,7 +2537,7 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 ### 28.4 当前销项记录（初始化）
 | Feature | 来源 | 功能切片 / 吸收边界 | 处置 | 当前状态 | 集成/CI/验收证据 | 未关闭项 / 下一动作 |
 |---|---|---|---|---|---|---|
-| F49 | `test/p0-primary-listener-20261215`（P0 Primary Listener；与 Cross-Platform 平行） | 仅移除 `sendReport()` failure 分支对 `triggerRescueListener()` 的调用；保留 `consecutiveFailures`、`fetchRemoteConfig()`、report queue/retry、过载退避、overrideUrl 和所有独立 Network/Hotspot/Path admission。不得整分支/整文件替换。 | `PARTIAL`（计划选择性吸收） | `INTEGRATED / CI_PENDING` | 适配审查基线 TrackingService Blob `9a5cc9075b8cb39fc27b44c8a13276e505bd76b9`；实现提交 `58eb95bc33d2544e2a2a564d9e9f8f3c5a7d305b`；runtime Blob `479e82de7686f0d8129ac629ad8ca0a800c5faac`；新增测试 Blob `6806815fd33b2e979cec6602e544a2c2aac21aa1`；用户于 2026-12-26 明确批准。Build APK Run `4636`（ID `51893082582`）与 E4 Gate 1 Run `135`（ID `51893082578`）已触发，尚未终态。 | 必须跟踪两个 Runs 的全部 Jobs；重点确认 `testDebugUnitTest`、Android instrumentation、双 AVD 验收结果。未到终态前不得标记 CI/AVD verified 或 CLOSED。 |
+| F49 | `test/p0-primary-listener-20261215`（P0 Primary Listener；与 Cross-Platform 平行） | 仅移除 `sendReport()` failure 分支对 `triggerRescueListener()` 的调用；保留 `consecutiveFailures`、`fetchRemoteConfig()`、report queue/retry、过载退避、overrideUrl 和所有独立 Network/Hotspot/Path admission。不得整分支/整文件替换。 | `PARTIAL`（选择性吸收已完成） | `CLOSED`（2026-12-26） | 适配审查基线 TrackingService Blob `9a5cc9075b8cb39fc27b44c8a13276e505bd76b9`；实现提交 `58eb95bc33d2544e2a2a564d9e9f8f3c5a7d305b`；runtime Blob `479e82de7686f0d8129ac629ad8ca0a800c5faac`；新增测试 Blob `6806815fd33b2e979cec6602e544a2c2aac21aa1`。Build APK Run #4636 / `51893082582`：10/10 Jobs success；`testDebugUnitTest` 共 656 tests、0 failures/errors/skips，F49 定向测试 1/1 通过。E4 Gate 1 Run #135 / `51893082578`：1/1 Job success；双 AVD 两条 2700-byte/9-fragment 消息完整交付、durable ACK bitmap 与 final ACK、Inbox/fragment cleanup；AVD-N1 Wi-Fi loss/recovery、AVD-N2 callback burst 通过。 | F49 专属 HTTP 503→remote-config fetch→不启动 Primary Listener 的因果断言由 Robolectric 定向测试覆盖；该 HTTP fixture/副作用断言不需要再复制到 AVD。Gate1 是同一 SHA 的生产 UDP/网络生命周期回归，不把它误称为 HTTP 503 专项 AVD 测试。无剩余 F49 阻塞项；不需要真机/OEM 验收。 |
 
 ### 28.5 迁移规则与防重复
 - 本表先为当前执行中的 F49 建立完整生命周期记录；不把历史 F01–F52 的旧状态自动推定为已关闭。
@@ -2545,3 +2545,12 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 - 已完成批次（P19、NSP-01/02、ZL03 A/B/D、ZL04、BATCH-AVD-01、PR20 等）沿用原有详细证据，不重新执行；需要纳入销项闭环视图时，只做证据引用映射，不重跑审计/测试。
 - 对尚未逐项审完的 44 分支独有增量，状态必须保持 `UNREVIEWED` 或当前真实审查状态，不得因本表建立而整体改成已销项。
 - 所有功能必须有唯一 Feature ID；同一功能跨分支重实现时，通过来源关系/实现证据关联，不重复创建语义相同的吸收任务。
+
+
+### 28.6 F49 销项关闭证据（2026-12-26）
+
+- **最终状态：`CLOSED`**。关闭依据为精确实现提交 `58eb95bc33d2544e2a2a564d9e9f8f3c5a7d305b` 的所有适用 CI Jobs 到终态且成功，定向回归与现有 E4 双 AVD 生产网络验收均通过。
+- Build APK #4636：Run ID `51893082582`，head SHA 与实现提交一致；started `2026-12-26T03:53:19Z`，completed success（最后更新 `03:57:44Z`）；10/10 Jobs success。Android unit-test artifact `17890521736`，209 个文件；100 个 JUnit XML suites 汇总 656 tests、0 failures、0 errors、0 skipped。新增 `TrackingServiceReportFailureIsolationTest#httpReportFailureFetchesRemoteConfigWithoutStartingPrimaryListener` 为 1/1 pass。
+- Gate 1 #135：Run ID `51893082578`，同一 head SHA；completed success（`03:57:29Z`），1/1 Job success。Artifact `17889749134` 包含 sender/receiver instrumentation logs、网络状态、Traffic counters、N1/N2 诊断。两侧 `productionLongMessageDeliveryAcrossIndependentAvds` 均通过；sender 20.301s、receiver 17.515s。两条 2700-byte 消息各为 9 fragments，sender 断言 durable ACK bitmap `111111111` 和 authenticated final ACK；receiver 断言完整 SQLite Inbox body、partial fragment count 为 0。AVD-N1 Wi-Fi loss/recovery 4.471s、AVD-N2 callback burst 28.072s 均通过。Gate0 topology smoke sender/receiver 分别 0.052s / 1.831s；Debug process/SQLite isolation Job success。
+- **AVD 适用性判定**：F49 的独有行为是本地 HTTP report 失败后的控制流隔离；本地 HTTP fixture + Robolectric 能直接、确定性地断言 503、config GET 仍执行、failure counter 保留、Primary Listener 未被创建。把这个 HTTP fixture 再搬入 AVD 不增加必要的网络/硬件覆盖，因此 F49 专项 AVD 测试判定为 N/A；同 SHA 的 E4 Gate1 作为生产 UDP Listener/网络路径无回归证据保留，但不冒充 F49 HTTP 503 专项验收。
+- 无生产分支同步、PR 合并或部署；F49 只进入 Integration。回滚边界是 revert 实现提交 `58eb95b`，不影响来源分支历史。
