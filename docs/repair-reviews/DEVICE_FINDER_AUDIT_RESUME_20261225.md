@@ -347,3 +347,13 @@ Continue with PR19 173-row current-baseline currentization. Do not restart compl
 - 44/44 分支 HEAD、谱系和初步 disposition 登记是已完成快照，不等于所有分支增量审计完成。
 - 继承关系图和实际吸收顺序尚未整理完成。
 - 本记录没有批准合并 PR、修改 runtime 或同步生产代码。
+
+
+## 28. 2026-12-26 分支谱系图与渐进收敛路线（第一版）
+
+- 新建路线图：`docs/repair-reviews/DEVICE_FINDER_BRANCH_CONVERGENCE_MAP_20261226.md`。
+- 已整理 INIT-04/Stage0、Primary Snapshot/Multipath、B01/Startup、Build Identity 四条继承链；区分 P0 Primary Listener、R-Discovery、ZL03 Batch A-D、PR21 等平行/独立候选。
+- 远端分支列表刷新为 44 项；当前 integration HEAD 为 `68d0de93265748a88fccc4115b5e37dd9c18fb68`，代码审计基线仍为 `69a035faad62d96dd06499d46d29d7de0b2d80d0`（后续为 docs-only）。本轮未对 44 个分支全部重算 compare，路线图明确标注此限制。
+- 推荐顺序：先小型独立测试/功能增量（F60、F61 分开处理），再 P0 F48-F51 独有 Listener 增量，再逐步推进 B01/Startup、Primary Snapshot/Multipath、Fragment ACK/Retry，最后处理 Cross-Platform/Stage0 大型集成增量与 Python Recovery/Endpoint Authority；Build Identity、Header Tool、Diagnostic Bundle 独立排后。
+- **下一接续点**：只审查 P0 F48-F51 的最小独有增量与 Path Plan/Primary Admission/Listener Lease 前置依赖；不重审 P0 146 个提交或 Cross-Platform 1407 个提交，不重做已完成批次。F60/F61 仍为独立 test-only 候选，不自动吸收。
+- 此路线图是审查和批次排序，不是合并/运行时代码修改授权。
