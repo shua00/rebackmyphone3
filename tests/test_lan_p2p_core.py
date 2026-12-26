@@ -3103,7 +3103,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertLess(finally_block.index("rescueSocketRef = null"),
                         finally_block.index("lanChatBoundWifiNetwork = null"))
         self.assertIn("isListeningForRescue = false", listener)
-        self.assertIn("triggerRescueListener()", listener)
+        self.assertIn("requestLanChatListenerHandoff()", listener)
 
 
     def test_android_udp_listener_guard_is_scoped_to_service_instance(self):
