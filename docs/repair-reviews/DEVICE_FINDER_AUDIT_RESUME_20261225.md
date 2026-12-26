@@ -367,3 +367,35 @@ Continue with PR19 173-row current-baseline currentization. Do not restart compl
 - 推荐小到大顺序：F49（HTTP/report 与 LAN Listener 解耦）→ F50（MulticastLock acquire 时点）→ F51（cleanup 前 stop-intent snapshot + exact Owner/Generation 保护）→ F46/F47/F07（启动失败/预启动 handoff/retry 闭环）→ F48（完整 PathPlan 后事件唤醒缺失 Primary）。F48 依赖 F02 complete PathPlan/Admission；F51 是可信 retry budget 的前置。
 - 当前只完成源码差异与测试契约切分；没有修改 runtime/tests、没有 cherry-pick、没有吸收授权。
 - **唯一下一接续点**：从 F49 最小 slice 开始做当前 integration 适配设计/测试审查；先定位 sendReport failure 分支和相关 Listener admission test，形成精确改动清单，等待用户批准后才实现。不得重审 P0 146 commits 或 Cross-Platform 1407 commits。
+
+
+## 30. 2026-12-26 P0 F49 当前 Integration 适配审查（READ-ONLY）
+
+### 基线与核对对象
+- 当前恢复入口 Blob：`c9c9bec2674ede8fffaa434b046014ad886cbeb9`。
+- Integration `app/src/main/java/com/example/devicefinder/TrackingService.java` Blob：`9a5cc9075b8cb39fc27b44c8a13276e505bd76b9`。
+- 当前已核对的测试：`app/src/test/java/com/example/devicefinder/TrackingServiceLanFallbackIntegrationTest.java` Blob：`cd8c8a2000c4a51bdcdccd6c19dcb2b08c3f2a6a`。
+- 本轮只读；未改 runtime/tests、未提交代码、未触发 CI、未合并 PR。
+
+### F49 精确定位
+- `TrackingService.sendReport(boolean, boolean, String)` 位于 TrackingService.java 约 5338 行。
+- report worker 完成 HTTP 处理并执行资源释放、`reportInFlight=false`、正常上报重排后，在 worker 尾部区分 success/failure。
+- success 分支：回收已确认 command ACK、清零 `consecutiveFailures`、更新 last-success 时间，并在 Service 未销毁时 `fetchRemoteConfig()`。
+- failure 分支当前为：仅在 `overrideUrl == null` 时递增 `consecutiveFailures`；当计数达到 1 且 Service 未销毁时，先调用 `triggerRescueListener()`，再调用 `fetchRemoteConfig()`。
+- 因此 F49 最小差异就是删除 failure 分支中的 `triggerRescueListener()` 调用；保留 `consecutiveFailures` 递增条件、`fetchRemoteConfig()`、report queue、`reportInFlight` 释放、`scheduleNextReport()`、过载退避和所有 overrideUrl 语义。
+- 不应删除/改动 NetworkCallback、Hotspot、PathPlan、Service startup、Heartbeat 等其他拥有独立因果关系的 Listener admission 入口。当前源文件中这些入口仍独立存在。
+
+### 当前测试覆盖观察
+- `TrackingServiceLanFallbackIntegrationTest` 有 13 个测试，覆盖真实 Service 发送入口、Path A→B fallback、Outbox/ACK/窗口推进和 retry wake；它不覆盖 HTTP/report failure 对 Primary admission 的副作用。
+- 本轮尚未确认一个现有测试可直接、确定性地驱动 sendReport 的 HTTP 失败并观察远程配置拉取及 Listener admission。因此不能把现有 LAN fallback 测试误报为 F49 回归覆盖。
+- 新测试应隔离真实 Service startup Listener，使用本地可控 HTTP endpoint 触发非 200/连接失败，并验证失败后没有新增 Primary admission；同时验证 remote-config fetch 仍发生、report retry/requeue 语义保持。需避免把 startup admission 或 Network/Hotspot 事件造成的 Listener 启动误判为 report failure 的副作用。
+- Network/Hotspot/Path 事件触发 Listener 的现有行为应作为保留回归项；测试应验证这些事件仍可独立 admission，而不是通过删除所有 `triggerRescueListener()` 调用来达到单测通过。
+
+### F49 适配结论与边界
+- F49 与当前 Integration 的适配边界清晰，属于低耦合的单调用删除；不需要复制 P0/Cross-Platform 的 TrackingService 文件，也不应借机重构 report pipeline。
+- 预计 runtime 改动仅 1 处；测试改动应围绕 report failure 的因果隔离和既有 retry/config 行为，不引入新的 Listener scheduler、轮询或额外 timer。
+- **状态：`REVIEWED / READY_FOR_IMPLEMENTATION_APPROVAL`，不是已吸收。**
+- 尚未获得本 slice 的 runtime/test 修改授权；不得开始代码修改、提交或合并。
+
+### 唯一下一接续点
+等待用户明确批准 F49 实现。获批后，在 Integration 当前最新 HEAD 上完成一个完整批次：最小 runtime 删除 + 确定性 report-failure 回归测试 + 必要的 Network/Hotspot admission 保留测试；集中提交一次，并跟踪该提交触发的全部 Actions Jobs 至终态。若测试 seam 需要扩大 TrackingService 职责，先改用窄接口/独立组件，不增加第二套 Listener 控制机制。
