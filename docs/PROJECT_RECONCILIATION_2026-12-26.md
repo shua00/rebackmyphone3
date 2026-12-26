@@ -46,3 +46,12 @@
 ## 不得越过的边界
 不整分支合并、不覆盖 TrackingService 整文件、不引入重复 timer/worker 或高频轮询；不放宽认证、不改分片尺寸；不执行未获明确授权的 runtime/test/workflow 修改、PR merge、生产同步、安装、部署或设备操作。
 undefined
+
+## F66 authorization update — 2026-12-26 (supersedes pending-approval wording above)
+
+- User explicitly approved the F66 Core startup readiness adaptation.
+- Isolated implementation branch: `fix/f66-core-startup-readiness-20261226`; PR #22 open/unmerged against Integration.
+- Code/test checkpoint: `b65e0823d06025a1ca866a0769cd9f75849dce3d`; Integration base `50209af457d1a067091b8b0de60d6cded8f9d71e`.
+- Runtime delta +198/-3; new tests +263. Exact-head Build APK and E4 Gate 1 dual-AVD remain unverified; F66 is not closed.
+- Production runtime HEAD remains unchanged. Authorization covers F66 Integration implementation only, not Production merge/promotion.
+- The connected GitHub tooling does not expose workflow_dispatch; exact-head Actions dispatch is the current validation blocker. Detailed evidence and energy review are in the Integration F66 audit.
