@@ -264,3 +264,16 @@ The candidate extends the real UDP listener test to a schema-valid authenticated
 **G-M26 required proof:** distinct message_id on invalid packet; bounded assertion that neither fragment ACK nor chat ACK is emitted; database assertion that no Inbox/received-message row exists for that invalid ID; then a subsequent valid packet succeeds and is acknowledged/stored. This must be validated as a separate isolated gate. PR #21 absorption requires a further separate explicit approval after G-M26 passes.
 
 No runtime/protocol behavior change, Production modification, deployment, or device operation is authorized by this audit.
+
+
+## 18. F61 G-M26 isolated negative-ingress proof passed; PR #21 still held (2026-12-26)
+
+The isolated G-M26 branch `test/f61-gm26-no-ack-inbox-20261226` passed Run #4668 at SHA `51cc84666e392b1f69bf3fdddff6941dfff93196`. Run #4668 reached terminal state: 9 jobs success and one path-gated Android build job skipped. Python suite: 643 tests, zero failures, one skip. The real UDP listener test proves a unique bad-HMAC `message_id` receives no UDP response during the bounded rejection window, creates no `received_chat_messages` Inbox row, and does not prevent a subsequent valid fragment from receiving fragment/final ACKs and being stored/reassembled.
+
+API30 E4 process/SQLite isolation passed its two required cases. The separate dual-AVD direct UDP test passed: `10.0.2.16` to `10.0.2.17`, Wi-Fi Network 100, wlan0 routes present, and both `SENDER_ECHO_OK` / `RECEIVED_AND_ECHOED` markers observed. Android build job was skipped by path-based detection because only tests/workflow changed; the E4 jobs built the Debug APK/instrumentation artifacts.
+
+This closes G-M26 as an isolated evidence gate, **not** PR #21 absorption. PR #21 remains OPEN/unmerged; its own branch does not contain the distinct-invalid-ID/no-response/no-Inbox assertions. Keep it isolated pending separate explicit approval. No branch-wide merge, runtime/protocol change, Production modification, deployment or device operation.
+
+Cost and energy: test file +42/-4 and one workflow branch-filter line. No product runtime threads, timers, polling, scans, listeners, sockets, multicast-lock lifetimes or idle network traffic changed; no idle-power measurement was made.
+
+**Next:** resume ancestry-first candidate queue refresh and take the next bounded dependency-closed audit batch; leave PR #21 held unless separately approved.
