@@ -315,6 +315,8 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
             LanChatListenerRetryBackoff backoff =
                     (LanChatListenerRetryBackoff) getField(service, "lanChatListenerRetryBackoff");
             assertEquals(1, backoff.failureCount());
+            awaitLanListenerState("FAILED");
+            assertFalse((Boolean) getField(service, "lanListenerReady"));
             assertNotNull("a post-snapshot stop cannot erase the classified failure",
                     service.scheduledRetry);
         } finally {
@@ -368,6 +370,8 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
                     0, backoff.failureCount());
             assertNull("a stale owner must not schedule a replacement retry", service.scheduledRetry);
             assertSame(replacementInstance, getField(service, "activeLanChatListenerInstance"));
+            assertEquals("STARTING", getField(service, "lanListenerState"));
+            assertFalse((Boolean) getField(service, "lanListenerReady"));
             assertSame(replacementWorker, getField(service, "rescueListenerThread"));
             assertSame(replacementSocket, getField(service, "rescueSocketRef"));
             assertSame(replacementInstance, getField(service, "multicastLockOwner"));
