@@ -121,6 +121,13 @@ class LanPeerPathIdentityTests(unittest.TestCase):
             if (name == "lo" or "loopback" in lowered):
                 loopback_index = index
                 break
+        if loopback_index is None and sys.platform == "win32":
+            try:
+                candidate_name = socket.if_indextoname(1)
+                if "loopback" in candidate_name.lower():
+                    loopback_index = 1
+            except (AttributeError, OSError, ValueError):
+                pass
         if loopback_index is None:
             self.skipTest("OS did not expose a named IPv4 loopback interface")
         loopback_name = socket.if_indextoname(loopback_index)
