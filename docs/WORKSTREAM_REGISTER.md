@@ -918,3 +918,17 @@ E4 Gate 1 #161 / Run `51948334398` passed. Evidence includes natural discovery w
 
 **Production boundary.** Production runtime branch remains unchanged: no runtime merge, deployment, APK installation, or real-device operation. F61 G-M26/PR #21 remains isolated and unmerged pending its separate approval gate.
 
+
+
+## 1305. Integration F64 fragment rejection diagnostics and non-mutation tests — 2026-12-26
+
+This is a test-only Integration closeout; it does not change production runtime behavior.
+
+- Current Integration HEAD: `60ea90160c6838d503030789e3a0491b0c48a79e`. F64 is the single test-only commit after F63 SHA `6ee1609e80f6442f99662c5cbf9f6e86df29ac71`; changed file: `tests/test_lan_p2p_core.py`, +62/-0.
+- Added `test_fragment_rejection_reason_classifies_metadata_encoding_and_length` for valid metadata, invalid metadata, invalid Base64 and invalid decoded length.
+- Added `test_fragment_storage_rejection_reasons_are_specific_and_non_mutating` for session metadata conflict, fragment content conflict, session-capacity rejection and cache-capacity rejection. It verifies retained data remains unchanged and rejected sessions leave no stored rows.
+- Build #4684 / Run `51950390158` tested the exact HEAD: 9 jobs success, 1 path-gated Android build job skipped; all jobs terminal. Python 648 pass / 1 existing skip. API30 independent-process/SQLite and dual-AVD direct UDP jobs passed.
+- Code/runtime cost: 1 test file, +62/-0; no Java/Python service runtime, Android app runtime, workflow, schema, dependency, listener, socket, thread, timer, polling, scan or network behavior changed. No idle-power measurement was needed or claimed.
+- F61 G-M26 remains an isolated passing evidence gate on SHA `51cc84666e392b1f69bf3fdddff6941dfff93196`, Build #4668 / Run `51941245697`; PR #21 remains OPEN/unmerged and separately approval-gated.
+- Branch inventory refresh returned 45 branches. INIT-04 readiness-state separation is the next distinct candidate for narrow review; fragment-build WakeLock instrumentation is held; no whole-branch merge or Production runtime promotion is authorized by this entry.
+
