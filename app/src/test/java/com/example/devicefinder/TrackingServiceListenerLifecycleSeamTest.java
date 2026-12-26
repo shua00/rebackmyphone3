@@ -253,7 +253,7 @@ public class TrackingServiceListenerLifecycleSeamTest {
     }
 
     @Test
-    public void newListenerAdmissionCancelsOldRetryBeforeSchedulingItsOwnFailureRetry() {
+    public void newListenerAdmissionCancelsOldRetryBeforeSchedulingItsOwnFailureRetry() throws Exception {
         ServiceController<InjectableService> controller =
                 Robolectric.buildService(InjectableService.class).create();
         InjectableService service = controller.get();
