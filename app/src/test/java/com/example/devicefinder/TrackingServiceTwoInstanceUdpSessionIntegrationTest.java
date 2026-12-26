@@ -398,6 +398,7 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
                 Collections.<String>emptySet());
         setField(receiver, "lanChatListenerPathPlan", LanChatListenerPathPlan.from(pathSet));
         receiverLifecycle.reconcileCompletePlan(Collections.singletonList(path));
+        setField(receiver, "lanChatPathPlanReady", true);
 
         // Startup and its initial Listener were fully retired before the synthetic Path
         // snapshot was published. Start exactly one fresh production primary receive loop.
