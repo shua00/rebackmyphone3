@@ -348,3 +348,12 @@ This is a required downstream quality-closure phase before claiming the broader 
 - BC-10 begins after BC-09 branch convergence closeout unless the user explicitly reprioritizes a P0 safety/reliability issue.
 - This sequencing preserves the current user priority to finish the branch convergence programme first. It does not erase, downgrade or declare resolved WS-AUDIT / WS-FIELD findings while waiting.
 - The known #4029 / PHONE-ISSUE-0001 and Rescue2 field issues remain separately tracked; their historical priority, UNKNOWN root cause and evidence constraints must be refreshed from the latest authoritative register before action.
+
+
+## BC-05 live reconciliation addendum — 2026-12-27
+
+- Refreshed PR #17: Draft/Open/Unmerged; head 5cadabf54fd4ae5dcb345bb9dcf2f920298570b1; base snapshot 9ba7d19f52e2fa43b497c018e5a9842ed198a073; 45 changed paths. Current Integration→PR head compare at refresh: 199 ahead / 775 behind, merge base 6d48010604b84ab0e2e235f703e82c1efdaed69c. PR is not an Integration ancestor.
+- Runtime A-D decisions remain unchanged; no duplicate runtime absorption. Test paths have been mapped against current stronger tests. One genuine test-only stability gap in DiagnosticExecutorTest was fixed: bounded wait for PROBE_WORKER_SLOT release before failure classification; no runtime code changed.
+- Test commit: 734e431d81cea548d6f1afd37de29e111f319d9b; single file, +12/-1; resulting test Blob 415dc84234676aaf6b7b7f8655da82bef44081a4.
+- Docs disposition: current map/ledger already preserve A-D and resource audit; current governance docs supersede PR snapshots; new candidate standards/knowledge assets deferred from this functional residual batch to avoid importing stale candidate status and unverified cross-project generalizations.
+- Exact-SHA CI for 734e431d81cea548d6f1afd37de29e111f319d9b is not yet available. BC-05 remains IN_PROGRESS / CI_PENDING. Obtain full Actions Run on this exact SHA before closure. PR #17 remains Open/Unmerged; no merge/close action.
