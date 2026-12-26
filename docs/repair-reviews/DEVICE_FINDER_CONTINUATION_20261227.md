@@ -82,3 +82,12 @@ After BC-09 branch convergence closeout, perform BC-10 as a separate downstream 
 - **Status separation:** BC-09 may close `BRANCH_CONVERGENCE_COMPLETE` while BC-10 remains open. Never claim `AUDIT_RECHECK_COMPLETE`, `FIELD_ISSUE_CLOSURE_COMPLETE` or `DEVICE_VERIFICATION_COMPLETE` until each respective evidence gate is met. Branch absorption does not auto-close audit/field issues.
 - BC-10 is sequenced after BC-09 to preserve the user's current priority to finish branch convergence first; it does not delete or downgrade existing WS-AUDIT / WS-FIELD priorities.
 - See canonical plan §8 for the complete issue-by-issue process and closure criteria.
+
+
+## BC-01 live currentization checkpoint — 2026-12-27
+
+- Current detailed status and evidence are recorded in Integration `docs/WORKSTREAM_REGISTER.md` §1314.
+- Live heads at checkpoint: Production `cdf81089d2d44a0a32e0887ecaed08d9b1909dec`; Integration before this docs-only checkpoint `ee39ebf60b81ae1b5656b3684660680d9870b920`; RS/CH final `6e5284898c7672e29bb70506da78d030725d33b6`; Source Identity predecessor `6a927db839ac344a77f39b84e5241a68294ed364`.
+- Read-only F54/F56/F57/F55 currentization is complete for this checkpoint. F54 and F56 remain security-blocked; F57 current implementation is rejected; F55 is partial evidence only. F56 is inherited from the Source Identity predecessor, not part of RS/CH's 45 unique commits.
+- Candidate Run #3768 / ID `49317220470` is associated with the exact RS/CH HEAD: 10 jobs success, Android Build skipped. It predates any remediation and is not a remediation acceptance run.
+- **Next single action:** obtain explicit scope approval for Integration-only F54 and F56 code/tooling plus regression-test changes. No code/test/workflow change, PR action, Production promotion, APK install, service restart or device test has been performed or authorized by this checkpoint.
