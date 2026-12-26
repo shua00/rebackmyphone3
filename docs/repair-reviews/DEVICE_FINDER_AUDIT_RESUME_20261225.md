@@ -357,3 +357,13 @@ Continue with PR19 173-row current-baseline currentization. Do not restart compl
 - 推荐顺序：先小型独立测试/功能增量（F60、F61 分开处理），再 P0 F48-F51 独有 Listener 增量，再逐步推进 B01/Startup、Primary Snapshot/Multipath、Fragment ACK/Retry，最后处理 Cross-Platform/Stage0 大型集成增量与 Python Recovery/Endpoint Authority；Build Identity、Header Tool、Diagnostic Bundle 独立排后。
 - **下一接续点**：只审查 P0 F48-F51 的最小独有增量与 Path Plan/Primary Admission/Listener Lease 前置依赖；不重审 P0 146 个提交或 Cross-Platform 1407 个提交，不重做已完成批次。F60/F61 仍为独立 test-only 候选，不自动吸收。
 - 此路线图是审查和批次排序，不是合并/运行时代码修改授权。
+
+
+## 29. 2026-12-26 P0 Primary Listener 独有增量切分
+
+- 专题切分文档：`docs/repair-reviews/P0_PRIMARY_LISTENER_SELECTIVE_ABSORPTION_PLAN_20261226.md`。
+- 已对照 Integration/P0/Cross-Platform 的 TrackingService Blob：Integration `9a5cc9075b8cb39fc27b44c8a13276e505bd76b9`；P0 `42b94d5f778d8e567b11dfa28399823b935f502e`；Cross-Platform `8aeaad3e948101b33b96a433397d3ed4d30f9d61`。
+- P0 不是 Cross-Platform 的祖先，不能整分支合并。F48-F51 逐项切片；F46/F47 为 P0 与 Cross-Platform 都有的前置恢复语义，F07 是单一 retry scheduler 约束。
+- 推荐小到大顺序：F49（HTTP/report 与 LAN Listener 解耦）→ F50（MulticastLock acquire 时点）→ F51（cleanup 前 stop-intent snapshot + exact Owner/Generation 保护）→ F46/F47/F07（启动失败/预启动 handoff/retry 闭环）→ F48（完整 PathPlan 后事件唤醒缺失 Primary）。F48 依赖 F02 complete PathPlan/Admission；F51 是可信 retry budget 的前置。
+- 当前只完成源码差异与测试契约切分；没有修改 runtime/tests、没有 cherry-pick、没有吸收授权。
+- **唯一下一接续点**：从 F49 最小 slice 开始做当前 integration 适配设计/测试审查；先定位 sendReport failure 分支和相关 Listener admission test，形成精确改动清单，等待用户批准后才实现。不得重审 P0 146 commits 或 Cross-Platform 1407 commits。
