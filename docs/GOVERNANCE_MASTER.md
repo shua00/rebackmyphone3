@@ -2691,3 +2691,22 @@ This is a Production authority status record only. It does not merge or promote 
 - **Production boundary:** F66 remains isolated on its Integration-derived branch; Production runtime remains unchanged. No PR merge, deployment, APK installation, service restart or real-device/OEM test.
 
 The Integration workstream and technical progress ledgers carry the detailed batch evidence; this Production entry records the authoritative cross-branch status and boundary.
+
+
+## 4.10 44-branch convergence programme — planned, not yet executed (2026-12-27)
+
+The user requested a persistent, interruption-safe completion plan for the 44-branch convergence work.
+
+- **Programme ID:** `DF-44-CONVERGENCE-2026-12-27`.
+- **Status:** `PLANNED / READY_TO_RESUME`; Pass A lineage refresh is documented as complete, while Pass B feature-level currentization and subsequent selective Integration batches remain open.
+- **Canonical technical plan:** repository `shua00/rebackmyphone3`, branch `integration/device-finder-mainline`, file `docs/repair-reviews/DEVICE_FINDER_44_BRANCH_CONVERGENCE_COMPLETION_PLAN_20261227.md`.
+- **Integration progress pointer:** `integration/device-finder-mainline:docs/WORKSTREAM_REGISTER.md` §1311.
+- **Production workstream pointer:** this branch's `docs/WORKSTREAM_REGISTER.md` §1311.
+- **Execution order:** BC-01 RS/CH security; BC-02 PR #21 fragment positive-path test reconciliation; BC-03 P0 static contract mapping; BC-04 Fragment Build Observability; BC-05 PR #17 residual reconciliation; BC-06 U28 atomic Recovery Snapshot; BC-07 U39 and Python Recovery Worker lifecycle; BC-08 three-service E2E and graceful shutdown; BC-09 final 44-branch disposition and independent cold-start rehearsal. Cross-Platform work remains last among source-lineage integration work.
+- **Identifier correction:** do not reuse F62/F63 for the Cross-Platform E2E or Python Recovery Worker: Integration's F62 and F63 are already closed Peer×Path feature slices. Use descriptive names pending unique ledger IDs.
+- **Resume next step:** refresh live Production/Integration HEADs and relevant RS/CH source/current Blobs, then currentize F54/F56/F57/F55. No implementation is authorized by this plan alone.
+- **Completion definition:** all live branches and meaningful unique feature deltas receive explicit branch-level and feature-level dispositions; approved Integration slices have terminal CI evidence; no unexplained unique delta remains. This does not mean all branches are merged or all candidate features absorbed.
+- **Authorization:** Integration remains the only absorption line. This plan does not authorize runtime/test/workflow/schema/build changes, PR merge/closure, Production promotion, branch deletion, deployment, APK installation, service restart or device operation. Production promotion remains separately authorized.
+- **Evidence discipline:** historical SHA/PR/CI snapshots are not current facts. Every resume refreshes live refs, Blob SHAs, PR base/head and all relevant CI job conclusions before action. No near-zero-energy claim without measurement or defensible proxies.
+
+This is a documentation/status entry only. Production runtime remains unchanged.
