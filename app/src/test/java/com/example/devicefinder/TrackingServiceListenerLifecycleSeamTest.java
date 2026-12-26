@@ -15,6 +15,9 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.util.Collections;
 
 import static org.junit.Assert.*;
 
@@ -43,7 +46,7 @@ public class TrackingServiceListenerLifecycleSeamTest {
                 incrementListenerGeneration(this);
             }
             if (injectedStartFailure != null) throw injectedStartFailure;
-            super.startLanChatListenerThread(listenerThread);
+            // Lifecycle seam tests exercise admission/ownership without starting a socket worker.
         }
 
         @Override
@@ -347,11 +350,19 @@ public class TrackingServiceListenerLifecycleSeamTest {
     }
 
     private static void invokeStartRescueListener(TrackingService service) {
-        // Exercise the production legacy-admission path with a valid LAN identity.
-        // Without this fixture, the service's cold-start null fingerprint fails in
-        // LanChatListenerKey before any lifecycle branch under test is reached.
-        setField(service, "wifiLanFingerprint", "robolectric-primary-path");
+        // Exercise the production primary admission path with a complete synthetic LAN plan.
         try {
+            LanNetworkPath path = LanNetworkPath.localInterfaceCandidate(
+                    "robolectric-primary", (Inet4Address) InetAddress.getByName("192.168.1.8"),
+                    24, (Inet4Address) InetAddress.getByName("192.168.1.255"));
+            LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(
+                    LanTransferPathSet.select(Collections.<LanNetworkPath>emptyList(),
+                            Collections.singletonList(path), Collections.<String>emptySet()));
+            ((LanPathLifecycle) field(service, "lanPathLifecycle"))
+                    .reconcileCompletePlan(Collections.singletonList(path));
+            setField(service, "lanChatListenerPathPlan", plan);
+            setField(service, "lanChatPathPlanReady", true);
+            setField(service, "wifiLanFingerprint", "robolectric-primary-path");
             java.lang.reflect.Method method = TrackingService.class.getDeclaredMethod("startRescueListener");
             method.setAccessible(true);
             method.invoke(service);

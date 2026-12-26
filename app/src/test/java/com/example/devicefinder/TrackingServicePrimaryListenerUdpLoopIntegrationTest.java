@@ -119,6 +119,7 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
         pathVersion = lifecycle.versionFor(path.identity());
         assertNotNull(pathVersion);
         setField(service, "lanChatListenerPathPlan", plan);
+        setField(service, "lanChatPathPlanReady", true);
 
         // The startup listener was fully retired before this deterministic Path was published.
         // Start a fresh production listener so its Lease belongs to this exact PathVersion.

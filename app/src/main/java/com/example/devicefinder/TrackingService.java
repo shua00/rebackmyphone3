@@ -204,6 +204,8 @@ public class TrackingService extends Service implements LocationListener {
     private volatile LanNetworkPath rescueSocketBoundPath;
     // Event-driven immutable path plan; it creates no sockets, workers, timers, or probes.
     private volatile LanChatListenerPathPlan lanChatListenerPathPlan;
+    // True only after a complete LAN path snapshot (including a complete empty set) is published.
+    private volatile boolean lanChatPathPlanReady;
     private AlarmManager alarmManager;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
@@ -3061,6 +3063,8 @@ public class TrackingService extends Service implements LocationListener {
                 return;
             }
             if (!published || update[0] == null) return;
+            // A complete empty snapshot is also ready: it means no LAN listener should start.
+            lanChatPathPlanReady = true;
 
             // Gate locks have been released. Physical resource cleanup is deliberately outside.
             cleanupRetiredLanPathResources(update[0].retiredVersions);
@@ -6610,14 +6614,27 @@ public class TrackingService extends Service implements LocationListener {
     private void triggerRescueListener() {
         synchronized (lanPathReconcileLock) {
             if (serviceDestroyed) return;
+            if (!lanChatPathPlanReady) {
+                FileLogger.logD("UDP", "Primary Listener start deferred: LAN path plan is not ready");
+                return;
+            }
+            LanChatListenerPathPlan currentPlan = lanChatListenerPathPlan;
+            boolean hasPlannedPrimary = currentPlan != null && currentPlan.primary() != null;
+            boolean legacyWifiFallback = !hasPlannedPrimary
+                    && Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                    && hasUsableWifiLanPath();
+            if (!hasPlannedPrimary && !legacyWifiFallback) {
+                FileLogger.logD("UDP", "Primary Listener start deferred: no validated LAN path; waiting for network event");
+                return;
+            }
             boolean alreadyListening;
             synchronized (rescueLock) {
                 alreadyListening = isListeningForRescue;
             }
 
             if (alreadyListening) {
-                // A live listener needs no periodic retry. Its owner reports actual
-                // termination; network/path events may request a restart when stopped.
+                // A live receive loop owns its own failure/finally handoff. Network callbacks
+                // own path changes; a trigger must not create a recurring retry or poll.
                 return;
             }
             startRescueListener();
@@ -10546,12 +10563,29 @@ public class TrackingService extends Service implements LocationListener {
                 ? null : listenerPlanSnapshot.primary();
         final boolean primaryIsLocalCandidate = plannedPrimaryPath != null
                 && plannedPrimaryPath.kind == LanNetworkPath.Kind.LOCAL_INTERFACE_CANDIDATE;
-        final String listenerPathFingerprint = primaryIsLocalCandidate
+        final String candidatePathFingerprint = primaryIsLocalCandidate
                 ? plannedPrimaryPath.diagnosticFingerprint()
                 : (wifiLanFingerprint == null || wifiLanFingerprint.isEmpty())
                     ? (plannedPrimaryPath == null ? wifiLanFingerprint
                             : plannedPrimaryPath.diagnosticFingerprint())
                     : wifiLanFingerprint;
+        final boolean legacyWifiFallback = plannedPrimaryPath == null
+                && Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                && hasUsableWifiLanPath();
+        if (!LanChatListenerPathAdmissionPolicy.canStart(
+                lanChatPathPlanReady, plannedPrimaryPath != null,
+                legacyWifiFallback, candidatePathFingerprint)) {
+            FileLogger.logD("UDP", "Primary Listener admission deferred: no validated LAN path"
+                    + " planReady=" + lanChatPathPlanReady
+                    + " plannedPrimary=" + (plannedPrimaryPath != null)
+                    + " fingerprint=" + (candidatePathFingerprint == null ? "null" : candidatePathFingerprint));
+            return;
+        }
+        // A sentinel is never a path identity. Pre-M legacy Wi-Fi may retain its pathless
+        // command listener, but it must not create a fake Runtime Lease or ingress context.
+        final String listenerPathFingerprint =
+                LanChatListenerPathAdmissionPolicy.isUsableFingerprint(candidatePathFingerprint)
+                        ? candidatePathFingerprint : null;
         final LanPathVersion listenerPathVersion;
         try {
             listenerPathVersion = plannedPrimaryPath == null ? null
