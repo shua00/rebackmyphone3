@@ -32,18 +32,53 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Enumeration;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
 public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
+    public static class LifecycleTestService extends TrackingService {
+        volatile CountDownLatch stopSnapshotEntered = new CountDownLatch(1);
+        volatile CountDownLatch allowStopSnapshot = new CountDownLatch(1);
+        volatile boolean pauseStopSnapshot;
+        volatile boolean observedStopSnapshot;
+        volatile Runnable scheduledRetry;
+        volatile long scheduledDelayMs = -1L;
+
+        @Override
+        boolean capturePrimaryListenerStopIntent(LanChatListenerInstance instance) {
+            boolean snapshot = super.capturePrimaryListenerStopIntent(instance);
+            observedStopSnapshot = snapshot;
+            if (pauseStopSnapshot) {
+                stopSnapshotEntered.countDown();
+                try {
+                    if (!allowStopSnapshot.await(5, TimeUnit.SECONDS)) {
+                        throw new AssertionError("stop snapshot barrier timed out");
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError("stop snapshot barrier interrupted", interrupted);
+                }
+            }
+            return snapshot;
+        }
+
+        @Override
+        boolean postLanChatListenerRetry(Runnable callback, long delayMs) {
+            scheduledRetry = callback;
+            scheduledDelayMs = delayMs;
+            return true;
+        }
+    }
+
     private static final String DB_NAME = "lan_p2p_delivery.db";
     private static final String PEER_ID = "primary-loop-peer";
     private static final String MESSAGE_ID = "primary-loop-ack";
     private static final String LATE_MESSAGE_ID = "primary-loop-late-ack";
 
-    private ServiceController<TrackingService> controller;
-    private TrackingService service;
+    private ServiceController<LifecycleTestService> controller;
+    private LifecycleTestService service;
     private LanChatStore store;
     private LanChatListenerRuntime runtime;
     private LanChatPathRegistry registry;
@@ -58,7 +93,7 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
 
     @Before public void setUp() throws Exception {
         RuntimeEnvironment.getApplication().deleteDatabase(DB_NAME);
-        controller = Robolectric.buildService(TrackingService.class).create();
+        controller = Robolectric.buildService(LifecycleTestService.class).create();
         service = controller.get();
         runtime = (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
         // Finish real startup and retire its listeners before publishing the deterministic
@@ -203,6 +238,128 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
         assertTrue(replacementThread.isAlive());
         assertTrue("replacement Lease must be current", runtime.isCurrent(
                 runtime.get(path.diagnosticFingerprint())));
+    }
+
+    @Test public void unexpectedPrimarySocketCloseCountsExactlyOneFailureAndSchedulesOneRetry()
+            throws Exception {
+        LanChatListenerInstance instance =
+                (LanChatListenerInstance) getField(service, "activeLanChatListenerInstance");
+        DatagramSocket socket = (DatagramSocket) getField(service, "rescueSocketRef");
+        Thread worker = (Thread) getField(service, "rescueListenerThread");
+        assertNotNull(instance);
+        assertNotNull(socket);
+        assertNotNull(worker);
+        service.scheduledRetry = null;
+        service.scheduledDelayMs = -1L;
+
+        socket.close();
+        awaitThreadStopped(worker);
+
+        LanChatListenerRetryBackoff backoff =
+                (LanChatListenerRetryBackoff) getField(service, "lanChatListenerRetryBackoff");
+        assertEquals("a genuine receive failure must be counted once", 1, backoff.failureCount());
+        assertNotNull("a genuine failure must schedule one retry", service.scheduledRetry);
+        assertEquals("first failure uses the existing 3x bounded backoff", 15_000L,
+                service.scheduledDelayMs);
+        assertNull(getField(service, "activeLanChatListenerInstance"));
+    }
+
+    @Test public void intentionalStopVisibleBeforeFailureSnapshotDoesNotCountOrRetry()
+            throws Exception {
+        LanChatListenerInstance instance =
+                (LanChatListenerInstance) getField(service, "activeLanChatListenerInstance");
+        DatagramSocket socket = (DatagramSocket) getField(service, "rescueSocketRef");
+        Thread worker = (Thread) getField(service, "rescueListenerThread");
+        service.scheduledRetry = null;
+        instance.requestStop();
+        socket.close();
+        awaitThreadStopped(worker);
+
+        LanChatListenerRetryBackoff backoff =
+                (LanChatListenerRetryBackoff) getField(service, "lanChatListenerRetryBackoff");
+        assertEquals(0, backoff.failureCount());
+        assertNull("intentional stop must not create a retry", service.scheduledRetry);
+    }
+
+    @Test public void stopAfterFailureSnapshotCannotRetroactivelySuppressObservedFailure()
+            throws Exception {
+        LanChatListenerInstance instance =
+                (LanChatListenerInstance) getField(service, "activeLanChatListenerInstance");
+        DatagramSocket socket = (DatagramSocket) getField(service, "rescueSocketRef");
+        Thread worker = (Thread) getField(service, "rescueListenerThread");
+        service.pauseStopSnapshot = true;
+        service.stopSnapshotEntered = new CountDownLatch(1);
+        service.allowStopSnapshot = new CountDownLatch(1);
+        service.scheduledRetry = null;
+        try {
+            socket.close();
+            assertTrue("finalizer must expose the pre-cleanup stop snapshot",
+                    service.stopSnapshotEntered.await(5, TimeUnit.SECONDS));
+            assertFalse("the observed failure had no prior stop request", service.observedStopSnapshot);
+            instance.requestStop();
+            service.allowStopSnapshot.countDown();
+            awaitThreadStopped(worker);
+
+            LanChatListenerRetryBackoff backoff =
+                    (LanChatListenerRetryBackoff) getField(service, "lanChatListenerRetryBackoff");
+            assertEquals(1, backoff.failureCount());
+            assertNotNull("a post-snapshot stop cannot erase the classified failure",
+                    service.scheduledRetry);
+        } finally {
+            service.allowStopSnapshot.countDown();
+        }
+    }
+
+    @Test public void stalePrimaryFinalizerCannotMutateReplacementOwnerOrFailureBudget()
+            throws Exception {
+        LanChatListenerInstance oldInstance =
+                (LanChatListenerInstance) getField(service, "activeLanChatListenerInstance");
+        DatagramSocket oldSocket = (DatagramSocket) getField(service, "rescueSocketRef");
+        Thread oldWorker = (Thread) getField(service, "rescueListenerThread");
+        LanChatListenerRuntime runtime =
+                (LanChatListenerRuntime) getField(service, "lanChatListenerRuntime");
+        service.pauseStopSnapshot = true;
+        service.stopSnapshotEntered = new CountDownLatch(1);
+        service.allowStopSnapshot = new CountDownLatch(1);
+        service.scheduledRetry = null;
+        DatagramSocket replacementSocket = null;
+        try {
+            oldSocket.close();
+            assertTrue(service.stopSnapshotEntered.await(5, TimeUnit.SECONDS));
+
+            // Model a replacement owner becoming authoritative while this old finalizer is paused.
+            assertTrue(runtime.removeInstance(oldInstance));
+            LanChatListenerInstance replacement =
+                    new LanChatListenerInstance("replacement-primary-path", 77L);
+            replacementSocket = new DatagramSocket(0);
+            Thread replacementWorker = new Thread(() -> { }, "replacement-primary-listener");
+            assertTrue(replacement.attachSocket(replacementSocket));
+            assertTrue(replacement.attachThread(replacementWorker));
+            assertTrue(runtime.installInstance(replacement));
+            setField(service, "activeLanChatListenerInstance", replacement);
+            setField(service, "rescueListenerThread", replacementWorker);
+            setField(service, "isListeningForRescue", true);
+            setField(service, "rescueSocketRef", replacementSocket);
+            setField(service, "rescueSocketPathFingerprint", replacement.pathFingerprint);
+            setField(service, "multicastLockOwner", replacement);
+
+            service.allowStopSnapshot.countDown();
+            awaitThreadStopped(oldWorker);
+
+            LanChatListenerRetryBackoff backoff =
+                    (LanChatListenerRetryBackoff) getField(service, "lanChatListenerRetryBackoff");
+            assertEquals("a stale owner must not charge the replacement's failure budget",
+                    0, backoff.failureCount());
+            assertNull("a stale owner must not schedule a replacement retry", service.scheduledRetry);
+            assertSame(replacement, getField(service, "activeLanChatListenerInstance"));
+            assertSame(replacementWorker, getField(service, "rescueListenerThread"));
+            assertSame(replacementSocket, getField(service, "rescueSocketRef"));
+            assertSame(replacement, getField(service, "multicastLockOwner"));
+            assertFalse(replacementSocket.isClosed());
+        } finally {
+            service.allowStopSnapshot.countDown();
+            if (replacementSocket != null) replacementSocket.close();
+        }
     }
 
     private void awaitThreadStopped(Thread thread) throws Exception {

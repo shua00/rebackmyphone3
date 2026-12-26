@@ -671,6 +671,9 @@ public class TrackingService extends Service implements LocationListener {
     private long lastHeartbeatExpectedAt = 0;
     private long serviceCreateTimeMs = 0;
     private final LanChatListenerRetryBackoff lanChatListenerRetryBackoff = new LanChatListenerRetryBackoff();
+    // One replaceable delayed retry; reuse the existing Handler, never add a worker or scheduler.
+    private final Object lanChatListenerRetryLock = new Object();
+    private Runnable pendingLanChatListenerRetry;
 
     private long lastLocationLogTime = 0;
     private static long lastOnTaskRemovedTime = 0;
@@ -10465,6 +10468,18 @@ public class TrackingService extends Service implements LocationListener {
         return PrimaryListenerStartRecovery.BACKOFF_RETRY;
     }
 
+    // The stop snapshot is the classification boundary; cleanup itself also requests stop.
+    boolean capturePrimaryListenerStopIntent(LanChatListenerInstance listenerInstance) {
+        return listenerInstance != null && listenerInstance.isStopRequested();
+    }
+
+    static boolean shouldRecordPrimaryListenerFailure(boolean listenerFailed,
+            boolean serviceDestroyed, boolean networkGenerationChanged,
+            boolean stopRequestedBeforeCleanup, boolean ownsListener) {
+        return listenerFailed && !serviceDestroyed && !networkGenerationChanged
+                && !stopRequestedBeforeCleanup && ownsListener;
+    }
+
     // TS 2026-12-26: package-private lifecycle seams for deterministic tests.
     // Defaults intentionally delegate to the same Thread/Handler operations as before.
     void startLanChatListenerThread(Thread listenerThread) {
@@ -10473,6 +10488,45 @@ public class TrackingService extends Service implements LocationListener {
 
     boolean postLanChatListenerRetry(Runnable retryCallback, long delayMs) {
         return handler.postDelayed(retryCallback, delayMs);
+    }
+
+    void cancelLanChatListenerRetry() {
+        synchronized (lanChatListenerRetryLock) {
+            Runnable pending = pendingLanChatListenerRetry;
+            pendingLanChatListenerRetry = null;
+            if (pending != null) handler.removeCallbacks(pending);
+        }
+    }
+
+    void scheduleLanChatListenerRetry(long delayMs) {
+        final Runnable retry = new Runnable() {
+            @Override public void run() {
+                synchronized (lanChatListenerRetryLock) {
+                    if (pendingLanChatListenerRetry != this) return;
+                    pendingLanChatListenerRetry = null;
+                }
+                boolean needRestart;
+                synchronized (rescueLock) {
+                    needRestart = !isListeningForRescue && !serviceDestroyed;
+                }
+                if (needRestart) requestLanChatListenerHandoff();
+            }
+        };
+        synchronized (lanChatListenerRetryLock) {
+            if (serviceDestroyed) return;
+            // Do not leave a retry behind an already-admitted Listener.
+            synchronized (rescueLock) {
+                if (isListeningForRescue || serviceDestroyed) return;
+            }
+            if (serviceDestroyed) return;
+            Runnable previous = pendingLanChatListenerRetry;
+            if (previous != null) handler.removeCallbacks(previous);
+            pendingLanChatListenerRetry = retry;
+            if (!postLanChatListenerRetry(retry, Math.max(0L, delayMs))
+                    && pendingLanChatListenerRetry == retry) {
+                pendingLanChatListenerRetry = null;
+            }
+        }
     }
 
     boolean attachLanChatListenerThread(LanChatListenerInstance listenerInstance, Thread listenerThread) {
@@ -10484,6 +10538,8 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     private void startRescueListener() {
+        // A fresh admission supersedes any older retry deadline.
+        cancelLanChatListenerRetry();
         final long listenerGeneration = lanSocketGeneration.get();
         final LanChatListenerPathPlan listenerPlanSnapshot = lanChatListenerPathPlan;
         final LanNetworkPath plannedPrimaryPath = listenerPlanSnapshot == null
@@ -10933,6 +10989,9 @@ public class TrackingService extends Service implements LocationListener {
                 Log.e("TrackingService", "UDP 监听异常: " + e.toString());
                 FileLogger.log(this, "UDP", "❌ 监听异常: " + e.getMessage());
             } finally {
+                // Capture external stop intent before our own revoke marks this Instance stopped.
+                final boolean stopRequestedBeforeCleanup =
+                        capturePrimaryListenerStopIntent(listenerInstance);
                 // Invalidate this concrete listener incarnation under Path Write before
                 // unregistering routes or releasing the bound socket.
                 revokeLanChatListenerResource(listenerInstance);
@@ -10958,6 +11017,9 @@ public class TrackingService extends Service implements LocationListener {
                     lanChatListenerRuntime.removeInstance(listenerInstance);
                 }
                 final boolean networkGenerationChanged;
+                final boolean ownsListener;
+                final boolean shouldRetry;
+                final int recordedFailureCount;
                 synchronized (rescueLock) {
                     if (rescueSocketRef == rescueSocket) {
                         rescueSocketRef = null;
@@ -10965,7 +11027,7 @@ public class TrackingService extends Service implements LocationListener {
                         lanChatBoundWifiNetwork = null;
                         rescueSocketBoundPath = null;
                     }
-                    boolean ownsListener = rescueListenerThread == Thread.currentThread()
+                    ownsListener = rescueListenerThread == Thread.currentThread()
                             && activeLanChatListenerInstance == listenerInstance
                             && listenerInstance.ownsThread(Thread.currentThread());
                     if (ownsListener) {
@@ -10980,14 +11042,18 @@ public class TrackingService extends Service implements LocationListener {
                     // listener must hand off immediately instead of entering the 5s+ backoff.
                     networkGenerationChanged = ownsListener
                             && listenerGeneration != lanSocketGeneration.get();
+                    // Record while rescueLock still serializes this owner with replacement admission/READY.
+                    recordedFailureCount = shouldRecordPrimaryListenerFailure(listenerFailed,
+                            serviceDestroyed, networkGenerationChanged,
+                            stopRequestedBeforeCleanup, ownsListener)
+                            ? lanChatListenerRetryBackoff.recordFailure() : 0;
+                    shouldRetry = ownsListener && !serviceDestroyed
+                            && !networkGenerationChanged && !stopRequestedBeforeCleanup;
                 }
 
-                // A deliberate stop or path-generation handoff is not a retryable failure.
-                // All other bind, Lease-capture, and receive-loop failures share one budget.
-                if (listenerFailed && !serviceDestroyed && !networkGenerationChanged
-                        && !listenerInstance.isStopRequested()) {
-                    int failureCount = lanChatListenerRetryBackoff.recordFailure();
-                    FileLogger.log(this, "UDP", "Listener 启动/运行失败，连续失败次数=" + failureCount);
+                if (recordedFailureCount > 0) {
+                    FileLogger.log(this, "UDP", "Listener 启动/运行失败，连续失败次数="
+                            + recordedFailureCount);
                 }
 
                 // A former primary path may now be a desired secondary path after
@@ -10998,11 +11064,11 @@ public class TrackingService extends Service implements LocationListener {
                     reconcileLanChatSecondaryListeners(lanChatListenerPathPlan);
                 }
 
-                if (rescueListenerThread == null && !serviceDestroyed && networkGenerationChanged) {
+                if (ownsListener && !serviceDestroyed && networkGenerationChanged) {
                     FileLogger.log(this, "NETWORK", "旧 UDP listener 代际已失效，立即重建 Wi-Fi LAN socket oldGeneration="
                             + listenerGeneration + " newGeneration=" + lanSocketGeneration.get());
                     requestLanChatListenerHandoff();
-                } else if (rescueListenerThread == null && !serviceDestroyed) {
+                } else if (shouldRetry) {
                     // Genuine bind/receive failures retain exponential backoff; intentional
                     // network-generation handoff above never waits on this failure policy.
                     long retryDelayMs = lanChatListenerRetryBackoff.nextDelayMs();
@@ -11010,15 +11076,7 @@ public class TrackingService extends Service implements LocationListener {
                     FileLogger.log(this, "UDP", "监听断开，将在 " + (retryDelayMs / 1000)
                             + " 秒后尝试第 " + nextRetryAttempt + " 次重连...");
 
-                    postLanChatListenerRetry(() -> {
-                        boolean needRestart;
-                        synchronized (rescueLock) {
-                            needRestart = !isListeningForRescue && !serviceDestroyed;
-                        }
-                        if (needRestart) {
-                            requestLanChatListenerHandoff();
-                        }
-                    }, retryDelayMs);
+                    scheduleLanChatListenerRetry(retryDelayMs);
                 }
             }
         }, "LAN-UDP-Listener-" + serviceInstanceId);
@@ -11096,13 +11154,7 @@ public class TrackingService extends Service implements LocationListener {
                 FileLogger.log(this, "UDP", "Primary Listener worker start failed; retry in "
                         + (retryDelayMs / 1000) + "s, consecutive failures=" + failureCount
                         + " error=" + startFailure.getClass().getSimpleName());
-                postLanChatListenerRetry(() -> {
-                    boolean needRestart;
-                    synchronized (rescueLock) {
-                        needRestart = !isListeningForRescue && !serviceDestroyed;
-                    }
-                    if (needRestart) requestLanChatListenerHandoff();
-                }, retryDelayMs);
+                scheduleLanChatListenerRetry(retryDelayMs);
             }
         }
     }
@@ -11809,6 +11861,7 @@ public class TrackingService extends Service implements LocationListener {
             }
             revokeAllLanPathResourceOwnersForService();
         });
+        cancelLanChatListenerRetry();
         // Serialize with scheduleNextReport so no stale hardware alarm survives teardown.
         synchronized (alarmScheduleLock) {
             handler.removeCallbacks(inMemoryReportRunnable);

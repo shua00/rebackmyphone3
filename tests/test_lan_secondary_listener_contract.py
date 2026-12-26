@@ -302,9 +302,50 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         failure = primary[failure_start:failure_end]
         self.assertIn("PrimaryListenerStartRecovery.BACKOFF_RETRY", failure)
         self.assertIn("lanChatListenerRetryBackoff.recordFailure()", failure)
-        self.assertIn("postLanChatListenerRetry(", failure)
+        self.assertIn("scheduleLanChatListenerRetry(", failure)
         self.assertNotIn("throw startFailure", failure)
         self.assertIn("releaseLanMulticastLock(listenerInstance)", primary)
+
+    def test_primary_failure_accounting_uses_pre_cleanup_stop_snapshot_and_current_owner(self):
+        primary = self._method(
+            "private void startRescueListener()",
+            "private void releaseLanMulticastLock()",
+        )
+        finally_block = primary[primary.index("} finally {"):]
+        self.assertLess(
+            finally_block.index("capturePrimaryListenerStopIntent(listenerInstance)"),
+            finally_block.index("revokeLanChatListenerResource(listenerInstance)"),
+        )
+        self.assertIn("shouldRecordPrimaryListenerFailure(", finally_block)
+        self.assertIn("ownsListener", finally_block)
+        self.assertIn("recordedFailureCount = shouldRecordPrimaryListenerFailure(", finally_block)
+        helper = self._method(
+            "static boolean shouldRecordPrimaryListenerFailure(",
+            "void startLanChatListenerThread(",
+        )
+        self.assertIn("listenerFailed && !serviceDestroyed", helper)
+        self.assertIn("!networkGenerationChanged", helper)
+        self.assertIn("!stopRequestedBeforeCleanup", helper)
+        self.assertIn("&& ownsListener", helper)
+
+    def test_primary_retry_is_single_replaceable_and_cancels_on_admission_and_destroy(self):
+        self.assertIn("private final Object lanChatListenerRetryLock", self.source)
+        self.assertIn("private Runnable pendingLanChatListenerRetry", self.source)
+        retry = self._method(
+            "void scheduleLanChatListenerRetry(",
+            "private void startRescueListener(",
+        )
+        self.assertIn("pendingLanChatListenerRetry != this", retry)
+        self.assertIn("handler.removeCallbacks(previous)", retry)
+        self.assertIn("postLanChatListenerRetry(retry, Math.max(0L, delayMs))", retry)
+        self.assertIn("pendingLanChatListenerRetry == retry", retry)
+        primary = self._method(
+            "private void startRescueListener()",
+            "private void releaseLanMulticastLock()",
+        )
+        self.assertIn("cancelLanChatListenerRetry();", primary)
+        destroy = self._method("public void onDestroy()", "public void onTaskRemoved(")
+        self.assertIn("cancelLanChatListenerRetry();", destroy)
 
     def test_primary_listener_rechecks_destroy_state_before_thread_start_and_socket_bind(self):
         primary = self._method(

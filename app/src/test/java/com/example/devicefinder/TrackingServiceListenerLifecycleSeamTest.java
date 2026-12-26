@@ -10,6 +10,8 @@ import org.robolectric.Shadows;
 import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -24,6 +26,9 @@ public class TrackingServiceListenerLifecycleSeamTest {
         Thread observedThread;
         Runnable observedRetry;
         long observedDelayMs;
+        final List<Runnable> observedRetries = new ArrayList<>();
+        final List<Long> observedDelays = new ArrayList<>();
+        boolean rejectRetryPost;
         RuntimeException injectedStartFailure;
         boolean failAttach;
         boolean changeGenerationBeforeStartFailure;
@@ -61,7 +66,9 @@ public class TrackingServiceListenerLifecycleSeamTest {
         boolean postLanChatListenerRetry(Runnable retryCallback, long delayMs) {
             observedRetry = retryCallback;
             observedDelayMs = delayMs;
-            return true;
+            observedRetries.add(retryCallback);
+            observedDelays.add(delayMs);
+            return !rejectRetryPost;
         }
     }
 
@@ -181,6 +188,101 @@ public class TrackingServiceListenerLifecycleSeamTest {
         assertEquals(TrackingService.PrimaryListenerStartRecovery.NONE,
                 TrackingService.classifyPrimaryListenerStartRecovery(
                         false, false, 7L, 7L, false));
+    }
+
+    @Test
+    public void onlyOneRetryRemainsAuthoritativeAndDequeuedStaleCallbackIsInert() {
+        ServiceController<InjectableService> controller =
+                Robolectric.buildService(InjectableService.class).create();
+        InjectableService service = controller.get();
+        try {
+            service.scheduleLanChatListenerRetry(1000L);
+            Runnable first = service.observedRetries.get(0);
+            service.scheduleLanChatListenerRetry(2000L);
+            Runnable replacement = service.observedRetries.get(1);
+
+            assertNotSame(first, replacement);
+            assertSame(replacement, field(service, "pendingLanChatListenerRetry"));
+            first.run();
+            assertEquals("a dequeued callback replaced by a newer retry must be inert",
+                    0, service.handoffRequests);
+            assertSame(replacement, field(service, "pendingLanChatListenerRetry"));
+
+            replacement.run();
+            assertEquals(1, service.handoffRequests);
+            assertNull(field(service, "pendingLanChatListenerRetry"));
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void newListenerAdmissionCancelsOldRetryBeforeSchedulingItsOwnFailureRetry() {
+        ServiceController<InjectableService> controller =
+                Robolectric.buildService(InjectableService.class).create();
+        InjectableService service = controller.get();
+        service.injectedStartFailure = new IllegalStateException("replacement start failed");
+        try {
+            service.scheduleLanChatListenerRetry(1000L);
+            Runnable stale = service.observedRetries.get(0);
+            invokeStartRescueListener(service);
+            Runnable current = service.observedRetries.get(1);
+
+            assertNotSame(stale, current);
+            assertSame(current, field(service, "pendingLanChatListenerRetry"));
+            stale.run();
+            assertEquals(0, service.handoffRequests);
+            current.run();
+            assertEquals(1, service.handoffRequests);
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void serviceDestroyCancelsPendingRetryAndMakesDequeuedCallbackInert() {
+        ServiceController<InjectableService> controller =
+                Robolectric.buildService(InjectableService.class).create();
+        InjectableService service = controller.get();
+        service.scheduleLanChatListenerRetry(1000L);
+        Runnable stale = service.observedRetries.get(0);
+        controller.destroy();
+
+        stale.run();
+        assertEquals(0, service.handoffRequests);
+        assertNull(field(service, "pendingLanChatListenerRetry"));
+    }
+
+    @Test
+    public void failedHandlerPostDoesNotLeaveAPhantomPendingRetry() {
+        ServiceController<InjectableService> controller =
+                Robolectric.buildService(InjectableService.class).create();
+        InjectableService service = controller.get();
+        service.rejectRetryPost = true;
+        try {
+            service.scheduleLanChatListenerRetry(1000L);
+            Runnable rejected = service.observedRetries.get(0);
+            assertNull(field(service, "pendingLanChatListenerRetry"));
+            rejected.run();
+            assertEquals(0, service.handoffRequests);
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void retryIsNotScheduledWhilePrimaryListenerIsAlreadyActive() {
+        ServiceController<InjectableService> controller =
+                Robolectric.buildService(InjectableService.class).create();
+        InjectableService service = controller.get();
+        setField(service, "isListeningForRescue", true);
+        try {
+            service.scheduleLanChatListenerRetry(1000L);
+            assertTrue(service.observedRetries.isEmpty());
+            assertNull(field(service, "pendingLanChatListenerRetry"));
+        } finally {
+            controller.destroy();
+        }
     }
 
     private static void incrementListenerGeneration(TrackingService service) {
