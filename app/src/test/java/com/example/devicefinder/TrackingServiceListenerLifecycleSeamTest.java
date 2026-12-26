@@ -417,12 +417,12 @@ public class TrackingServiceListenerLifecycleSeamTest {
         InjectableService service = controller.get();
         try {
             awaitStartup(service);
-            setField(service, "lanChatListenerPathPlanReady", false);
+            setField(service, "lanChatPathPlanReady", false);
             setField(service, "lanChatListenerPathPlan", null);
             service.wakeAbsentPrimaryListenerAfterPathEvent("plan not ready");
             assertEquals(0, service.startCount);
 
-            setField(service, "lanChatListenerPathPlanReady", true);
+            setField(service, "lanChatPathPlanReady", true);
             service.wakeAbsentPrimaryListenerAfterPathEvent("complete empty plan");
             assertEquals(0, service.startCount);
         } finally {
