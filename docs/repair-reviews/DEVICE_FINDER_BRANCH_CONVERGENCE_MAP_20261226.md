@@ -253,3 +253,14 @@ The earlier section 15 closeout on `31d638f` is superseded by final tested Integ
 - Production runtime remains untouched; no promotion, deployment, installation or real-device acceptance.
 
 **Next:** refresh candidate ancestry/workstream queue and select the next independent bounded batch. F61/PR #21 remains behind G-M26 plus separate approval.
+
+
+## 17. F61 / PR #21 audited; G-M26 remains a hard pre-absorption gate (2026-12-26)
+
+PR #21 remains OPEN and unmerged. Candidate branch comparison against current Integration: one commit ahead, 172 behind; merge base `69a035faad62d96dd06499d46d29d7de0b2d80d0`. Net delta: `tests/test_rescue2_udp_listener_integration.py` (+35/-4) and `.github/workflows/build.yml` (+1). This is a narrow test/workflow change, but not a safe branch-wide merge.
+
+The candidate extends the real UDP listener test to a schema-valid authenticated 899-byte `chat.fragment`, validates fragment/final ACKs, mutates HMAC, observes authentication rejection, and proves a subsequent valid fragment is accepted. However, the invalid packet is made by mutating the valid packet and therefore keeps the same `message_id`; the test does not explicitly assert absence of ACK or absence of a persisted Inbox row for a distinct invalid ID. It therefore does not satisfy G-M26. Current Integration's prior 899-byte bad-HMAC test has the same evidence gap.
+
+**G-M26 required proof:** distinct message_id on invalid packet; bounded assertion that neither fragment ACK nor chat ACK is emitted; database assertion that no Inbox/received-message row exists for that invalid ID; then a subsequent valid packet succeeds and is acknowledged/stored. This must be validated as a separate isolated gate. PR #21 absorption requires a further separate explicit approval after G-M26 passes.
+
+No runtime/protocol behavior change, Production modification, deployment, or device operation is authorized by this audit.
