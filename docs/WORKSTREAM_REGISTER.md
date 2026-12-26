@@ -1026,3 +1026,16 @@ This is a test-only Integration closeout; it does not change production runtime 
 - This handoff is the short recovery card for programme `DF-44-CONVERGENCE-2026-12-27`; the canonical detailed batch sequence and exit criteria remain in [DEVICE_FINDER_44_BRANCH_CONVERGENCE_COMPLETION_PLAN_20261227.md](repair-reviews/DEVICE_FINDER_44_BRANCH_CONVERGENCE_COMPLETION_PLAN_20261227.md).
 - For a new conversation, first follow Production `NEW_SESSION_RESUME_PROMPT.md` and Production governance; then read this Integration register, this continuation, the canonical plan and second-pass audit.
 - First resume action remains BC-01 live RS/CH F54/F56/F57/F55 currentization. This is not an implementation authorization.
+
+
+## 1313. Mandatory post-absorption third-party audit and field issue recheck — 2026-12-27
+
+- **Programme:** `DF-44-CONVERGENCE-2026-12-27`; downstream phase `BC-10`.
+- **Canonical procedure:** canonical convergence plan §8; short recovery card: `docs/repair-reviews/DEVICE_FINDER_CONTINUATION_20261227.md`.
+- **Ordering:** BC-10 starts after BC-09 branch convergence closeout unless the user explicitly reprioritizes a P0 safety/reliability issue. This preserves the current branch-convergence-first priority without erasing existing WS-AUDIT/WS-FIELD work.
+- **BC-10A / WS-AUDIT:** issue-by-issue second pass over U-01–U-38 and AUDIT-001–004 against post-absorption Integration. PAUSE-007 original-material integrity/provenance gate remains binding. Preserve source IDs; do not presume all findings are defects or open.
+- **BC-10B / WS-FIELD:** issue-by-issue second pass over PHONE-ISSUE-0001/#4029, LT-01–LT-24, ZTE long-message evidence, Rescue2 899/660-byte ValueError, E4/E5 and recorded ZTE/Note8/Redmi feedback. Reconcile the latest evidence inventory before stating logs are missing. Root cause UNKNOWN remains UNKNOWN until supported by message-level evidence.
+- **No CI/device conflation:** CI/AVD/process evidence cannot close an OEM/physical-device-only issue. Physical-device testing needs explicit user authorization and exact installed APK SHA, build, device/API/OEM, network topology, reproduction and raw logs.
+- **Mandatory issue fields:** original source IDs/evidence/hash; expected/actual/reproduction; severity and affected topology; root-cause confidence; current Integration commit/Blob; fix and regression tests; exact tested SHA/Run/all job conclusions; AVD/process/device evidence tier; residual risk and energy/resource assessment; final disposition or deferral gate.
+- **Status separation:** BC-09 may report `BRANCH_CONVERGENCE_COMPLETE` while BC-10 remains open. Do not claim `AUDIT_RECHECK_COMPLETE`, `FIELD_ISSUE_CLOSURE_COMPLETE` or `DEVICE_VERIFICATION_COMPLETE` until their separate criteria pass.
+- **Important:** absorption/supersession of a source branch never automatically closes a third-party audit finding or field issue. Re-evaluate every original finding against the resulting current Integration baseline; do not repeat completed work without new evidence.
