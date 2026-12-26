@@ -300,3 +300,28 @@ Continue with Stage0 three-service E2E missing scenarios and then PR19 173-row c
 
 ### Next audit
 Continue with PR19 173-row current-baseline currentization. Do not restart completed branch lineages; use F62–F64 as candidate gates, not approval to absorb Stage0 wholesale.
+
+
+## 26. 2026-12-26 对话恢复后的唯一接续点（防重复）
+
+### 已核对来源
+- 完整阅读 `tempfs/rz/1217/4029/1226/c1.log`–`c8.log`，并回看 `1225` 与 `zte18-22` 原始日志分析。
+- 当前 production 权威综合入口：`docs/PROJECT_RECONCILIATION_2026-12-26.md`。
+- 本累计台账基线仍是 integration runtime `69a035faad62d96dd06499d46d29d7de0b2d80d0`；当前 integration docs HEAD `9ba7d19f52e2fa43b497c018e5a9842ed198a073`。
+
+### 明确不重复
+- 不重做 P19 三项、NSP-01/02、ZL-03 A/B/D、ZL-04 B1–B4/B3.1-C、BATCH-AVD-01。
+- 不重做 PR20 receive continuity tests（已合并，post-merge CI 10/10）。
+- 不重复搬运 Rescue2 diagnostics runtime 或五个已相同的测试文件。
+- 不重新索要/从头分析 ZTE 日志；原始日志已在 tempfs，#4029 Android prebuild escape 与 899-byte authentication observations 已有统计。
+- 不重新扫描 44 个分支谱系；仅处理 §10.2/§10.3 标明的未审增量。
+
+### 当前状态
+- 44/44 分支盘点和谱系登记完成；六组独有增量专题审计完成，另 PR21 PR-level review 完成；其余独有增量仍待审。
+- PR19 173-path inventory 完成，但最新主线逐行 currentization 未完成。
+- #4029：Android 发送侧重复构建逃逸确认；现场规模 red/green、安装 APK SHA、逐包关联未完成，P0 不关闭。
+- Rescue2：8 次 authentication_failed + 5 次未分类 ValueError；PR20 已合并测试，PR21 仍 Open/Unmerged 测试候选；根因未确认。
+- Stage0：F62–F64 组合场景未补；WS-ARCH PAUSED / Stage0 NOT EXIT。
+
+### 下一项工作
+先完成 #4029 证据矩阵与 known-bad red / corrected green 设计，不改 runtime。复用已存日志；将安装 APK SHA、消息 ID、378-fragment 时间线、Rescue2 逐包认证字段关联到同一证据链。完成后进入 Rescue2 同包认证对照。所有新测试/实现须整批完成后一次提交，CI 跟踪到全部 Jobs 终态。

@@ -2454,3 +2454,29 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 **当前总状态：44/44 分支盘点、关系登记和初步处置完成；6 个独有增量专题分支组已完成详细审计，另 PR #21 测试候选已完成 PR 级审查；其他分支/PR 专题仍有待审；PR19 173/173 文件名清单完成但最新基线逐行 currentization 未完成；统一吸收尚未获批准、未执行。**
 
 后续按本节未完成项和 §9 恢复队列继续；每完成一项立即更新 §10/§11/§13 与恢复文档，记录精确 SHA、测试状态、语义处置和剩余风险。不要重新扫描已确认的 44 个分支谱系。
+
+
+## 10.3 2026-12-26 对话恢复：#4029 现场证据、PR20/21 与防重复校准
+
+本节将 12/25–12/26 对话记录与原始日志结论并入累计台账；不覆盖前文历史快照。
+
+### #4029 / ZTE 现场证据（已有，不得重索）
+- 原始来源：`tempfs/rz/1217/4029/zte18-22`、`tempfs/rz/1217/4029/1225`；历史分析在 `tempfs/rz/1217/4029/1226/c1.log`–`c8.log`。
+- Android 长消息：113,186 bytes / 378 fragments。12/21 事件计数必须区分 3 preflight、1,651 target prebuild、144 ACK-window continuation；另一窗口 1,508 rounds × 5 targets = 7,540 target prebuild。12/25 另一消息 `a9047ddc-3468-4c33-8dbe-8255c5e7ec61` 记录 245 次完整 378-fragment 构建。
+- Rescue2 12/25：13 个 899-byte 拒绝，8 个 `authentication_failed`，5 个 ValueError 未分类；同一来源一条 17-fragment 消息完成 ACK、重组、持久化及 final ACK。不能推断 378-fragment 消息已完整交付。
+- 两次运行身份：integration Rescue2 Build `20261126-1445`（rescue2 SHA `018cb187...`，core `0d947c83...`）；12/16 INIT04 Rescue2 Build `20261216-1700`（rescue2 SHA `9272946...`，core `b027656...`）。两版 decode/HMAC 核心流程无明显差异；外围运行身份、端口、诊断、Stop/Recovery 能力不同。不得把换版本视为认证修复。
+- 逐包 message_id/index、原始 datagram、两端签名输入摘要、RESCUE_SECRET 一致性仍未知。#4029 仍 `PARTIALLY_MAPPED / RED_GREEN_PENDING`；日志已存在，阻塞点不是日志缺失。
+
+### PR20 / PR21 状态校准
+- PR #20 merged 到 `69a035faad62d96dd06499d46d29d7de0b2d80d0`；Run #4631 和 post-merge #4632 均 10/10。仅测试接收连续性/rejection reason，不改 runtime/protocol，不证明现场根因修复。
+- PR #21 `bed89f22bcc81a6adc2afbd64d3766f8c92dd866`，Open、非 Draft、Unmerged、mergeable；Run #51759581004 10/10。仅新增真实 899-byte `chat.fragment` valid/bad-HMAC receive regression；G-M26 建议补 unique invalid message_id、no ACK/no Inbox row。不得未经批准合并。
+
+### 防重复与当前剩余
+- P19、NSP、ZL-03 A/B/D、ZL-04 B1–B4/B3.1-C、BATCH-AVD-01、PR20 均不重新实施。
+- Rescue2 diagnostics runtime + 五个测试文件已在 integration；无待搬运测试。F59/G-M24 是同步日志性能/隐私风险。
+- PR19 173-path inventory 已有，但最新 integration baseline 逐行 currentization 未完成；此前 30 changed paths mapping 不等于 173/173 最新核验。
+- Stage0 组合 E2E 仍缺 proxy/shared DB/长分片/Rescue2 反向发送/三服务 graceful shutdown；F62–F64 保留。
+- WS-ARCH Listener 为静态审计，Stage-0 未 Exit，WS-ARCH 继续 PAUSED。
+
+### 下一步
+按 production 权威路线：#4029 red/green → Rescue2 同包认证对照 → CI/AVD 矩阵补缺 → 阶段性真机 → PR19 逐行 currentize 后按 POSIX → Windows server2 → Windows Listener 推进。不得把本节视为实现或合并授权。
