@@ -530,3 +530,16 @@ Continue with PR19 173-row current-baseline currentization. Do not restart compl
 - Gate1 Run 51901351355 Job 160473532356: terminal failure in guest network/route readiness, before production Sender/Receiver instrumentation. Artifact 17895315824 confirms Wi-Fi CONNECTED and LinkProperties/main-table IPv4 route, but missing IPv4 route in policy table wlan0; peer route lookup returns ENETUNREACH. Previous attempt showed the same defect on the opposite guest.
 - Do not loosen the route gate. Apply only the one-time, bounded Wi-Fi re-registration in the E4 workflow, require wlan0 IPv4 removal before re-enable, refresh both guest addresses/subnets, and repeat the exact strict kernel policy-route checks. Then follow the new Gate1 run to terminal status and inspect production ROLE_READY MulticastLockHeld, N1 release/reacquire, and N2 callback-burst results.
 - F50 remains open; no production sync, PR merge, or deployment.
+
+
+## 37. F50 final CI/AVD result and handoff (2026-12-26)
+
+- Build Run 51901351299: head 43938e777c6c56c414f623357f9ff163e307243c, completed/success, 10/10 Jobs.
+- E4 Gate 1 Run 51905571090: head 9c36de33b75b7caafd31d68b324ea22406a79f4c, completed/success; Job 160478760357 all steps success.
+- Artifact 17895267391, 236845 bytes, SHA-256 79b33b475b989d996097c2345a47f3a3a9a168a06482055a609ce5a58551f24f.
+- Receiver exact Listener owner MulticastLock held at ROLE_READY; Sender held=false is expected for non-listener Sender role. Natural discovery, 2700-character delivery, receiver process restart recovery, Inbox persistence, ACK after lease revoke, N1 Wi-Fi loss/recovery, N2 callback burst all passed.
+- F50 now CI_VERIFIED / AVD_VERIFIED. No physical-device/OEM/Doze proof; no production sync or deployment.
+- Diagnostic-only head 9c36de3 does not alter runtime. Do not reopen F50 absent changed runtime or new failure evidence.
+- Next: F51/F46/F47/F07 dependency currentization and race-matrix review, followed by orderly selective branch feature convergence. F48 waits for complete PathPlan/Primary Admission. F60/F61 remain separate test-only candidates; PR #21 requires G-M26 and separate approval.
+- The latest user decision supersedes earlier #4029-first queue: #4029 and Rescue2 auth/ValueError remain independent issue tracks but are not the current top priority ahead of feature convergence.
+- Continue updating this resume file, cumulative ledger, branch convergence map, P0 slice plan, and production-authoritative governance docs at each meaningful state transition.

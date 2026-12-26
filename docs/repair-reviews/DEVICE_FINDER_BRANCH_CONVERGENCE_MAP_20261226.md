@@ -157,3 +157,18 @@ fix/source-identity-header-safety-20261213
 ## 8. 下一接续点
 
 下一步先做 **P0 F48–F51 的最小独有增量切分和依赖核实**，同时将 F60/F61 保持为独立 test-only 候选。先复核当前 integration 的 Path Plan/Primary Admission/Listener Lease 入口与 P0 对应方法，再形成按功能的适配清单、测试矩阵和建议批次。不要重新审计 P0 的 146 个提交，不要重新审计 Cross-Platform 的全部 1407 个提交，不要重做已完成的 P19/NSP/ZL03/ZL04/BATCH-AVD-01/PR20。
+
+
+## 9. Current execution order after F50 closeout (2026-12-26)
+
+This section supersedes the older Stage 1/Section 8 suggestion that treated F49 as the next P0 slice and presented F60/F61 as the immediate first absorption batch.
+
+1. **F50 is complete at CI/AVD evidence level**: Build 51901351299 and E4 Gate 1 51905571090 succeeded on the exact recorded SHAs. Do not repeat F50 tests without a changed runtime or a concrete regression.
+2. **P0 Primary Listener next review target**: F51 failure accounting first, with F46 Thread.start failure recovery, F47 pre-start generation handoff, and F07 replaceable retry scheduler treated as a dependency-connected lifecycle contract. First currentize against the latest Integration source and build the race matrix; no runtime edit until the relevant slice is explicitly authorized.
+3. **Feature convergence remains the main program objective**: use the 44-branch genealogy and completed delta audits; advance independent, low-coupling slices where prerequisites are satisfied, but let dependency/risk override size. Do not repeat inherited historical audits or absorb whole branches.
+4. **F48 remains downstream** of complete PathPlan/Primary Admission; no pathless or incomplete-plan Listener.
+5. **F60/F61 stay separate test-only candidates** and do not block the P0 runtime review. F61 requires G-M26 and separate approval for PR #21.
+6. **Stage-0/Cross-Platform** remains long-term: PR #19 173-path currentization, U28/U39 endpoint authority, Python recovery lifecycle and three-service E2E gaps remain open. WS-ARCH PAUSED; Stage-0 NOT EXIT.
+7. #4029 and Rescue2 authentication/ValueError remain separate issue tracks but are not the current top-priority gate for feature convergence, per latest user decision.
+
+Batch discipline: one cohesive implementation batch, one consolidated commit, all required CI jobs to terminal, then dual AVD and necessary device evidence; update authoritative docs and handoff at each state change.

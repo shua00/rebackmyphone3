@@ -2618,3 +2618,15 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 - The strict gate remains unchanged: it still requires the IPv4 peer subnet route in the actual wlan0 policy table; no route is injected and no LinkProperties/main-table fallback is accepted.
 - Environment-only recovery: if either guest fails the strict route check, perform one bounded Wi-Fi disable/enable cycle on both guests. Confirm each wlan0 loses its IPv4 address before re-enabling, refresh both addresses and /24 subnets, require distinct addresses and a shared subnet, then rerun the same strict active-Wi-Fi + policy-route check for both guests. If recovery fails, the job remains failed with diagnostics.
 - No Android runtime behavior changed in this correction. F50 remains `CI_VERIFIED / AVD_GATE1_PENDING`; production-role lock assertions and N1/N2 acceptance have not yet run in this attempt.
+
+
+## F50 closeout — latest CI and dual-AVD evidence (2026-12-26)
+
+- Runtime implementation baseline: Integration commit 43938e777c6c56c414f623357f9ff163e307243c. Build Run 51901351299 completed/success, 10/10 Jobs success.
+- Latest diagnostic-only E4 Gate 1 run: 51905571090, HEAD 9c36de33b75b7caafd31d68b324ea22406a79f4c, run completed/success; Job 160478760357 completed/success and every step passed. This commit adds bounded netd route provisioning diagnostics only; it does not change Android runtime behavior or relax route/acceptance assertions.
+- Artifact: 17895267391, e4-gate1-dual-avd-diagnostics, 236845 bytes, SHA-256 79b33b475b989d996097c2345a47f3a3a9a168a06482055a609ce5a58551f24f.
+- Receiver production role: MULTICAST_LOCK_ROLE_READY held=true exactOwner=true before ROLE_READY. Sender role logs held=false exactOwner=false; expected because the Sender role is not the Primary Listener owner and must not acquire that lock.
+- Production delivery evidence: natural discovery starts with zero initial targets and expands only after authenticated chat.ack; two 2700-character messages committed to Receiver Inbox; restart recovery restored 8 unfinished fragments and completed a 2700-character message; lease-revoke scenario committed ACK after old socket/path became non-current.
+- N1 Wi-Fi loss/recovery passed; N2 callback burst passed. Strict guest route validation remained in force; one bounded environment Wi-Fi re-registration completed before production instrumentation, without route injection or relaxing the gate.
+- F50 state: CI_VERIFIED / AVD_VERIFIED. Not DEVICE_VERIFIED, not production-synced, and not a release approval. OEM/Doze/screen-off/physical Wi-Fi behavior remains for the planned real-device stage.
+- No runtime code changed in diagnostic-only commit 9c36de3. Do not rerun F50 merely to reproduce already-passed evidence unless a later runtime SHA changes or a concrete regression is found.

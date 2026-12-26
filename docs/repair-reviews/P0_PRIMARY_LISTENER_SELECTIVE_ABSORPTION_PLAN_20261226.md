@@ -101,3 +101,19 @@ P0 是与 Cross-Platform 平行分叉的候选，不是 Cross-Platform 的祖先
 最小下一批从 **F49** 开始，因为它独立、变更面小、可明确证明不再把 HTTP reachability 与 LAN Listener 生命周期耦合。F50 可作为相邻小批次；F51/F46/F47 必须作为带竞态测试的生命周期闭环；F48 最后等待完整 PathPlan/Admission 依赖。
 
 本文件是审查/实现切分建议。真正开始任何 runtime 修改前，需用户明确批准相应 slice；每个实现批次完成后集中提交，并将全部 CI Jobs 跟踪到终态。
+
+
+## 7. F50 completed; next P0 slice is F51 dependency review (2026-12-26)
+
+### F50 closeout
+F50 now has CI_VERIFIED / AVD_VERIFIED evidence:
+- Build Run 51901351299 on runtime baseline 43938e777c6c56c414f623357f9ff163e307243c: success, 10/10 Jobs.
+- E4 Gate 1 Run 51905571090 on diagnostic-only HEAD 9c36de33b75b7caafd31d68b324ea22406a79f4c: success; Job 160478760357 all steps passed.
+- Artifact 17895267391, SHA-256 79b33b475b989d996097c2345a47f3a3a9a168a06482055a609ce5a58551f24f.
+- Receiver lock owner assertion true at ROLE_READY; Sender role held=false is expected. Production delivery, receiver restart recovery, lease-revoke ACK persistence, N1 and N2 passed.
+- Physical device/OEM/Doze evidence remains outstanding; no production synchronization.
+
+### Next P0 review
+Proceed with F51 failure accounting and its dependency-connected F46/F47/F07 lifecycle contract. Start read-only: compare current Integration source to P0 candidate, identify exact ownership/generation/lease semantics, and specify race tests for genuine failure vs intentional stop, stale Listener finally vs replacement, retry-budget accounting, and queued retry identity. Do not implement until the exact slice is separately authorized.
+
+F48 remains downstream of complete PathPlan/Primary Admission. F49 and F50 are not pending implementation slices. F60/F61 are separate test-only candidates and are not prerequisites for this P0 review.
