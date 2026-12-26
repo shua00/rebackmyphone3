@@ -150,6 +150,7 @@ final class E4CrossProcessSessionHarness {
         result.putBoolean("snapshotComplete", snapshot.isComplete());
         result.putBoolean("snapshotValidated", snapshot.isValidated());
         result.putBoolean("multicastLockHeld", multicastLockHeld());
+        result.putBoolean("multicastLockOwnedByActiveListener", multicastLockOwnedByActiveListener());
         result.putLong("publishedNetworkGeneration",
                 ((Number) field("networkGeneration")).longValue());
         result.putLong("publishedNetworkChangedAt",
@@ -784,8 +785,16 @@ final class E4CrossProcessSessionHarness {
         return lock instanceof WifiManager.MulticastLock && ((WifiManager.MulticastLock) lock).isHeld();
     }
 
+    private boolean multicastLockOwnedByActiveListener() throws Exception {
+        Object active = field("activeLanChatListenerInstance");
+        Object owner = field("multicastLockOwner");
+        return active != null && owner == active && multicastLockHeld();
+    }
+
     private void publishE4NetworkDiagnostics(Bundle result, String role) throws Exception {
         result.putBoolean(role + "MulticastLockHeld", multicastLockHeld());
+        result.putBoolean(role + "MulticastLockOwnedByActiveListener",
+                multicastLockOwnedByActiveListener());
         Object socketValue = field("rescueSocketRef");
         if (socketValue instanceof DatagramSocket) {
             DatagramSocket socket = (DatagramSocket) socketValue;
@@ -878,7 +887,8 @@ final class E4CrossProcessSessionHarness {
             LanChatListenerRuntime.Lease lease = runtime.get(lookupFingerprint);
             if (socketValue instanceof DatagramSocket && lease != null
                     && lease.socket == socketValue && runtime.isCurrent(lease)
-                    && isCurrentBoundPrimaryPath(path)) return lease;
+                    && isCurrentBoundPrimaryPath(path)
+                    && multicastLockOwnedByActiveListener()) return lease;
             Thread.sleep(20L);
         }
         throw new IllegalStateException("receiver production UDP/8888 Listener did not become current");

@@ -78,7 +78,8 @@ public final class E4NetworkSwitchIntegrationTest {
                             && status.getBoolean("activeListenerPathCurrent")
                             && status.getBoolean("activeListenerOwnerActive")
                             && !status.getBoolean("activeListenerStopRequested")
-                            && status.getBoolean("multicastLockHeld"));
+                            && status.getBoolean("multicastLockHeld")
+                            && status.getBoolean("multicastLockOwnedByActiveListener"));
             long baselineNetworkGeneration = baseline.getLong("publishedNetworkGeneration");
             long baselinePathRevision = baseline.getLong("pathRevision");
             String baselineListenerFingerprint =
@@ -87,8 +88,9 @@ public final class E4NetworkSwitchIntegrationTest {
                     baseline.getLong("activeListenerPathGeneration", -1L);
             assertTrue("initial listener PathVersion must be observable",
                     !baselineListenerFingerprint.isEmpty() && baselineListenerPathGeneration >= 0L);
-            assertTrue("current primary Listener must hold MulticastLock",
-                    baseline.getBoolean("multicastLockHeld"));
+            assertTrue("current primary Listener must own its MulticastLock",
+                    baseline.getBoolean("multicastLockHeld")
+                            && baseline.getBoolean("multicastLockOwnedByActiveListener"));
 
             String disableOutput = executeShellCommand("svc wifi disable");
             Log.i(TAG, "WIFI_DISABLE commandOutput=" + disableOutput);
@@ -98,7 +100,8 @@ public final class E4NetworkSwitchIntegrationTest {
                             && "NO_WIFI".equals(status.getString("wifiLanFingerprint"))
                             && status.getLong("publishedNetworkGeneration") > baselineNetworkGeneration
                             && status.getLong("pathRevision") > baselinePathRevision
-                            && !status.getBoolean("multicastLockHeld"));
+                            && !status.getBoolean("multicastLockHeld")
+                            && !status.getBoolean("multicastLockOwnedByActiveListener"));
             assertEquals("disabling the only enabled guest transport must publish OFFLINE",
                     "OFFLINE", offline.getString("snapshotTransport"));
             assertTrue("Wi-Fi loss must advance the Service Network Generation",
@@ -107,6 +110,8 @@ public final class E4NetworkSwitchIntegrationTest {
                     offline.getLong("pathRevision") > baselinePathRevision);
             assertFalse("retired primary Listener must release MulticastLock",
                     offline.getBoolean("multicastLockHeld"));
+            assertFalse("retired Listener must no longer own the MulticastLock",
+                    offline.getBoolean("multicastLockOwnedByActiveListener"));
             String offlineListenerFingerprint =
                     offline.getString("activeListenerPathFingerprint", "");
             if (baselineListenerFingerprint.equals(offlineListenerFingerprint)
@@ -137,7 +142,9 @@ public final class E4NetworkSwitchIntegrationTest {
                             && status.getBoolean("activeListenerSocketOpen")
                             && status.getBoolean("activeListenerPathCurrent")
                             && status.getBoolean("activeListenerOwnerActive")
-                            && !status.getBoolean("activeListenerStopRequested"));
+                            && !status.getBoolean("activeListenerStopRequested")
+                            && status.getBoolean("multicastLockHeld")
+                            && status.getBoolean("multicastLockOwnedByActiveListener"));
             assertEquals("restored Wi-Fi must use the expected guest interface",
                     "wlan0", restored.getString("snapshotInterfaceName"));
             assertTrue("Wi-Fi recovery must publish a later Network Generation",
@@ -149,8 +156,9 @@ public final class E4NetworkSwitchIntegrationTest {
                     restored.getBoolean("activeListenerSocketOpen")
                             && restored.getBoolean("activeListenerPathCurrent")
                             && restored.getBoolean("activeListenerOwnerActive"));
-            assertTrue("replacement Listener must reacquire MulticastLock",
-                    restored.getBoolean("multicastLockHeld"));
+            assertTrue("replacement Listener must reacquire its exact MulticastLock",
+                    restored.getBoolean("multicastLockHeld")
+                            && restored.getBoolean("multicastLockOwnedByActiveListener"));
             String restoredListenerFingerprint =
                     restored.getString("activeListenerPathFingerprint", "");
             long restoredListenerPathGeneration =
@@ -224,7 +232,9 @@ public final class E4NetworkSwitchIntegrationTest {
                             && !status.getBoolean("activeListenerStopRequested")
                             && status.getInt("listenerInstanceCount") == 1
                             && status.getInt("listenerLeaseCount") == 1
-                            && status.getInt("listenerPlanCount") == 1);
+                            && status.getInt("listenerPlanCount") == 1
+                            && status.getBoolean("multicastLockHeld")
+                            && status.getBoolean("multicastLockOwnedByActiveListener"));
             long previousNetworkGeneration =
                     baseline.getLong("publishedNetworkGeneration");
             long previousPathRevision = baseline.getLong("pathRevision");
@@ -263,7 +273,9 @@ public final class E4NetworkSwitchIntegrationTest {
                                 && !status.getBoolean("activeListenerStopRequested")
                                 && status.getInt("listenerInstanceCount") == 1
                                 && status.getInt("listenerLeaseCount") == 1
-                                && status.getInt("listenerPlanCount") == 1);
+                                && status.getInt("listenerPlanCount") == 1
+                                && status.getBoolean("multicastLockHeld")
+                                && status.getBoolean("multicastLockOwnedByActiveListener"));
                 String kernelRoute = awaitKernelPeerRoute(peerIp, 30L);
 
                 // Allow late duplicate framework notifications and maintenance work to drain.
@@ -284,10 +296,12 @@ public final class E4NetworkSwitchIntegrationTest {
                         1, settled.getInt("listenerLeaseCount"));
                 assertTrue("callback tracking must remain bounded",
                         settled.getInt("trackedNetworkCount") <= 8);
-                assertTrue("the current Listener must retain a live socket and PathVersion",
+                assertTrue("the current Listener must retain a live socket, PathVersion and exact MulticastLock",
                         settled.getBoolean("activeListenerSocketOpen")
                                 && settled.getBoolean("activeListenerPathCurrent")
-                                && settled.getBoolean("activeListenerOwnerActive"));
+                                && settled.getBoolean("activeListenerOwnerActive")
+                                && settled.getBoolean("multicastLockHeld")
+                                && settled.getBoolean("multicastLockOwnedByActiveListener"));
                 assertEquals("the settled Listener lease must not change after duplicate callbacks",
                         restored.getLong("activeListenerResourceLeaseId"),
                         settled.getLong("activeListenerResourceLeaseId"));

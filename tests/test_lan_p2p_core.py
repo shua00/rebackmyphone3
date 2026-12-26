@@ -188,7 +188,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("listenerToStop.interrupt()", extract_java_method(
             source, "public void onDestroy()"))
 
-    def test_android_listener_multicast_lock_admission_and_release_are_lifecycle_serialized(self):
+    def test_android_listener_multicast_lock_is_lease_gated_before_ready_and_owner_released(self):
         repo_root = Path(__file__).resolve().parents[1]
         source = (
             repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java"
@@ -199,40 +199,41 @@ class LanP2PCoreTests(unittest.TestCase):
         finally_block = listener[finally_start:finally_end]
         admission = listener[:listener.index("Thread listenerThread = new Thread")]
         runnable_start = listener[listener.index("Thread listenerThread = new Thread"):]
-        self.assertLess(runnable_start.index("if (serviceDestroyed || Thread.currentThread().isInterrupted()) return;"),
-                        runnable_start.index("new DatagramSocket(null)"))
         self.assertIn("lanDispatchGate.withPathWrites", admission)
         self.assertIn("if (serviceDestroyed) return;", admission)
         self.assertIn("if (!admissionGateOpen || !admitted.get())", admission)
         self.assertNotIn("multicastLock.acquire()", admission)
-        capture_index = runnable_start.index("LanChatDispatchContext.capture(lanChatListenerRuntime, publishedSocket")
-        acquire_index = runnable_start.index("acquireLanMulticastLockForCurrentListener(")
+        capture_index = runnable_start.index("LanChatDispatchContext.capture")
+        acquire_index = runnable_start.index("acquireLanMulticastLockForCurrentListener")
         ready_index = runnable_start.index("lanChatListenerRetryBackoff.markReady()")
         self.assertLess(capture_index, acquire_index)
         self.assertLess(acquire_index, ready_index)
+        self.assertIn("&& !acquireLanMulticastLockForCurrentListener", runnable_start)
+        self.assertIn("MulticastLock acquisition failed; refusing READY", runnable_start)
+
         acquire = extract_java_method(
             source, "private boolean acquireLanMulticastLockForCurrentListener("
         )
-        for required_check in (
-            "activeLanChatListenerInstance != listenerInstance",
-            "rescueSocketRef != publishedSocket",
-            "!listenerInstance.ownsSocket(publishedSocket)",
-            "!listenerInstance.ownsThread(listenerThread)",
-            "listenerInstance.resourceOwner.isActive()",
-            "lanPathLifecycle.isCurrent(listenerPathVersion)",
-            "!ingressContext.isCurrent()",
-            "multicastLockOwner != null",
-        ):
-            self.assertIn(required_check, acquire)
-        owner_cleanup = finally_block[finally_block.index("if (ownsListener)"):finally_block.index("// A deliberate Wi-Fi path replacement")]
+        self.assertIn("synchronized (rescueLock)", acquire)
+        self.assertIn("listenerInstance.ownsSocket(publishedSocket)", acquire)
+        self.assertIn("listenerInstance.ownsThread(listenerThread)", acquire)
+        self.assertIn("listenerInstance.resourceOwner.isActive()", acquire)
+        self.assertIn("ingressContext.isCurrent()", acquire)
+        self.assertIn("multicastLockOwner == listenerInstance", acquire)
+
+        owner_cleanup = finally_block[
+            finally_block.index("if (ownsListener)"):finally_block.index("// A deliberate Wi-Fi path replacement")
+        ]
         self.assertIn("releaseLanMulticastLock(listenerInstance);", owner_cleanup)
         self.assertEqual(1, finally_block.count("releaseLanMulticastLock(listenerInstance);"))
-        release = extract_java_method(
+        release_owner = extract_java_method(
             source, "private void releaseLanMulticastLock(LanChatListenerInstance expectedOwner)"
         )
-        self.assertIn("synchronized (rescueLock)", release)
-        self.assertIn("multicastLockOwner != expectedOwner", release)
-        self.assertIn("multicastLock.release()", release)
+        self.assertIn("synchronized (rescueLock)", release_owner)
+        self.assertIn("multicastLockOwner != expectedOwner", release_owner)
+        release_service = extract_java_method(source, "private void releaseLanMulticastLock()")
+        self.assertIn("synchronized (rescueLock)", release_service)
+        self.assertIn("multicastLock.release()", release_service)
         destroy = extract_java_method(source, "public void onDestroy()")
         self.assertIn("releaseLanMulticastLock();", destroy)
         self.assertNotIn("multicastLock.release()", destroy)

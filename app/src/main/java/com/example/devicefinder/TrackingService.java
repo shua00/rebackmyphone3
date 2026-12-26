@@ -10611,13 +10611,17 @@ public class TrackingService extends Service implements LocationListener {
                 }
                 // Acquire only after the exact published Socket, current Lease, PathVersion
                 // and ResourceOwner have been revalidated; never acquire for legacy/no-owner.
-                if (primaryIngressLeaseRequired) {
-                    acquireLanMulticastLockForCurrentListener(listenerInstance, publishedSocket,
-                            Thread.currentThread(), listenerGeneration, listenerPathVersion,
-                            primaryIngressContext, true);
+                if (primaryIngressLeaseRequired
+                        && !acquireLanMulticastLockForCurrentListener(listenerInstance, publishedSocket,
+                                Thread.currentThread(), listenerGeneration, listenerPathVersion,
+                                primaryIngressContext, true)) {
+                    FileLogger.log(this, "UDP",
+                            "Primary Listener refused READY because its exact MulticastLock was not acquired");
+                    throw new java.net.SocketException(
+                            "Primary Listener MulticastLock acquisition failed; refusing READY");
                 }
                 // A published Socket is not a ready Listener until its exact ingress Lease
-                // has been captured and validated. Only this point resets failure backoff.
+                // and required receive-side MulticastLock have both been validated.
                 lanChatListenerRetryBackoff.markReady();
                 FileLogger.log(this, "UDP", "✅ 监听已绑定 8888");
                 // Announce and resume queued work only after the receive-side Lease is valid.
