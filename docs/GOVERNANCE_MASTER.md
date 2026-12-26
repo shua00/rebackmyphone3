@@ -2710,3 +2710,17 @@ The user requested a persistent, interruption-safe completion plan for the 44-br
 - **Evidence discipline:** historical SHA/PR/CI snapshots are not current facts. Every resume refreshes live refs, Blob SHAs, PR base/head and all relevant CI job conclusions before action. No near-zero-energy claim without measurement or defensible proxies.
 
 This is a documentation/status entry only. Production runtime remains unchanged.
+
+
+## 4.11 Post-absorption audit and field issue recheck (BC-10) — 2026-12-27
+
+Branch convergence and issue remediation are separate acceptance dimensions.
+
+- After BC-09 branch convergence closeout, the Integration programme performs BC-10: a mandatory issue-by-issue second pass over third-party audit findings U-01–U-38 / AUDIT-001–004 and recorded field/real-device findings PHONE-ISSUE-0001/#4029, LT-01–LT-24, ZTE long-message/Rescue2 ValueError, E4/E5 and relevant ZTE/Note8/Redmi feedback.
+- Canonical details: Integration `docs/repair-reviews/DEVICE_FINDER_44_BRANCH_CONVERGENCE_COMPLETION_PLAN_20261227.md` §8. The Integration continuation and register contain resume pointers.
+- Preserve original audit/field evidence and IDs. PAUSE-007 material integrity/provenance remains binding. Do not assume all U items are confirmed defects or all are open; do not lose findings when a source branch is absorbed/superseded.
+- Every issue must be re-evaluated against the resulting current Integration commit/Blobs, with tests/CI and physical-device evidence distinguished. CI/AVD does not prove OEM/physical-device closure. Physical device tests require explicit authorization.
+- Absorption, supersession, CI green or inability to reproduce does not automatically mean fixed. Unknown root cause remains UNKNOWN; unverified device issue remains NOT_DEVICE_VERIFIED or deferred with a gate.
+- Milestones are distinct: `BRANCH_CONVERGENCE_COMPLETE`, `AUDIT_RECHECK_COMPLETE`, `FIELD_ISSUE_CLOSURE_COMPLETE`, and `DEVICE_VERIFICATION_COMPLETE`. Do not report the latter milestones as complete merely because BC-09 is closed.
+- BC-10 follows BC-09 under the current branch-convergence-first priority, unless the user explicitly reprioritizes a P0 safety/reliability issue. Existing WS-AUDIT and WS-FIELD obligations remain visible while queued.
+- This governance entry and the canonical plan do not authorize implementation, Production promotion, deployment or real-device operations.
