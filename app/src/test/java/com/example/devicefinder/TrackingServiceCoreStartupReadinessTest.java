@@ -76,6 +76,21 @@ public class TrackingServiceCoreStartupReadinessTest {
         }
     }
 
+    public static class NoLanPathStartupService extends TrackingService {
+        @Override
+        void onStartupStageTransition(String stage) {
+            if ("READY_GATES".equals(stage)) {
+                try {
+                    field(TrackingService.class, "lanListenerState")
+                            .set(this, "UNAVAILABLE_NO_PATH");
+                    field(TrackingService.class, "lanListenerReady").setBoolean(this, false);
+                } catch (Exception failure) {
+                    throw new AssertionError(failure);
+                }
+            }
+        }
+    }
+
     @Test
     public void failedStageIsPersistedAndRetryBudgetIsFinite() throws Exception {
         ServiceController<FailingStageService> controller =
@@ -105,20 +120,17 @@ public class TrackingServiceCoreStartupReadinessTest {
 
     @Test
     public void fullStartupWorkerCanReachCoreReadyWithoutLanReady() throws Exception {
-        ServiceController<TrackingService> controller =
-                Robolectric.buildService(TrackingService.class).create();
-        TrackingService service = controller.get();
+        ServiceController<NoLanPathStartupService> controller =
+                Robolectric.buildService(NoLanPathStartupService.class).create();
+        NoLanPathStartupService service = controller.get();
         joinStartup(service);
 
         assertTrue("Core READY is published only after startup gates pass",
                 (Boolean) value(service, "startupReady"));
         assertEquals("READY", value(service, "startupOutcome"));
-        assertFalse("Core READY must not be coupled to LAN Listener READY",
+        assertEquals("UNAVAILABLE_NO_PATH", value(service, "lanListenerState"));
+        assertFalse("Core READY must not promote LAN Listener readiness",
                 (Boolean) value(service, "lanListenerReady"));
-        String lanState = (String) value(service, "lanListenerState");
-        assertTrue("LAN may be unavailable or still starting independently",
-                "UNAVAILABLE_NO_PATH".equals(lanState) || "STARTING".equals(lanState)
-                        || "READY".equals(lanState));
         controller.destroy();
     }
 
