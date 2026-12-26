@@ -296,8 +296,11 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("if (!startAllowed)", primary)
         self.assertLess(
             primary.index("if (!startAllowed)"),
-            primary.index("listenerThread.start()"),
+            primary.index("startLanChatListenerThread(listenerThread)"),
         )
+        service_source = (ROOT / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        self.assertIn("void startLanChatListenerThread(Thread listenerThread)", service_source)
+        self.assertIn("listenerThread.start();", service_source)
 
 
     def test_former_primary_path_is_reconciled_after_its_socket_and_owner_are_released(self):
