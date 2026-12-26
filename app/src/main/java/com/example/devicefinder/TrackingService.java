@@ -11338,6 +11338,12 @@ public class TrackingService extends Service implements LocationListener {
                 }
             }
             lanChatListenerRuntime.removeInstance(listenerInstance);
+            if (!serviceDestroyed && listenerGeneration == lanSocketGeneration.get()) {
+                recordLanListenerStateForInstance(
+                        listenerInstance, "FAILED", "primary-listener-thread-attach-failed");
+            } else if (!serviceDestroyed) {
+                recordLanListenerStateForCurrentPlan("primary-listener-attach-stale");
+            }
             PrimaryListenerStartRecovery recovery = classifyPrimaryListenerStartRecovery(
                     serviceDestroyed, stopRequestedBeforeCleanup, listenerGeneration,
                     lanSocketGeneration.get(), false);
