@@ -33,9 +33,10 @@
 
   用法 :
     python unify_headers.py                    # 扫描当前目录及其子目录
-    python unify_headers.py --dry-run          # 只预览，不写文件
-    python unify_headers.py --root /path       # 指定项目根
-    python unify_headers.py --restore FILE     # 从备份恢复指定文件
+    python unify_headers.py --root /path       # 默认只读审计
+    python unify_headers.py --dry-run --root /path  # 预览计划
+    python unify_headers.py --apply --root /path    # 显式写入
+    python unify_headers.py --restore path/to/File --apply
 
   日常使用 :
     每次改完代码，修改下方【配置区】三个常量：
@@ -681,7 +682,9 @@ def _atomic_write_bytes(path, data, mode):
 def main():
     parser = argparse.ArgumentParser(description="一键统一项目头部注释（双层架构）")
     parser.add_argument("--root", default=".", help="项目根目录")
-    parser.add_argument("--dry-run", action="store_true", help="仅预览")
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument("--dry-run", action="store_true", help="仅预览计划，不写文件")
+    mode_group.add_argument("--apply", action="store_true", help="显式执行备份与写入")
     parser.add_argument("--restore", metavar="REPO_RELATIVE_PATH",
                         help="按仓库相对路径从 .header_backup/ 精确恢复")
     args = parser.parse_args()
@@ -697,8 +700,9 @@ def main():
                 raise ValueError("backup escapes backup root")
             if not os.path.isfile(backup) or not os.path.isfile(target):
                 raise FileNotFoundError("exact backup or target missing")
-            if args.dry_run:
-                print("DRY-RUN restore plan: " + rel)
+            if not args.apply:
+                label = "DRY-RUN" if args.dry_run else "AUDIT"
+                print(label + " restore plan: " + rel + " (pass --apply to write)")
                 return
             with open(backup, "rb") as stream:
                 data = stream.read()
@@ -709,7 +713,7 @@ def main():
             sys.exit(1)
         return
 
-    mode = "DRY-RUN（仅预览）" if args.dry_run else "执行"
+    mode = "APPLY（显式写入）" if args.apply else ("DRY-RUN（仅预览）" if args.dry_run else "AUDIT（默认只读）")
     print("=" * 64)
     print("  unify_headers.py（双层架构 v3）")
     print("=" * 64)
@@ -760,15 +764,18 @@ def main():
 
     for rel, path, backup, status, content in plans:
         tag = {"changed": "更新", "migrated": "迁移(双层)", "added": "新增"}[status]
-        if args.dry_run:
-            print("  ✓ " + rel + "   (预览: " + tag + ")")
-            for line in content.splitlines()[:14]:
-                print("      | " + line)
+        if not args.apply:
+            if args.dry_run:
+                print("  ✓ " + rel + "   (预览: " + tag + ")")
+                for line in content.splitlines()[:14]:
+                    print("      | " + line)
+            else:
+                print("  · " + rel + "   (" + status + "; read-only, pass --apply to write)")
             stats[status] += 1
             if status == "migrated":
                 migrated_files.append(rel)
 
-    if not args.dry_run and plans:
+    if args.apply and plans:
         created_backups = []
         written = []
         originals = {}

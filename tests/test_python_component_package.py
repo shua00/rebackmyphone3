@@ -130,6 +130,20 @@ class PythonComponentPackageTests(unittest.TestCase):
                 generate_build_identity(root, root / "build_identity.json",
                                         build_time_gmt8=FIXED_TIME)
 
+    def test_missing_shared_runtime_dependency_is_invalid(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "repo"
+            deploy = Path(temp) / "deploy"
+            root.mkdir()
+            self.make_repo(root)
+            archive, _, _ = build_component_package(
+                root, Path(temp) / "dist", "RS", build_time_gmt8=FIXED_TIME)
+            with zipfile.ZipFile(archive) as package:
+                package.extractall(deploy)
+            (deploy / "lan_p2p_network_paths.py").unlink()
+            result = load_build_identity("RS", "rs-test-r1", 2, deploy / "rescue2.py", "id", "cfg")
+            self.assertEqual(result["build_identity_status"], "invalid")
+
     def test_missing_identity_is_unavailable_not_verified(self):
         with tempfile.TemporaryDirectory() as temp:
             source = Path(temp) / "rescue2.py"

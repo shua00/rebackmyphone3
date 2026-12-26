@@ -25,9 +25,24 @@ class HeaderBatchSafetyTests(unittest.TestCase):
         with mock.patch.dict(unify_headers.FILES_CONFIG, {
             "A.java": self.config, "B.java": self.config
         }, clear=True):
-            with mock.patch.object(sys, "argv", ["unify_headers.py", "--root", str(root)]):
+            with mock.patch.object(sys, "argv", ["unify_headers.py", "--root", str(root), "--apply"]):
                 with contextlib.redirect_stdout(io.StringIO()):
                     unify_headers.main()
+
+    def test_default_mode_is_read_only_and_creates_no_backup(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "repo"
+            root.mkdir()
+            original = b"class A {}\n"
+            (root / "A.java").write_bytes(original)
+            with mock.patch.dict(unify_headers.FILES_CONFIG, {"A.java": self.config}, clear=True):
+                with mock.patch.object(sys, "argv", ["unify_headers.py", "--root", str(root)]):
+                    output = io.StringIO()
+                    with contextlib.redirect_stdout(output):
+                        unify_headers.main()
+            self.assertEqual((root / "A.java").read_bytes(), original)
+            self.assertFalse((root / unify_headers.BACKUP_DIR).exists())
+            self.assertIn("read-only", output.getvalue())
 
     def test_backup_root_symlink_is_rejected_before_source_write(self):
         with tempfile.TemporaryDirectory() as temp:

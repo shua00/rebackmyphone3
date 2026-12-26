@@ -59,6 +59,10 @@ def load_build_identity(component, build_version, protocol_version, source_path,
     """Verify component and every declared shared runtime dependency by exact bytes."""
     try:
         manifest, runtime_root = _read_manifest(source_path)
+    except FileNotFoundError:
+        return _unavailable(component, build_version, protocol_version,
+                             runtime_instance_id, config_fingerprint)
+    try:
         if manifest.get("schema_version") != 1:
             raise ValueError("unsupported schema")
         commit = str(manifest["git_commit"]).lower()
@@ -102,9 +106,6 @@ def load_build_identity(component, build_version, protocol_version, source_path,
             "config_fingerprint": config_fingerprint,
             "build_identity_status": "verified",
         }
-    except FileNotFoundError:
-        return _unavailable(component, build_version, protocol_version,
-                             runtime_instance_id, config_fingerprint)
     except Exception:
         return _unavailable(component, build_version, protocol_version,
                              runtime_instance_id, config_fingerprint, "invalid")
