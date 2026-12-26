@@ -91,3 +91,18 @@ Keep the seam narrow and reuse the existing Robolectric service test harness. Do
 | Old owner cleanup after new owner acquired lock | new owner lock remains held |
 
 These are implementation acceptance requirements, not evidence that the tests or runtime behavior already exist.
+
+
+## 7. Authorized test-seam batch — 2026-12-26
+
+- User authorization: add narrow package-private test seams in `TrackingService` and deterministic seam tests only; no runtime defect correction in this batch.
+- Integration commit: `d51e3c593473bb905b3ef4ccca82202ae269bbff`.
+- `TrackingService.java` new Blob: `bb931f3dce11d19402bdd23b25c3f483d1f14eca`.
+- New test: `TrackingServiceListenerLifecycleSeamTest.java`, Blob `cc6e198adadefb2581de431f03d226d3b16aef93`.
+- Added package-private `startLanChatListenerThread(Thread)`, defaulting to `Thread.start()`, and `postLanChatListenerRetry(Runnable,long)`, defaulting to the existing `Handler.postDelayed()`. Production call sites now pass through these exact-delegation seams. No retry identity, cancellation, failure-classification, generation-handoff or recovery behavior was added.
+- Four focused tests cover default Thread delegation, injected start exception propagation at the seam, default Handler delay behavior, and deterministic capture/invocation of a retry callback.
+- **Coverage limitation:** these tests prove seam operation and default delegation only. They do not yet prove F51 failure accounting, stale-finalizer isolation, F07 replace/cancel/dequeued callback semantics, F46 cleanup/retry recovery, or F47 pre-start re-admission. Those remain open and must not be marked fixed.
+- CI for this commit is still running at this documentation snapshot: Build APK Run `51907829193`; E4 Gate 1 Run `51907829261`. Several non-Android validation jobs have passed, but no full-run conclusion or Android unit-test report is available yet.
+- Next gate: follow both runs and all jobs to terminal state. Build APK must execute `testDebugUnitTest`; inspect its XML report for the new seam test class and full suite totals. E4 runs are acceptance regressions, not proof of F51/F46/F47/F07 behavior. Update this section with final Run/Job/artifact evidence only after terminal results.
+- No production branch sync, PR merge, release, install, deployment or real-device action.
+

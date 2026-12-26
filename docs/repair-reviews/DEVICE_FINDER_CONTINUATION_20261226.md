@@ -42,3 +42,9 @@ F51: Integration reads stopRequested after revoke; P0 captures before cleanup. F
 Important compatibility constraint: retain Integration F50 exact-owner MulticastLock release; do not copy P0's old releaseLanMulticastLock() implementation.
 
 Next: specify and add deterministic tests for failure accounting, stop/snapshot race, stale Listener finalizer vs replacement, dequeued stale retry callback, Thread.start failure, and pre-start generation change. Then present the smallest adaptation slice for explicit authorization.
+
+
+## Current execution checkpoint — 2026-12-26
+
+The earlier read-only checkpoint has advanced under explicit user authorization for test seams and tests only. Integration commit `d51e3c593473bb905b3ef4ccca82202ae269bbff` adds two package-private exact-delegation seams in `TrackingService` and four seam tests. It does not implement the P0 runtime behaviors. F51/F46/F47/F07 remain open. Build APK Run `51907829193` and E4 Gate 1 Run `51907829261` are in progress; all required jobs must reach terminal state before this batch is closed. The current coverage limitations and acceptance boundary are recorded in `DEVICE_FINDER_F51_F46_F47_F07_CURRENTIZATION_20261226.md`.
+

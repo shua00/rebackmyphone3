@@ -2645,3 +2645,14 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 - Residual test requirements: (1) genuine failure increments once; (2) intentional stop/destroy does not increment; (3) stop-intent-vs-snapshot race has a defined outcome; (4) stale old Listener finally cannot affect replacement failure budget/owner/lock; (5) already-dequeued stale retry Runnable is no-op after replacement/cancel/destroy; (6) Thread.start injected failure cleans Owner/Lease/Socket/MulticastLock and follows bounded retry; (7) pre-start generation change causes exactly one new admission; (8) duplicate events do not create duplicate retry/admission.
 - Adaptation constraint: P0 branch still uses legacy releaseLanMulticastLock() without exact owner argument, while Integration F50 uses owner-aware releaseLanMulticastLock(listenerInstance). Preserve the Integration F50 owner identity semantics; never copy P0's old lock-release implementation wholesale.
 - Status: REVIEWED / ADAPTATION_REQUIRED. Read-only audit only; no runtime/test/workflow changes authorized by this review.
+
+
+### 28.10 Authorized narrow listener test-seam batch (2026-12-26)
+
+- User approved package-private test seams and deterministic seam tests only; no runtime defect fixes.
+- Integration commit `d51e3c593473bb905b3ef4ccca82202ae269bbff` changes only `TrackingService.java` and adds `TrackingServiceListenerLifecycleSeamTest.java`.
+- Two seams preserve exact default operations: Thread.start and Handler.postDelayed. Four tests verify the delegation and injection/capture points.
+- This is not F51/F46/F47/F07 closure. No stop-intent snapshot, stale-owner finalizer guard, retry callback identity/cancellation, start-failure recovery, or pre-start generation handoff was implemented.
+- Build APK Run `51907829193` and E4 Gate 1 Run `51907829261` remain in progress at this checkpoint. Build must run unit tests and report the new test class; both workflows must be followed to terminal state.
+- Continue updating the continuation/currentization docs after CI terminal results. No production sync, PR merge, install, deployment or real-device operation.
+
