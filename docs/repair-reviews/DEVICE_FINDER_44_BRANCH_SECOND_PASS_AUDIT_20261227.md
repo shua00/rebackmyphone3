@@ -1,0 +1,201 @@
+# Device Finder 44-branch second-pass audit — lineage-first checkpoint
+
+- Date: 2026-12-27
+- Repository: `shua00/rebackmyphone3`
+- Audit target: `integration/device-finder-mainline` only
+- Production authority: `feature/lan-p2p-v2-only`
+- Read-only baseline before this report: Integration HEAD `9f4b45b9b0e3ba9aeecde84f0e4ff130a4516d0c`; Production HEAD `1327b49f9768554cbab9b6e9927e8c630acea86b`
+- Remote branch snapshot: 44 branches total; 42 source branches after excluding Production and Integration.
+- Scope of this checkpoint: refresh all 42 source-branch comparisons against the current Integration HEAD, verify the major lineage edges directly, identify stale lineage/disposition claims, and define the remaining feature-slice currentization queue. This is **not** a claim that all 42 branches' feature semantics have now been fully re-audited.
+
+## 1. Audit rules
+
+1. Preserve prior completed reviews, accepted/rejected decisions, and absorption evidence. Do not restart a completed audit merely because a branch still exists.
+2. Verify ancestry with Git compare/merge-base. Branch names, dates, PR labels, and commit counts do not prove inheritance.
+3. Where a later branch fully inherits an earlier branch, audit the later node's incremental feature delta; do not repeat the earlier node's inherited code review.
+4. If branches diverge, do not infer inheritance. Compare their unique commits and feature slices separately, then map equivalent implementations/tests in current Integration.
+5. Branch ancestry narrows the audit scope; it does not prove quality, current Integration coverage, or merge approval.
+6. Disposition is feature-slice based. A branch can contain absorbed, superseded, rejected, deferred, and still-unreviewed slices.
+7. Do not merge whole branches or cherry-pick long histories. No new working branch is created; all future work remains on the existing Integration line.
+8. Completed Integration batches F02, optional-AP ambiguity, F07, F46/F47, F48–F51, F60–F63, F65 and F66 are excluded from re-absorption unless a concrete new regression is found. F61's G-M26 no-ACK/no-Inbox proof is already absorbed; this does not automatically close the separate PR #21 899-byte chat.fragment positive-path candidate.
+
+## 2. Verified lineage graph
+
+### 2.1 INIT-04 / Stage-0
+
+```text
+test/zte-init04-ready-gate
+  -> test/lan-p2p-recovery-init04-integration
+  -> test/stage0-three-service-e2e
+  -> test/stage0-cross-platform-faults
+```
+
+Direct compare results: 54, 2, and 39 commits added at the successive edges, each with 0 commits behind. Cross-Platform is the final review node for inherited INIT-04/Recovery/Three-Service history. Do not separately re-audit the first three branches' inherited content.
+
+### 2.2 Primary Snapshot / Multipath
+
+```text
+test/primary-snapshot-base
+  -> fix/primary-snapshot-dispatch
+  -> test/network-refresh-idempotency
+  -> test/lan-multipath-acceptance-b
+  -> test/lan-multipath-runtime-c
+  -> test/lan-multipath-unified-repair
+  -> test/stage0-cross-platform-faults
+
+test/lan-ap-path-admission-d
+  -> test/lan-multipath-unified-repair
+```
+
+Direct compare results on the main chain: 324, 71, 214, 8, 219, and 369 commits added respectively, each with 0 behind. AP Admission D is 212 commits behind Unified Repair with 0 commits ahead, so it is also fully inherited by Unified Repair. Audit the Cross-Platform endpoint for the combined later semantics; consult intermediate nodes only to locate first introduction or resolve a specific historical question.
+
+### 2.3 B01 / Startup — corrected direction
+
+The old map reversed the first edge. Direct compare proves the correct order:
+
+```text
+fix/dialer-recovery-selfcheck
+  -> test/startup-ready-instance-isolation
+  -> test/init-b01-b12-fault-injection
+  -> test/trackingservice-network-snapshot-extraction
+  -> test/lan-p2p-log3776-recovery
+  -> test/stage0-cross-platform-faults
+```
+
+Direct compare results: 29, 11, 237, 482, and 117 commits added at the successive edges, each with 0 behind. In particular, Startup Ready is an ancestor of B01; B01 is not the predecessor of Dialer. Cross-Platform is the final endpoint for this inherited history.
+
+### 2.4 Build Identity / Header Safety
+
+```text
+fix/source-identity-header-safety
+  -> fix/rs-ch-minimal-packages
+```
+
+Direct compare: RS/CH final adds 45 commits with 0 behind. Review RS/CH final as the endpoint; do not repeat the predecessor's inherited code audit.
+
+### 2.5 ZL03 is not one linear A-D chain
+
+- Batch A -> Batch B: 11 commits, 0 behind.
+- Batch B -> Batch C: 4 commits, 0 behind.
+- Batch D diverges from Batch A (31 commits unique on D and 51 unique on A from their merge-base).
+- `integration/zl03-a-d` is another diverged candidate, not a proven descendant/ancestor of the individual A/B/C/D heads.
+- PR #17 is Open and Unmerged. Its branch is not an ancestor of current Integration. Current compare: 199 ahead / 743 behind / 45 changed files. Even against the old 2026-12-25 runtime baseline 69a, it was 199 ahead / 509 behind, so the old ledger statement that its HEAD was already an Integration ancestor is incorrect.
+- Preserve the existing feature dispositions: Batch A runtime superseded, F60 test-only delta absorbed; Batch B's older helper is superseded by current OutboxWakePlanner/Backoff; Batch C packet cache is rejected/superseded by the current message-level PayloadCache/WindowBuilder; Batch D's bounded FileLogger behavior is already represented by the current implementation. Do not merge PR #17 as a whole. Reconcile any PR17-only test/documentation changes by feature, not by branch name.
+
+### 2.6 Parallel branches — no inherited shortcut
+
+- P0 Primary Listener is parallel to Cross-Platform; similar Path/Admission semantics do not imply complete ancestry.
+- R-Discovery is parallel to Unified Repair/Cross-Platform; it has 8 commits unique relative to Unified Repair. Its detailed audit is already complete and its branch is not a direct absorption target; remaining current-mainline gaps should be handled through the final Cross-Platform feature matrix.
+- Fragment Build Observability is parallel to Cross-Platform: Cross-Platform has 99 unique commits and the observability branch has 16 unique commits from their merge-base. Relative to Cross-Platform, the observability branch's net unique surface is 4 paths, not its 161-path comparison against current Integration.
+- R-ACK Receipt and Retry Gate branches diverge from a common base; neither should be treated as a fully inherited copy of the other. Their core semantics are already represented in Integration; any residual tests must be checked by method/assertion equivalence.
+- The three TS Listener/registration branches are separate historical deltas, not a single linear chain; current ServiceRegistrationGate and registration rollback semantics are already represented.
+- P0 no-WiFi and P0 Primary are separate/diverged; no-WiFi's path-fingerprint/reserved-target behavior is recorded as functionally present, not a reason to merge the branch.
+
+## 3. Current branch comparisons against Integration HEAD 9f4b45b9
+
+Counts below are Git history/file comparison metadata, not feature counts or absorption counts. `A/B/F` means source branch commits ahead of Integration / Integration commits ahead of source / changed files in the compare response.
+
+| # | Source branch | A/B/F | Preliminary lineage-first disposition |
+|---:|---|---:|---|
+| 1 | `archive/rescue2-diagnostics-2026-11-27` | 0/3091/0 | Historical archive; no action |
+| 2 | `audit/lan-p2p-third-party-package-20261217` | 2011/1007/300 | Audit evidence only; do not merge audit branch |
+| 3 | `feature/lan-p2p-v2-only2` | 0/3149/0 | Historical ancestor; no action |
+| 4 | `fix/ci-test-lifecycle-races-20261203` | 4/1498/2 | Existing/superseded test semantics; no branch absorption |
+| 5 | `fix/dialer-recovery-selfcheck-20261212` | 531/1007/59 | B01/Startup lineage predecessor; review only via later endpoint |
+| 6 | `fix/lan-p2p-vpn-path-filter` | 0/2444/0 | Historical ancestor; no action |
+| 7 | `fix/p0-ts-net-01-no-wifi-lease-20261209` | 6/1021/6 | Path fingerprint/reserved-target functionally present; no branch merge |
+| 8 | `fix/p0-ts-net-01-primary-ingress-lease-20261203` | 146/1496/17 | Parallel candidate; completed F48–F51/F46/F47/F07 slices excluded; verify any residual unique slices |
+| 9 | `fix/primary-snapshot-dispatch-20261210` | 526/1007/56 | Snapshot/Multipath lineage predecessor; review only via Cross-Platform endpoint |
+| 10 | `fix/rs-ch-minimal-packages-20261213` | 910/1007/100 | Final Build Identity/package/Header/ADB candidate; selective review, no branch merge |
+| 11 | `fix/source-identity-header-safety-20261213` | 865/1007/96 | RS/CH lineage predecessor; review only via final RS/CH node |
+| 12 | `integration/rescue2-fragment-899-regression-20261225` | 1/234/2 | PR #21 Open/Unmerged; unique 899-byte chat.fragment positive-path test remains to reconcile; await separate approval |
+| 13 | `integration/rescue2-receive-regression-20261225` | 1/235/2 | PR #20 merged by squash; no re-absorption |
+| 14 | `integration/ts-lc-listener-ack-20261209` | 11/1020/5 | Existing/superseded ServiceRegistrationGate/listener semantics |
+| 15 | `integration/ts-lc-listener-ack-gate-20261209` | 10/1019/6 | Existing/superseded ServiceRegistrationGate semantics |
+| 16 | `integration/ts-reg-03-unregister-cleanup-20261209` | 15/1018/6 | Existing/superseded API23 registration rollback semantics |
+| 17 | `integration/zl03-a-d-20261223` | 199/743/45 | PR #17 Open/Unmerged; aggregate candidate, not an Integration ancestor; feature-level reconciliation only |
+| 18 | `main` | 15/4332/1 | Historical baseline; no absorption |
+| 19 | `test/fragment-build-observability-20261222` | 1324/1007/161 | Parallel to Cross-Platform; only 16 commits / 4 paths unique vs Cross-Platform; timing diagnostic selective, WakeLock deferred |
+| 20 | `test/init-b01-b12-fault-injection-20261212` | 571/1007/61 | B01/Startup lineage predecessor; review only via later endpoint |
+| 21 | `test/lan-ap-path-admission-d-20261213` | 826/1007/88 | Fully inherited by Unified Repair/Cross-Platform; no separate review |
+| 22 | `test/lan-multipath-acceptance-b-20261213` | 811/1007/86 | Fully inherited by Unified Repair/Cross-Platform; no separate review |
+| 23 | `test/lan-multipath-runtime-c-20261213` | 819/1007/87 | Fully inherited by Unified Repair/Cross-Platform; no separate review |
+| 24 | `test/lan-multipath-unified-repair-20261213` | 1038/1007/118 | Fully inherited by Cross-Platform; no separate review |
+| 25 | `test/lan-p2p-log3776-recovery-20261215` | 1290/1007/158 | B01/Startup lineage predecessor; review only via Cross-Platform endpoint |
+| 26 | `test/lan-p2p-recovery-init04-integration-20261217` | 1366/1007/169 | INIT-04/Stage-0 lineage predecessor; review only via Cross-Platform endpoint |
+| 27 | `test/network-refresh-idempotency-20261212` | 597/1007/61 | Snapshot/Multipath lineage predecessor; review only via Cross-Platform endpoint |
+| 28 | `test/primary-snapshot-base-20261210` | 202/1007/24 | Snapshot/Multipath lineage base; review only via Cross-Platform endpoint |
+| 29 | `test/r-ack-receipt-race-20261210` | 13/1011/12 | Core already represented; residual tests only if assertion-level gap remains |
+| 30 | `test/r-ack-retry-gate-cleanup-20261210` | 7/1011/11 | Overlapping/diverged R-ACK candidate; no separate runtime absorption |
+| 31 | `test/r-discovery-resource-characterization-20261210` | 210/1007/27 | Detailed audit complete; no direct branch absorption; route residual gaps through Cross-Platform |
+| 32 | `test/rescue2-fragment-diagnostics-20261222` | 29/770/11 | Runtime/tests already represented or superseded; no branch absorption |
+| 33 | `test/stage0-cross-platform-faults-20261218` | 1407/1007/173 | Final convergent review node for INIT-04, Snapshot/Multipath and B01/Startup lineages; PR #19 Draft/Open/Unmerged |
+| 34 | `test/stage0-three-service-e2e-20261218` | 1368/1007/169 | Fully inherited by Cross-Platform; no separate review |
+| 35 | `test/startup-ready-instance-isolation-20261212` | 560/1007/61 | Fully inherited by B01/NetworkSnapshot/Cross-Platform; no separate review |
+| 36 | `test/trackingservice-network-snapshot-extraction-20261212` | 808/1007/85 | B01/Startup lineage predecessor; review only via Cross-Platform endpoint |
+| 37 | `test/zl03-batch-a-20261223` | 180/743/34 | A→B→C lineage predecessor; runtime superseded; F60 test-only slice already absorbed |
+| 38 | `test/zl03-batch-b-20261223` | 191/743/36 | A→B→C lineage predecessor; old implementation superseded by current OutboxWakePlanner/Backoff |
+| 39 | `test/zl03-batch-c-20261223` | 195/743/38 | A→B→C final node; old per-message×peer packet cache rejected/superseded |
+| 40 | `test/zl03-batch-d-20261223` | 160/743/25 | Diverged from A/B/C; bounded FileLogger behavior represented by current implementation |
+| 41 | `test/zl04-target-admission-20261223` | 0/534/0 | Current Integration ancestor; no action |
+| 42 | `test/zte-init04-ready-gate-20261216` | 1312/1007/159 | INIT-04/Stage-0 lineage predecessor; review only via Cross-Platform endpoint |
+
+## 4. Important PR / feature corrections
+
+### 4.1 PR #17 / ZL03 aggregate branch
+
+GitHub currently reports PR #17 Open and Unmerged. The branch is not an ancestor of Integration; compare against current Integration is 199/743 with 45 changed files. Correct the old cumulative-ledger row that called it `ANCESTOR_ALREADY_INTEGRATED`. Existing A/B/C/D feature dispositions remain valid as individual feature decisions; they do not prove PR #17 as a whole was merged or fully absorbed.
+
+### 4.2 PR #21 versus F61 G-M26
+
+PR #21 remains Open and Unmerged. Its source test file Blob is `1032a7cf8f144bedab4429d8818a6e046d3f6160`; current Integration test Blob is `57736883970104259c579bfb251887af535e9ef5`. The PR21 test includes a schema-valid 899-byte `chat.fragment` positive-path case and a bad-HMAC fragment case. The already absorbed F61 G-M26 test uses a unique invalid ID and proves no UDP response/no Inbox row for an invalid 899-byte `chat.message`; it does not replace the PR21 positive-path fragment coverage. Reconcile the test intent separately; do not cherry-pick PR21 and do not treat F61 closeout as PR21 closeout.
+
+### 4.3 PR #19 / Cross-Platform
+
+PR #19 remains Draft/Open/Unmerged. Current compare is 1407/1007 with 173 changed files. The 173-path inventory and original file-level dispositions already exist; do not recreate them. The remaining work is current-head Blob/semantic currentization and feature-slice disposition, especially U28/U39 endpoint authority, Python Recovery Worker lifecycle, Stage-0 service isolation/shutdown, and the remaining Android Path/ACK/Fragment/Listener gaps. Audit Cross-Platform as the convergent endpoint, subtracting all already-reviewed inherited history and completed Integration batches.
+
+### 4.4 PR #20 / Rescue2 receive
+
+PR #20 is Closed/Merged by squash. The source branch is not expected to be an ancestry ancestor after squash; do not re-absorb it.
+
+## 5. Second-pass work queue
+
+### Pass A — completed in this checkpoint
+
+- Refresh current remote branch inventory: 44/44.
+- Recompute current Integration compare metadata for all 42 source branches.
+- Verify direct ancestry for the four main lineage groups and the ZL03 A/B/C/D topology.
+- Identify the B01 direction error and PR #17 stale disposition.
+- Confirm PR #17/#19/#21 remain open/unmerged and PR #20 is merged.
+
+### Pass B — feature-level currentization, next
+
+1. **Cross-Platform / PR #19 (final endpoint):** reuse 173/173 inventory and prior 30-path mapping; update only current Blob and feature coverage for rows not closed by F02/F48–F51/F60–F66 or other completed batches. Resolve U28 atomic Peer/Path/Lease snapshot, U39 observation provenance/Endpoint Authority, Python Recovery Worker event/deadline lifecycle, and Stage-0 three-service isolation/shutdown.
+2. **P0 Primary parallel branch:** verify current coverage after F48–F51, F46/F47/F07. Do not repeat closed slices. Any residual unique P0 delta must have a separate feature ID, current Blob, race matrix, and exact test gap.
+3. **RS/CH final branch:** inspect only the 45-commit increment beyond Source Identity predecessor, then map Build Identity, minimal package, Header Tool, and ADB batch separately. Keep F54/F56/F57 security blockers; no runtime/package absorption before their closure.
+4. **PR #17 / ZL03:** map its 45 changed paths against the already completed Batch A/B/C/D reviews and current Integration. Correct the stale branch-level disposition; no PR merge or whole-branch absorption.
+5. **PR #21:** decide whether the valid 899-byte chat.fragment test is still missing after comparing behavior and assertions. Keep it test-only and approval-gated; F61 G-M26 is a separate completed test slice.
+6. **Fragment Build Observability:** inspect only the 16 commits / 4 paths unique relative to Cross-Platform. Timing diagnostics may be adapted; WakeLock stays deferred pending API21/30/35 screen-off/Doze latency and incremental energy evidence.
+7. **R-Discovery:** no second full audit. Use the completed audit as evidence; transfer only unresolved feature gaps into the Cross-Platform matrix.
+
+### Pass C — final disposition and next absorption
+
+For every one of the 42 source branches, record:
+- branch-level class: `ABSORBED_FEATURES_COMPLETE`, `SELECTIVE_FEATURES_REMAIN`, `LINEAGE_PREDECESSOR`, `SUPERSEDED/NO_DELTA`, `AUDIT_ASSET_ONLY`, `DEFERRED`, or `UNREVIEWED`;
+- feature-slice status: `ABSORB`, `PARTIAL`, `SUPERSEDED`, `REJECT`, `DEFER`, `NO_DELTA`, or `UNREVIEWED`;
+- exact source commit(s), merge-base, current Integration Blob(s), dependency, tests, CI/AVD evidence, and reason;
+- explicit pointer to prior audit/closeout when reusing existing evidence.
+
+Only after Pass B identifies a dependency-closed, high-value, independently testable slice should the next runtime absorption batch be selected. Do not stop all development for a fresh inventory exercise, and do not start a new branch.
+
+## 6. Energy/resource review boundary
+
+This checkpoint is read-only and changes no runtime behavior. It adds no worker, timer, polling, scan, network traffic, Listener/Socket/MulticastLock/WakeLock lifetime, or wakeup. No idle-power measurement was performed. For every future absorbed runtime slice, explicitly review event-driven triggers, idle CPU/wakeups/network traffic, polling/timers/scans, Listener/Socket/MulticastLock/WakeLock lifetimes, and Wi-Fi/mobile/VPN/hotspot/path-change behavior. Do not claim near-zero energy without measurements or suitable proxies.
+
+## 7. Non-goals / permissions
+
+- No runtime/test/workflow changes in this checkpoint.
+- No branch creation, deletion, cherry-pick, merge, PR closure, deployment, APK install, service restart, or real-device operation.
+- Production branch remains authoritative and untouched by runtime changes.
+- Integration remains the sole working line.
+- Stage-0 remains `IN_PROGRESS / NOT EXIT`; WS-ARCH remains `PAUSED`.
