@@ -75,3 +75,8 @@
 
 ## 六、明确不授权事项
 本计划及其文档提交不构成 runtime/test/workflow 实现授权、PR merge、生产同步、APK 安装、部署或真实设备操作授权。每个高风险/运行时切片仍需在对应范围内取得明确授权。
+
+
+## P0 lifecycle currentization status (2026-12-26)
+
+Read-only comparison has identified unique candidate deltas F51/F46/F47/F07 that are not yet safely absorbed. Integration currently checks stopRequested after cleanup revokes the Instance, retains anonymous retry callbacks, and does not complete every Thread.start/pre-start generation handoff path. P0 has static source contracts but no inspected deterministic Java tests for these lifecycle races. Status: REVIEWED / ADAPTATION_REQUIRED. Require dynamic race tests and F50 exact-owner MulticastLock adaptation before implementation. No runtime authorization is implied.

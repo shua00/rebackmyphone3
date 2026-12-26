@@ -1295,3 +1295,11 @@ WS-ARCH Python Listener 保持 PAUSED；其 12/26 成果为静态审计，不授
 5. **Stage-0 / Cross-Platform**：PR #19 173 路径 currentization、U28/U39、Python recovery worker 和三服务 E2E 作为长期阶段性工作；WS-ARCH 继续 PAUSED，Stage-0 未 Exit。
 
 #4029 与 Rescue2 认证问题仍需有序解决，但不再作为当前主线收敛的前置阻塞项。不得因本队列校准而放宽认证、改分片尺寸或跳过安全证据。所有 runtime/test/workflow 修改、PR merge、生产同步、APK 安装、部署和设备操作仍受各专题明确授权边界约束。
+
+
+## P0 Primary Listener currentization update（2026-12-26）
+
+- 最新只读对照：Integration HEAD 0e6ef033aebc4ecd0221542e947ae516830336de，TrackingService Blob fbb4d4d0148aca2ad29eb5ea1a54a6268ec8f104；P0 HEAD 6fec8eb5b8198e57c8f9e1939436fe4f9cd16648，TrackingService Blob 42b94d5f778d8e567b11dfa28399823b935f502e；merge-base 74cce04635644a6e783254684bf1a93cfd835304，P0 ahead 146 / behind 1382。
+- 当前 Integration 仍缺 F51 pre-cleanup stop-intent snapshot，且在 cleanup revoke 后才检查 stop flag；F07 仍使用匿名 Handler delayed callback；F46/F47 的 start failure / pre-start generation handoff 恢复路径不完整。
+- P0 候选包含这些增量和 12 项 Python 静态契约检查，但没有找到覆盖上述 lifecycle races 的确定性 Java 运行时测试。Backoff Java 测试只验证延迟算法。
+- 处置：REVIEWED / ADAPTATION_REQUIRED。下一步是建立 F51/F46/F47/F07 动态竞态测试矩阵并核对 F50 exact-owner MulticastLock 兼容性；不整分支吸收，不覆盖 TrackingService，不开始未授权 runtime 修改。

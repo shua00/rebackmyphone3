@@ -2569,3 +2569,20 @@ B4 已在现有候选分支完成，正式报告：`docs/repair-reviews/ZL04_B4_
 
 ### 持续更新规则
 每个批次开始、实现完成、CI/AVD/设备验收终态、阻塞变化和交接时，更新本总控、工作流登记、路线图及对应专题主记录/续接文档。每条记录必须绑定日期、分支、HEAD/代码 SHA、Run ID、结论、证据边界、剩余风险和唯一下一步。任何 HEAD 改变后重新核实 CI 绑定，不继承旧 SHA 的通过结论。
+
+
+## 3.123 P0 Primary Listener F51/F46/F47/F07 currentization（2026-12-26）
+
+本轮为只读差异 currentization，不修改 runtime/test/workflow，不构成实现或生产同步授权。
+
+- 当前 Integration HEAD（本轮审查起点）：0e6ef033aebc4ecd0221542e947ae516830336de；TrackingService Blob：fbb4d4d0148aca2ad29eb5ea1a54a6268ec8f104。
+- P0 候选分支 HEAD：6fec8eb5b8198e57c8f9e1939436fe4f9cd16648；TrackingService Blob：42b94d5f778d8e567b11dfa28399823b935f502e。
+- 两分支 compare：merge-base 74cce04635644a6e783254684bf1a93cfd835304；P0 ahead 146 / behind 1382；比较范围 17 个路径。该谱系差异不能作为整分支吸收理由。
+- F51：Integration finally 在 revokeLanChatListenerResource() 之后才读取 listenerInstance.isStopRequested()；revoke 会调用 requestStop()，因此真实 bind/receive failure 的 failureCount 可能被全部抑制。P0 在自身 cleanup 前快照 stopRequestedBeforeCleanup，再依据快照统计失败。
+- F07：Integration 使用匿名 handler.postDelayed callback，没有可替换 Runnable identity；P0 增加 pendingLanChatListenerRetry、专用锁、旧回调 identity check、新 admission cancel 和 onDestroy cancel。
+- F46/F47：Integration Thread.start() 失败清理后 rethrow；attachThread/startAllowed 失败时部分路径直接 return。P0 对代际已变化情况执行 event-driven handoff，对同代真实 Thread.start failure 记账并安排有界 retry。
+- P0 静态契约测试 tests/test_ts_net_01_primary_listener_admission_contract.py（Blob a2eb86dd14a804d4c10d04a8084828d1810f3b4d）含 12 项检查，覆盖 F51 snapshot ordering、F07 callback identity、F46 Thread.start failure 和 F47 pre-start handoff。
+- 当前/候选 LanChatListenerRetryBackoffTest Blob 相同（297960d6384461e740ea02f61456ca947aa1b1f6），仅覆盖 backoff 算法；尚未发现对 F51 failure wiring、stale Listener finally、F07 已出队 callback、F46/F47 注入故障的确定性 Java 运行时测试。
+- F51 snapshot 仍需审查 stop intent 与 snapshot 之间的并发窗口；必须证明迟到旧 Listener 不污染 replacement failure budget。F07 需测试已出队旧 Runnable 在 cancel/replacement/destroy 后 no-op。F46/F47 需可控 Thread start/attach seam。
+- P0 候选 MulticastLock release 仍是旧式无 owner 参数；Integration 已有 F50 exact owner release。适配时必须保留 Integration 当前 F50 锁 owner 语义，禁止复制旧 release 流程。
+- 当前处置：REVIEWED / ADAPTATION_REQUIRED；先补动态测试和最小适配方案，runtime 实现仍需对应切片明确授权。详见 integration 专题文档 DEVICE_FINDER_F51_F46_F47_F07_CURRENTIZATION_20261226.md。

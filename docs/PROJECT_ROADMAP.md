@@ -433,3 +433,10 @@ INIT-04/Stage-0 由内部 PR #19 继续审查；ZL-03 A–D 由内部 PR #17 继
 
 ### 批次门禁
 每个功能切片依次记录：差异审计 → 依赖/设计 → 明确授权 → 实现 → 单元/集成测试 → 全部 CI Jobs 终态 → 双 AVD → 必要时真机 → 文档 closeout。任一阶段失败或证据不足，不推进到下一阶段。一个完整批次集中提交；避免零散提交造成 CI 重复消耗。路线图本身不自动授权 runtime、PR merge 或生产晋级。
+
+
+## 24.10 P0 Listener 生命周期增量 currentization（2026-12-26）
+
+P0 Primary Listener 分支已完成 F49/F50 的相应收敛；当前 Integration 对照仍显示 F51 failure accounting、F07 replaceable retry、F46 Thread.start recovery、F47 pre-start generation handoff 有独有增量。初步代码证据显示 Integration 的 finally 在 revoke 后检查 stop flag，可能抑制真实 failureCount；P0 通过 pre-cleanup snapshot 修正。P0 还有 12 项 Python 静态契约检查，但缺少关键并发路径的确定性 Java 运行时测试。
+
+**当前处置：REVIEWED / ADAPTATION_REQUIRED。** 先补动态竞态测试与 F50 exact-owner MulticastLock 适配审查，再决定最小 feature slice。不得 cherry-pick 整个 P0 分支或覆盖 TrackingService；不得在缺少对应授权时修改 runtime。专题证据见 docs/repair-reviews/P0_PRIMARY_LISTENER_F51_F46_F47_F07_CURRENTIZATION_20261226.md。
