@@ -443,3 +443,41 @@ Continue with PR19 173-row current-baseline currentization. Do not restart compl
 - **AVD-TOOL-01（下一批，instrumentation-only）**：在现有 E4 Gate1 workflow 中加入阶段计时和机器可读 timing artifact/Job Summary，至少区分 AVD boot/readiness、network/IP readiness、APK install、receiver ROLE_READY、sender production delivery、receiver finalization、N1、N2、cleanup、artifact upload。保持当前所有断言、超时、失败分类、诊断采集和 clean-boot 行为不变；不改生产 runtime、不引入第二套 AVD harness、不先做 SDK cache 优化。先在 Integration 单批实施，完整 CI/双 AVD 到终态并核对 timings 后再决定后续缓存/复用优化。
 - F50 Primary Listener Lock timing 暂不启动；先完成 AVD-TOOL-01，以免同时改动两个批次。
 - **唯一下一接续点：只读拆解 `.github/workflows/e4-gate1-dual-avd.yml` 的阶段边界与清理路径，形成 AVD-TOOL-01 最小 patch 设计；确认计时不会改变执行顺序/失败语义后，再集中实施一个批次。**
+
+
+## 34. 2026-12-26 AVD-TOOL-01 完成与 F50 接续
+
+### AVD-TOOL-01 结果
+- 在现有 `.github/workflows/e4-gate1-dual-avd.yml` 上完成 instrumentation-only 阶段计时；没有新增平行 harness，没有修改生产 runtime、androidTest 断言、路由门槛、超时或冷启动策略。
+- Integration workflow commits：
+  - `27c54e6b1647a86b9997f18a8399fcc98a6e96d6`：第一版阶段计时、Job Summary 和 artifact；
+  - `d2743a98acaa408f0a0a13fd699052fcb89340c3`：修正 TSV Summary 解析，补接收端完整生命周期计时，cleanup 标记为 best-effort；
+  - `d548b96d9c629dcd15b39c17b577121686469925`：失败时补传 peer-route-failure 快照。
+- Run #136 / `51895265053`：success，1/1 Job；第一版计时 artifact `17890499699` 已生成。
+- Run #137 / `51895876630`：failure，失败发生在生产测试前的 AVD guest network setup：emulator-5554 未在 wlan0 route table 安装 peer subnet `10.0.2.0/24`。不是应用测试失败；保留严格路由断言，不放宽条件。该次 artifact 未包含 route-failure 文件，故随后修复上传 glob。
+- Run #138 / `51896429838`：精确 head SHA `d548b96d9c629dcd15b39c17b577121686469925`，completed / success，1/1 Job。Gate1 全部 AVD 阶段通过，Job Summary 步骤成功，诊断/timing artifact `17892116083` 上传。
+- Run #137 的同类环境问题在后续重跑中未复现；没有生产代码变化，判断为 AVD guest network readiness 的瞬态波动，严格拓扑门槛保持不变。
+
+### Run #138 计时基线（毫秒）
+| Phase | Duration | Result |
+|---|---:|---|
+| AVD boot + guest ready | 32,140 | success |
+| Guest network + peer route ready | 13,053 | success |
+| APK install on both guests | 1,981 | success |
+| Gate0 direct guest UDP preflight | 4,609 | success |
+| Production receiver startup + ROLE_READY | 1,140 | success |
+| Production sender delivery + durable ACK | 20,864 | success |
+| Production receiver role total | 22,257 | success |
+| Receiver completion join after sender | 11 | success |
+| AVD-N1 Wi-Fi loss/recovery | 5,533 | success |
+| AVD-N2 NetworkCallback burst | 29,064 | success |
+| Cleanup | 3,009 | best_effort |
+
+- Instrumentation logs：sender 20.188s、receiver 17.345s、N1 4.443s、N2 27.829s；与 phase timing artifact 互补。receiver role total 包含 receiver 启动、并行等待消息、Inbox/final ACK 完成的整个生命周期；completion join 只表示 sender 完成后的最后等待，不再误作 receiver 总耗时。
+- **AVD-TOOL-01 状态：CLOSED。** 后续 Gate1 运行继续复用该 TSV/Job Summary；在积累多次 clean run 前不实施 SDK cache、跨 run AVD reuse 或其他未测量优化。
+
+### 下一接续点
+- 回到 P0 Primary Listener 功能切片 F50，先进行只读适配审查；不直接开始实现。
+- F50 的审查焦点：MulticastLock acquisition timing 是否应从 Listener 初始化前移到 exact Ingress Lease / DispatchContext capture 且 currentness 验证之后、Thread.start 之前；同时核实 owner/lease/generation 对应的释放时机和异常路径。
+- 保持 F49 已 CLOSED，不重开；不重复 AVD-TOOL-01，不重复 F49 CI/AVD。
+- **唯一下一接续点：F50 read-only source/test adaptation review。**

@@ -127,3 +127,40 @@ Implement instrumentation-only phase timing in the existing Gate1 workflow:
 10. artifact upload/job total where available from Actions metadata.
 
 Emit a machine-readable timing artifact and concise Job Summary. Preserve the existing test assertions, production code path, timeouts, diagnostic-on-failure behavior, cold-boot isolation and guest cleanup. Do not add another harness, reuse guests across independent runs, or optimize SDK caching before measurements justify it. Run the complete Build APK and Gate1 workflows to terminal state after the tooling patch. No production runtime change is part of this tooling batch.
+
+
+---
+
+## 2026-12-26 Addendum — AVD-TOOL-01 Terminal Verification
+
+### Workflow changes and terminal runs
+
+The existing E4 Gate1 workflow now writes `e4-gate1-phase-timings.tsv`, publishes a Job Summary, and uploads the timing file with its existing diagnostics. It records boot/readiness, network/route readiness, APK install, Gate0 topology preflight, production receiver readiness, sender durable delivery, receiver full lifecycle, receiver completion join, N1, N2, and best-effort cleanup. No app runtime or test assertion was changed.
+
+| Run | Commit | Result | Evidence |
+|---|---|---|---|
+| #136 / `51895265053` | `27c54e6b1647a86b9997f18a8399fcc98a6e96d6` | success, 1/1 Job | first timing artifact `17890499699` |
+| #137 / `51895876630` | `d2743a98acaa408f0a0a13fd699052fcb89340c3` | failure before production tests | AVD sender Wi-Fi peer route was not installed; strict topology check correctly stopped the run |
+| #138 / `51896429838` | `d548b96d9c629dcd15b39c17b577121686469925` | success, 1/1 Job | final diagnostics + timing artifact `17892116083` |
+
+The #137 route-readiness failure did not recur on #138 with no production-code or route-assertion change. It is recorded as an AVD environment readiness transient, not as evidence to weaken the topology gate. The workflow's artifact glob was expanded so future peer-route failure snapshots are retained.
+
+### Final phase timing baseline (Run #138)
+
+| Phase | Duration (ms) |
+|---|---:|
+| AVD boot + guest ready | 32,140 |
+| Guest network + peer route ready | 13,053 |
+| APK install on both guests | 1,981 |
+| Gate0 direct guest UDP preflight | 4,609 |
+| Production receiver startup + ROLE_READY | 1,140 |
+| Production sender delivery + durable ACK | 20,864 |
+| Production receiver role total | 22,257 |
+| Receiver completion join after sender | 11 |
+| AVD-N1 Wi-Fi loss/recovery | 5,533 |
+| AVD-N2 NetworkCallback burst | 29,064 |
+| Cleanup (best effort) | 3,009 |
+
+Instrumentation durations: sender 20.188s; receiver 17.345s; N1 4.443s; N2 27.829s. The receiver full-role metric is separate from the post-sender join time, avoiding a misleading near-zero receiver duration.
+
+**AVD-TOOL-01 is CLOSED.** Keep collecting phase timings on future Gate1 runs. Do not adopt SDK caching, cross-run guest reuse, or additional optimization until repeated clean-run data demonstrates a bottleneck. No production runtime change was included.
