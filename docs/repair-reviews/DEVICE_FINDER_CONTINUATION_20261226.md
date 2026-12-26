@@ -92,3 +92,24 @@ This closes the narrow **seam scaffold** CI/AVD gate only. F51/F46/F47/F07 remai
 ## Next gate
 
 Proceed with F51/F07 only as a separate small batch after refreshing current Integration ancestry and checking the existing lifecycle tests. Preserve F50 exact-owner MulticastLock release, avoid adding another scheduler/worker, and use deterministic callback identity/race tests before any runtime adaptation. No whole-branch merge or production promotion.
+
+
+## Latest handoff refresh — 2026-12-26 (after F51/F07 closeout)
+
+- Active Integration branch: `integration/device-finder-mainline`.
+- Final tested code HEAD: `2ac6c09c207bef39ed3cccc89eebaa41d57e8455`.
+- F46/F47, F51, and F07 are closed on Integration. F50 exact-owner MulticastLock semantics are preserved.
+- Final Build Run #4656 (`51926678975`): 10/10 jobs success; 682 Android unit tests and 636 Python contract tests pass. Dual-AVD direct UDP, API 30 process/SQLite isolation, and standalone E4 Gate 1 Run #150 (`51926679044`) pass. Gate 1 confirms N1 Wi-Fi loss/recovery and N2 three-cycle callback bursts with bounded Listener/Lease/Network state.
+- Production authoritative branch `feature/lan-p2p-v2-only` has no runtime-code changes from this batch. No merge/PR/deployment/APK install/real-device test.
+- Energy review: existing Handler only; one replaceable failure callback; no polling, periodic timer, scan, worker, or new idle traffic. No direct idle-power measurement.
+
+### Next batch — selective branch feature convergence
+
+Refresh the branch inventory and Git ancestry against the Integration HEAD before auditing code. Prioritize branches that add independent, not-yet-absorbed functionality; audit only their incremental commits and dependencies, then absorb one bounded slice and validate it. Do not merge whole branches, repeat inherited-code audits, or create speculative branch sprawl. #4029/Rescue2 and F60/F61 remain separate/later tracks according to the production priority record.
+
+### Evidence pointers
+
+- Currentization review: `docs/repair-reviews/DEVICE_FINDER_F51_F46_F47_F07_CURRENTIZATION_20261226.md` §12.
+- Workstream register: §29.
+- Build artifact IDs: unit reports `17903832972`; APKs `17904132266`; dual-AVD diagnostics `17904132257`; process-isolation reports `17904037179`.
+- Gate 1 diagnostics: `17903618490`.

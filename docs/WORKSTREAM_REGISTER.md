@@ -761,3 +761,17 @@
 - **资源/能耗评价：** 本批仅 CI harness 和一个测试断言调整。没有增加生产 listener/socket/multicast-lock 生命周期、CPU/wakeup/网络活动、常驻线程、定时器、周期轮询或扫描。route repair 是 Android Emulator 内的一次性条件操作；现有 bounded topology wait 仍仅在 CI。未进行真实设备 idle power 测量，不宣称实测近零能耗。
 - **状态：** F46_F47_IMPLEMENTATION_AND_PRODUCTION_ENTRY_FAILURE_TESTS_PASSED / BUILD_4650_10_OF_10 / ANDROID_UNIT_672_TESTS_0_FAILURES / DUAL_AVD_POLICY_ROUTE_REPAIR_AND_BOUND_UDP_PASSED / PROCESS_SQLITE_ISOLATION_PASSED / NO_PRODUCTION_RUNTIME_CHANGE / NO_PRODUCTION_PROMOTION。
 - **边界：** F46/F47 integration 批次关闭；不等同于生产同步、APK 安装、OEM 真机验收，也不关闭 F51/F07。生产权威分支、PR 状态、部署及真实设备均未触碰。
+
+
+## 29. F51/F07 Primary Listener lifecycle closeout — 2026-12-26
+
+**Closed on Integration only; not promoted to production.** Final tested code HEAD: `2ac6c09c207bef39ed3cccc89eebaa41d57e8455`.
+
+- F51: pre-cleanup stop-intent snapshot; exact Listener owner check; failure-budget update serialized under `rescueLock`; same-generation failure counted once; intentional stop excluded; stale finalizer cannot mutate replacement state.
+- F07: one replaceable callback on the existing Handler; identity guard for dequeued stale callbacks; cancel on new admission, after successful publication, and service destroy; failed post clears pending state.
+- F50 exact-owner MulticastLock release preserved.
+- Evidence: Build Run #4656 (`51926678975`) 10/10 jobs success; 682 Android unit tests and 636 Python contract tests pass; dual-AVD direct UDP, API 30 process/SQLite isolation, and E4 Gate 1 Run #150 (`51926679044`) pass. Gate 1 N1 Wi-Fi loss/recovery and N2 three-cycle callback burst retained one Listener/Lease/Network per settled cycle.
+- Production runtime remains untouched. No production merge, deploy, install, or real-device validation.
+- Sensing/energy: no polling, periodic timer, scan, new worker, or new idle traffic; one failure-triggered Handler callback is replaceable/cancelable. No idle-power measurement was made.
+
+**Next queue:** selective branch feature convergence. Refresh branch ancestry and compare only incremental differences; absorb one dependency-closed feature slice at a time. Whole-branch merges and inherited-code re-audits remain prohibited. #4029/Rescue2 and F60/F61 remain separate/later tracks per the production priority record.

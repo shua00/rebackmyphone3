@@ -195,3 +195,57 @@ These are implementation acceptance requirements, not evidence that the tests or
 - Energy/complexity: no production listener, socket, multicast lock, thread, timer, polling, scan, or wakeup behavior was added. The existing bounded CI topology wait remains harness-only; route repair itself is a one-shot operation. No real-device idle-power measurement was performed or implied.
 - F46/F47 status: **IMPLEMENTATION + PRODUCTION-ENTRY FAILURE TESTS + FULL CI + DUAL-AVD REGRESSION VERIFIED on the integration branch**. The direct injected failure/attach branches are exercised by Robolectric production-entry tests; dual AVD proves normal Wi-Fi-bound UDP and process/network regression behavior, not forced failure injection on a physical device.
 - F51 and F07 remain separate/open; this batch does not close their failure-accounting or replaceable-retry contracts. No production branch sync, PR merge, APK installation outside CI, deployment, or real-device operation occurred.
+
+
+## 12. F51/F07 — Primary Listener failure accounting and single replaceable retry (2026-12-26)
+
+**Status: CLOSED on `integration/device-finder-mainline` only.** This is an Integration implementation and verification closeout, not production promotion.
+
+Final tested code HEAD: `2ac6c09c207bef39ed3cccc89eebaa41d57e8455`.
+
+### F51 — failure accounting and stop/owner races
+
+- Capture the Listener's stop intent at the start of `finally`, before `revokeLanChatListenerResource()` performs its own stop request. Cleanup can no longer erase the distinction between an external intentional stop and a genuine bind/receive failure.
+- Determine exact current ownership under `rescueLock`; only the still-current Listener instance/thread may update the primary failure budget, clear primary state, release its exact-owner MulticastLock, or request recovery.
+- Record the failure count while `rescueLock` still serializes retirement against replacement admission/READY. A stale finalizer cannot charge a replacement Listener's budget.
+- A stop visible before the snapshot is not counted or retried. A stop arriving after a failure snapshot cannot retroactively reclassify that already-observed failure. A generation change still takes the immediate event-driven handoff path.
+
+### F07 — one replaceable retry callback
+
+- Both primary start-thread failure and receive-loop finalization now use one service-owned pending callback identity on the existing main-thread `Handler`.
+- A new retry replaces the old callback; a callback already dequeued but no longer authoritative is inert.
+- Retry scheduling is rejected while a primary Listener is active. A new admission cancels stale work both at entry and after successful publication, closing the post/cancel/admission race. Service destruction cancels the pending callback.
+- A failed Handler post clears the pending identity; it cannot leave phantom retry state.
+- F50 exact-owner MulticastLock release semantics remain intact.
+
+### Deterministic verification
+
+Ten new Java tests cover the F51/F07 contracts: six retry-scheduler/admission/destroy cases and four production-listener finalizer cases. The final Android unit report is **682 tests / 0 failures / 0 errors / 0 skipped**. The Python source-contract suite is **636 tests / 0 failures**.
+
+Final CI evidence:
+
+- Build workflow **Run #4656 / ID `51926678975`** on the final tested SHA: **10/10 jobs success**.
+- Android unit report artifact: `17903832972`.
+- Diagnostic Debug and diagnostics-stripped unsigned Release APK artifact: `17904132266` (552,680-byte diagnostic APK; 362,903-byte slim Release APK). These artifacts were not installed on a real device.
+- Dual-AVD direct UDP artifact: `17904132257`; sender and receiver each passed `directGuestToGuestUdpEcho`.
+- Process/SQLite isolation artifact: `17904037179`; the two applicable API 30 tests passed: `servicesRunInDifferentProcessesWithIndependentSqliteLedgers` and `completedInboxSurvivesReceiverProcessDeathAndUsesFreshServiceEpoch`. Five tests were intentionally skipped by their dedicated-workflow assumptions.
+- Standalone **E4 Gate 1 Run #150 / ID `51926679044`** on the final tested SHA: success; diagnostics artifact `17903618490`. Production long-message delivery and durable ACK passed. N1 Wi-Fi loss/recovery passed. N2 completed three Wi-Fi disable/enable cycles; the observed Network Generation/Path Revision pairs advanced through 3, 5, and 7 while each settled cycle retained exactly one Listener, one Lease, and one tracked Network.
+
+### Repair evaluation, code cost, and tradeoffs
+
+- Production runtime cost: `TrackingService.java` **+83/-25 lines**. The change adds one retry lock, one pending Runnable reference, stop-snapshot/failure-eligibility logic, and replace/cancel methods. It adds no class, module, dependency, worker thread, executor, or second scheduler.
+- Test/contract cost: two Java test files **+325/-8 lines** and two Python contract files **+53/-3 lines**. Across the five changed code/test files: **+461/-36 lines**.
+- Benefit: genuine same-generation failures now consume the bounded retry budget exactly once; intentional stops do not; stale finalizers cannot corrupt replacement ownership; duplicate retry callbacks cannot accumulate or restart a replacement.
+- Tradeoff: one explicit service-level lock and callback identity add a small amount of lifecycle state, but bound the scheduler to O(1) pending work and remove the former untracked anonymous callbacks.
+- Sensing/energy review: no polling, periodic timer, scan, or new idle network traffic was added. The existing Handler posts one delayed callback only after a failure/controlled listener exit; it is replaced or canceled on admission/publication/destroy. No Listener, socket, or MulticastLock lifetime was lengthened by a new background component; F50 exact-owner release remains. N1/N2 validate event-driven network/path changes and bounded Listener/Lease counts, but do not measure CPU, wakeups, or idle power. **Near-zero energy is not claimed as a measured result.**
+- Coverage boundary: final AVD evidence covers Wi-Fi loss/recovery, callback bursts, direct guest UDP, and process/SQLite isolation. It does not replace real-device OEM validation or independently prove mobile-only, VPN, hotspot, STA+AP, or idle-power behavior.
+
+### CI failures and retest closure
+
+The path to the final green run included test/contract corrections, not unaddressed runtime failures: the first Python run exposed an obsolete assertion for the old `rescueListenerThread == null` condition; a subsequent compile caught a test's direct access to a private field; the first finalizer integration run exposed reflection helpers that did not search the `TrackingService` superclass; and the next run exposed cleanup of a synthetic replacement registry entry. Each was corrected and rerun. One intermediate E4 Gate 1 run also timed out at the N1 Wi-Fi-loss callback; the same-code retest and final-SHA Run #150 both passed, with the final diagnostics confirming path revision advancement and recovery. The final Run #4656 and Gate 1 Run #150 are the acceptance evidence.
+
+### Boundary and next gate
+
+- No production runtime source was changed; no PR/merge, deployment, APK installation, or real-device test was performed.
+- F46/F47 remain closed from the preceding Integration closeout; F51/F07 are now also closed on Integration.
+- Next priority is selective branch feature convergence, using Git ancestry and incremental differences first. Do not merge whole branches or re-audit inherited code repeatedly.
