@@ -20,6 +20,7 @@ public final class LanChatListenerInstance {
     private DatagramSocket socket;
     private Thread thread;
     private boolean stopRequested;
+    private boolean ingressReady;
 
     /** Legacy compatibility constructor. */
     @Deprecated
@@ -124,8 +125,28 @@ public final class LanChatListenerInstance {
         return thread == candidateThread;
     }
 
+    /**
+     * Mark ingress ready only after the owning receive loop has published a bound socket,
+     * attached its live worker and validated the current Runtime Lease / PathVersion.
+     * TrackingService calls this at that production admission point.
+     */
+    public synchronized boolean markIngressReady() {
+        if (stopRequested || ingressReady || socket == null || socket.isClosed()
+                || !socket.isBound() || thread == null || !thread.isAlive()
+                || (resourceOwner != null && !resourceOwner.isActive())) return false;
+        ingressReady = true;
+        return true;
+    }
+
+    public synchronized boolean isIngressReady() {
+        return ingressReady && !stopRequested && socket != null
+                && !socket.isClosed() && socket.isBound()
+                && (resourceOwner == null || resourceOwner.isActive());
+    }
+
     public synchronized void requestStop() {
         stopRequested = true;
+        ingressReady = false;
         // Instance, Runtime Lease and Registry Listener share this exact resource token.
         // Revoke it before socket teardown so every captured route binding becomes stale.
         if (resourceOwner != null) resourceOwner.revoke();
