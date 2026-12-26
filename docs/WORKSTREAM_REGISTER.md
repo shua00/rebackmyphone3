@@ -828,3 +828,20 @@
 - No runtime, energy or listener lifecycle change.
 
 **Next:** audit F60 ZL03 Batch A Store race test-only delta. F61 PR #21 remains gated by G-M26 and separate approval.
+
+
+
+## 34. F60 ZL03 Batch A Store race coverage — Integration closeout (2026-12-26)
+
+**Closed as a test-only selective absorption on Integration.** Final tested SHA: `31d638f28cf1848dab9d59297be9d14d8657c959`.
+
+- Added deterministic Store/coordinator race coverage in `LanChatStorePersistenceTest`: ACK committed between build admission and attempt reservation must reject a new dispatch; ACK committed after attempt reservation may coexist with the already-reserved datagram, while subsequent attempts are blocked and persisted target state remains ACKed.
+- The focused race tests are part of the full `testDebugUnitTest` run on final SHA. Android unit-test task and Debug/Release builds completed successfully; do not infer a fresh test count from the prior 695-test run where the artifact summary has not been parsed.
+- Build #4665 / Run `51938729455`: 10/10 jobs completed successfully. Python validation, three-node Linux/Windows simulator, Rescue2 reference model, Windows socket binding, API30 independent-process/SQLite isolation, Android build and dual-AVD direct UDP all passed.
+- Dual AVD: cold-boot devices explicitly associated with the Netsim `AndroidWifi`; addresses `10.0.2.16` (Network 100) and `10.0.2.17` (Network 101) acquired on `wlan0`. Dynamic fwmark checks routed both marks through the correct wlan0 table. Bidirectional ping and actual UDP echo passed (`SENDER_ECHO_OK`, `RECEIVED_AND_ECHOED`; both instrumentation sides `OK (1 test)`).
+- CI harness follow-up: fixed stale Network ID assumption by deriving marks from active Wi-Fi netId, then made cold-boot Wi-Fi association explicit and captured connectivity diagnostics on IPv4 acquisition failure. These are workflow-only changes; no application runtime behavior was altered to manufacture the topology.
+- Code/test cost for the Store race delta: 1 test file, +39 lines, no production Java changes. CI harness delta in the subsequent workflow commits is isolated to `.github/workflows/build.yml`; it adds a bounded one-shot Wi-Fi association request and failure diagnostics, not product polling or recurring activity.
+- Energy/architecture: no production listener/socket/MulticastLock lifetime, worker, scheduler, timer, polling, scan or network traffic changed. The explicit Wi-Fi connect is a one-shot CI emulator setup action only. No idle-power measurement was performed.
+- Production runtime untouched; no merge, deploy, APK installation or real-device acceptance.
+
+**Next:** refresh F60 candidate ancestry and current Store coverage before considering any further F60 delta. Keep F61/PR #21 isolated behind G-M26 and its separate approval gate.
