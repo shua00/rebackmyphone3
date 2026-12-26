@@ -131,6 +131,7 @@ class LanPeerPathIdentityTests(unittest.TestCase):
         try:
             receiver.bind(("127.0.0.1", 0))
             sender.bind(("127.0.0.1", 0))
+            receiver.settimeout(3)
             self.assertTrue(enable_packet_info(receiver))
             self.assertTrue(enable_packet_info(sender))
             send_datagram_on_path(
