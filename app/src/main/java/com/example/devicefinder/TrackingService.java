@@ -1001,6 +1001,11 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    /** [TS][2026-12-26][F66] Test seam; production behavior is intentionally a no-op. */
+    void onStartupStageTransition(String stage) {
+        // Intentionally empty.
+    }
+
     private void recordStartupStage(String stage) {
         synchronized (startupStateLock) {
             if (serviceDestroyed || !ownsStartupState() || stage == null) return;
@@ -1009,6 +1014,7 @@ public class TrackingService extends Service implements LocationListener {
             startupFailure = "";
             persistStartupStateLocked();
         }
+        onStartupStageTransition(stage);
     }
 
     static boolean shouldRetryStartupInitialization(
