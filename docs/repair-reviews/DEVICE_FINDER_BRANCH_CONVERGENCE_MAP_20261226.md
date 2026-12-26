@@ -237,3 +237,19 @@ The two earlier dual-AVD failures were CI topology/setup defects, not Store runt
 Energy/maintenance assessment: +39 test lines; workflow-only harness repair. No production thread, timer, polling, scan, listener/socket/MulticastLock lifetime or idle network activity added. No idle-power measurement.
 
 **Next:** refresh the F60 candidate branch and ancestry to see whether any other independently scoped F60 increment remains. F61/PR #21 stays gated by G-M26 and separate approval; no branch-wide absorption.
+
+
+## 16. F60 final-SHA CI and evidence verification — 2026-12-26
+
+The earlier section 15 closeout on `31d638f` is superseded by final tested Integration SHA `1a05bd5acab04a2133bc43f5a2c20a8e1a883a37`. Build #4666 / Run `51939473037` completed **10/10 jobs success** on that exact SHA.
+
+- Android unit report artifact `17909270369`: 695 tests, 0 failures, 0 errors, 0 skipped. Debug/Release build passed.
+- Python validation: 643 tests, one skipped, successful.
+- API30 process/SQLite isolation passed: separate service processes/independent ledgers, and completed Inbox recovery across receiver-process death with a fresh service epoch.
+- Dual-AVD direct UDP: sender `10.0.2.17`, receiver `10.0.2.16`; each instrumentation side passed one test; logs prove actual request/echo with `SENDER_ECHO_OK` and `RECEIVED_AND_ECHOED`. Active Wi-Fi netIds 100/101, wlan0 routes and dynamic fwmark policy checks passed.
+- Test-only precision change: reservation timestamp is compared against `beforeAttempt` captured immediately before `markAttempt`; no production Store code changed.
+- ZL03 Batch A branch-wide merge remains explicitly rejected: ancestry and review show separately scoped runtime work beyond F60. Only the narrow Store race coverage was selected.
+- Energy: no new product timers, polling, scans, workers, sockets, listeners, multicast locks or idle network traffic. One-shot Wi-Fi association is emulator harness setup only. No idle-power measurement.
+- Production runtime remains untouched; no promotion, deployment, installation or real-device acceptance.
+
+**Next:** refresh candidate ancestry/workstream queue and select the next independent bounded batch. F61/PR #21 remains behind G-M26 plus separate approval.
