@@ -2656,3 +2656,11 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 - Build APK Run `51907829193` and E4 Gate 1 Run `51907829261` remain in progress at this checkpoint. Build must run unit tests and report the new test class; both workflows must be followed to terminal state.
 - Continue updating the continuation/currentization docs after CI terminal results. No production sync, PR merge, install, deployment or real-device operation.
 
+
+## 8. Source-contract correction and CI retry — 2026-12-26
+
+- First Build APK Run `51907829193` reached `validate-python` and failed one of 633 tests: `test_primary_listener_rechecks_destroy_state_before_thread_start_and_socket_bind` still searched for the literal `listenerThread.start()`, which moved behind the new exact-delegation seam. The failure was a stale source-text expectation, not an Android runtime or network failure. The Build job was skipped because its validation dependency failed.
+- Corrective commit: `369adf4fe55e52e1ffbe7007d46f127fa92f3cdc`, changing only `tests/test_lan_secondary_listener_contract.py`. The contract now checks that `startLanChatListenerThread(listenerThread)` remains after the `startAllowed` gate and separately asserts that the seam's default implementation still contains `listenerThread.start();`. No check was removed or relaxed.
+- Retry Build APK Run: `51908033563`, head SHA `369adf4fe55e52e1ffbe7007d46f127fa92f3cdc`, in progress at this checkpoint. Its Android unit-test/build job has not yet reached terminal state.
+- E4 Gate 1 Run `51907829261`, tested app/source SHA `d51e3c593473bb905b3ef4ccca82202ae269bbff`, remains in progress. It tests the same Android app code as the retry SHA; the retry commit only changes a Python source-contract test.
+- Continue following all jobs in the retry Build and E4 Gate 1 runs to terminal state. Do not call the batch complete until the full Build passes, `testDebugUnitTest` reports the new Java seam test class, and the applicable E4 run is terminal.

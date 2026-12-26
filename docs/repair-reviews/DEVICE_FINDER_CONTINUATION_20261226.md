@@ -48,3 +48,11 @@ Next: specify and add deterministic tests for failure accounting, stop/snapshot 
 
 The earlier read-only checkpoint has advanced under explicit user authorization for test seams and tests only. Integration commit `d51e3c593473bb905b3ef4ccca82202ae269bbff` adds two package-private exact-delegation seams in `TrackingService` and four seam tests. It does not implement the P0 runtime behaviors. F51/F46/F47/F07 remain open. Build APK Run `51907829193` and E4 Gate 1 Run `51907829261` are in progress; all required jobs must reach terminal state before this batch is closed. The current coverage limitations and acceptance boundary are recorded in `DEVICE_FINDER_F51_F46_F47_F07_CURRENTIZATION_20261226.md`.
 
+
+## 8. Source-contract correction and CI retry — 2026-12-26
+
+- First Build APK Run `51907829193` reached `validate-python` and failed one of 633 tests: `test_primary_listener_rechecks_destroy_state_before_thread_start_and_socket_bind` still searched for the literal `listenerThread.start()`, which moved behind the new exact-delegation seam. The failure was a stale source-text expectation, not an Android runtime or network failure. The Build job was skipped because its validation dependency failed.
+- Corrective commit: `369adf4fe55e52e1ffbe7007d46f127fa92f3cdc`, changing only `tests/test_lan_secondary_listener_contract.py`. The contract now checks that `startLanChatListenerThread(listenerThread)` remains after the `startAllowed` gate and separately asserts that the seam's default implementation still contains `listenerThread.start();`. No check was removed or relaxed.
+- Retry Build APK Run: `51908033563`, head SHA `369adf4fe55e52e1ffbe7007d46f127fa92f3cdc`, in progress at this checkpoint. Its Android unit-test/build job has not yet reached terminal state.
+- E4 Gate 1 Run `51907829261`, tested app/source SHA `d51e3c593473bb905b3ef4ccca82202ae269bbff`, remains in progress. It tests the same Android app code as the retry SHA; the retry commit only changes a Python source-contract test.
+- Continue following all jobs in the retry Build and E4 Gate 1 runs to terminal state. Do not call the batch complete until the full Build passes, `testDebugUnitTest` reports the new Java seam test class, and the applicable E4 run is terminal.
