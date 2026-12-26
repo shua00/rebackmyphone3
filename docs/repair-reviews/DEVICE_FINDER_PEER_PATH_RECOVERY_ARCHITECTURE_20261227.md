@@ -1,0 +1,231 @@
+# Peer×Path Recovery Authorization Architecture — 2026-12-27
+
+**Work batch:** BC-06 / U28  
+**Status:** APPROVED DESIGN BASELINE — IMPLEMENTATION IN PROGRESS  
+**Authority:** `integration/device-finder-mainline`  
+**Scope:** Python LAN P2P route persistence/recovery dispatch and the Android final target-dispatch gate.  
+**Not in scope:** U39 observation ordering (BC-07A), Python recovery worker Event/deadline/Stop lifecycle (BC-07B), U08 ACK Peer-type handling, Stage-0 E2E/shutdown (BC-08), whole-branch PR #19 absorption, Production promotion, deployment, APK installation, or physical-device operation.
+
+## 1. Decision summary
+
+The user approved a maintainability-first architecture upgrade and explicitly allowed dropping compatibility with old internal Python/Android recovery implementations where compatibility would preserve duplicate or unsafe logic.
+
+Adopt these decisions:
+
+1. A Peer is a durable device identity. A Path is one locally observed network attachment. A Route is a verified Peer×Path endpoint lease. An IP address is not an identity and is not a Path.
+2. Python route state is stored per `(receiver_scope, peer_id, path_fingerprint)` in `lan_peer_routes`; every authorization-relevant mutation advances a monotonic `route_version`.
+3. Historical `last_endpoint` / `last_sent_endpoint` values are provenance only. They never authorize a new send.
+4. Recovery uses one immutable, target-level snapshot read from one SQLite read transaction. The snapshot is a candidate, never a capability.
+5. A stale snapshot cannot reserve an attempt or emit a datagram. The final dispatch operation rechecks the exact route token, lease, endpoint and Outbox target under SQLite write serialization, then sends on that exact local Path.
+6. Python must capture the local interface of each inbound datagram from OS packet metadata. It must never infer Path from the peer source IP, subnet heuristics, or a default route.
+7. Android retains its existing PathVersion, Listener Lease, Peer×Path RouteBinding and Path Write Gate. Add the missing exact target RouteBinding guard inside the same gate immediately before `socket.send()`.
+8. Keep LAN P2P v2 packet semantics unchanged unless implementation evidence proves a wire-protocol change is unavoidable. Internal database/API compatibility and downgrade compatibility are not requirements.
+9. Preserve durable business data during schema migration. Route records without trustworthy local Path provenance are not migrated as verified routes; peers must be reverified.
+
+This is a deliberate internal architecture break, not a whole-product protocol break.
+
+## 2. Why the current design must change
+
+The current Python recovery path combines a due-Peer query, a second known-Peer query, a later pending-target query and a separate attempt update. The queries can observe different database states. Historical endpoint data can keep long-fragment work eligible after the Peer route becomes suspect or expires. The attempt CAS checks Outbox state/backoff but not the current Peer route token.
+
+The current Python `lan_peers` key is `(receiver_scope, peer_id)`; it cannot represent simultaneous routes for the same Peer over STA, AP, VPN or other interfaces. The wildcard UDP listener currently uses `recvfrom()`, which supplies the remote endpoint but not the local destination/interface. Therefore the current code cannot safely assign an inbound observation to a local Path.
+
+Android already has most of the required model, but the current sender revalidates Path/Lease inside the Path Gate without revalidating the exact target RouteBinding in that same critical section. A target route can be replaced while the captured Listener Path remains live.
+
+The Cross-Platform source branch does not close U28: its recovery-scan wrapper still invokes two separate loaders, and its test does not assert endpoint/status/lease coherence.
+
+## 3. Canonical Python data model
+
+### 3.1 Peer identity
+
+Keep `lan_peers` as an identity/metadata table only:
+
+- key: `(receiver_scope, peer_id)`;
+- identity metadata: peer type, service ID, protocol/capabilities, peer-advertised network metadata, first/last observation times;
+- no endpoint, lease, active/suspect route or dispatch-authorization fields.
+
+Do not retain two authoritative copies of route state in `lan_peers` and `lan_peer_routes`.
+
+### 3.2 Peer×Path route
+
+Create `lan_peer_routes` with the logical key:
+
+```sql
+PRIMARY KEY (receiver_scope, peer_id, path_fingerprint)
+```
+
+Required fields:
+
+- `receiver_scope`, `peer_id`, `path_fingerprint`;
+- `interface_name`, `interface_index`, `local_address`, `prefix_length`;
+- `endpoint_ip`, `endpoint_port`;
+- `status` (at least suspect, active, retired);
+- `last_seen_at`, `last_verified_at`, `lease_expires_at`;
+- `route_version` (positive monotonic integer).
+
+`path_fingerprint` is a deterministic hash of normalized interface name + local IPv4 address + prefix length. The OS interface index is stored as a current runtime binding, but is not the sole stable identity. The source endpoint is never used to derive the fingerprint.
+
+Increment `route_version` whenever endpoint, verification, lease, status, interface binding or other authorization-relevant route state changes. A→B→A must not restore an earlier token. Retain route tombstones (e.g. status=retired) rather than deleting and recreating a row with a reset version. Bound/clean up stale identity and route history only through an explicit retention rule that preserves the monotonic token guarantee.
+
+### 3.3 Outbox target provenance
+
+Keep message/target identity, ACK state, attempt count, backoff and fragment bitmap durable. Add path-scoped provenance such as:
+
+- `last_attempt_path_fingerprint`, `last_attempt_route_version`;
+- `last_sent_path_fingerprint`, `last_sent_route_version`.
+
+Existing endpoint strings may remain as diagnostic/history fields, but must never appear in route authorization predicates.
+
+A target can have multiple current route candidates. A recovery snapshot may therefore contain one row per unacked target×eligible route. Prefer a previously successful current path where still valid; otherwise use a deterministic, bounded route ordering. A missing route means no unicast recovery send, not a fallback to historical endpoint.
+
+## 4. Trustworthy local Path identity on Python
+
+The current wildcard listener should remain a single listener; do not add one listener thread/socket per interface merely to learn the ingress path.
+
+Implement a small platform adapter in the network-path module:
+
+- **Linux:** enable `IP_PKTINFO`; receive with `recvmsg()`; capture interface index and the local address from `in_pktinfo`. Send with `sendmsg()` and `IP_PKTINFO` so the kernel uses the same local interface/source address.
+- **Windows:** enable `IP_PKTINFO`; obtain `WSARecvMsg` and `WSASendMsg` extension pointers through `WSAIoctl(SIO_GET_EXTENSION_FUNCTION_POINTER)`; parse `IN_PKTINFO` (interface index and local/destination address) and send with the matching `IN_PKTINFO` control data.
+- Map packet metadata to exactly one current `IPv4InterfacePath`. For broadcast destination metadata, resolve by interface index plus an unambiguous broadcast-address match. If zero or multiple candidates match, Path is unknown and cannot create an active route.
+- Validate the stored interface name/index/local address before sending. A stale or unavailable interface fails closed.
+- Unsupported OS, missing ancillary data, malformed control data or ambiguous mapping never silently falls back to `recvfrom()` + `sendto()` for a route-authorized unicast.
+
+The adapter must expose a small typed contract (e.g. immutable `IngressPath` / `IPv4InterfacePath`, `recv_datagram_with_path()`, `send_datagram_on_path()`). Keep ctypes/WSA structures isolated inside the Windows adapter; do not spread platform-specific structures into `server2.py` or the recovery database layer.
+
+Official API references:
+- Windows `IP_PKTINFO`: https://learn.microsoft.com/en-us/windows/desktop/WinSock/ip-pktinfo
+- Windows `WSARecvMsg`: https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nc-mswsock-lpfn_wsarecvmsg
+- Windows `IN_PKTINFO`: https://learn.microsoft.com/en-us/windows/win32/api/ws2ipdef/ns-ws2ipdef-in_pktinfo
+- Windows `WSASendMsg`: https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsasendmsg
+- Linux `IP_PKTINFO`: https://manpages.ubuntu.com/manpages/tenacious/man2/IP_PKTINFO.2const.html
+
+### 4.1 Ingress and challenge binding
+
+Carry the immutable ingress Path metadata through `BoundedPacketDispatcher` to the authenticated handler. A `peer.hello` observation may update identity and mark a changed endpoint suspect, but cannot activate a route. A directed challenge record must bind nonce + expected Peer + endpoint + path fingerprint. Only a matching authenticated `peer.ack` received with the same Path token can activate/renew that Peer×Path route and advance its route version.
+
+Replies to `peer.hello`, chat messages and fragments, and their ACKs must use the observed ingress Path. If Path metadata is unavailable, the message may be durably recorded, but the server must not invent a Path or send an unbound unicast ACK/route-authorizing response. This is fail-closed behavior, not a fallback to a guessed interface.
+
+## 5. Atomic recovery snapshot and dispatch
+
+### 5.1 Snapshot
+
+Replace the separate recovery due-Peer scan + known-Peer scan + pending-target endpoint lookup with one API, e.g. `load_recovery_snapshots()`.
+
+Within one SQLite read transaction, join:
+
+- pending Outbox message;
+- exact unacked target and retry/fragment state;
+- current active Peer×Path route rows;
+- verified timestamp and unexpired lease;
+- path fingerprint, interface binding and route version.
+
+The query excludes suspect, retired, unverified, expired, ACKed and terminal rows. It applies the existing retry budget/backoff and a bounded result limit. The returned immutable snapshot contains all fields required to build and send the packet; do not issue a second route lookup that can silently replace its endpoint.
+
+### 5.2 Reservation and final authorization
+
+A snapshot is never send authority. The final dispatch API receives the snapshot token and performs a fresh conditional transaction:
+
+1. `BEGIN IMMEDIATE` serializes this decision against route updates and target ACK/state writes in every process sharing the SQLite ledger.
+2. Recheck target identity, ACK/terminal state, retry budget/backoff, route key, exact `route_version`, endpoint, active status, verified timestamp and lease expiry.
+3. If any check differs, rollback/return stale without incrementing attempts and without emitting a datagram.
+4. If checks pass, commit the attempt state and emit the datagram using the snapshot's exact local Path metadata while the write transaction still prevents a route mutation from committing between authorization and `sendto`/platform send.
+5. Record successful endpoint + path/version provenance; on send failure persist the failure/backoff state without claiming successful-send evidence. Storage failure before authorization fails closed.
+
+For bounded fragment recovery, the same operation revalidates the route token and ACK bitmap, then emits at most one existing 8-datagram flight (or the existing completion probe) on that Path. ACK-driven continuation also requires a current route token even when it does not consume a retry attempt. Do not create an unbounded transaction or send loop.
+
+The bounded write transaction may briefly serialize ACK/route writes during one datagram or one maximum-8-packet fragment flight. Measure lock duration and queue impact in tests. Message IDs, fragment deduplication and ACK bitmaps retain at-least-once recovery semantics if a process dies after a datagram leaves but before SQLite commit.
+
+### 5.3 No alternate authorization path
+
+Audit every Python unicast chat/recovery call site, including short messages, fragment retries, ACK-driven fragment continuation and any legacy `send_outbox_to_active_peers()` helper. No function may send a fixed recipient to a historical endpoint merely because an Outbox row contains one. Discovery broadcast remains a separate bounded discovery operation and must use explicit per-interface broadcast Path metadata.
+
+## 6. Android final dispatch guard
+
+Retain existing Android route registry and lifecycle model; do not create a second Android route database/model for this fix.
+
+Adapt the narrow Cross-Platform `DispatchGuard` idea:
+
+- carry the exact `RouteBinding` (Peer, Path fingerprint, Listener/PathVersion and endpoint) with each target dispatch;
+- evaluate a side-effect-free in-memory guard inside `LanChatPathDatagramSender`'s existing `LanDispatchGate` critical section, immediately before `socket.send()`;
+- the guard verifies that the exact binding is still current, usable and dispatch-eligible, and still matches the intended Peer/endpoint;
+- route registry mutations/revocations must use the same Path Write Gate, so the check and send share one serialization boundary;
+- do not perform SQLite reads, network calls, waits or logging-heavy work inside the Path Gate;
+- a failed Path A send may try Path B only through the real dispatch failure path and a freshly captured, independently verified Path B binding. No cached endpoint-only fallback.
+
+Preserve fragment window bounds, ACK/target serialization and existing listener/socket/MulticastLock ownership.
+
+## 7. Schema migration and compatibility policy
+
+This upgrade does **not** require compatibility with old internal recovery APIs, old Python route table semantics, or database downgrade to old code.
+
+Migration requirements:
+
+- introduce an explicit LAN P2P schema version/migration gate;
+- rebuild `lan_peers` as identity-only and create `lan_peer_routes`;
+- copy durable Peer identity/metadata and last-observed timestamps;
+- do **not** migrate old endpoint/lease rows into active routes: old rows have no trustworthy local Path provenance and must be reverified;
+- preserve Outbox messages, fixed recipient snapshots, target ACK/attempt/backoff state, fragment ACK bitmaps, Inbox/deduplication records, stable service identity and unrelated server data;
+- retain old endpoint strings only as provenance where useful; all new send code must ignore them for authorization;
+- fail closed if migration is partial or schema version is unknown; migration must be atomic and idempotent;
+- no dual-read/dual-write compatibility mode and no downgrade guarantee.
+
+The LAN P2P v2 wire envelope remains unchanged in this batch. A peer running older software can still participate in basic authenticated communication, but the older sender cannot inherit the new local route-authorization guarantees. This limitation must be explicit in release/verification notes.
+
+## 8. Required race and regression matrix
+
+At minimum:
+
+1. Snapshot read vs route endpoint update.
+2. Route A→B→A; old route token cannot become current again.
+3. Lease expires after snapshot.
+4. Same-endpoint observation becomes suspect/verification cleared.
+5. Changed suspect endpoint cannot be used.
+6. Historical `last_endpoint` / `last_sent_endpoint` without active route gives no send.
+7. ACK or terminal Outbox state arrives after snapshot.
+8. Two workers race; at most one attempt/send wins.
+9. Route update races final dispatch; either update wins and send is rejected, or dispatch wins and completes on the exact old Path before update commits.
+10. Path metadata absent, malformed, ambiguous, interface removed or interface index/name no longer matches.
+11. Windows WSARecvMsg/WSASendMsg real UDP metadata and source-interface behavior.
+12. Linux recvmsg/sendmsg IP_PKTINFO real UDP metadata and source-interface behavior.
+13. Android RouteBinding retires while Listener PathVersion remains current.
+14. Path A send fails and Path B succeeds only after fresh verified binding.
+15. Fragment bitmap/continuation uses the same route token and bounded window.
+16. SQLite busy/IO/corrupt/schema migration failure: no unauthorized datagram and no false attempt-success evidence.
+17. Upgrade migration preserves all business rows and intentionally invalidates unverifiable old routes.
+18. Mixed-version basic LAN protocol smoke; do not claim old-version send safety.
+
+Use two SQLite connections/process barriers, deterministic fake sockets, and loopback UDP tests. Assert both database effects and datagram counts; query-result size alone is insufficient.
+
+## 9. Resource, energy and maintainability guardrails
+
+- No periodic interface polling, peer scans, recovery polling, new timers, or background workers in BC-06.
+- Packet metadata is captured on the existing receive event. Interface mapping is local-only and bounded; cache only if invalidation remains event/demand-driven and cannot authorize a stale interface.
+- Reuse the existing single wildcard UDP listener and bounded dispatcher; no per-interface listener fleet.
+- Keep ctypes/OS socket details isolated in one adapter. Recovery SQL and policy remain platform-neutral.
+- Snapshot is bounded; fragment flight remains at most 8 datagrams; SQLite authorization transaction has a strict bounded send section.
+- No new listener/socket/MulticastLock/WakeLock. Existing resource ownership and stop semantics remain unchanged; worker lifecycle changes belong to BC-07B.
+- Expected benefits: remove duplicate inconsistent reads; prevent stale/suspect/expired route sends; support simultaneous Python Peer×Path routes; bind actual egress to the route that was verified; eliminate parallel compatibility branches.
+- Costs/risks: platform-specific Windows Winsock adapter and SQLite write-lock duration. These are justified only if both Windows and Linux tests prove correct and bounded behavior.
+- No near-zero-energy claim without device measurements or suitable idle/resource proxies. CI can establish no new idle wakeups/timers/workers, not physical battery consumption.
+
+## 10. Implementation sequence and exit gates
+
+Execute one sub-batch at a time on Integration; do not create a temporary branch.
+
+- **BC-06A — Design baseline (this document):** approved decisions, source references, migration and race matrix. Exit: documentation synchronized.
+- **BC-06B — Python Path metadata:** Linux/Windows receive/send adapter, immutable Path identity, dispatcher propagation, challenge bound to Path. Exit: Windows + Ubuntu real loopback metadata/source-path tests pass; ambiguous metadata fails closed.
+- **BC-06C — Python schema and route lifecycle:** atomic versioned migration, identity-only Peer table, Peer×Path route upsert/tombstone/version, challenge activation, route query APIs. Exit: migration preservation/idempotence and route A→B→A tests pass.
+- **BC-06D — Python recovery/dispatch:** one transaction snapshot, final route/target CAS and path-bound send; fragment and all unicast call sites audited. Exit: race matrix + fake-socket no-send/no-attempt assertions pass.
+- **BC-06E — Android final guard:** exact target RouteBinding check inside Path Gate; production entry/fallback/fragment tests. Exit: target-binding retirement race is rejected; verified Path B fallback still succeeds through real dispatch path.
+- **BC-06F — Cross-platform integration and CI:** mixed-version basic protocol, Windows/Linux simulators, Python suite, Android unit/build, E4 process/SQLite, dual-AVD UDP where workflow triggers. Exit only when every applicable Actions job reaches terminal state and exact tested SHA is recorded.
+
+After each sub-batch, assess code benefit/cost, test coverage, energy/resource effects, and map related third-party audit/field issues individually. No issue is auto-closed by a code change or CI pass.
+
+## 11. Explicit boundaries
+
+- Integration only: `integration/device-finder-mainline`.
+- Production branch remains unchanged.
+- PR #17 and PR #19 remain Open/Draft/Unmerged; no merge or close.
+- No Production promotion, deployment, APK installation, service restart or physical-device action.
+- BC-07A, BC-07B, U08 and BC-08 remain separate; do not silently absorb them into U28.
+- BC-06/U28 is not closed until code, tests, exact-SHA CI, documentation, race matrix and audit/field cross-map are complete.
