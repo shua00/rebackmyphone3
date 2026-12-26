@@ -96,3 +96,15 @@ After BC-09 branch convergence closeout, perform BC-10 as a separate downstream 
 ## Concurrent issue-closure rule — 2026-12-27
 
 During each BC-01–BC-09 batch, cross-map the touched feature slices to relevant third-party audit and field issue IDs. If exact current Integration code, regression tests, exact-SHA CI and the required evidence tier prove an issue resolved, record its issue-level closure in that batch; do not defer a proven fix to BC-10. Keep any OEM/physical-device verification layer open until separately authorized device evidence exists. BC-10 remains the mandatory comprehensive residual sweep after BC-09 for every issue not already closed with evidence.
+
+
+## BC-01 final closeout — 2026-12-27
+
+- Status: COMPLETE. Final Integration HEAD: 46ffb38679ab5dad762ec5ba37b1c5382bc56385.
+- F54 package identity/dependency closure and F56 Header Tool path/transaction safety are implemented and verified. The Header Tool is read-only by default; explicit --apply is required for writes/restores.
+- Final Actions Run #4711 / 51981507877 on exact HEAD 46ffb38679ab5dad762ec5ba37b1c5382bc56385 completed SUCCESS. All 12 jobs passed, including 660 Python tests (1 skipped), real RS/CH package generation and checksum validation on Ubuntu and Windows, Android E4 process/SQLite isolation, dual-AVD direct bidirectional UDP and Android APK build.
+- F57 current ADB downloader remains REJECTED / NOT ABSORBED. F55 isolated-startup harness remains PARTIAL evidence; it is not three-service E2E or full Windows RS/CH lifecycle proof.
+- No U-01–U-38 / AUDIT-001–004 or PHONE-ISSUE-0001 / LT-01–LT-24 finding is closed by BC-01 because no exact finding-to-tool mapping was proven. Those issue IDs remain visible for their relevant batches and BC-10 residual sweep.
+- Energy/resource: startup identity verification hashes the service source and three shared modules once per RS/CH process start; no recurring polling, timer, scan, discovery traffic, listener, socket, multicast lock, wake lock or background worker was added. Energy impact was not physically measured. Package generation is offline/CI; Header Tool is manual.
+- Production remains unchanged at 22ca1da4d741045a8cc9ce944edd8d7fc655ecda. No PR merge/close, Production promotion, install, service restart or physical-device operation occurred.
+- Next batch: BC-02 — refresh PR #21 and reconcile the valid 899-byte chat.fragment positive-path test by comparing current test bodies and assertions. Do not infer equivalence from names or hashes.
