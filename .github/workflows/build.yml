@@ -15,6 +15,7 @@ on:
       - "fix/p0-ts-net-01-no-wifi-lease-20261209"
       - "test/zl04-target-admission-20261223"
       - "integration/device-finder-mainline"
+      - "integration/rescue2-fragment-899-regression-20261225"
       - "integration/rescue2-receive-regression-20261225"
     paths:
       # Android source and build inputs
