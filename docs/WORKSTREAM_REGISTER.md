@@ -1436,3 +1436,15 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - **Completion semantics:** Branch Convergence Complete means all live branches and meaningful unique feature deltas have explicit dispositions, approved Integration slices have terminal CI evidence, and no unexplained residual remains. It does not mean every branch is merged or every feature is absorbed.
 - **Production boundary:** no Production runtime modification, promotion, merge, deployment, APK installation, service restart, branch deletion or device test is authorized by this programme entry. Any Production promotion remains a separate explicit user decision.
 - **Cold-start route:** `NEW_SESSION_RESUME_PROMPT.md` now points to this Integration plan when this programme is the selected task; follow the dual-branch recovery sequence and refresh live GitHub facts before resuming.
+
+
+## 1312. Post-absorption audit and field issue second pass — 2026-12-27
+
+- **Programme ID:** `DF-44-CONVERGENCE-2026-12-27`, downstream phase `BC-10`.
+- **Canonical procedure:** Integration `docs/repair-reviews/DEVICE_FINDER_44_BRANCH_CONVERGENCE_COMPLETION_PLAN_20261227.md` §8; Integration continuation `docs/repair-reviews/DEVICE_FINDER_CONTINUATION_20261227.md`.
+- **Sequence:** BC-10 follows BC-09 branch convergence closeout unless the user explicitly reprioritizes a P0 safety/reliability issue. Existing WS-AUDIT/WS-FIELD work remains tracked and is not erased or downgraded while waiting.
+- **BC-10A:** issue-by-issue current-baseline recheck of third-party U-01–U-38 and AUDIT-001–004; recover original materials and preserve PAUSE-007 provenance/integrity gate.
+- **BC-10B:** issue-by-issue current-baseline recheck of PHONE-ISSUE-0001/#4029, LT-01–LT-24, ZTE long-message/Rescue2 ValueError evidence, E4/E5 and recorded ZTE/Note8/Redmi field feedback.
+- **No automatic closure:** branch absorption, source supersession, CI green or AVD success never auto-closes a third-party finding or field issue. Unknown root cause stays UNKNOWN; physical-device-only findings require authorized physical-device evidence.
+- **Separate milestones:** `BRANCH_CONVERGENCE_COMPLETE`, `AUDIT_RECHECK_COMPLETE`, `FIELD_ISSUE_CLOSURE_COMPLETE`, and `DEVICE_VERIFICATION_COMPLETE` are distinct statuses.
+- **Details and required issue fields:** see canonical plan §8. Every finding must retain original IDs/evidence/hash and map to current Integration commit/Blob, exact tests/CI, device evidence tier, residual risk, energy/resource assessment and final disposition/deferral gate.
