@@ -305,3 +305,17 @@ Final tested SHA `8c46d8948f0136ad42dd985261966050745efae3`; 11 files, +386/-13.
 Energy review: one in-memory route suppression flag and checks at existing selectors/send gate only. No new thread, scheduler, timer, polling, scan, listener, socket, multicast lock or periodic traffic. Listener lifetime is unchanged; no idle-power measurement.
 
 **Next:** ancestry-first selective convergence on the next independent candidate. PR #21 remains gated; Production runtime is not promoted.
+
+
+## 20. Second-pass lineage verification override — 2026-12-27
+
+This section supersedes any earlier genealogy/disposition statement in this map that conflicts with the direct Git comparisons recorded in `DEVICE_FINDER_44_BRANCH_SECOND_PASS_AUDIT_20261227.md`.
+
+- Pre-audit Integration baseline: `9f4b45b9b0e3ba9aeecde84f0e4ff130a4516d0c`; 44 remote branches refreshed, 42 source branches compared against that exact baseline.
+- **B01 / Startup order correction:** the verified order is Dialer Recovery Selfcheck → Startup Ready Instance Isolation → B01-B12 Fault Injection → TrackingService Network Snapshot Extraction → Log3776 Recovery → Cross-Platform. The previous order that placed B01 before Dialer was reversed. Direct edge deltas are 29 / 11 / 237 / 482 / 117 commits, each with zero behind.
+- **ZL03 correction:** Batch A → Batch B → Batch C is a verified ancestry chain (11 then 4 commits); Batch D diverges from A. `integration/zl03-a-d` is a separate diverged candidate, not a proven ancestor of current Integration. PR #17 is Open/Unmerged. Its compare against the pre-audit Integration baseline is 199 ahead / 743 behind / 45 changed files. The old claim that this branch HEAD was already an Integration ancestor is withdrawn.
+- **PR #21 / F61 distinction:** F61 G-M26 no-ACK/no-Inbox is closed on Integration, but it does not supply PR #21's separate schema-valid 899-byte `chat.fragment` positive-path test. PR #21 remains Open/Unmerged and approval-gated.
+- **Cross-Platform remains the final review endpoint** for the INIT-04, Snapshot/Multipath, and B01/Startup ancestry groups. Do not repeat inherited predecessor audits; use the 173-path inventory and current feature-slice ledger.
+- Full 42-branch current compare table, direct ancestry evidence, and remaining queue: `docs/repair-reviews/DEVICE_FINDER_44_BRANCH_SECOND_PASS_AUDIT_20261227.md`.
+
+This is a documentation correction only. No runtime/test/workflow changes, branch merge, PR merge, Production promotion, deployment, APK installation, or device operation.
