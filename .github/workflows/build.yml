@@ -374,8 +374,9 @@ jobs:
               sleep 2
             done
             echo "No wlan0 IPv4 address on $serial" >&2
-            "$ADB" -s "$serial" shell ip addr
+            "$ADB" -s "$serial" shell ip addr || true
             "$ADB" -s "$serial" shell cmd wifi status || true
+            capture_network_state "Wi-Fi IPv4 acquisition failed ($serial)" "$serial"
             return 1
           }
           capture_network_state() {
@@ -420,6 +421,10 @@ jobs:
               echo "FATAL_TOPOLOGY: $serial eth0 remained UP: $link_state" >&2
               exit 1
             fi
+            # A cold-boot AVD may scan AndroidWifi without completing association.
+            # Explicitly request the known-open Netsim AP before waiting for DHCP.
+            wifi_connect_output="$(timeout --signal=TERM --kill-after=3s 15 "$ADB" -s "$serial" shell cmd wifi connect-network AndroidWifi open 2>&1 | tr -d '\r' || true)"
+            echo "HARNESS_WIFI_CONNECT: $serial $wifi_connect_output"
           done
           SENDER_IP="$(wait_wlan_ip emulator-5554)"
           RECEIVER_IP="$(wait_wlan_ip emulator-5556)"
