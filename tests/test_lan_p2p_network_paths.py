@@ -1,7 +1,20 @@
+import socket
+import sys
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
-from lan_p2p_network_paths import enumerate_ipv4_paths, directed_broadcast_addresses
+from lan_p2p_network_paths import (
+    IPv4InterfacePath,
+    PathMetadataUnavailable,
+    directed_broadcast_addresses,
+    enable_packet_info,
+    enumerate_ipv4_paths,
+    recv_datagram_with_path,
+    resolve_linux_ingress_path,
+    resolve_windows_ingress_path,
+    send_datagram_on_path,
+)
 
 
 class LanNetworkPathEnumerationTests(unittest.TestCase):
@@ -51,3 +64,87 @@ class LanNetworkPathEnumerationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LanPeerPathIdentityTests(unittest.TestCase):
+    def setUp(self):
+        self.path_a = IPv4InterfacePath(
+            "eth-test-a", "192.168.10.2", 24, "192.168.10.255", 7)
+        self.path_b = IPv4InterfacePath(
+            "eth-test-b", "192.168.20.2", 24, "192.168.20.255", 8)
+
+    def test_interface_enumeration_records_interface_index(self):
+        fake_psutil = SimpleNamespace(
+            net_if_stats=lambda: {"eth-test-a": SimpleNamespace(isup=True)},
+            net_if_addrs=lambda: {"eth-test-a": [SimpleNamespace(
+                family=socket.AF_INET, address="192.168.10.2",
+                netmask="255.255.255.0", broadcast="192.168.10.255")]},
+        )
+        with patch("lan_p2p_network_paths.socket.if_nametoindex", return_value=7):
+            paths = enumerate_ipv4_paths(fake_psutil)
+        self.assertEqual(1, len(paths))
+        self.assertEqual(7, paths[0].interface_index)
+        self.assertEqual(64, len(paths[0].path_fingerprint))
+
+    def test_linux_ingress_requires_exact_interface_and_local_address(self):
+        resolved = resolve_linux_ingress_path(
+            7, "192.168.10.2", "192.168.10.255", (self.path_a, self.path_b))
+        self.assertEqual(self.path_a.path_fingerprint, resolved.path_fingerprint)
+        self.assertIsNone(resolve_linux_ingress_path(
+            7, "192.168.10.99", "192.168.10.255", (self.path_a, self.path_b)))
+        self.assertIsNone(resolve_linux_ingress_path(
+            99, "192.168.10.2", "192.168.10.255", (self.path_a, self.path_b)))
+
+    def test_windows_ingress_resolves_unicast_and_directed_broadcast(self):
+        unicast = resolve_windows_ingress_path(
+            7, "192.168.10.2", (self.path_a, self.path_b))
+        broadcast = resolve_windows_ingress_path(
+            7, "192.168.10.255", (self.path_a, self.path_b))
+        self.assertEqual(self.path_a.path_fingerprint, unicast.path_fingerprint)
+        self.assertEqual(self.path_a.path_fingerprint, broadcast.path_fingerprint)
+
+    def test_windows_limited_broadcast_fails_closed_when_ambiguous(self):
+        one = resolve_windows_ingress_path(7, "255.255.255.255", (self.path_a,))
+        self.assertEqual(self.path_a.path_fingerprint, one.path_fingerprint)
+        second = IPv4InterfacePath(
+            "eth-test-a", "192.168.10.3", 24, "192.168.10.255", 7)
+        self.assertIsNone(resolve_windows_ingress_path(
+            7, "255.255.255.255", (self.path_a, second)))
+
+    def test_missing_socket_or_path_cannot_be_sent(self):
+        with self.assertRaises(PathMetadataUnavailable):
+            send_datagram_on_path(None, b"x", ("192.168.10.9", 8888), self.path_a)
+
+    @unittest.skipUnless(sys.platform.startswith("linux") or sys.platform == "win32",
+                         "packet-info integration is supported on Linux and Windows")
+    def test_udp_loopback_receive_and_send_preserve_exact_path(self):
+        interfaces = dict(socket.if_nameindex())
+        loopback_index = None
+        for index, name in interfaces.items():
+            lowered = name.lower()
+            if (name == "lo" or "loopback" in lowered):
+                loopback_index = index
+                break
+        if loopback_index is None:
+            self.skipTest("OS did not expose a named IPv4 loopback interface")
+        loopback_name = socket.if_indextoname(loopback_index)
+        loopback = IPv4InterfacePath(
+            loopback_name, "127.0.0.1", 8, None, loopback_index)
+        receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            receiver.bind(("127.0.0.1", 0))
+            sender.bind(("127.0.0.1", 0))
+            self.assertTrue(enable_packet_info(receiver))
+            self.assertTrue(enable_packet_info(sender))
+            send_datagram_on_path(
+                sender, b"path-bound-udp", receiver.getsockname(), loopback)
+            payload, remote, ingress = recv_datagram_with_path(
+                receiver, 4096, paths=(loopback,))
+            self.assertEqual(b"path-bound-udp", payload)
+            self.assertEqual("127.0.0.1", remote[0])
+            self.assertIsNotNone(ingress)
+            self.assertEqual(loopback.path_fingerprint, ingress.path_fingerprint)
+        finally:
+            receiver.close()
+            sender.close()
