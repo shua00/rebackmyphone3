@@ -359,6 +359,12 @@ This is a required downstream quality-closure phase before claiming the broader 
 - Exact-SHA CI for 734e431d81cea548d6f1afd37de29e111f319d9b is not yet available. BC-05 remains IN_PROGRESS / CI_PENDING. Obtain full Actions Run on this exact SHA before closure. PR #17 remains Open/Unmerged; no merge/close action.
 
 
-### BC-05 CI progress correction — 2026-12-27
+### BC-05 final CI closeout — 2026-12-27
 
-Exact-SHA Actions Run #4715 / ID 52021432677 is now running on 734e431d81cea548d6f1afd37de29e111f319d9b. Python 662 tests / 1 skipped passed; Windows/Ubuntu simulator, RS/CH package, Rescue2 reference model and Windows Socket Binding jobs succeeded. Android Build, API30 E4 process/SQLite and dual-AVD UDP remain in progress. BC-05 remains open until all jobs are terminal.
+- Exact-SHA Actions Run #4715 / ID 52021432677 on 734e431d81cea548d6f1afd37de29e111f319d9b completed SUCCESS on attempt 2. All 12/12 latest-attempt Jobs reached terminal SUCCESS; none pending.
+- Attempt 1's only failure was the API30 dual-AVD smoke, where instrumentation did not observe a Wi-Fi Network after transient emulator association loss; Netsim diagnostics recorded Deauth. Attempt 2 changed no source and passed after two independent cold boots: receiver 10.0.2.16 and sender 10.0.2.17 bound Network 100; receiver logged RECEIVED_AND_ECHOED and sender logged SENDER_ECHO_OK on the first attempt.
+- Python 662 tests / 1 skipped. Android E4 independent-process/SQLite and durable Inbox across receiver process death/fresh service epoch passed. Android Debug/unit + APK build succeeded. Windows/Ubuntu simulators, RS/CH minimal packages, Rescue2 reference models and Windows Socket Binding all passed.
+- One test-only DiagnosticExecutorTest stability repair (+12/-1) remains the sole source change; no runtime absorption. The bounded 10-second semaphore wait has no app-runtime scheduling/resource effect.
+- No U/AUDIT/PHONE/LT issue auto-closed. CI/AVD evidence is not OEM physical-device evidence. No idle-energy measurement; no near-zero-energy claim.
+- PR #17 remains Draft/Open/Unmerged. Production remains unchanged at 22ca1da4d741045a8cc9ce944edd8d7fc655ecda. No deployment, installation, service restart or physical-device operation.
+- BC-05: CLOSED_WITH_EVIDENCE. Next: BC-06 — Cross-Platform U28 atomic Recovery Snapshot.
