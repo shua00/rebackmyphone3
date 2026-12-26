@@ -10813,7 +10813,9 @@ public class TrackingService extends Service implements LocationListener {
                 }
                 isListeningForRescue = true;
                 activeLanChatListenerInstance = listenerInstance;
-                recordLanListenerStateLocked("STARTING", "primary-listener-admitted");
+                if (lanChatPathPlanReady && hasPrimaryLanPathForListener()) {
+                    recordLanListenerStateLocked("STARTING", "primary-listener-admitted");
+                }
                 admitted.set(true);
             }
         };
