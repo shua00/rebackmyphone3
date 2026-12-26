@@ -2609,3 +2609,12 @@ Verification on that final code SHA:
 This is Integration evidence only. No production runtime source was changed, no PR/merge or deployment occurred, and no APK was installed on a real device. The cold-start prompt is now v4.2 and distinguishes production authority from the Integration execution line.
 
 **Next execution gate:** selective branch feature convergence. Refresh branch genealogy and Git ancestry first, audit only incremental differences, and absorb one dependency-closed feature slice at a time. Whole-branch merges and repeated inherited-code audits remain out of scope. The prior user priority correction remains in force: #4029/Rescue2 are later independent tracks; F60/F61 remain separate.
+
+
+## 4.3 Integration F02 Primary Admission closeout and next convergence slice — 2026-12-26
+
+The Integration execution line has closed F02 complete PathPlan / Primary Admission at tested HEAD `7714233479a1bffafa74f63fbaf60b3b2e076f89`. It adds a readiness state published only after a complete Path Lifecycle snapshot, including a complete empty set, and a pure admission policy enforced by both the trigger and direct Primary Listener start entry. Modern Android now requires a concrete validated planned primary and usable fingerprint; the pre-M compatibility exception remains limited to verified legacy Wi-Fi.
+
+Verification: Build Run #4658 (`51930618638`) 10/10 jobs success; 689 Android unit tests and 639 Python tests pass; final-SHA dual-AVD direct UDP and API30 process/SQLite isolation pass. E4 Gate 1 #151 (`51930163000`) passed on the immediately preceding tree, with an identical production TrackingService Blob; it confirms production long-message delivery/durable ACK, N1 Wi-Fi loss/recovery and N2 three-cycle callback-burst stability. No production runtime source was changed, merged, deployed or installed.
+
+The next bounded Integration slice is the optional AP ambiguity behavior in `LanTransferPathSet`: retain validated Android Network/STA paths when multiple optional unrepresented AP candidates are ambiguous, while still failing closed when no verified Android path exists. F48 absent-primary event wake follows only after that slice. Whole P0 branch merge remains prohibited.

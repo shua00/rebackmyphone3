@@ -1336,3 +1336,15 @@ Evidence: Build Run #4656 (`51926678975`) 10/10 jobs success; 682 Android unit t
 5. For each absorbed slice, record dependencies, adaptation cost, tests, CI terminal status, dual-AVD evidence, and sensing/energy implications before closing the batch.
 
 #4029/Rescue2 remain independent later tracks under the prior user priority correction. F60/F61 remain separate. Stage-0/Armbian is not the default high-frequency validation path; retain it for its documented final-smoke role. No production runtime promotion is authorized by this queue refresh.
+
+
+## 1299. Integration F02 Primary Admission closeout — 2026-12-26
+
+**Integration only; no production runtime promotion.** Final tested Integration HEAD `7714233479a1bffafa74f63fbaf60b3b2e076f89`.
+
+- F02 complete PathPlan / Primary Admission is closed. Readiness is published only after a complete Path Lifecycle snapshot; modern Listener admission requires a concrete planned primary and usable fingerprint; verified API21–22 legacy Wi-Fi fallback remains.
+- Build #4658 (`51930618638`) 10/10 jobs success; 689 Android tests / 0 failures / 0 errors / 0 skipped; Python 639 tests pass. Dual-AVD direct UDP and API30 process/SQLite isolation pass. E4 Gate 1 #151 (`51930163000`) passes on the same production TrackingService Blob.
+- Cost: 7 code/test files +192/-8; runtime +37/-3 plus one pure policy class. No new dependency, worker, timer, polling or scan. No idle-power measurement.
+- Production runtime untouched; no merge/PR/deploy/APK install/real-device validation.
+
+**Next:** optional AP ambiguity preservation in `LanTransferPathSet`, then F48 event-driven wake for an absent Primary Listener. #4029/Rescue2, F60/F61 and Stage-0 remain separate/later tracks.
