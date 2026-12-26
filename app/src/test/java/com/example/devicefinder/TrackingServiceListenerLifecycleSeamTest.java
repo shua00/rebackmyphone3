@@ -202,7 +202,21 @@ public class TrackingServiceListenerLifecycleSeamTest {
         }
     }
 
+    private static void setField(TrackingService service, String name, Object value) {
+        try {
+            java.lang.reflect.Field field = TrackingService.class.getDeclaredField(name);
+            field.setAccessible(true);
+            field.set(service, value);
+        } catch (Exception failure) {
+            throw new AssertionError(failure);
+        }
+    }
+
     private static void invokeStartRescueListener(TrackingService service) {
+        // Exercise the production legacy-admission path with a valid LAN identity.
+        // Without this fixture, the service's cold-start null fingerprint fails in
+        // LanChatListenerKey before any lifecycle branch under test is reached.
+        setField(service, "wifiLanFingerprint", "robolectric-primary-path");
         try {
             java.lang.reflect.Method method = TrackingService.class.getDeclaredMethod("startRescueListener");
             method.setAccessible(true);
