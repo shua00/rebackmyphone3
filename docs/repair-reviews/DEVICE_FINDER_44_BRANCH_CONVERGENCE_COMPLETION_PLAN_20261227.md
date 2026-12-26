@@ -357,3 +357,8 @@ This is a required downstream quality-closure phase before claiming the broader 
 - Test commit: 734e431d81cea548d6f1afd37de29e111f319d9b; single file, +12/-1; resulting test Blob 415dc84234676aaf6b7b7f8655da82bef44081a4.
 - Docs disposition: current map/ledger already preserve A-D and resource audit; current governance docs supersede PR snapshots; new candidate standards/knowledge assets deferred from this functional residual batch to avoid importing stale candidate status and unverified cross-project generalizations.
 - Exact-SHA CI for 734e431d81cea548d6f1afd37de29e111f319d9b is not yet available. BC-05 remains IN_PROGRESS / CI_PENDING. Obtain full Actions Run on this exact SHA before closure. PR #17 remains Open/Unmerged; no merge/close action.
+
+
+### BC-05 CI progress correction — 2026-12-27
+
+Exact-SHA Actions Run #4715 / ID 52021432677 is now running on 734e431d81cea548d6f1afd37de29e111f319d9b. Python 662 tests / 1 skipped passed; Windows/Ubuntu simulator, RS/CH package, Rescue2 reference model and Windows Socket Binding jobs succeeded. Android Build, API30 E4 process/SQLite and dual-AVD UDP remain in progress. BC-05 remains open until all jobs are terminal.
