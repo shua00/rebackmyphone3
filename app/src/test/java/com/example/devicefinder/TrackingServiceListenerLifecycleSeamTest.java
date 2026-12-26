@@ -442,7 +442,7 @@ public class TrackingServiceListenerLifecycleSeamTest {
             setField(service, "lanChatPathPlanReady", true);
             service.wakeAbsentPrimaryListenerAfterPathEvent("complete empty plan");
             assertEquals(0, service.startCount);
-            Method publishState = TrackingService.class.getDeclaredMethod(
+            java.lang.reflect.Method publishState = TrackingService.class.getDeclaredMethod(
                     "recordLanListenerStateForCurrentPlan", String.class);
             publishState.setAccessible(true);
             publishState.invoke(service, "complete empty plan");
