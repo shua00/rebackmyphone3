@@ -947,5 +947,5 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **能耗复核：** 事件驱动、仅状态变化异步写 SharedPreferences；无新增周期性唤醒、轮询、扫描、网络流量或资源生命周期。未做真机 idle-power 测量，不声称实测近零能耗。
 - **专项证据：** `docs/repair-reviews/DEVICE_FINDER_F65_LAN_LISTENER_READINESS_20261226.md`；专题进度 `docs/LAN_P2P_V2_IMPLEMENTATION_PROGRESS.md` §3.51。
 - **Production 边界：** Production authority HEAD `441f4edb8390b8ad83a3cf32fb1a35ec123c9e69` 未修改。无 PR merge、无部署、无 APK 安装、无服务重启、无真机/OEM 验收。
-- **下一项唯一主任务：** ancestry-first selective convergence；刷新分支谱系后窄审计 P0 Primary Ingress F48 / AP 候选差异，避免整分支合并或重复吸收已有 F02/F46/F47/F50/F51 语义。
+- **下一项唯一主任务：** ancestry-first selective convergence；窄审计 INIT-04 候选中尚未吸收的 Core startup readiness 状态增量。当前 Integration 已有 one-shot `startupThread`，先确认能否复用现有 worker 发布状态，不得引入第二 worker/scheduler。F02、optional-AP ambiguity、F48、F49、F51/F07 等已关闭项不得重复吸收。
 
