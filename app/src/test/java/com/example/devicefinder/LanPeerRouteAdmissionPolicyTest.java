@@ -30,9 +30,9 @@ public class LanPeerRouteAdmissionPolicyTest {
     @Test
     public void supersededPeerWideRowDoesNotInvalidateCurrentPeerPathRoute() throws Exception {
         Context context = RuntimeEnvironment.getApplication();
-        String database = "lan_peer_route_admission_policy.db";
+        String database = "lan_p2p_delivery.db";
         context.deleteDatabase(database);
-        LanChatStore store = new LanChatStore(context, database);
+        LanChatStore store = new LanChatStore(context);
         LanChatPathRegistry registry = new LanChatPathRegistry();
         DatagramSocket sta = socket();
         DatagramSocket ap = socket();
