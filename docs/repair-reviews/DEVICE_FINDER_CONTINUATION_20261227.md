@@ -145,3 +145,14 @@ During each BC-01–BC-09 batch, cross-map the touched feature slices to relevan
 - Energy: no new recurring work, polling, timer, scan, network traffic, listener/socket, lock or worker. Current cache expiry is lazy/demand-driven; energy was not measured.
 - No U/AUDIT/PHONE/LT issue closed. Production unchanged; no PR, deployment, APK install, service restart or device operation.
 - Next single action: BC-05 — live refresh PR #17 and compare its remaining aggregate residual test/documentation paths with current Integration. Keep ZL03 A-D prior runtime dispositions closed; no PR merge/close.
+
+
+## BC-05 current checkpoint — PR #17 refreshed, selective test-only repair staged
+
+- PR #17 is still Draft/Open/Unmerged. PR head 5cadabf54fd4ae5dcb345bb9dcf2f920298570b1; PR base snapshot 9ba7d19f52e2fa43b497c018e5a9842ed198a073. The refreshed PR file list remains 45 paths. Current Integration before this test-only change was 9f66f174650eb57e506023c0c6a3233c833f66c6; current compare to PR head is 199 ahead / 775 behind, merge base 6d48010604b84ab0e2e235f703e82c1efdaed69c. No whole-PR merge.
+- A-D runtime dispositions remain unchanged. Residual tests were mapped to current tests; current Outbox planner and message-scoped payload/window builder are more evolved than the older candidate helpers. FileLogger behavior and tests are already represented in current Integration.
+- One actual residual test-stability gap was corrected: DiagnosticExecutorTest now waits (bounded 10s) for the shared PROBE_WORKER_SLOT before classifying injected IO/Security failures, preventing a previous timed-out-but-still-running probe from making the next assertion observe WORKER_BUSY. DiagnosticExecutor production source is identical to the source branch; no runtime change.
+- Test commit 734e431d81cea548d6f1afd37de29e111f319d9b; DiagnosticExecutorTest Blob 415dc84234676aaf6b7b7f8655da82bef44081a4. Only one test file changed (+12/-1).
+- No docs copied from PR #17: A-D reports/resource audit already summarized in current branch convergence map and cumulative ledger; current governance docs are newer; candidate knowledge/standards include stale ZL03 candidate statuses and unverified cross-project generalizations. Keep possible standalone governance-standard adoption separate from this PR residual batch.
+- CI gate: no Actions run is currently associated with exact test SHA 734e431d81cea548d6f1afd37de29e111f319d9b; branch run list remains at prior Run #4714. Therefore BC-05 is not closed. Need full exact-SHA CI; if automatic push trigger did not fire, manually dispatch Build APK on Integration branch via Actions UI. Do not create a PR just to trigger CI.
+- Production unchanged; PR #17 remains Draft/Open/Unmerged; no deployment/install/device operation.
