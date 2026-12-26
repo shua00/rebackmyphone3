@@ -183,14 +183,30 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
                 valid_ack = receive_packet("chat.ack")
                 self.assertEqual("listener-valid-899", valid_ack.get("message_id"))
 
-                # Same datagram size, invalid HMAC: it must be rejected before
-                # dispatcher submission and must not produce a message ACK.
-                invalid_raw = bytearray(valid_raw)
+                # Same datagram size, but use a distinct message_id for the
+                # invalid packet so a missing Inbox row/ACK cannot be confused
+                # with the preceding valid message.
+                invalid_packet = dict(probe_packet)
+                invalid_message_id = "listener-invalid-899"
+                invalid_packet["message_id"] = invalid_message_id
+                invalid_raw = None
+                for size in range(1200):
+                    invalid_packet["body"] = "q" * size
+                    candidate = encode_packet(invalid_packet, secret)
+                    if len(candidate) == 899:
+                        invalid_raw = bytearray(candidate)
+                        break
+                    if len(candidate) > 899:
+                        break
+                self.assertIsNotNone(invalid_raw)
+                self.assertEqual(899, len(invalid_raw))
+
+                # Corrupt only the authentication field; retain valid schema,
+                # packet size and the unique invalid message_id.
                 marker = b'"auth":"'
                 auth_start = invalid_raw.index(marker) + len(marker)
                 invalid_raw[auth_start] = (
                     ord("0") if invalid_raw[auth_start] != ord("0") else ord("1"))
-                self.assertEqual(899, len(invalid_raw))
                 sender.sendto(bytes(invalid_raw), listener_addr)
 
                 rejected = threading.Event()
@@ -203,7 +219,7 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
                         break
                     threading.Event().wait(0.02)
                 self.assertTrue(rejected.is_set(), "899-byte bad-HMAC packet not diagnosed")
-                self.assertEqual(1, len([
+                self.assertEqual(2, len([
                     1 for name, fields in events
                     if name == "udp_v2_packet_received"
                     and fields.get("bytes") == 899
@@ -214,6 +230,26 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
                     and fields.get("bytes") == 899
                     and fields.get("reason_code") == "authentication_failed"
                 ]))
+
+                # No response of any kind is allowed for the rejected ID.
+                sender.settimeout(0.25)
+                try:
+                    unexpected_raw, _ = sender.recvfrom(4096)
+                    self.fail(
+                        f"rejected invalid message produced a UDP response "
+                        f"({len(unexpected_raw)} bytes)")
+                except socket.timeout:
+                    pass
+
+                with contextlib.closing(sqlite3.connect(db_path)) as conn:
+                    invalid_row = conn.execute(
+                        "SELECT COUNT(*) FROM received_chat_messages "
+                        "WHERE receiver_scope='rescue2' AND message_key=?",
+                        (invalid_message_id,),
+                    ).fetchone()
+                self.assertEqual((0,), invalid_row,
+                                 "rejected invalid message created an Inbox row")
+                sender.settimeout(5.0)
                 # A rejected datagram must not poison or stop the receive loop.
                 # The next valid fragment must still be stored and acknowledged.
                 post_reject_message_id = "listener-fragment-after-reject"
