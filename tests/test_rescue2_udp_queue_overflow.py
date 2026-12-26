@@ -53,6 +53,12 @@ class Rescue2UdpQueueOverflowIntegrationTests(unittest.TestCase):
                         raise SystemExit()
                     return data, addr
 
+                def recvmsg(self, *args):
+                    result = self.inner.recvmsg(*args)
+                    if stop.is_set():
+                        raise SystemExit()
+                    return result
+
                 def sendto(self, data, address):
                     return self.inner.sendto(data, address)
 
