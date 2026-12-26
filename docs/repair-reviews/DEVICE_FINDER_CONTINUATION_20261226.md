@@ -193,3 +193,19 @@ F61 PR #21 remains separate: first satisfy G-M26 (unique message_id for invalid 
 ### Next gate
 
 Refresh the F60 candidate branch ancestry and compare only its remaining incremental delta against the now-closed Store race coverage. Do not assume F60 as a whole is closed if the candidate branch contains additional independently registered work. F61/PR #21 remains isolated behind G-M26 and separate explicit approval. Continue one bounded batch at a time, with full CI and evidence verification.
+
+
+## Latest handoff refresh — 2026-12-26 (F60 final SHA #4666 verified)
+
+- Active execution branch: `integration/device-finder-mainline`; final tested tree SHA: `1a05bd5acab04a2133bc43f5a2c20a8e1a883a37`.
+- F60's narrow Store race test-only slice is closed. The final test now checks the persisted attempt timestamp against a wall-clock value captured immediately before reservation; it does not rely on a weak positive-only timestamp assertion.
+- Build #4666 / Run `51939473037` on the exact final SHA: **10/10 jobs success**. Android unit report parsed from artifact `17909270369`: **695 tests, 0 failures/errors/skips**; Python: **643 tests, one skipped**. Debug/Release build passed.
+- API30 process/SQLite isolation passed both required cases. Dual AVD passed with sender `10.0.2.17`, receiver `10.0.2.16`, both instrumentation tests `OK (1 test)`, and real UDP echo markers `SENDER_ECHO_OK` / `RECEIVED_AND_ECHOED`. Active Wi-Fi Network IDs 100/101 were handled dynamically; both wlan0 routes and fwmark policy checks passed.
+- CI harness changes are workflow-only: dynamic active-netId fwmark calculation, bounded one-shot cold-boot association to Netsim AndroidWifi, and failure diagnostics. No product runtime behavior was altered to fake or relax the topology.
+- Store change remains one test file only; no production Store/TrackingService runtime change. No new product thread/scheduler/timer/polling/scan/network activity or listener/socket/MulticastLock lifetime change. No idle-power measurement.
+- The audited ZL03 candidate branch contains broader independent work; only the dependency-closed Store race test delta was selected. No branch-wide merge.
+- Production branch remains runtime-untouched; no merge/deploy/install/real-device acceptance.
+
+### Next gate
+
+Refresh the remaining candidate queue by ancestry and workstream registration, then take one bounded dependency-closed batch. F61/PR #21 remains isolated until G-M26 passes and separate explicit approval is given.
