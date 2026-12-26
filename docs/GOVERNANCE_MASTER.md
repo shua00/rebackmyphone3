@@ -2661,3 +2661,16 @@ This is a governance/status update only. **Production runtime remains unchanged*
 **Cost/energy boundary:** F62 Integration delta is four files, +212/-19 (TrackingService +42/-19, pure policy +18, Java tests +112, Python source contract +40). No new production thread, scheduler, timer, polling, scan, listener/socket, multicast-lock lifetime, or idle network activity. Test-only sockets/SQLite and CI emulator networking do not represent production idle energy. No idle-power measurement was made.
 
 **Next gate:** continue ancestry-first candidate queue refresh and bounded selective absorption on Integration. Keep PR #21 isolated pending separate approval. Any Production runtime promotion remains a distinct, explicit gate with its own full evidence and approval.
+
+
+## 4.8 Integration F63 Peer×Path outbound suppression closeout — 2026-12-26
+
+Governance/status record only. **Production runtime remains unchanged**; no Integration runtime code was merged into `feature/lan-p2p-v2-only`, deployed, or installed on a real device.
+
+- F63 final tested Integration SHA: `6ee1609e80f6442f99662c5cbf9f6e86df29ac71`. Build #4683 / Run `51949133173`: 10/10 jobs success; Android 703/703, Python 646 pass / 1 existing skip, Debug/Release build, API30 process/SQLite, and dual-AVD direct UDP smoke all passed. E4 Gate 1 #162 / Run `51949133215` also passed.
+- The final F63 semantics suppress only the exact failed Peer×Path endpoint for outbound selection. Its authenticated Registry binding and Listener lease remain current for reverse ACK ingress. Primary/fallback selectors and the single-listener cached-endpoint send guard honor suppression; partial fragment sends retain route authority; a fresh authenticated peer.ack creates a new eligible route. Stale failure cannot suppress a replacement route.
+- E4 Gate 1 evidence: natural discovery began with zero message recipients; one message-scoped recipient was admitted only after authenticated chat.ack and reached ACKed state. Two 2700-character messages committed to receiver Inbox; receiver restart recovered eight fragment ACKs and completed bitmap `111111111`; ACK after lease revoke committed while old Socket/Path were no longer current.
+- F63 was selectively extracted from the B→C→D multipath candidate lineage; no branch-wide merge. Cost: 11 Integration files, +386/-13 (runtime +102/-9; tests/contracts +284/-4). No new product thread, scheduler, timer, polling, scan, listener/socket, multicast-lock lifetime or periodic network activity. No idle-power measurement was made.
+- E4 Gate #160's first attempt was a test status-snapshot race; same-SHA attempt 2 passed. The final E4 wait condition now waits for the cache state it asserts. This is a test determinism improvement, not a relaxation of the assertion.
+
+**Next gate:** continue ancestry-first, dependency-closed selective convergence on Integration. F61 G-M26/PR #21 remains isolated and unmerged pending separate explicit approval. Any Production runtime promotion remains a distinct decision with its own acceptance evidence and approval.

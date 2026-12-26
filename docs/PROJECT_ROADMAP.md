@@ -457,3 +457,12 @@ The Integration line has now closed three bounded batches while Production runti
 F62 is a selective extraction from the later B→C→D multipath lineage, not a branch merge. Its four-file delta is +212/-19; no new product thread, timer, polling, scan, listener/socket, multicast-lock or idle-network behavior. No idle-power measurement was made.
 
 **Next:** refresh the remaining candidate queue by Git ancestry, select one independent dependency-closed slice, and keep PR #21 isolated until separately approved. Production remains a governance/authority branch; no runtime promotion is implied by Integration CI success.
+
+
+## 24.12 F63 Integration-only convergence closeout and next gate (2026-12-26)
+
+F63 closed on Integration final tested SHA `6ee1609e80f6442f99662c5cbf9f6e86df29ac71` (Build #4683 10/10 success; E4 Gate 1 #162 success). The fix suppresses a failed exact Peer×Path route for outbound dispatch without deleting the authenticated binding used by reverse ACK ingress. The single-listener cached endpoint fallback cannot bypass the suppression; partial fragment dispatch retains ACK authority; fresh peer.ack clears suppression. No branch-wide candidate merge.
+
+Evidence: Android 703 pass, Python 646 pass/1 skip, Debug/Release build, API30 process/SQLite, dual-AVD direct UDP; E4 natural discovery, long-message Inbox commits, fragment restart recovery, and ACK after lease revoke all pass. Cost +386/-13 across 11 files (runtime +102/-9; tests/contracts +284/-4). No new product thread/timer/polling/scan/listener/socket/multicast lock or periodic network activity; no idle-power measurement.
+
+**Next:** continue ancestry-first selective convergence on Integration. Keep PR #21 isolated until separately approved. Production remains the authority/governance branch; no runtime promotion is implied by Integration CI success.

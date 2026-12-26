@@ -1399,3 +1399,15 @@ This register records Integration evidence; it does **not** authorize or imply P
 - Cost/energy: 4 files, +212/-19; no new production thread/scheduler/timer/polling/scan/listener/socket/multicast-lock/idle-network behavior. No idle-power measurement.
 
 **Production boundary:** no runtime code merge, deployment, APK installation or real-device operation. Next work remains ancestry-first selective candidate convergence on Integration; Production promotion requires a separate explicit decision and acceptance gate.
+
+
+## 1304. Integration F63 outbound suppression / reverse ACK ingress closeout — 2026-12-26
+
+This register is a governance/status entry, not a runtime absorption authorization.
+
+- F63 final tested Integration SHA `6ee1609e80f6442f99662c5cbf9f6e86df29ac71`; Build #4683 / Run `51949133173` completed 10/10 jobs success. Android 703 pass, Python 646 pass/1 skip, Debug/Release builds, API30 process/SQLite and dual-AVD UDP smoke passed. E4 Gate 1 #162 / Run `51949133215` passed.
+- F63 exact Peer×Path send failure handling suppresses a route from outbound selection but retains it for authenticated reverse ACK ingress. The cached-endpoint single-listener fallback cannot bypass suppression. Partial sends preserve route authority; reauthentication restores outbound eligibility; stale failure cannot suppress a replacement route.
+- Natural discovery, two 2700-character deliveries, fragment-restart recovery (8 ACKs; bitmap 111111111), and ACK-after-lease-revoke all passed E4 Gate 1. The old Socket/Path were confirmed non-current when the ACK committed.
+- Cost/energy: 11 files, +386/-13; runtime +102/-9, tests/contracts +284/-4. No new periodic resource/activity; no idle-power measurement.
+
+**Production boundary:** no runtime merge, deployment, APK installation or real-device operation. F61 PR #21 remains OPEN/unmerged pending separate approval. Production promotion requires its own explicit gate.
