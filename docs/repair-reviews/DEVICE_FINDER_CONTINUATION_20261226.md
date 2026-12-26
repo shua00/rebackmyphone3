@@ -175,3 +175,21 @@ Audit only the `sendReport()`/HTTP failure callsite that invokes `triggerRescueL
 Refresh the candidate branch HEAD/merge-base and compare only the incremental test delta against current Integration. Determine whether the ACK-after-build-admission/before-attempt-reservation race is already covered by current Store tests. Absorb only the missing test if its fixture is deterministic and dependency-closed. Do not copy Batch A runtime or mix F60 with F61.
 
 F61 PR #21 remains separate: first satisfy G-M26 (unique message_id for invalid packet; assert no ACK/no Inbox row; then a subsequent valid packet succeeds), then require separate explicit approval before any PR #21 absorption. #4029/Rescue2 remain separate/later tracks.
+
+
+
+## Latest handoff refresh — 2026-12-26 (after F60 Store race closeout)
+
+- Active Integration branch: `integration/device-finder-mainline`.
+- Final tested code SHA: `31d638f28cf1848dab9d59297be9d14d8657c959`.
+- F46/F47, F51/F07, F02, optional AP ambiguity, F48 and F49 remain closed. F60 ZL03 Batch A Store race coverage is now closed as a test-only selective absorption.
+- Store race tests cover the ACK boundary on both sides of attempt reservation: ACK before reservation prevents a new dispatch; ACK after reservation does not retroactively cancel an already-admitted datagram but prevents later attempts.
+- Build #4665 / Run `51938729455`: 10/10 jobs success. Android unit tests and Debug/Release builds pass; Python, Linux/Windows simulator, Rescue2 reference model, Windows socket binding, API30 process/SQLite isolation and dual-AVD direct UDP all pass.
+- Dual-AVD final evidence: `wlan0` addresses 10.0.2.16 (Network 100) and 10.0.2.17 (Network 101); both active Wi-Fi networks associated, dynamic fwmark checks use each actual netId, bidirectional ping and UDP echo pass. Instrumentation logs contain `SENDER_ECHO_OK` and `RECEIVED_AND_ECHOED`.
+- Workflow-only CI repair: active netId-derived fwmark validation; explicit one-shot association to the Netsim open `AndroidWifi` on cold boot; richer connectivity capture on address-acquisition failure. No application runtime changes for these harness fixes.
+- Store test delta: 1 test file, +39 lines; no production Java changes. No production listener/worker/scheduler/timer/polling/scan/network activity changes and no idle-power measurement.
+- Production branch remains runtime-untouched; no merge/deploy/install/real-device acceptance.
+
+### Next gate
+
+Refresh the F60 candidate branch ancestry and compare only its remaining incremental delta against the now-closed Store race coverage. Do not assume F60 as a whole is closed if the candidate branch contains additional independently registered work. F61/PR #21 remains isolated behind G-M26 and separate explicit approval. Continue one bounded batch at a time, with full CI and evidence verification.
