@@ -2729,3 +2729,20 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 - One Python source-contract test added (+11/-0). Build #4662: 9 jobs success, Android Build skipped by change detection; Python 643 tests pass; dual-AVD direct UDP and process/SQLite isolation pass. Android unit and Gate 1 evidence remain from #4661/#153 on identical runtime Blob.
 - No runtime code cost, new listener/socket/worker/timer/polling/scan or energy impact. No idle-power measurement.
 - F49 is closed as already implemented; P0 selective absorption has no remaining identified Primary Listener runtime delta. Next: F60 Store race test-only audit. F61 requires G-M26 and separate approval.
+
+
+## 10.4 Second-pass 44-branch lineage verification and stale-disposition corrections — 2026-12-27
+
+The second-pass checkpoint is `docs/repair-reviews/DEVICE_FINDER_44_BRANCH_SECOND_PASS_AUDIT_20261227.md`. It refreshes the 44-branch inventory (42 sources excluding Production and Integration) and recomputes every source branch against pre-audit Integration HEAD `9f4b45b9b0e3ba9aeecde84f0e4ff130a4516d0c`. Compare counts are Git metadata, not feature or absorption counts.
+
+**Corrections that supersede conflicting earlier statements:**
+
+1. B01 / Startup ancestry is Dialer Recovery Selfcheck → Startup Ready Instance Isolation → B01-B12 Fault Injection → Network Snapshot Extraction → Log3776 Recovery → Cross-Platform. Direct edge additions: 29 / 11 / 237 / 482 / 117 commits, all with zero behind. Earlier B01 → Dialer ordering was wrong.
+2. ZL03 A → B → C is a verified chain (11 then 4 commits); D diverges from A. `integration/zl03-a-d` is separately diverged. PR #17 remains Open/Unmerged; compare against the pre-audit Integration baseline is 199 ahead / 743 behind / 45 changed files. Withdraw the old row-19 assertion `ANCESTOR_ALREADY_INTEGRATED`; selected A/B/C/D feature dispositions remain valid, but they do not establish that PR #17 was merged or the branch fully absorbed.
+3. PR #21 remains Open/Unmerged. F61 G-M26 is already absorbed but is a distinct negative-ingress proof for an invalid 899-byte `chat.message`; it does not replace PR #21's schema-valid 899-byte `chat.fragment` positive-path coverage. Keep PR #21 separate and approval-gated.
+4. PR #19 remains Draft/Open/Unmerged and is the final convergent audit endpoint for INIT-04, Snapshot/Multipath, and B01/Startup lineages. Preserve the 173/173 path inventory and existing dispositions; finish current-head Blob/semantic currentization without rebuilding the inventory.
+5. PR #20 is Closed/Merged by squash; do not re-absorb its source branch.
+
+The 42-branch compare table, verified edges, provisional branch classes, and Pass B currentization queue are recorded in the second-pass checkpoint. The checkpoint is the current source for the refreshed structural snapshot; this section does not claim all 42 branches' feature semantics are fully closed.
+
+No runtime/test/workflow changes or merge/promotion/deployment/device operations were performed.
