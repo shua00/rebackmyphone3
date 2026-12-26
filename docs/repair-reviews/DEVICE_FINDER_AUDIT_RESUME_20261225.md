@@ -399,3 +399,14 @@ Continue with PR19 173-row current-baseline currentization. Do not restart compl
 
 ### 唯一下一接续点
 等待用户明确批准 F49 实现。获批后，在 Integration 当前最新 HEAD 上完成一个完整批次：最小 runtime 删除 + 确定性 report-failure 回归测试 + 必要的 Network/Hotspot admission 保留测试；集中提交一次，并跟踪该提交触发的全部 Actions Jobs 至终态。若测试 seam 需要扩大 TrackingService 职责，先改用窄接口/独立组件，不增加第二套 Listener 控制机制。
+
+
+## 31. 2026-12-26 功能销项闭环台账与 F49 实施授权
+
+- 功能吸收原则已明确：**以功能切片为吸收单位，以分支谱系为审计范围和来源追溯依据**；不按分支整包吸收。Ancestry/merge-base 用于去重和缩小审查范围，不代表质量证明或合并批准。
+- 已核实此前已有 §10 `BRANCH_DISPOSITION`、`FEATURE_ABSORPTION_LEDGER`、`INTEGRATION_GAP_REGISTER`、§13 `TEST_CI_EVIDENCE_INDEX`，但缺少统一连接“审查→授权→实现→CI→AVD/设备验收→关闭”的功能级生命周期视图。
+- 已在累计审计台账新增 §28「功能吸收与销项闭环台账」，不另建平行总表；含状态定义、必填字段、迁移规则，并为 F49 初始化销项行。
+- 台账提交：`7a65c272f36a04d4a20ebe75ce6f7e4496d22c96`；累计台账新 Blob：`1ee98face5a0ef067f0d1ba2b180d8a725f4382c`。
+- 用户于 2026-12-26 明确批准 F49 实现。当前 F49 状态由 `REVIEWED` 更新为 `APPROVED`；仍未修改 runtime/tests，尚未提交实现，也没有 CI/AVD 验收证据。
+- F49 来源：P0 Primary Listener 分支；只吸收 HTTP/report failure 与本地 UDP Listener admission 解耦这一功能切片，不 cherry-pick 整个 P0 分支，不替换 TrackingService 整文件。
+- **唯一下一接续点：开始 F49 实现批次。** 在最新 Integration HEAD 上先复核源码/测试 Blob 未变化，再完成最小 runtime 调整和确定性测试；确保 report retry、remote config fetch、Network/Hotspot/Path 独立 admission 不退化。整个批次完成后集中提交一次，跟踪精确提交的全部 Actions Jobs 至终态，并更新 F49 销项状态。不得把代码进入 Integration 当作销项关闭。
