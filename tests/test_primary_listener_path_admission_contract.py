@@ -93,5 +93,16 @@ class PrimaryListenerPathAdmissionContractTests(unittest.TestCase):
         self.assertNotIn("scheduleLanChatTask", wake)
 
 
+    def test_http_report_failure_does_not_wake_primary_listener(self):
+        report = self.method(
+            "private void sendReport(final boolean withNearbyWifi, boolean force, final String overrideUrl)",
+            "private String getNetworkTypeDesc(",
+        )
+        self.assertNotIn("triggerRescueListener()", report)
+        self.assertIn("if (consecutiveFailures >= 1 && !serviceDestroyed)", report)
+        self.assertIn("fetchRemoteConfig()", report)
+        self.assertIn("scheduleNextReport()", report)
+
+
 if __name__ == "__main__":
     unittest.main()
