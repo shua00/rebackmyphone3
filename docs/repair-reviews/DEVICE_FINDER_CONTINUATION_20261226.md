@@ -62,3 +62,13 @@ The earlier read-only checkpoint has advanced under explicit user authorization 
 The listener test-seam scaffold and the corrected Python source-contract assertion are now CI-verified. Build Run `51908033563` passed 10/10 jobs on `369adf4fe55e52e1ffbe7007d46f127fa92f3cdc`. The archived Android unit-test report was downloaded and parsed: 101 suites, 663 tests, 0 failures, 0 errors, 0 skipped; the new seam test class is present with 4/4 passing. E4 Gate 1 Run `51907829261` passed on app source `d51e3c593473bb905b3ef4ccca82202ae269bbff`, including distinct API 30 AVDs, production receiver ROLE_READY, sender delivery/durable ACK, N1 Wi-Fi loss/recovery and N2 callback burst. Build-run dual-AVD UDP/long-message smoke and E4 process/SQLite isolation jobs also passed. Artifacts and phase durations are recorded in the currentization document.
 
 This closes the narrow **seam scaffold** CI/AVD gate only. F51/F46/F47/F07 remain open: the four new tests exercise delegation/injection points, not the actual lifecycle race contracts. Next: design a behavior-level deterministic harness or seek explicit authorization for a minimal runtime adaptation; do not infer those defects are fixed from this pass.
+
+
+## F46/F47 integration adaptation — latest terminal checkpoint (2026-12-26)
+
+- Runtime/test commit: `fb6acc2d50afbce0b860393ab6e9883979b67b49`; docs follow-up recorded in currentization review.
+- Build Run `51909618146` attempt 2: success, 10/10 jobs; 668 Android tests, 0 failures/errors/skips (artifact `17896079947`). E4 Gate 1 Run `51909618209` attempt 2: success; job `160494184317`; diagnostics artifact `17897861246`.
+- Dual-AVD evidence: authenticated chat.ack expanded discovery targets from 0 to 1, route cache populated, two 2700-character messages durably ACKed, receiver restart restored 8 partial fragments, lease-revoke ACK completed, N1 Wi-Fi recovery and N2 callback burst passed.
+- F46/F47 minimal runtime implementation is CI_VERIFIED / DUAL_AVD_REGRESSION_VERIFIED. The five deterministic Java additions test recovery classification; they do not yet force the complete private listener-start path through a Thread.start exception or attach/start race. Keep this narrower test-coverage limitation visible.
+- Benefit/cost: 51 runtime lines (+51/-1), 63 test lines, 3 files; no dependency, extra worker, polling loop or module. See `DEVICE_FINDER_F51_F46_F47_F07_CURRENTIZATION_20261226.md` section 10 for full matrix and timings.
+- F51/F07 remain separate open items. No production branch update, merge, install, deployment, or real-device test.
