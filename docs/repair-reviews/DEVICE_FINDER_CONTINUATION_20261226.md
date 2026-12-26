@@ -283,3 +283,15 @@ Refresh the remaining candidate queue by ancestry and workstream registration, t
 - The INIT-04 candidate Core startup increment is `READ_ONLY_REVIEWED / ADAPTATION_REQUIRED`, not absorbed. It adds persistent startup state and retry/selfHeal semantics; audit found foreground-promotion ordering, missing retry cap, missing SharedPreferences assertions, possible stale-writer check/commit race, and missing full-worker success proof.
 - Next gate: obtain explicit approval for a narrow Core readiness adaptation before any runtime/test change. Reuse the existing one-shot startupThread; no second worker/scheduler; define bounded event-driven retry; keep Core READY independent from F65 LAN READY.
 - Cold-start prompt remains unchanged; it is generic. Dynamic state is maintained in WORKSTREAM_REGISTER, LAN P2P progress, and this handoff; detailed findings are in the dedicated audit review.
+
+
+## Latest handoff refresh — 2026-12-26 (F66 Core startup readiness closeout)
+
+- F66 is `CLOSED_WITH_EVIDENCE` on Integration only. Final code/test tree SHA: `cda257f706b5eeb2dae74fda826bb78a14cf77cf`; base `50209af457d1a067091b8b0de60d6cded8f9d71e`; 7 commits ahead / 0 behind.
+- Build #4705 / Run `51962711255`: exact final tree SHA, 10/10 Jobs success; Android 712 tests, zero failures/errors/skips; F66 suite 7/7. Debug/Release build, API30 process/SQLite isolation, dual-AVD direct UDP smoke, Python/Windows/three-node/Rescue2 validations passed.
+- E4 Gate 1 #170 / Run `51962680859`: runtime SHA `383b88c762b8b91a2ed70c58d961b2cf6bd3e60c`, Attempt 2 success; independent cold-boot AVD production UDP delivery passed. Attempt 1 on the same SHA failed the Wi-Fi-loss Path Revision assertion; attempt 2 passed without changing the assertion. Retain as timing-sensitive residual risk. Runtime TrackingService blob matches final Build #4705 tree.
+- Net code cost: 3 files, +561/-7 (TrackingService runtime +203/-3; new Android test +351; Python static contract +7/-4). No protocol/schema/dependency/workflow/Python service runtime change.
+- F66 reuses the existing one-shot startup worker; no new worker/scheduler/timer/polling/scan or Listener/Socket/WakeLock/MulticastLock lifecycle. Startup persistence occurs on transitions; no idle-power measurement, so no measured near-zero-energy claim. VPN/mobile/hotspot/OEM-specific F66 verification remains outstanding.
+- Detailed closeout: `DEVICE_FINDER_F66_CORE_STARTUP_READINESS_20261226.md`; register §1308.
+- Production runtime remains untouched. No PR merge, deployment, APK installation, service restart or real-device/OEM test. PR #22 is closed/unmerged; its temporary remote branch still exists and must be manually deleted unless a supported deletion action becomes available.
+- Next: refresh the candidate queue by Git ancestry and absorb one dependency-closed slice at a time on the existing Integration branch; do not create a new branch absent necessity and explicit approval.
