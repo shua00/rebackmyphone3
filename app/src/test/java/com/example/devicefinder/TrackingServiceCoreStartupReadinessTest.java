@@ -4,6 +4,7 @@ import android.content.SharedPreferences;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ServiceController;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
@@ -174,6 +175,29 @@ public class TrackingServiceCoreStartupReadinessTest {
 
         service.allowStage.countDown();
         joinStartup(service);
+        controller.destroy();
+    }
+
+    @Test
+    public void replacementServiceArchivesInterruptedStartupState() throws Exception {
+        SharedPreferences prefs = RuntimeEnvironment.getApplication()
+                .getSharedPreferences("device_finder_prefs", 0);
+        prefs.edit()
+                .putString("startup_instance_v1", "prior-service-instance")
+                .putString("startup_stage_v1", "NETWORK_OBSERVERS")
+                .putString("startup_outcome_v1", "RUNNING")
+                .putString("startup_failure_v1", "")
+                .putLong("startup_updated_at_v1", 12345L)
+                .apply();
+
+        ServiceController<TrackingService> controller =
+                Robolectric.buildService(TrackingService.class).create();
+        TrackingService service = controller.get();
+        assertEquals("NETWORK_OBSERVERS", prefs.getString("startup_previous_stage_v1", ""));
+        assertEquals("INTERRUPTED", prefs.getString("startup_previous_outcome_v1", ""));
+        assertEquals("Previous Service instance ended before READY",
+                prefs.getString("startup_previous_failure_v1", ""));
+        assertEquals(12345L, prefs.getLong("startup_previous_updated_at_v1", 0L));
         controller.destroy();
     }
 
