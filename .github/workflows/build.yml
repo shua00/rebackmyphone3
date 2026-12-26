@@ -26,6 +26,10 @@ on:
       - "gradlew"
       - "gradlew.bat"
       # LAN Python implementation and its regression suite
+      - "build_identity.py"
+      - "tools/generate_build_identity.py"
+      - "tools/package_python_component.py"
+      - "unify_headers.py"
       - "lan_p2p_core.py"
       - "lan_p2p_transfer.py"
       - "lan_p2p_transfer_store.py"
@@ -108,8 +112,86 @@ jobs:
       - name: Validate Python communication services
         run: |
           python3 -m pip install -r requirements-rescue2-admin.txt -r requirements-lan-p2p.txt
-          python3 -m py_compile server2.py rescue2.py rescue2_admin_identity.py chat.py lan_p2p_core.py lan_p2p_transfer.py lan_p2p_transfer_store.py lan_p2p_transfer_files.py lan_p2p_transfer_tcp.py lan_p2p_transfer_session.py lan_p2p_transfer_sender.py lan_p2p_transfer_network.py lan_p2p_transfer_auth.py lan_p2p_network_paths.py lan_p2p_socket_binding.py lan_p2p_transfer_runtime.py lan_p2p_transfer_service.py lan_p2p_transfer_provision.py lan_p2p_transfer_host.py
+          python3 -m py_compile server2.py rescue2.py rescue2_admin_identity.py chat.py build_identity.py tools/generate_build_identity.py tools/package_python_component.py unify_headers.py lan_p2p_core.py lan_p2p_transfer.py lan_p2p_transfer_store.py lan_p2p_transfer_files.py lan_p2p_transfer_tcp.py lan_p2p_transfer_session.py lan_p2p_transfer_sender.py lan_p2p_transfer_network.py lan_p2p_transfer_auth.py lan_p2p_network_paths.py lan_p2p_socket_binding.py lan_p2p_transfer_runtime.py lan_p2p_transfer_service.py lan_p2p_transfer_provision.py lan_p2p_transfer_host.py
           python3 -m unittest discover -s tests -v
+
+
+  validate-minimal-python-packages:
+    name: Validate RS/CH minimal packages (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build and verify real RS/CH deployment archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import subprocess
+          import sys
+          import tempfile
+          import zipfile
+
+          output = Path(tempfile.gettempdir()) / "devicefinder-minimal-packages"
+          output.mkdir(parents=True, exist_ok=True)
+          common = {"build_identity.py", "lan_p2p_core.py", "lan_p2p_network_paths.py"}
+          for component, source in (("RS", "rescue2.py"), ("CH", "chat.py")):
+              subprocess.run([
+                  sys.executable, "tools/package_python_component.py",
+                  "--component", component, "--source-root", ".",
+                  "--output-dir", str(output)
+              ], check=True)
+              prefix = "rescue2" if component == "RS" else "chat"
+              matches = sorted(output.glob(prefix + "-*-minimal.zip"))
+              if not matches:
+                  raise SystemExit("missing generated archive for " + component)
+              archive = matches[-1]
+              with zipfile.ZipFile(archive) as package:
+                  names = set(package.namelist())
+                  expected = {source, *common, "build_identity.json",
+                              "DEPLOYMENT_README.md", "manifest.json", "SHA256SUMS"}
+                  if names != expected:
+                      raise SystemExit("unexpected package closure for " + component + ": " + repr(names))
+                  files = {name: package.read(name) for name in names}
+              manifest = json.loads(files["manifest.json"])
+              identity = json.loads(files["build_identity.json"])
+              if manifest["component"] != component or manifest["build_identity"] != identity:
+                  raise SystemExit("package identity mismatch for " + component)
+              if identity["build_dirty"] is not False:
+                  raise SystemExit("package source tree unexpectedly dirty for " + component)
+              if set(identity["runtime_files"]) != common:
+                  raise SystemExit("incomplete shared dependency identity for " + component)
+              if set(manifest["runtime_files"]) != {source, *common}:
+                  raise SystemExit("incomplete package runtime manifest for " + component)
+              for name, item in manifest["runtime_files"].items():
+                  if hashlib.sha256(files[name]).hexdigest() != item["sha256"]:
+                      raise SystemExit("runtime hash mismatch: " + name)
+              listed = {}
+              for line in files["SHA256SUMS"].decode("ascii").splitlines():
+                  digest, name = line.split("  ", 1)
+                  listed[name] = digest
+              if set(listed) != names - {"SHA256SUMS"}:
+                  raise SystemExit("checksum list closure mismatch for " + component)
+              for name, digest in listed.items():
+                  if hashlib.sha256(files[name]).hexdigest() != digest:
+                      raise SystemExit("archive checksum mismatch: " + name)
+              sidecar = Path(str(archive) + ".sha256").read_text(encoding="ascii").split()[0]
+              if hashlib.sha256(archive.read_bytes()).hexdigest() != sidecar:
+                  raise SystemExit("archive sidecar checksum mismatch for " + component)
+              print("MINIMAL_PACKAGE_VERIFIED component={} archive={} files={}".format(
+                  component, archive.name, len(names)))
+          PY
 
   validate-windows-socket-binding:
     runs-on: windows-latest
