@@ -930,6 +930,11 @@ public class TrackingService extends Service implements LocationListener {
     @Override
     public void onCreate() {
         super.onCreate();
+        // Foreground promotion is the only startup operation kept synchronous:
+        // Android requires it immediately after startForegroundService().
+        startForegroundNotification();
+        // Persist UNKNOWN only after foreground promotion so preference initialization
+        // cannot delay the Android foreground-service deadline.
         lanListenerState = "UNKNOWN";
         lanListenerReady = false;
         getSharedPreferences("device_finder_prefs", MODE_PRIVATE).edit()
@@ -937,9 +942,6 @@ public class TrackingService extends Service implements LocationListener {
                 .putString(PREF_LAN_LISTENER_DETAIL, "service-created")
                 .putLong(PREF_LAN_LISTENER_UPDATED_AT, System.currentTimeMillis())
                 .apply();
-        // Foreground promotion is the only startup operation kept synchronous:
-        // Android requires it immediately after startForegroundService().
-        startForegroundNotification();
         try {
             // SQLiteOpenHelper construction is lightweight; doing this before any
             // onStartCommand action avoids a race where an immediate chat action sees null.
