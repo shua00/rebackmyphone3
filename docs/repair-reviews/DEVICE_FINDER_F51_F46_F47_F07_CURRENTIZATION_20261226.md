@@ -156,3 +156,40 @@ These are implementation acceptance requirements, not evidence that the tests or
 - Benefit: closes the two identified recovery-decision gaps in the integration runtime; generation change is not penalized by same-generation backoff, genuine same-generation start failure selects bounded retry, and stale pre-start admission only hands off when the generation actually changed. F50 owner-aware lock release is preserved. All 668 Android unit tests and the full 10-job Build plus E4 Gate 1 dual-AVD workflow pass.
 - Code cost: 51 net runtime lines (51 additions, 1 deletion) plus 63 test lines across two test files; 3 files touched; no dependency/module/thread/timer growth. Maintenance cost is one small enum + pure classifier and three explicit call-site decisions. The existing Handler retry mechanism is reused.
 - Net: favorable and localized, but the evidence is sufficient for integration-branch CI/AVD acceptance, not yet a claim that forced start-failure cleanup and every race side effect have been exhaustively exercised. F51/F07 remain open and separate.
+
+
+## 11. F46/F47 production-entry failure-path tests and E4 harness route repair — terminal evidence (2026-12-26)
+
+### CI and Android unit tests
+
+- E4 harness route-preflight commit: `a803639910632a67408c5c7d1c12898afec32992` (workflow only; `.github/workflows/build.yml` +37/-4).
+- First Run #4649 / ID `51922515158`: dual-AVD direct UDP job and E4 process/SQLite isolation job both passed. The build job exposed one unrelated test timing race: `defaultThreadSeamStartsTheSuppliedThread` asserted `!worker.isAlive()` immediately after a CountDownLatch was released by the worker. The latch proves the task ran, not that the thread has terminated.
+- Test-only correction commit: `2150756b1e2194ef1e894e081e8c0f17047be5ea`, parent `a803639910632a67408c5c7d1c12898afec32992`; only `TrackingServiceListenerLifecycleSeamTest.java` changed (+2/-1). It joins the supplied worker before asserting termination; the assertion remains strict.
+- Final Run #4650 / ID `51922925860`, tested HEAD `2150756b1e2194ef1e894e081e8c0f17047be5ea`: **10/10 Jobs completed/success**. Build job `160534714470` completed `testDebugUnitTest`, Debug APK build, and `assembleRelease -PincludeDiagnostics=false`.
+- Downloaded unit-test artifact `17902162300`; parsed all XML reports: **672 tests, 0 failures, 0 errors, 0 skipped**. The four real `startRescueListener()` production-entry scenarios passed:
+  - `sameGenerationStartFailureCleansOwnerAndSchedulesExactlyOneBackoff`
+  - `generationChangeDuringStartFailureHandsOffWithoutBackoff`
+  - `preStartAdmissionLossOnlyHandsOffWhenGenerationChanged`
+  - `sameGenerationFailedAttachDoesNotScheduleRestart`
+- The lifecycle suite also passed `defaultThreadSeamStartsTheSuppliedThread` after the join-order correction. The prior #4649 failure was a test assertion race, not a production runtime failure.
+
+### Dual-AVD route diagnosis and direct UDP
+
+- Run #4649 AVD job `160532903268` passed direct UDP, but both AVDs happened to have the peer IPv4 route in the `wlan0` policy table; the new conditional repair branch was not exercised in that run.
+- Run #4650 AVD job `160534238840` naturally reproduced the missing-route condition on receiver `emulator-5556`: its active default was Wi-Fi Network 100 and its active `LinkProperties` advertised `10.0.2.0/24` on `wlan0`, while the `wlan0` policy table lacked that route.
+- The harness applied the guarded route repair and logged:
+  - `HARNESS_ROUTE_REPAIR: emulator-5556 ...`
+  - mark `0x10064`: `10.0.2.16 from 10.0.2.17 dev wlan0 table wlan0`
+  - mark `0x64`: `10.0.2.16 from 10.0.2.17 dev wlan0 table wlan0`
+  - `HARNESS_ROUTE_REPAIRED`
+- The job then completed both bound-network UDP directions: sender `SENDER_ECHO_OK`, receiver `RECEIVED_AND_ECHOED`, and both instrumentation invocations reported `OK (1 test)`. This proves the repaired policy route was usable by the Wi-Fi-bound UDP sockets; it is no longer merely a route-table text assertion.
+- E4 process/SQLite job `160534238741` also passed and explicitly verified both independent-process ledger isolation and recovery after receiver process death with a fresh Service Epoch.
+- Run #4650 artifacts: `17902631599` dual-AVD network diagnostics; `17902506396` process-isolation reports; `17902162300` unit-test reports; `17902092540` diagnostic and slim APK variants.
+
+### Code cost, resource principles, and final disposition
+
+- Total code/test change across the two commits: 2 files, `.github/workflows/build.yml` (+37/-4) and `TrackingServiceListenerLifecycleSeamTest.java` (+2/-1), total **+39/-5**. No Android production runtime source, protocol, schema, dependency, or application configuration changed.
+- Harness route repair is strictly conditional on active Wi-Fi Network identity, the same active Network's LinkProperties advertising the peer route on `wlan0`, and the expected local IPv4 being assigned to `wlan0`. It then verifies both policy fwmarks before allowing the UDP test to proceed. If preconditions or route selection fail, the job remains red and captures diagnostics; it does not bypass the gate.
+- Energy/complexity: no production listener, socket, multicast lock, thread, timer, polling, scan, or wakeup behavior was added. The existing bounded CI topology wait remains harness-only; route repair itself is a one-shot operation. No real-device idle-power measurement was performed or implied.
+- F46/F47 status: **IMPLEMENTATION + PRODUCTION-ENTRY FAILURE TESTS + FULL CI + DUAL-AVD REGRESSION VERIFIED on the integration branch**. The direct injected failure/attach branches are exercised by Robolectric production-entry tests; dual AVD proves normal Wi-Fi-bound UDP and process/network regression behavior, not forced failure injection on a physical device.
+- F51 and F07 remain separate/open; this batch does not close their failure-accounting or replaceable-retry contracts. No production branch sync, PR merge, APK installation outside CI, deployment, or real-device operation occurred.
