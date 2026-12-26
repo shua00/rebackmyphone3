@@ -259,6 +259,8 @@ public class TrackingServiceListenerLifecycleSeamTest {
         InjectableService service = controller.get();
         service.injectedStartFailure = new IllegalStateException("replacement start failed");
         try {
+            // Settle Service startup before injecting the retry/admission interleaving.
+            awaitStartup(service);
             service.scheduleLanChatListenerRetry(1000L);
             Runnable stale = service.observedRetries.get(0);
             invokeStartRescueListener(service);
