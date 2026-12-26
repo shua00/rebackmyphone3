@@ -121,7 +121,8 @@ PACKAGE_NAME = "com.example.devicefinder"
 
 # ===== 配置区 =====
 RESCUE_SECRET = "your_private_secret_key"
-from lan_p2p_network_paths import enumerate_ipv4_paths, directed_broadcast_addresses
+from lan_p2p_network_paths import (enumerate_ipv4_paths, directed_broadcast_addresses,
+                                    enable_packet_info, recv_datagram_with_path)
 from lan_p2p_core import LanP2PStorageError, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, max_peer_id_budget_probe, is_outgoing_discovery_pending, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, list_known_peers, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, load_active_pending_targets, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, packet_service_identity_matches, chat_fragment_rejection_reason
 PEER_NODE_ID = load_stable_peer_id(os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_dedup.sqlite3"), "rescue2")
 DEFAULT_SERVER_URL = "http://dingwei.bai001.de5.net/api/report"
@@ -1314,6 +1315,14 @@ def udp_listener():
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
             sock.bind(('0.0.0.0', UDP_PORT))
+            try:
+                packet_info_enabled = enable_packet_info(sock)
+            except Exception as path_error:
+                packet_info_enabled = False
+                _diag_exception("udp_packet_info_unavailable", error_type=type(path_error).__name__)
+            if not packet_info_enabled:
+                _diag_event("udp_path_metadata_unavailable", logging.WARNING,
+                            route_authorization="disabled")
             UDP_LISTENER_SOCKET = sock
             _start_v2_recovery_retry_worker()
             UDP_OK = True
@@ -1346,7 +1355,11 @@ def udp_listener():
             print(f"{I.ok} UDP 监听已启动...")
             print(f"{I.send} rescue2 startup peer beacon sent={announced}")
             while True:
-                data, addr = sock.recvfrom(4096)
+                if packet_info_enabled:
+                    data, addr, ingress_path = recv_datagram_with_path(sock, 4096)
+                else:
+                    data, addr = sock.recvfrom(4096)
+                    ingress_path = None
                 if data[:1] == b"{":
                     try:
                         envelope = decode_packet(data, RESCUE_SECRET)
@@ -1359,7 +1372,7 @@ def udp_listener():
                     packet_type = envelope.get("type", "unknown")
                     _diag_event("udp_v2_packet_received", source_ip=addr[0],
                                 source_port=addr[1], bytes=len(data), packet_type=packet_type)
-                    if not _V2_PACKET_DISPATCHER.submit(envelope, sock, addr):
+                    if not _V2_PACKET_DISPATCHER.submit(envelope, sock, addr, ingress_path=ingress_path):
                         _diag_event("udp_v2_dispatch_queue_full", logging.WARNING,
                                     source_ip=addr[0], source_port=addr[1],
                                     packet_type=packet_type)
