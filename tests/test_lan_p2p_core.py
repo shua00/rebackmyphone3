@@ -4631,7 +4631,7 @@ class AndroidFixedTargetImmediateDispatchTests(unittest.TestCase):
         self.assertIn("store.markAttempt(messageId, peerId, attemptedEndpoint", send)
         self.assertIn("isCurrentLanChatTargetBinding(routeBinding, socket, socketGeneration, peerId, peer)", send)
         guard = extract_java_method(source, "private boolean isCurrentLanChatSendBinding(")
-        self.assertIn("lanChatPathRegistry.isCurrentBinding(binding)", guard)
+        self.assertIn("lanChatPathRegistry.isDispatchEligible(binding)", guard)
         self.assertIn("return false;", guard)
         target_guard = extract_java_method(source, "private boolean isCurrentLanChatTargetBinding(")
         self.assertIn("store.hasFreshVerifiedPeerRoute(peerId", target_guard)
