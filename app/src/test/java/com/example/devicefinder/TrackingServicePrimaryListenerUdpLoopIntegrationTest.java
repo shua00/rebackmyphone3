@@ -127,6 +127,12 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
         // The new worker binds UDP/8888, publishes its Runtime/Registry Lease, and runs
         // the production receive loop; no test-side receive/dispatch seam is used here.
         awaitListenerReady();
+        awaitLanListenerState("READY");
+        assertTrue("READY must be backed by the exact active primary Listener",
+                (Boolean) getField(service, "lanListenerReady"));
+        assertEquals("READY", service.getSharedPreferences(
+                "device_finder_prefs", Context.MODE_PRIVATE)
+                .getString("lan_listener_state_v1", ""));
         lease = runtime.get(path.diagnosticFingerprint());
         assertNotNull(lease);
         owner = lease.resourceOwner;
@@ -227,6 +233,7 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
                 new Class<?>[]{String.class}, "blocking-receive-wakeup-test");
         awaitThreadStopped(oldThread);
         awaitListenerReady();
+        awaitLanListenerState("READY");
 
         DatagramSocket replacementSocket = (DatagramSocket) getField(service, "rescueSocketRef");
         Thread replacementThread = (Thread) getField(service, "rescueListenerThread");
@@ -255,6 +262,8 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
 
         socket.close();
         awaitThreadStopped(worker);
+        awaitLanListenerState("FAILED");
+        assertFalse((Boolean) getField(service, "lanListenerReady"));
 
         LanChatListenerRetryBackoff backoff =
                 (LanChatListenerRetryBackoff) getField(service, "lanChatListenerRetryBackoff");
@@ -275,6 +284,8 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
         instance.requestStop();
         socket.close();
         awaitThreadStopped(worker);
+        awaitLanListenerState("STARTING");
+        assertFalse((Boolean) getField(service, "lanListenerReady"));
 
         LanChatListenerRetryBackoff backoff =
                 (LanChatListenerRetryBackoff) getField(service, "lanChatListenerRetryBackoff");
@@ -344,6 +355,9 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
             setField(service, "rescueSocketRef", replacementSocket);
             setField(service, "rescueSocketPathFingerprint", replacementInstance.pathFingerprint);
             setField(service, "multicastLockOwner", replacementInstance);
+            // Model the production replacement admission's STARTING publication.
+            setField(service, "lanListenerState", "STARTING");
+            setField(service, "lanListenerReady", false);
 
             service.allowStopSnapshot.countDown();
             awaitThreadStopped(oldWorker);
@@ -433,6 +447,14 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
         assertFalse("startup primary Listener running flag must be cleared",
                 (Boolean) getField(service, "isListeningForRescue"));
         assertTrue("all startup Listener instances must be retired", runtime.instanceSnapshot().isEmpty());
+    }
+
+    private void awaitLanListenerState(String expected) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4L);
+        while (!expected.equals(getField(service, "lanListenerState"))
+                && System.nanoTime() < deadline) Thread.sleep(10L);
+        assertEquals("LAN Listener readiness must reach " + expected,
+                expected, getField(service, "lanListenerState"));
     }
 
     private void awaitListenerReady() throws Exception {
