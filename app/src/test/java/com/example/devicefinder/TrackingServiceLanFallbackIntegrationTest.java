@@ -1181,6 +1181,11 @@ public class TrackingServiceLanFallbackIntegrationTest {
         assertFalse(lock.isHeld());
         assertFalse("missing exact DispatchContext must not acquire", invokeAcquire(probe, null, true));
         assertFalse(lock.isHeld());
+        setField(service, "rescueSocketRef", null);
+        assertFalse("bind/publication failure must not acquire before the exact Socket is published",
+                acquireLock(probe, true));
+        assertFalse(lock.isHeld());
+        setField(service, "rescueSocketRef", probe.socket);
         probe.instance.requestStop();
         assertFalse("revoked/stale Lease must not acquire", acquireLock(probe, true));
         assertFalse(lock.isHeld());
