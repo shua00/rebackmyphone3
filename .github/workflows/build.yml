@@ -461,7 +461,18 @@ jobs:
               "$ADB" -s "$serial" shell ip route replace "$peer_subnet" dev wlan0 scope link src "$own_ip" table wlan0
               route_table="$("$ADB" -s "$serial" shell ip route show table wlan0 2>&1 | tr -d '\r')"
               if grep -Fq "$peer_subnet dev wlan0" <<< "$route_table"; then
-                for mark in 0x10064 0x64; do
+                # Android's network-bound socket marks encode the active netId:
+                # 0x10000|netId for the explicit Network and netId for legacy routing.
+                if [[ ! "$active" =~ ^[0-9]+$ ]]; then
+                  echo "FATAL_TOPOLOGY: active Wi-Fi Network ID is not numeric: $active" >&2
+                  return 1
+                fi
+                local active_net_id=$((10#$active))
+                local network_mark legacy_mark
+                printf -v network_mark '0x%x' "$((0x10000 + active_net_id))"
+                printf -v legacy_mark '0x%x' "$active_net_id"
+                echo "HARNESS_ROUTE_MARKS: $serial activeNetwork=$active marks=$network_mark,$legacy_mark"
+                for mark in "$network_mark" "$legacy_mark"; do
                   route_get="$("$ADB" -s "$serial" shell ip route get "$peer_ip" from "$own_ip" mark "$mark" 2>&1 | tr -d '\r' || true)"
                   echo "HARNESS_ROUTE_VERIFY: $serial mark=$mark $route_get"
                   if [[ "$route_get" != *"dev wlan0"* ]]; then
