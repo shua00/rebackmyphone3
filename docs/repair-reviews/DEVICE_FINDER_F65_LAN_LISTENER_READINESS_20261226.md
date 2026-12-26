@@ -98,4 +98,4 @@
 - 没有合并候选分支、没有创建/合并 PR、没有部署、没有安装 APK、没有重启服务、没有进行真机/OEM 验收。
 - INIT-04 候选中 Core startup worker / Core READY 改造仍未吸收，必须作为独立差异另行评审；不得把 F65 说成完整吸收 INIT-04。
 - F65 的 READY 是 LAN ingress 能力状态，不等于 Android Service 的整体初始化完成，也不等于远端 Peer 已在线或聊天投递成功。
-- 下一步回到 ancestry-first selective convergence，刷新当前分支谱系后审计 P0 Primary Ingress 的 F48 / AP 候选差异；仍只吸收与当前 F02/F46/F47/F50/F51 生命周期兼容的独立增量，不整分支合并。
+- 下一步回到 ancestry-first selective convergence：审计 INIT-04 候选中尚未吸收的 Core startup readiness 状态增量。当前 Integration 已有 one-shot `startupThread`，不得引入第二个 worker / scheduler；先确认能否仅复用现有 worker 生命周期做状态发布。若需要改变启动架构或新增常驻资源，先列为独立决策，不直接实施。F02、optional-AP ambiguity、F48、F49、F51/F07 等已关闭项不得重复吸收。
