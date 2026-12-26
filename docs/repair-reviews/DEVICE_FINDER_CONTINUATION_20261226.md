@@ -1,7 +1,7 @@
 # Device Finder Integration Continuation — 2026-12-26
 
 ## Latest verified baseline
-- Integration branch HEAD after documentation closeout: f467b5ec529aec96a9d95cf1926a175aefa152af (docs-only; no runtime/test/workflow changes).
+- Documentation-only Integration commits after the tested runtime HEAD include f467b5ec529aec96a9d95cf1926a175aefa152af and 1d0d4e14c9208391c88aaa2dee4a9b428d3a50cb; neither changes runtime/test/workflow. Re-read the branch ref on every resume rather than treating a handoff SHA as perpetually current.
 - E4 Gate 1 tested Integration HEAD: 9c36de33b75b7caafd31d68b324ea22406a79f4c.
 - Runtime implementation baseline for F50: 43938e777c6c56c414f623357f9ff163e307243c.
 - F51 currentization source review was based on Integration HEAD 0e6ef033aebc4ecd0221542e947ae516830336de; the current TrackingService Blob remains fbb4d4d0148aca2ad29eb5ea1a54a6268ec8f104.
