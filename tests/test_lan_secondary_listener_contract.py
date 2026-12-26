@@ -289,14 +289,14 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             "private void parseResponse(",
         )
         self.assertIn("classifyPrimaryListenerStartRecovery(", primary)
-        attach = primary[primary.index("if (!listenerInstance.attachThread(listenerThread))"):
+        attach = primary[primary.index("if (!attachLanChatListenerThread(listenerInstance, listenerThread))"):
                         primary.index("boolean startAllowed;")]
         self.assertIn("PrimaryListenerStartRecovery.HANDOFF", attach)
-        self.assertIn("triggerRescueListener();", attach)
+        self.assertIn("requestLanChatListenerHandoff();", attach)
         start_gate = primary[primary.index("if (!startAllowed)"):
                              primary.index("try {\n            startLanChatListenerThread")]
         self.assertIn("PrimaryListenerStartRecovery.HANDOFF", start_gate)
-        self.assertIn("triggerRescueListener();", start_gate)
+        self.assertIn("requestLanChatListenerHandoff();", start_gate)
         failure_start = primary.index("} catch (RuntimeException startFailure)")
         failure_end = primary.index("\n    }", failure_start)
         failure = primary[failure_start:failure_end]
