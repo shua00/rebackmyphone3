@@ -23,6 +23,13 @@ class LanP2PStorageError(RuntimeError):
     """A durable LAN P2P ledger operation failed; callers must not treat it as empty state."""
 
 
+class DispatchedPacket(dict):
+    """Authenticated envelope carrying OS-derived ingress metadata outside the wire fields."""
+    def __init__(self, envelope, ingress_path=None):
+        super().__init__(envelope)
+        self.ingress_path = ingress_path
+
+
 class BoundedPacketDispatcher:
     """Bounded ACK, peer-control, and chat-message lanes for authenticated LAN packets.
 
@@ -66,7 +73,7 @@ class BoundedPacketDispatcher:
                     worker.start()
             return True
 
-    def submit(self, envelope, sock, addr):
+    def submit(self, envelope, sock, addr, ingress_path=None):
         if not isinstance(envelope, dict) or self._closed.is_set():
             return False
         if not self._start_workers():
@@ -79,7 +86,7 @@ class BoundedPacketDispatcher:
         else:
             target_queue = self._message_queue
         try:
-            target_queue.put_nowait((envelope, sock, addr))
+            target_queue.put_nowait((DispatchedPacket(envelope, ingress_path), sock, addr))
             return True
         except queue.Full:
             return False
