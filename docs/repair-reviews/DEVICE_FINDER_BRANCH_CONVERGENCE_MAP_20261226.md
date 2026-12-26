@@ -277,3 +277,16 @@ This closes G-M26 as an isolated evidence gate, **not** PR #21 absorption. PR #2
 Cost and energy: test file +42/-4 and one workflow branch-filter line. No product runtime threads, timers, polling, scans, listeners, sockets, multicast-lock lifetimes or idle network traffic changed; no idle-power measurement was made.
 
 **Next:** resume ancestry-first candidate queue refresh and take the next bounded dependency-closed audit batch; leave PR #21 held unless separately approved.
+
+
+## 19. F62 Peer×Path admission vs peer-wide SQLite marker race selectively closed (2026-12-26)
+
+The selected later multipath descendant was `test/lan-multipath-unified-repair-20261213` (HEAD `81404edc6b0be905a943d72bed38e48c9823b9c0`, merge base `3f48995e857212dd42b94063f9e2e398511f8161`, 1038 ahead / 954 behind Integration). Its B→C→D ancestry was used to avoid re-auditing inherited work. The full branch was **not** merged. Only the Peer×Path route admission / peer-wide compatibility-marker CAS behavior was extracted.
+
+SQLite `lan_peers` is one row per `peer_id`; concurrent authenticated peer.hello on STA/AP can replace the compatibility row after one exact path's Registry route is admitted. Old Integration returned on marker CAS failure, delaying the challenge waiter despite a still-current authenticated Peer×Path binding. F62 now revalidates exact ingress and binding: current path completes the waiter, while a failed peer-wide marker prevents only compatibility-cache promotion. Stale ingress or retired path still blocks. Outbox recipient snapshots and message ACK authority remain unchanged.
+
+Final Integration SHA `e45bb4f71e8c75fd9eae148de718e7f8ce100f1f`; four files, +212/-19. Build #4671 Run `51943406705`: 10/10 success; Python 644 pass/1 skip; Android 697 pass/0 failures; Debug/Release builds pass; API30 process/SQLite and dual-AVD UDP pass. E4 Gate 1 #155 rerun attempt 2 passed, including 2700-character message delivery, fragment-restart recovery, and ACK-after-lease-revoke evidence.
+
+Energy review: no new product thread, scheduler, timer, polling, scan, listener/socket, multicast-lock or idle-network activity. New SQLite/DatagramSocket fixtures are test-only. No idle-power measurement. Production runtime remains untouched; no deployment/device operation.
+
+**Next:** continue ancestry-first selective convergence on the next independent candidate. Keep PR #21 gated and unabsorbed pending separate approval.

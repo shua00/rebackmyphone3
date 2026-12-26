@@ -229,3 +229,13 @@ Refresh the remaining candidate queue by ancestry and workstream registration, t
 - Test-only cost: +42/-4 in one UDP integration test and +1 CI branch-filter line. No product runtime or energy behavior changed; no idle-power measurement.
 - Next: continue Git-ancestry-based candidate queue refresh and audit the next independent, dependency-closed batch. Keep PR #21 outside Integration until separately approved. Production runtime remains untouched.
 
+
+
+## Latest handoff refresh — 2026-12-26 (F62 Peer×Path marker-race closeout)
+
+- F62 is closed on Integration final tested SHA `e45bb4f71e8c75fd9eae148de718e7f8ce100f1f`; Build #4671 Run `51943406705` is 10/10 success. Python 644 pass / 1 skip; Android 697 pass; Debug/Release build pass; API30 E4 required process/SQLite checks pass; dual-AVD direct UDP pass. E4 Gate 1 #155 attempt 2 also passed after an initial sender ACK Listener-instance publication failure.
+- F62 fixes the peer-wide SQLite compatibility-marker CAS race without discarding a still-current Peer×Path route. The marker controls only peer-wide compatibility-cache promotion; current ingress + exact current Registry binding control challenge-waiter release. Stale ingress/path still blocks.
+- Candidate source was the B→C→D multipath lineage, but only the narrow route-admission behavior was extracted. No branch-wide merge. Four-file net delta +212/-19; no new runtime resources or periodic activity.
+- F61 G-M26 evidence gate remains closed on its isolated test branch; PR #21 remains OPEN/unmerged and still requires separate explicit approval before absorption.
+- Next: refresh the remaining candidate queue by Git ancestry and choose the next independent dependency-closed slice. Do not promote any of these Integration runtime changes to Production without the separate promotion gate.
+
