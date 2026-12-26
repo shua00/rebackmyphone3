@@ -1361,3 +1361,16 @@ Evidence: Build Run #4656 (`51926678975`) 10/10 jobs success; 682 Android unit t
 - Production runtime untouched; no merge/deploy/install/real-device validation.
 
 **Next:** F48 event-driven absent-primary wake, preserving F02 readiness and F50/F51/F07 lifecycle ownership.
+
+
+## 1301. F48 absent-primary event wake — Integration closeout (2026-12-26)
+
+**Closed on Integration only.** Final tested tree SHA `9ae0754b390a6b61a4a3ffb1cbba482048b58d4c`.
+
+- Unchanged-fingerprint Wi-Fi refresh, hotspot/tethering and explicit user-refresh events can wake an absent Primary after a complete non-empty PathPlan is published.
+- F02 readiness and concrete-primary checks remain mandatory. Existing F07 pending retry callback identity/deadline cannot be bypassed by event wake; already-listening state is a no-op.
+- Build #4661 (`51933431803`) 10/10 jobs success; Android 694/0/0/0; Python 642 tests pass. Dual-AVD direct UDP, API30 process/SQLite isolation and E4 Gate 1 #153 (`51932946073`) pass.
+- Cost: 3 files +163/-15; runtime +31/-4. No new timer, polling, scan, worker, scheduler, socket or MulticastLock. No idle-power measurement.
+- Production runtime untouched; no merge/deploy/install/real-device validation.
+
+**Next:** F49 HTTP/report failure must not wake the independent LAN UDP Primary Listener. Remove only that unrelated trigger while preserving report/config retry.

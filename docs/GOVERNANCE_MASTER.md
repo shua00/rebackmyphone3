@@ -2627,3 +2627,14 @@ The Integration line has also closed the narrow optional AP ambiguity slice at t
 Verification: Build #4659 (`51931712460`) 10/10 jobs success; 691 Android tests and 639 Python tests pass; final-SHA dual-AVD direct UDP, API30 process/SQLite isolation and E4 Gate 1 #152 (`51931712342`) pass. Gate 1 confirms production long-message delivery/durable ACK, N1 Wi-Fi loss/recovery and N2 three-cycle callback-burst stability with one Listener/Lease/Network after each settled cycle.
 
 This is Integration-only work. No production runtime source, merge, deployment or installation occurred. The next Integration batch is F48 event-driven absent-primary wake, guarded by F02 complete-plan readiness and preserving F50/F51/F07 ownership.
+
+
+## 4.5 F48 absent-primary event wake closed on Integration — 2026-12-26
+
+The Integration line has closed F48 at tested tree SHA `9ae0754b390a6b61a4a3ffb1cbba482048b58d4c`. After complete PathPlan refresh, an unchanged STA Wi-Fi fingerprint, hotspot/tethering broadcast, or explicit user refresh can wake an absent Primary Listener when F02 readiness and a concrete planned primary exist. The helper reuses the existing trigger path; an already-listening primary remains a no-op.
+
+F07 compatibility is preserved: a pending replaceable retry callback blocks event-triggered admission and retains its identity/deadline. The callback itself clears its identity before requesting the original handoff.
+
+Verification: Build #4661 (`51933431803`) 10/10 jobs success; 694 Android unit tests and 642 Python tests pass; final-SHA dual-AVD direct UDP and API30 process/SQLite isolation pass. E4 Gate 1 #153 (`51932946073`) passed on the preceding tree with an identical production TrackingService Blob; it confirms durable long-message delivery/ACK, N1 Wi-Fi loss/recovery and N2 three-cycle callback-burst stability. No production runtime source was changed, merged, deployed or installed.
+
+The next Integration slice is F49: remove only the unrelated HTTP/report failure path's `triggerRescueListener()` call while preserving report and remote-config retry. Do not change F48/F02/F07 behavior or merge the P0 branch wholesale.
