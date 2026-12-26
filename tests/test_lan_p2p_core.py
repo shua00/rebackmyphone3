@@ -2251,8 +2251,15 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("endpointStore.recordSuccessfulSendEndpoint(", send_method)
         self.assertIn("if (!endpointPersisted)", send_method)
         self.assertIn("last_attempt_endpoint", send_method)
+        failure_signature = "boolean handleLanChatPrimaryDispatchFailure("
+        first_failure_handler = tracking.index(failure_signature)
+        second_failure_handler = tracking.index(
+            failure_signature, first_failure_handler + len(failure_signature)
+        )
+        # The compatibility overload delegates; inspect the full overload that owns
+        # exact-route revocation, fallback dispatch and durable send-error accounting.
         failure_handler = extract_java_method(
-            tracking, "boolean handleLanChatPrimaryDispatchFailure("
+            tracking[second_failure_handler:], failure_signature
         )
         self.assertIn("recordTargetSendError(", failure_handler)
         self.assertEqual(
@@ -8774,8 +8781,13 @@ while True:
         root = Path(__file__).resolve().parents[1]
         service = (root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         internal = extract_java_method(service, "private void transmitLocalUdpMessageInternal(")
+        failure_signature = "boolean handleLanChatPrimaryDispatchFailure("
+        first_failure_handler = service.index(failure_signature)
+        second_failure_handler = service.index(
+            failure_signature, first_failure_handler + len(failure_signature)
+        )
         failure_handler = extract_java_method(
-            service, "boolean handleLanChatPrimaryDispatchFailure("
+            service[second_failure_handler:], failure_signature
         )
         fallback = extract_java_method(service, "private boolean tryLanChatFallbackDispatch(")
         target_dispatch = extract_java_method(service, "private boolean dispatchLanChatTargetPacket(")
