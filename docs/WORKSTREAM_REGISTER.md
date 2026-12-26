@@ -1421,3 +1421,18 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - **Energy boundary:** event-driven state writes only; no added polling, timer, scan, network traffic, worker, Listener, Socket, WakeLock or MulticastLock lifetime. No idle-power measurement.
 - **Production boundary:** Production HEAD `441f4edb8390b8ad83a3cf32fb1a35ec123c9e69` unchanged; no runtime merge, PR, deploy, install or real-device validation.
 - **F66:** explicitly authorized by user on 2026-12-26; implementation in progress on `fix/f66-core-startup-readiness-20261226`, PR #22 open/unmerged against Integration. Code/test checkpoint `b65e0823d06025a1ca866a0769cd9f75849dce3d`; Integration base `50209af457d1a067091b8b0de60d6cded8f9d71e`; +198/-3 TrackingService and +263 new test lines. Core readiness, foreground-first persistence, process-wide owner/write lock, two-attempt per-Service retry budget and selfHeal coalescing implemented. Exact-head Build APK and E4 Gate 1 are pending; do not close or promote until terminal CI and dual-AVD evidence is reviewed. Production runtime unchanged.
+
+
+## 1311. 44-branch convergence programme — cross-branch plan pointer (2026-12-27)
+
+- **Programme ID:** `DF-44-CONVERGENCE-2026-12-27`.
+- **Status:** `PLANNED / READY_TO_RESUME`; this is a plan, not a claim that Pass B, absorption, or branch convergence is complete.
+- **Execution authority:** Integration `integration/device-finder-mainline` is the sole day-to-day absorption line. Production `feature/lan-p2p-v2-only` remains the global governance and authorization authority.
+- **Canonical execution plan:** `shua00/rebackmyphone3` → `integration/device-finder-mainline:docs/repair-reviews/DEVICE_FINDER_44_BRANCH_CONVERGENCE_COMPLETION_PLAN_20261227.md`.
+- **Audit basis:** Integration `docs/repair-reviews/DEVICE_FINDER_44_BRANCH_SECOND_PASS_AUDIT_20261227.md` (Pass A complete; Pass B feature currentization pending), plus the existing convergence map and cumulative audit ledger. The 44-branch plan explicitly reuses prior completed reviews and the 173/173 PR #19 inventory.
+- **Batch sequence:** BC-01 RS/CH security; BC-02 PR #21 fragment positive-path assertion reconciliation; BC-03 P0 static contract mapping; BC-04 Fragment Build Observability; BC-05 PR #17 residual reconciliation; BC-06 U28; BC-07 U39 then Python Recovery Worker; BC-08 three-service E2E then shutdown; BC-09 final 44-branch disposition and cold-start rehearsal.
+- **No identifier reuse:** Integration F62/F63 are already closed Peer×Path feature slices. Cross-Platform E2E and Python Recovery Worker must not reuse those IDs; descriptive names remain until the authoritative ledger allocates unique identifiers.
+- **Next single action:** resume with live BC-01 F54/F56/F57/F55 source/current Blob reconciliation. No implementation is authorized by this plan alone.
+- **Completion semantics:** Branch Convergence Complete means all live branches and meaningful unique feature deltas have explicit dispositions, approved Integration slices have terminal CI evidence, and no unexplained residual remains. It does not mean every branch is merged or every feature is absorbed.
+- **Production boundary:** no Production runtime modification, promotion, merge, deployment, APK installation, service restart, branch deletion or device test is authorized by this programme entry. Any Production promotion remains a separate explicit user decision.
+- **Cold-start route:** `NEW_SESSION_RESUME_PROMPT.md` now points to this Integration plan when this programme is the selected task; follow the dual-branch recovery sequence and refresh live GitHub facts before resuming.
