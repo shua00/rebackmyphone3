@@ -10450,6 +10450,16 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    // TS 2026-12-26: package-private lifecycle seams for deterministic tests.
+    // Defaults intentionally delegate to the same Thread/Handler operations as before.
+    void startLanChatListenerThread(Thread listenerThread) {
+        listenerThread.start();
+    }
+
+    boolean postLanChatListenerRetry(Runnable retryCallback, long delayMs) {
+        return handler.postDelayed(retryCallback, delayMs);
+    }
+
     private void startRescueListener() {
         final long listenerGeneration = lanSocketGeneration.get();
         final LanChatListenerPathPlan listenerPlanSnapshot = lanChatListenerPathPlan;
@@ -10977,7 +10987,7 @@ public class TrackingService extends Service implements LocationListener {
                     FileLogger.log(this, "UDP", "监听断开，将在 " + (retryDelayMs / 1000)
                             + " 秒后尝试第 " + nextRetryAttempt + " 次重连...");
 
-                    handler.postDelayed(() -> {
+                    postLanChatListenerRetry(() -> {
                         boolean needRestart;
                         synchronized (rescueLock) {
                             needRestart = !isListeningForRescue && !serviceDestroyed;
@@ -11022,7 +11032,7 @@ public class TrackingService extends Service implements LocationListener {
             return;
         }
         try {
-            listenerThread.start();
+            startLanChatListenerThread(listenerThread);
         } catch (RuntimeException startFailure) {
             revokeLanChatListenerResource(listenerInstance);
             synchronized (rescueLock) {
