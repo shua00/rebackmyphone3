@@ -1811,6 +1811,7 @@ public class TrackingService extends Service implements LocationListener {
             FileLogger.log(this, "SERVICE", "⏭ 自愈检查已在执行，合并本次并发请求");
             return;
         }
+        try {
         if (startupWorkerRunning) {
             selfHealPendingDuringStartup.set(true);
             return;
@@ -1821,7 +1822,6 @@ public class TrackingService extends Service implements LocationListener {
             startStartupInitializationWorker();
             return;
         }
-        try {
             try {
                 try { startForegroundNotification(); } catch (Exception ignored) {}
 
