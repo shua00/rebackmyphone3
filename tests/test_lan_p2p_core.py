@@ -5155,9 +5155,15 @@ class AndroidLanUnattemptedRouteRetryTests(unittest.TestCase):
         self.assertIn("lanChatBoundWifiNetwork = null;", listener)
         self.assertIn("networkGenerationChanged = ownsListener", listener)
         finally_block = listener[listener.index("} finally {"):]
-        self.assertIn("if (rescueListenerThread == null && !serviceDestroyed && networkGenerationChanged)", finally_block)
+        self.assertIn("if (ownsListener && !serviceDestroyed && networkGenerationChanged)", finally_block)
         self.assertIn("requestLanChatListenerHandoff();", finally_block)
-        self.assertIn("else if (rescueListenerThread == null && !serviceDestroyed)", finally_block)
+        self.assertIn("else if (shouldRetry)", finally_block)
+        self.assertIn("shouldRetry = ownsListener && !serviceDestroyed", finally_block)
+        self.assertIn("recordedFailureCount = shouldRecordPrimaryListenerFailure(", finally_block)
+        self.assertLess(
+            finally_block.index("recordedFailureCount = shouldRecordPrimaryListenerFailure("),
+            finally_block.index("long retryDelayMs ="),
+        )
         self.assertIn("long retryDelayMs =", finally_block)
         self.assertLess(finally_block.index("networkGenerationChanged"), finally_block.index("long retryDelayMs ="))
         send = extract_java_method(source, "private void transmitLocalUdpMessage(")
