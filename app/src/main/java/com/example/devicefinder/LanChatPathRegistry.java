@@ -352,7 +352,8 @@ public final class LanChatPathRegistry {
         Map<String, PeerRoute> peerRoutes = routes.get(peer);
         if (currentListener != failedBinding.listener || peerRoutes == null
                 || peerRoutes.get(path) != failedBinding.route
-                || !isCurrentBinding(failedBinding)) return false;
+                || !isCurrentBinding(failedBinding)
+                || failedBinding.route.dispatchSuppressed) return false;
         failedBinding.route.dispatchSuppressed = true;
         return true;
     }
