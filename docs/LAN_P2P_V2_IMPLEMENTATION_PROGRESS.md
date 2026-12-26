@@ -1,6 +1,6 @@
 # LAN P2P v2 实施总路线与交接记录
 
-> 本文件仅记录 LAN P2P 专题技术路线、阶段结果、决策和专项验证证据，不是全项目治理总控。全局当前状态、跨专题优先级、授权边界和恢复入口统一以 [治理总控](GOVERNANCE_MASTER.md) 为准。本文首部 2026-11-29 基线为历史快照；后续专题记录持续追加；截至 2026-12-14 的最新准入审计记录见文末，恢复工作时先读治理总控，再读文末最新专题记录并核验远端事实。
+> 本文件仅记录 LAN P2P 专题技术路线、阶段结果、决策和专项验证证据，不是全项目治理总控。全局当前状态、跨专题优先级、授权边界和恢复入口统一以 [治理总控](GOVERNANCE_MASTER.md) 为准。本文首部 2026-11-29 基线为历史快照；后续专题记录持续追加；截至 2026-12-26 的最新专题进度见文末，恢复工作时先读治理总控和工作线登记册，再读文末最新专题记录并核验远端事实。
 > 本文件记录计划与证据，不得把“设计完成”或“代码编译通过”写成“真机验收完成”。
 > 文档说明文字统一使用中文；代码符号、类名、方法名、协议字段、分支名、提交号和 CI 标识保留原样，避免翻译后失去可检索性。
 
@@ -2862,3 +2862,47 @@ A4-3 与 A4-4 必须作为一个闭环验收；不得先把发送入口接入 Ga
 - 更正上一节用户主动刷新记录中“listener retry backoff reset 保留”的表述：本轮已移除用户刷新本身的 reset；真实 Path Plan / Wi-Fi fingerprint 变化与显式 Listener restart 仍按原逻辑 reset。
 
 - CI 上传工件 ZIP SHA256（GitHub Actions 上传摘要）：APK artifact `c481cb5180778af6d3f10542001d76e646c9d477dd180a791bef4b96d905ceb3`；Armbian artifact `2742c1b2047e6db2adda311b3047bafa078a8606ffac45d8499a506e20900c05`。这是外层 artifact ZIP 摘要，不是内部 APK / Armbian candidate ZIP 的独立 SHA。
+
+
+## 3.51 F65：INIT-04 LAN Listener ingress readiness 选择性吸收（2026-12-26）
+
+### 1. 范围与实现
+
+- Integration F64 基线 SHA：`60ea90160c6838d503030789e3a0491b0c48a79e`。
+- F65 最终 Integration HEAD：`b7edfa6a009db60182589364add7c4ff00b05dfb`；运行时代码最后提交 `c053fa7dd434ec3d75ff34ebe16e531e031db916`，其后只有测试夹具修正。
+- INIT-04 候选分支 `test/lan-p2p-recovery-init04-integration-20261217` HEAD `e2e72ea1e1b509f35fbc48379a6ec61fa4576908`，继承基线 `08e93e4e7dff2ddb2c6a5b4d34347402a8fc5131`。采用 ancestry-first selective absorption，只吸收 LAN Listener ingress readiness；候选中的 Core startup worker / startup READY 改造不属于本批，不复制整个 `TrackingService.java`。
+- 状态：`UNKNOWN`、`UNAVAILABLE_NO_PATH`、`STARTING`、`READY`、`FAILED`、`DESTROYED`。READY 只能在精确 Listener 实例完成 Socket、live worker、Lease / PathVersion 与 required exact-owner MulticastLock 验证后发布。
+- 状态写入复用现有 `rescueLock` 与 PathPlan / Listener / Service 生命周期事件；旧 Listener generation 和迟到 finalizer 不得覆盖替代实例状态。状态仅在转换时异步写入现有 `device_finder_prefs`，新增 `lan_listener_state_v1`、`lan_listener_detail_v1`、`lan_listener_updated_at_v1`。
+- Service 创建时 UNKNOWN 初始化被放在 `startForegroundNotification()` 之后，避免偏好文件首次初始化影响前台服务提升期限。
+
+### 2. 代码成本与回归
+
+- Runtime：`LanChatListenerInstance.java` +21；`TrackingService.java` +124；合计 2 files +145/-0。
+- Tests：`LanChatListenerInstanceTest.java` +28；`TrackingServiceListenerLifecycleSeamTest.java` +31/-2；`TrackingServicePrimaryListenerUdpLoopIntegrationTest.java` +26；合计 3 files +85/-2。
+- 覆盖实例 ingress-ready 单次状态、PathPlan 状态映射、STARTING / FAILED / DESTROYED 持久状态、真实 Primary Listener READY、真实 UDP ACK ingress、意外 Socket 关闭、主动停止和旧 Listener finalizer 不覆盖替代 Listener。
+- 不修改协议、SQLite schema、Python 服务、CI workflow、第三方依赖、APK 配置或模块结构。
+
+### 3. CI 终态证据
+
+- 最终 Build #4698 / Run `51955451274`，精确 tested SHA `b7edfa6a009db60182589364add7c4ff00b05dfb`，10/10 Jobs completed/success。
+- Android 单测 Artifact `17915400371`：705 tests，0 failures、0 errors、0 skipped。Debug unit/build 与 slim Release build 成功；API30 process/SQLite isolation 成功；双冷启动 AVD direct UDP smoke 成功。
+- 双 AVD Sender `SENDER_ECHO_OK`、Receiver `RECEIVED_AND_ECHOED`；双方 instrumentation `OK (1 test)`。最终双 AVD UDP echo 一次尝试成功。
+- E4 Gate 1 #167 / Run `51954664032`，runtime SHA `c053fa7dd434ec3d75ff34ebe16e531e031db916`，1/1 success；最终 SHA 后续只有测试变更。
+- 中间失败均保留并追溯：retry identity seam test startup race；测试反射类型 `Method` 未限定；`awaitStartup()` checked exception 未声明；一次中间双 AVD UDP smoke 在 20 次 probe 后无 echo。分别修正测试同步/类型声明，并在最终 SHA #4698 完整复测通过。#4698 的 705 tests 和双 AVD echo 是最终证据；中间失败不得隐藏或误记为成功。
+
+### 4. 资源与能耗审查
+
+- readiness 更新只由既有 PathPlan、Listener owner/Lease、失败/停止和 Service teardown 事件触发；没有新增周期性 timer、轮询、扫描、后台 worker、socket、listener、WakeLock 或 MulticastLock。
+- Socket/Lease/线程健康检查只在既有状态事件调用；空闲接收循环仍阻塞式等待，不新增唤醒。
+- SharedPreferences `apply()` 与 FileLogger 只在状态变化时执行；Service 创建时仅一次 UNKNOWN 初始化，且在前台提升之后。
+- 未改变 Wi-Fi/mobile/VPN/hotspot/STA+AP 的路径选择或发现策略；依赖既有 PathPlan 与 Listener lifecycle。
+- 未做真机 idle-power / CPU wakeup 测量；不声称已实测近零能耗。
+
+### 5. 状态与边界
+
+- F65 Integration LAN readiness slice：`CLOSED_WITH_EVIDENCE`。
+- INIT-04 的 Core startup worker / Core READY 改造仍未吸收；F65 的 READY 只代表 LAN ingress 能力，不等于 Service 全部初始化完成、Peer 在线或聊天投递成功。
+- Production authority HEAD `441f4edb8390b8ad83a3cf32fb1a35ec123c9e69` 未修改。无 PR merge、无部署、无 APK 安装、无服务重启、无真机/OEM 验收。
+- 详细审计和逐项 Run 失败—修复证据见 `docs/repair-reviews/DEVICE_FINDER_F65_LAN_LISTENER_READINESS_20261226.md`；批次状态见 `docs/WORKSTREAM_REGISTER.md` §1306。
+- 下一项：刷新分支谱系后，窄审计 P0 Primary Ingress F48 / AP 候选增量；不整分支合并，不重复吸收当前 F02/F46/F47/F50/F51 已有机制。
+
