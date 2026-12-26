@@ -1079,16 +1079,19 @@ public class TrackingService extends Service implements LocationListener {
 
     private void startStartupInitializationWorker() {
         synchronized (startupStateLock) {
-            if (serviceDestroyed || "DESTROYED".equals(startupOutcome) || !ownsStartupState()
-                    || startupWorkerRunning
-                    || startupAttemptCount >= MAX_STARTUP_ATTEMPTS_PER_SERVICE) return;
-            startupAttemptCount++;
-            startupWorkerRunning = true;
-            startupReady = false;
-            startupStage = "WORKER_START";
-            startupOutcome = "RUNNING";
-            startupFailure = "";
-            persistStartupStateLocked();
+            // Serialize worker admission with Service-owner handoff, not just persisted writes.
+            synchronized (STARTUP_STATE_PROCESS_LOCK) {
+                if (serviceDestroyed || "DESTROYED".equals(startupOutcome) || !ownsStartupState()
+                        || startupWorkerRunning
+                        || startupAttemptCount >= MAX_STARTUP_ATTEMPTS_PER_SERVICE) return;
+                startupAttemptCount++;
+                startupWorkerRunning = true;
+                startupReady = false;
+                startupStage = "WORKER_START";
+                startupOutcome = "RUNNING";
+                startupFailure = "";
+                persistStartupStateLocked();
+            }
         }
         Thread worker = new Thread(() -> {
             long startupStartedAt = SystemClock.elapsedRealtime();
