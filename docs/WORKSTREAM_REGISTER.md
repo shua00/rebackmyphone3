@@ -744,3 +744,20 @@
 - **本登记册不授权：** production runtime 修改、production promotion、PR merge、CI trigger、APK install、部署或真机操作。每批仍须精确记录代码 SHA、tested SHA、所有 Jobs 终态、artifact、测试覆盖和残余风险。
 
 **状态：** `INTEGRATION_BASELINE_REFRESHED / PRIOR_ABSORPTION_DEDUPED / P0_4029_NEXT / NO_PRODUCTION_PROMOTION`.
+
+## 28. F46/F47 Listener startup failure recovery — integration acceptance closed (2026-12-26)
+
+- **范围：** 关闭 F46 Thread.start failure recovery 与 F47 pre-start generation handoff 的 integration 批次验收；F51 failure accounting 与 F07 replaceable retry 仍独立开放，不随本批关闭。
+- **运行时代码基线：** F46/F47 实现仍为 fb6acc2d50afbce0b860393ab6e9883979b67b49；本轮没有继续修改 TrackingService.java 或任何 Release runtime。
+- **本轮变更：**
+  - a803639910632a67408c5c7d1c12898afec32992：只修改 .github/workflows/build.yml，+37/-4。为 E4 dual-AVD preflight 增加严格条件式 wlan0 policy-route repair；必须同时确认 active default 是 Wi-Fi、该 Network 的 LinkProperties 声明 peer subnet route、预期本机 IPv4 已属于 wlan0，并验证 fwmark 0x10064 / 0x64 均选择 wlan0。
+  - 2150756b1e2194ef1e894e081e8c0f17047be5ea：只修改 TrackingServiceListenerLifecycleSeamTest.java，+2/-1。先 join worker 再断言 !isAlive()，修复 latch 唤醒与线程终止之间的测试时序竞争。
+  - 总计 2 files，+39/-5；无新增依赖、模块、生产线程、定时器、轮询或扫描。
+- **CI 失败与修复闭环：** Run #4649 / 51922515158 的 Build 因 defaultThreadSeamStartsTheSuppliedThread 一项测试失败；失败断言发生在 worker 已 countDown 但线程尚未退出的窗口，归类为 test assertion race，不是 runtime regression。该 Run 的 dual-AVD UDP 与 process/SQLite jobs 已通过。修正后 Run #4650 / 51922925860 对 commit 2150756b1e2194ef1e894e081e8c0f17047be5ea 完整验证，**10/10 Jobs completed/success**。
+- **Android 单元测试：** artifact 17902162300，解析全部 XML 报告：672 tests / 0 failures / 0 errors / 0 skipped。四个实际 startRescueListener() 生产入口场景全部通过：同 generation Thread.start failure cleanup + exactly-one bounded backoff；generation changed during start failure immediate handoff/no backoff；attach failure + changed generation re-admission；attach failure + unchanged generation no restart。Debug APK、assembleDebug、assembleRelease -PincludeDiagnostics=false 均成功。
+- **双 AVD 路由与 UDP：** Run #4650 dual-AVD job 160534238840 实际复现 receiver emulator-5556 的缺失 wlan0 policy route；active Wi-Fi Network 100 的 LinkProperties 仍声明 10.0.2.0/24 -> wlan0。harness 条件式补路由后，fwmark 0x10064 与 0x64 的 ip route get 均返回 dev wlan0 table wlan0；随后 sender SENDER_ECHO_OK、receiver RECEIVED_AND_ECHOED，两端 instrumentation 均 OK (1 test)。该次运行真正执行了 repair 分支，不只是自然路由已存在时的 UDP 正向测试。
+- **独立进程验收：** Run #4650 process/SQLite job 160534238741 success；servicesRunInDifferentProcessesWithIndependentSqliteLedgers 与 completedInboxSurvivesReceiverProcessDeathAndUsesFreshServiceEpoch 均由真实 API30 instrumentation 执行并通过。
+- **诊断工件：** Run #4650 e4-dual-avd-network-diagnostics artifact 17902631599；android-e4-process-isolation-reports 17902506396；android-unit-test-reports 17902162300；app-diagnostic-and-slim-apks 17902092540。详细审计与命令日志见 docs/repair-reviews/DEVICE_FINDER_F51_F46_F47_F07_CURRENTIZATION_20261226.md §11。
+- **资源/能耗评价：** 本批仅 CI harness 和一个测试断言调整。没有增加生产 listener/socket/multicast-lock 生命周期、CPU/wakeup/网络活动、常驻线程、定时器、周期轮询或扫描。route repair 是 Android Emulator 内的一次性条件操作；现有 bounded topology wait 仍仅在 CI。未进行真实设备 idle power 测量，不宣称实测近零能耗。
+- **状态：** F46_F47_IMPLEMENTATION_AND_PRODUCTION_ENTRY_FAILURE_TESTS_PASSED / BUILD_4650_10_OF_10 / ANDROID_UNIT_672_0_FAIL / DUAL_AVD_POLICY_ROUTE_REPAIR_AND_BOUND_UDP_PASSED / PROCESS_SQLITE_ISOLATION_PASSED / NO_PRODUCTION_RUNTIME_CHANGE / NO_PRODUCTION_PROMOTION。
+- **边界：** F46/F47 integration 批次关闭；不等同于生产同步、APK 安装、OEM 真机验收，也不关闭 F51/F07。生产权威分支、PR 状态、部署及真实设备均未触碰。
