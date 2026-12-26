@@ -2720,3 +2720,12 @@ PR #19 当前仍 OPEN / DRAFT / UNMERGED；head 4331df0185300fc3ccc3e00cb03c8de0
 - Cost: 3 files +163/-15; runtime TrackingService +31/-4. No new timer, polling, scan, worker, scheduler, socket or MulticastLock. No idle-power measurement.
 - Initial Build #4660 had one test-only NoSuchFieldException caused by a misspelled readiness field; corrected and retested in #4661. No production change.
 - Next: F49 remove only the unrelated HTTP/report failure wake of the LAN UDP Primary; preserve report/config retry. No production promotion/merge/deploy/install/real-device validation.
+
+
+### 28.16 F49 HTTP/report and LAN Listener decoupling — already satisfied (2026-12-26)
+
+- Integration final tested tree SHA: 2df36a3a973fa0131649585c31edc9ae13105136; production TrackingService Blob unchanged from F48 (e712c5a1b1dcca14cdb7f3d92d151a3a8b3a55b5).
+- Source audit: sendReport() contains no triggerRescueListener(); failure accounting, fetchRemoteConfig(), and scheduleNextReport() remain.
+- One Python source-contract test added (+11/-0). Build #4662: 9 jobs success, Android Build skipped by change detection; Python 643 tests pass; dual-AVD direct UDP and process/SQLite isolation pass. Android unit and Gate 1 evidence remain from #4661/#153 on identical runtime Blob.
+- No runtime code cost, new listener/socket/worker/timer/polling/scan or energy impact. No idle-power measurement.
+- F49 is closed as already implemented; P0 selective absorption has no remaining identified Primary Listener runtime delta. Next: F60 Store race test-only audit. F61 requires G-M26 and separate approval.

@@ -160,3 +160,18 @@ With F02 admission and optional AP ambiguity handling now closed, implement F48 
 ### Next batch — F49 HTTP/report and LAN Listener decoupling
 
 Audit only the `sendReport()`/HTTP failure callsite that invokes `triggerRescueListener()`. That HTTP/report failure has no causal relationship to the local LAN UDP Listener; remove only the unrelated wake while preserving report and remote-config retry. Add a focused source-contract or production-entry test proving HTTP/report failure cannot admit/restart the Primary. Do not change Network/hotspot event wake, F02 admission, F07 retry identity, or whole-file runtime code.
+
+
+## Latest handoff refresh — 2026-12-26 (after F49 no-op convergence)
+
+- Active Integration branch: integration/device-finder-mainline.
+- Final tested tree SHA: 2df36a3a973fa0131649585c31edc9ae13105136; production TrackingService.java Blob unchanged at e712c5a1b1dcca14cdb7f3d92d151a3a8b3a55b5.
+- F46/F47, F51/F07, F02, optional AP ambiguity, F48 and F49 are closed on Integration. F49 was already implemented; only one 11-line Python source-contract test was added.
+- Build #4662 (51934535554): 9 success, 1 Android Build skipped by change detection; Python 643 tests pass; dual-AVD direct UDP and API30 process/SQLite isolation pass. Android unit suite was not rerun because Android source did not change; exact same runtime passed Build #4661 (694 tests) and Gate 1 #153.
+- No production runtime merge/deploy/install/real-device test.
+
+### Next batch — F60 ZL03 Batch A Store race test-only candidate
+
+Refresh the candidate branch HEAD/merge-base and compare only the incremental test delta against current Integration. Determine whether the ACK-after-build-admission/before-attempt-reservation race is already covered by current Store tests. Absorb only the missing test if its fixture is deterministic and dependency-closed. Do not copy Batch A runtime or mix F60 with F61.
+
+F61 PR #21 remains separate: first satisfy G-M26 (unique message_id for invalid packet; assert no ACK/no Inbox row; then a subsequent valid packet succeeds), then require separate explicit approval before any PR #21 absorption. #4029/Rescue2 remain separate/later tracks.

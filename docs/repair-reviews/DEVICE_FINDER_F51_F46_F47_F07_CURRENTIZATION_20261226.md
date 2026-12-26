@@ -363,3 +363,34 @@ Build Run #4660 initially failed one new test because the fixture spelled `lanCh
 ### Next
 
 F48 is closed. The remaining smallest P0 delta is **F49 HTTP/report and LAN Listener decoupling**: remove the unrelated `triggerRescueListener()` call from the HTTP/report failure path while preserving report/config retry. Audit its exact callsite and tests; do not copy the P0 `TrackingService.java` wholesale. F49 is independent of F48 and must remain a separate batch.
+
+
+## 16. F49 HTTP/report and LAN Listener decoupling — already satisfied (2026-12-26)
+
+**Status: CLOSED as an existing Integration behavior; no runtime absorption required.** Final tested tree SHA: 2df36a3a973fa0131649585c31edc9ae13105136. TrackingService.java is unchanged from F48 closeout (Blob e712c5a1b1dcca14cdb7f3d92d151a3a8b3a55b5).
+
+### Source audit
+
+- Current Integration sendReport(withNearbyWifi, force, overrideUrl) contains no triggerRescueListener() call anywhere in the method.
+- The failure path still increments report failure accounting and invokes fetchRemoteConfig() where applicable.
+- The existing report schedule remains in finally via scheduleNextReport(); executor rejection retains its existing report retry.
+- The P0 candidate has the same no-Listener-wake behavior. Its nearby comment describes the decoupling but does not represent a missing runtime delta.
+
+### Regression contract and CI
+
+- Added one Python source-contract test: HTTP/report failure cannot call triggerRescueListener(), while remote-config refresh and report scheduling remain.
+- Test-only delta: one file, +11/-0 lines. No Android runtime or Java test file changed.
+- Build Run #4662 / ID 51934535554 on final tree SHA: all jobs terminal; 9 success, 1 Build job skipped by detect-android-changes because no Android source changed.
+- Python validation: 643 tests, passed.
+- Dual-AVD direct UDP job 160570968607, artifact 17907310456: both guests passed; sender SENDER_ECHO_OK, receiver RECEIVED_AND_ECHOED.
+- API30 process/SQLite isolation job 160570968728, artifact 17907450516: both applicable independent-process/SQLite tests passed; five cases were intentionally skipped by dedicated-workflow assumptions.
+- Android unit tests were not rerun in #4662 because the Android build was correctly skipped. The exact same Android runtime Blob was tested in Build #4661: 694 tests / 0 failures / 0 errors / 0 skipped; E4 Gate 1 #153 also passed on that same runtime Blob.
+
+### Evaluation and next gate
+
+- No runtime code cost, no new dependency, class, worker, timer, polling, scan, socket, Listener or MulticastLock.
+- The source contract prevents accidental reintroduction of cross-domain coupling. It is a source-level regression guard, not a new dynamic HTTP integration test; the absence of runtime delta makes a runtime patch unnecessary.
+- No new idle activity or network traffic; no idle-power measurement.
+- The P0 Primary Listener selective-absorption set F49/F50/F51/F46/F47/F07/F48 now has no remaining identified runtime delta in this slice.
+
+**Next:** audit the independent F60 ZL03 Batch A Store race test-only candidate. Keep F61 PR #21 isolated: it requires G-M26 and separate explicit approval. #4029/Rescue2 remain separate/later tracks.

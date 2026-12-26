@@ -181,3 +181,14 @@ F48 is CLOSED on Integration SHA `9ae0754b390a6b61a4a3ffb1cbba482048b58d4c`. It 
 - No new worker, timer, polling, scan, scheduler or network probe.
 
 No production runtime promotion is authorized.
+
+
+## 12. F49 already satisfied; P0 Listener slice complete (2026-12-26)
+
+F49 is already present in Integration: the current sendReport() method has no triggerRescueListener() call in any branch. The failure path retains fetchRemoteConfig() and the method retains scheduleNextReport(). P0 candidate behavior is the same; no runtime patch is required. One 11-line Python source contract was added and passed in Build #4662 (Python 643 tests; 9 jobs success, Android Build skipped by change detection). Android runtime Blob is identical to Build #4661 (694 Android tests) and Gate 1 #153.
+
+**The P0 Primary Listener selective-absorption plan is now complete** for F49/F50/F51/F46/F47/F07/F48 plus F02 admission and the optional AP ambiguity prerequisite. Do not continue copying P0 TrackingService.java; return to the 44-branch convergence map and choose the next independent feature slice.
+
+### Next candidate: F60 only
+
+Audit test/zl03-batch-a Store race test-only increment. Check current Integration coverage first; if missing, adapt only the deterministic test. Do not bring Batch A runtime. F61/PR #21 stays blocked until G-M26 and separate explicit approval.

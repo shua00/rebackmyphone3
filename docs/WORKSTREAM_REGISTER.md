@@ -815,3 +815,16 @@
 - Cost: 3 files +163/-15; runtime +31/-4. No timer, polling, scan, new worker/scheduler, socket or MulticastLock. No idle-power measurement.
 
 **Next:** F49 HTTP/report failure must not wake the independent LAN UDP Primary Listener. Remove only that unrelated trigger and preserve report/config retry; audit and validate as a separate small batch.
+
+
+## 33. F49 HTTP/report and LAN Listener decoupling — already satisfied (2026-12-26)
+
+**Closed as existing Integration behavior; no runtime patch.** Final tested tree SHA 2df36a3a973fa0131649585c31edc9ae13105136; TrackingService Blob unchanged from F48.
+
+- sendReport() failure path has no triggerRescueListener(); report retry and fetchRemoteConfig() remain.
+- Added one Python source contract, +11 lines.
+- Build #4662 (51934535554): 9 jobs success, Build job skipped by Android change detection; Python 643 tests pass; dual-AVD direct UDP and API30 process/SQLite isolation pass.
+- Android unit suite was not rerun because no Android file changed; Build #4661 on the identical runtime Blob passed 694/0/0/0, and Gate 1 #153 passed.
+- No runtime, energy or listener lifecycle change.
+
+**Next:** audit F60 ZL03 Batch A Store race test-only delta. F61 PR #21 remains gated by G-M26 and separate approval.

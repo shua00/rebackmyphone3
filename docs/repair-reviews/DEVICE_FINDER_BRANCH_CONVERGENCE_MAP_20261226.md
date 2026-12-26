@@ -214,3 +214,12 @@ Evidence: Build #4659 (`51931712460`) 10/10 jobs success; 691 Android tests and 
 F48 is CLOSED on Integration tree SHA `9ae0754b390a6b61a4a3ffb1cbba482048b58d4c`. After complete PathPlan refresh, unchanged STA fingerprint, hotspot/tethering and explicit user-refresh events can wake an absent Primary. The helper requires F02 readiness plus a concrete primary; the trigger preserves the existing F07 retry identity and does not bypass pending backoff. Build #4661: 10/10 jobs success, 694 Android tests and 642 Python tests pass; dual-AVD direct UDP, process/SQLite isolation and Gate 1 #153 pass.
 
 **Next: F49 HTTP/report and LAN Listener decoupling.** The P0 branch removes an unrelated `triggerRescueListener()` call from HTTP/report failure handling. Audit the exact `sendReport()` failure path and retain report/remote-config retry. The change should not touch F48 event wake, F02 Admission or F07 retry. This is the final small P0 independence slice before broader branch queue refresh. Do not merge the P0 branch wholesale.
+
+
+## 14. P0 Primary Listener selective absorption complete; F60 is next (2026-12-26)
+
+F49 is already satisfied on Integration: sendReport() contains no triggerRescueListener() call; report retry and remote-config refresh remain. One 11-line Python source contract now protects this invariant. Build #4662 completed with 9 success and the Android Build job skipped by change detection; Python 643 tests, dual-AVD direct UDP and API30 process/SQLite isolation passed. Android unit suite and Gate 1 evidence remain valid from #4661/#153 because the runtime Blob is identical.
+
+**P0 selective absorption status:** F49 no-op verified; F50 exact-owner lock semantics preserved; F51/F46/F47/F07 and F48 closed; F02 admission and optional AP ambiguity prerequisites closed. No remaining identified P0 Primary Listener runtime delta from this candidate branch is queued.
+
+**Next:** audit F60 (test/zl03-batch-a) as a separate test-only candidate. Verify branch ancestry/merge-base and compare only its incremental Store race test. Do not absorb runtime code. F61 (PR #21) remains separate and requires G-M26 plus separate explicit approval. #4029/Rescue2 remain separate/later tracks.
