@@ -101,4 +101,11 @@ public class LanChatRetryPolicyTest {
         assertEquals(8L * 1024L * 1024L, LanChatRetryPolicy.MAX_PENDING_BODY_BYTES);
     }
 
+    @Test public void dispatchFailureReopensDiscoveryOnlyWhenNoAlternateRouteRemains() {
+        assertEquals(true, LanChatRetryPolicy.shouldResetDiscoveryAfterDispatchFailure(true, false));
+        assertEquals(false, LanChatRetryPolicy.shouldResetDiscoveryAfterDispatchFailure(true, true));
+        assertEquals(false, LanChatRetryPolicy.shouldResetDiscoveryAfterDispatchFailure(false, false));
+        assertEquals(false, LanChatRetryPolicy.shouldResetDiscoveryAfterDispatchFailure(false, true));
+    }
+
 }

@@ -8319,7 +8319,7 @@ public class TrackingService extends Service implements LocationListener {
                             }
                         } catch (Exception e) {
                             handleLanChatPrimaryDispatchFailure(
-                                    messageId, peerId, routeBinding, peerData, peerFragments, store, e);
+                                    messageId, peerId, routeBinding, peerData, peerFragments, store, e, dispatchedAny);
                         }
                     }
 
@@ -8459,9 +8459,46 @@ public class TrackingService extends Service implements LocationListener {
      * send loop and the service-level fault-injection test both enter this exact handler.
      */
     // TS 2026-12-23 ZL-05B-6: primary send exceptions and service-level fault injection share this handler.
+    /**
+     * Revoke only the exact failed path. If another authenticated route remains,
+     * keep discovery cooldown intact; otherwise reopen the gate for the next existing
+     * Outbox wake. This does not create a timer or immediate scan.
+     */
+    private void recordLanChatDispatchFailure(LanChatPathRegistry.RouteBinding failedBinding) {
+        if (failedBinding == null || failedBinding.route == null) return;
+        String peerId = failedBinding.route.peerId;
+        boolean revoked = lanChatPathRegistry.recordDispatchFailure(failedBinding);
+        boolean alternateRouteAvailable = false;
+        if (revoked) {
+            LanChatPathRegistry.RouteBinding alternate =
+                    LanAdaptiveRouteSelector.selectPrimaryBinding(lanChatPathRegistry,
+                            peerId, rescueSocketPathFingerprint,
+                            android.os.SystemClock.elapsedRealtime());
+            alternateRouteAvailable = alternate != null
+                    && lanChatPathRegistry.isCurrentBinding(alternate);
+        }
+        if (LanChatRetryPolicy.shouldResetDiscoveryAfterDispatchFailure(
+                revoked, alternateRouteAvailable)) {
+            lastPeerDiscoveryAt = 0L;
+        }
+    }
+
     boolean handleLanChatPrimaryDispatchFailure(String messageId, String peerId,
             LanChatPathRegistry.RouteBinding primaryBinding, byte[] peerData,
             LanChatFragmentWindowBuilder.Window peerFragments, LanChatStore store, Exception failure) {
+        return handleLanChatPrimaryDispatchFailure(messageId, peerId, primaryBinding,
+                peerData, peerFragments, store, failure, false);
+    }
+
+    boolean handleLanChatPrimaryDispatchFailure(String messageId, String peerId,
+            LanChatPathRegistry.RouteBinding primaryBinding, byte[] peerData,
+            LanChatFragmentWindowBuilder.Window peerFragments, LanChatStore store,
+            Exception failure, boolean partialDispatchSucceeded) {
+        if (failure instanceof java.io.IOException && !partialDispatchSucceeded) {
+            // Negative evidence applies only to this exact authenticated Peer×Path route.
+            // Keep the route while already-sent fragments may still receive authenticated ACKs.
+            recordLanChatDispatchFailure(primaryBinding);
+        }
         boolean fallbackDispatched = false;
         if (primaryBinding != null && (peerData != null
                 || peerFragments != null && !peerFragments.fragments.isEmpty())) {
@@ -8611,6 +8648,9 @@ public class TrackingService extends Service implements LocationListener {
                             + " path=" + fallback.route.pathFingerprint
                             + " endpointPersisted=" + persisted);
                     return true;
+                }
+                if (failure instanceof java.io.IOException && !dispatched) {
+                    recordLanChatDispatchFailure(fallback);
                 }
                 FileLogger.logD("CHAT", "P2P fallback endpoint failed peer=" + peerId
                         + " path=" + fallback.route.pathFingerprint

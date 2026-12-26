@@ -603,4 +603,85 @@ public class LanChatPathRegistryTest {
         } finally { oldBroadcast.close(); newBroadcast.close(); unicast.close(); }
     }
 
+    @Test public void dispatchFailureRevokesOnlyExactPeerPathRoute() throws Exception {
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        String staPath = "sta|wlan0|192.168.1.20/24";
+        String apPath = "ap|ap0|192.168.43.1/24";
+        DatagramSocket sta = socket(), ap = socket();
+        try {
+            registry.registerListener(staPath, sta, 101L);
+            registry.registerListener(apPath, ap, 202L);
+            registry.recordVerifiedPeer("same-peer", staPath, endpoint("192.168.1.31"),
+                    NOW, NOW + 120000L, sta, 101L);
+            registry.recordVerifiedPeer("same-peer", apPath, endpoint("192.168.43.32"),
+                    NOW, NOW + 120000L, ap, 202L);
+            LanChatPathRegistry.RouteBinding staBinding =
+                    registry.findCurrentPeerRouteBinding("same-peer", staPath, sta, 101L,
+                            endpoint("192.168.1.31"), NOW + 1L);
+            assertNotNull(staBinding);
+            assertTrue(registry.recordDispatchFailure(staBinding));
+            assertNull(registry.getFreshPeerRouteBinding("same-peer", staPath, NOW + 2L));
+            assertNotNull(registry.getFreshPeerRouteBinding("same-peer", apPath, NOW + 2L));
+            assertSame("listener lease remains owned; only peer route is revoked",
+                    sta, registry.getListener(staPath).socket);
+            assertFalse(registry.recordDispatchFailure(staBinding));
+        } finally {
+            sta.close();
+            ap.close();
+        }
+    }
+
+    @Test public void staleDispatchFailureCannotEvictReplacementRoute() throws Exception {
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        String path = "sta|wlan0|192.168.1.20/24";
+        DatagramSocket listener = socket();
+        try {
+            registry.registerListener(path, listener, 101L);
+            registry.recordVerifiedPeer("same-peer", path, endpoint("192.168.1.31"),
+                    NOW, NOW + 120000L, listener, 101L);
+            LanChatPathRegistry.RouteBinding stale =
+                    registry.findCurrentPeerRouteBinding("same-peer", path, listener, 101L,
+                            endpoint("192.168.1.31"), NOW + 1L);
+            registry.recordVerifiedPeer("same-peer", path, endpoint("192.168.1.32"),
+                    NOW + 2L, NOW + 120002L, listener, 101L);
+            LanChatPathRegistry.RouteBinding replacement =
+                    registry.findCurrentPeerRouteBinding("same-peer", path, listener, 101L,
+                            endpoint("192.168.1.32"), NOW + 3L);
+            assertNotNull(stale);
+            assertNotNull(replacement);
+            assertFalse(registry.recordDispatchFailure(stale));
+            assertTrue(registry.isCurrentBinding(replacement));
+            assertNotNull(registry.getFreshPeerRouteBinding("same-peer", path, NOW + 4L));
+        } finally {
+            listener.close();
+        }
+    }
+
+    @Test public void failedPathCanBeReauthenticatedWithoutEvictingAlternateRoute() throws Exception {
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        String staPath = "sta|wlan0|192.168.1.20/24";
+        String apPath = "ap|ap0|192.168.43.1/24";
+        DatagramSocket sta = socket(), ap = socket();
+        try {
+            registry.registerListener(staPath, sta, 101L);
+            registry.registerListener(apPath, ap, 202L);
+            registry.recordVerifiedPeer("same-peer", staPath, endpoint("192.168.1.31"),
+                    NOW, NOW + 120000L, sta, 101L);
+            registry.recordVerifiedPeer("same-peer", apPath, endpoint("192.168.43.32"),
+                    NOW, NOW + 120000L, ap, 202L);
+            LanChatPathRegistry.RouteBinding failed =
+                    registry.findCurrentPeerRouteBinding("same-peer", staPath, sta, 101L,
+                            endpoint("192.168.1.31"), NOW + 1L);
+            assertNotNull(failed);
+            assertTrue(registry.recordDispatchFailure(failed));
+            registry.recordVerifiedPeer("same-peer", staPath, endpoint("192.168.1.33"),
+                    NOW + 2L, NOW + 120002L, sta, 101L);
+            assertNotNull(registry.getFreshPeerRouteBinding("same-peer", staPath, NOW + 3L));
+            assertNotNull(registry.getFreshPeerRouteBinding("same-peer", apPath, NOW + 3L));
+        } finally {
+            sta.close();
+            ap.close();
+        }
+    }
+
 }

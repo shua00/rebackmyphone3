@@ -604,6 +604,9 @@ public class TrackingServiceLanFallbackIntegrationTest {
             assertNotNull("Path B must have delivered the continuation datagram", pathBContinuation);
             assertArrayEquals("Path B must reuse the exact Path A continuation datagram bytes",
                     pathAContinuation, pathBContinuation);
+            assertNotNull("partial Path A dispatch must preserve its authenticated route for ACK continuity",
+                    registry.getFreshPeerRouteBinding(PEER_ID, primaryFingerprint,
+                            android.os.SystemClock.elapsedRealtime()));
             assertEquals("continuation dispatch must not charge a new Outbox retry epoch",
                     2, store.loadTargets(longMessageId).get(0).attemptCount);
             assertFalse("a continuation UDP send is not final durable delivery",
@@ -1064,6 +1067,13 @@ public class TrackingServiceLanFallbackIntegrationTest {
         }
         assertNotNull("Path B lease remains registered", fallbackLease);
         assertTrue("Path B lease remains current", runtime.isCurrent(fallbackLease));
+        LanChatPathRegistry registry =
+                (LanChatPathRegistry) getField(service, "lanChatPathRegistry");
+        long routeCheckAt = android.os.SystemClock.elapsedRealtime();
+        assertNull("real Path A IOException must revoke only its exact Peer×Path route",
+                registry.getFreshPeerRouteBinding(PEER_ID, primaryFingerprint, routeCheckAt));
+        assertNotNull("verified Path B route must remain current",
+                registry.getFreshPeerRouteBinding(PEER_ID, fallbackLease.pathFingerprint, routeCheckAt));
     }
 
     @Test
