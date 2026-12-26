@@ -344,6 +344,9 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
             "private void releaseLanMulticastLock()",
         )
         self.assertIn("cancelLanChatListenerRetry();", primary)
+        admission = primary.index("if (!admissionGateOpen || !admitted.get())")
+        publication_cancel = primary.index("cancelLanChatListenerRetry();", admission)
+        self.assertLess(publication_cancel, primary.index("Thread listenerThread =", admission))
         destroy = self._method("public void onDestroy()", "public void onTaskRemoved(")
         self.assertIn("cancelLanChatListenerRetry();", destroy)
 

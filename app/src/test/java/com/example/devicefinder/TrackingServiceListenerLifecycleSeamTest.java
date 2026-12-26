@@ -32,6 +32,7 @@ public class TrackingServiceListenerLifecycleSeamTest {
         RuntimeException injectedStartFailure;
         boolean failAttach;
         boolean changeGenerationBeforeStartFailure;
+        boolean injectRetryAfterFirstCancel;
         int handoffRequests;
 
         @Override
@@ -60,6 +61,15 @@ public class TrackingServiceListenerLifecycleSeamTest {
         @Override
         void requestLanChatListenerHandoff() {
             handoffRequests++;
+        }
+
+        @Override
+        void cancelLanChatListenerRetry() {
+            super.cancelLanChatListenerRetry();
+            if (injectRetryAfterFirstCancel) {
+                injectRetryAfterFirstCancel = false;
+                scheduleLanChatListenerRetry(1000L);
+            }
         }
 
         @Override
@@ -188,6 +198,27 @@ public class TrackingServiceListenerLifecycleSeamTest {
         assertEquals(TrackingService.PrimaryListenerStartRecovery.NONE,
                 TrackingService.classifyPrimaryListenerStartRecovery(
                         false, false, 7L, 7L, false));
+    }
+
+    @Test
+    public void successfulAdmissionCancelsRetryPostedBetweenInitialCancelAndPublication() {
+        ServiceController<InjectableService> controller =
+                Robolectric.buildService(InjectableService.class).create();
+        InjectableService service = controller.get();
+        service.injectRetryAfterFirstCancel = true;
+        try {
+            invokeStartRescueListener(service);
+            Runnable racedRetry = service.observedRetries.get(0);
+
+            assertTrue(service.isListeningForRescue);
+            assertNotNull(service.observedThread);
+            assertNull("successful admission must cancel a retry posted during its publication window",
+                    field(service, "pendingLanChatListenerRetry"));
+            racedRetry.run();
+            assertEquals(0, service.handoffRequests);
+        } finally {
+            controller.destroy();
+        }
     }
 
     @Test
