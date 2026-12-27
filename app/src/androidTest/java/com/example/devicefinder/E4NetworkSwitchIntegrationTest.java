@@ -253,8 +253,23 @@ public final class E4NetworkSwitchIntegrationTest {
                                 && status.getLong("publishedNetworkGeneration")
                                         > cycleBaselineNetworkGeneration
                                 && status.getLong("pathRevision") > cycleBaselinePathRevision);
+                // PathRevision advances only when the complete PathIdentity set changes.
+                // Wi-Fi capability loss may retire the Listener Lease while the same path
+                // identity remains in the snapshot, so assert lease/resource retirement here.
                 assertFalse("the retired Wi-Fi listener path must not remain current",
                         offline.getBoolean("activeListenerPathCurrent"));
+                assertFalse("offline state must not retain an active Listener",
+                        offline.getBoolean("activeListenerPresent"));
+                assertFalse("offline state must not retain the Listener socket",
+                        offline.getBoolean("activeListenerSocketOpen"));
+                assertFalse("offline state must not retain the Listener ResourceOwner",
+                        offline.getBoolean("activeListenerOwnerActive"));
+                assertEquals("offline state must retire all Listener instances",
+                        0, offline.getInt("listenerInstanceCount"));
+                assertEquals("offline state must retire all Listener leases",
+                        0, offline.getInt("listenerLeaseCount"));
+                assertFalse("offline state must release the Listener MulticastLock",
+                        offline.getBoolean("multicastLockHeld"));
 
                 String enabled = executeShellCommand("svc wifi enable");
                 Log.i(TAG, "N2_CYCLE_" + cycle + " WIFI_ENABLE " + enabled);
