@@ -788,3 +788,13 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - **状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / DISABLE_VERITY_SUCCEEDED / GUEST_REBOOT_ADB_RECONNECT_FAILED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
 - **范围/能耗：** disposable CI AVD only；无 Guest 文件写入、无 APK 常驻任务/轮询/扫描/监听，无能耗测量；无 app/runtime/Production/E4/真机/Armbian/部署改动。
 
+
+
+### 15.19 Run 17：使用 adb remount -R 的最后一次低成本验证（2026-12-27）
+
+- **提交：** ddf36ffc0bbf94779148301d2d8e34f4c7ed416a，仅修改 E2 workflow。
+- **顺序：** adb root → adb remount -R → wait-for-device → adb root/wait_boot → adb remount → 写入 system overlay/feature XML → reboot/wait → 验证 overlay/feature/service/eth1 Network。
+- **Run 17：** #52125388692，run_number 17，记录时 in_progress；等待 terminal state 和 artifact。
+- **停止条件：** remount -R 或 reboot 后 ADB 不恢复、第二阶段 remount/写入失败、RRO/feature 不加载、EthernetService/eth1 Network 不出现、或 eth0/wlan0 受影响，均停止，不继续 UDP。
+- **状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / ADB_REMOUNT_R_BOUNDED_REBOOT_PENDING / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
+- **范围/能耗：** disposable API30 AVD/CI only；无 app/runtime/Production/E4/真机/Armbian/部署改动；无 Guest/手机常驻 timer/polling/scan/listener 或能耗测量。
