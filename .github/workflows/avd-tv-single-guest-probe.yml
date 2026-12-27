@@ -215,8 +215,10 @@ jobs:
                   set -e
                   "$ADB" -s emulator-5554 logcat -d -s AndroidTvEthProbe:I \
                     > "$RUNNER_TEMP/android-tv-bind-socket-logcat.txt" 2>&1 || true
-                  if [[ "$test_rc" -eq 0 ]] && grep -q 'OK (1 test)' "$RUNNER_TEMP/android-tv-instrumentation.txt" \
-                    && grep -q 'ETHERNET_GATE_PASS' "$RUNNER_TEMP/android-tv-bind-socket-logcat.txt"; then
+                  # The test itself asserts ETHERNET + NOT_RESTRICTED, calls
+                  # Network.bindSocket(), binds the TAP source address, and sends UDP.
+                  # The instrumentation result is authoritative; logcat is diagnostic only.
+                  if [[ "$test_rc" -eq 0 ]] && grep -q 'OK (1 test)' "$RUNNER_TEMP/android-tv-instrumentation.txt"; then
                     GATE="PASS"
                     REASON="Non-restricted TRANSPORT_ETHERNET on eth1 and Network.bindSocket() succeeded"
                   else
