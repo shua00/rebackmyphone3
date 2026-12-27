@@ -1425,3 +1425,13 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **下一步：** 仅在 disposable AVD 内尝试 `adb root/remount`、注入标准 Ethernet feature XML、用 Android 11 `cmd overlay fabricate` 覆盖 regex=eth1，重启后验证服务、eth1 ETHERNET Network、wlan0/eth0 保持；任何权限/overlay 失败即停止。成功也只代表 modified API30 Emulator test evidence，不代表 stock AAOS/OEM。无完整 AOSP build。
 - **状态：** `E2_KERNEL_ETH1_PRESENT / API30_ETHERNET_AND_USB_HOST_FEATURES_ABSENT / DEFAULT_REGEX_ETH_DIGIT_MATCHES_ETH0_AND_ETH1 / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED`。Run9/Run10 均未触达 bindSocket/UDP/broadcast。
 - **成本/能耗/范围：** Run10 只增加 CI diagnostics；下一步为一次性 Guest system shim，不改 APK/runtime/Production；无常驻手机任务/能耗测量。无 PR merge、部署、真机或 Armbian 操作。
+
+
+## 1332. AVD E2 disposable API30 Ethernet feature + eth1-only overlay PoC（2026-12-27）
+
+- **主记录：** AVD 平台文档 §15.11。
+- **提交：** 3399412a235f83fdda2180a7848d3224f2886a41，仅修改 E2 专用 workflow。
+- **Guest 内 test shim：** adb root/uid0 → cmd overlay fabricate 把 config_ethernet_iface_regex 覆盖为 eth1 → adb remount → 注入标准 android.hardware.ethernet feature XML → reboot → 验证 feature、有效 regex 和 Ethernet Binder service → 再继续 DHCP/Network/bindSocket/UDP。
+- **Run11：** #52121090811 queued，等待终态和 artifact。任何 root/remount/fabricate 前置失败均停止，不跳过检查。
+- **边界：** 仅 disposable Guest 的 test shim；即使通过也只代表 modified API30 Emulator，不代表 stock Android/AAOS/OEM；不构建完整 AOSP、不改 app/Instrumentation/Production/E4。
+- **能耗/范围：** 仅 CI 启动期执行，不引入 APK 常驻任务，无能耗实测；无真机/Armbian/部署/服务重启。
