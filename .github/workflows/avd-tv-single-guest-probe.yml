@@ -243,6 +243,8 @@ jobs:
             cat "$RUNNER_TEMP/android-tv-connectivity.txt" 2>/dev/null || true
             echo "=== Instrumentation ==="
             cat "$RUNNER_TEMP/android-tv-instrumentation.txt" 2>/dev/null || true
+            echo "=== bindSocket application logcat ==="
+            cat "$RUNNER_TEMP/android-tv-bind-socket-logcat.txt" 2>/dev/null || true
             echo "=== DHCP ==="
             cat "$RUNNER_TEMP/android-tv-dnsmasq.log" 2>/dev/null || true
           } | tee "$RUNNER_TEMP/android-tv-gate-result.txt"
@@ -312,6 +314,7 @@ jobs:
             ${{ runner.temp }}/android-tv-install-app.txt
             ${{ runner.temp }}/android-tv-install-test.txt
             ${{ runner.temp }}/android-tv-instrumentation.txt
+            ${{ runner.temp }}/android-tv-bind-socket-logcat.txt
             ${{ runner.temp }}/android-tv-dnsmasq.log
             ${{ runner.temp }}/android-tv-emulator.log
             ${{ runner.temp }}/android-tv-gate-result.txt
