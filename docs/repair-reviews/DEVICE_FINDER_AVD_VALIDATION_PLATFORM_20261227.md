@@ -753,3 +753,16 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - **边界：** 仍只操作 disposable API30 AVD；static RRO 和 feature XML 只为验证 Android Network exposure。即使通过也只是 modified emulator evidence，不代表 stock Android/AAOS/OEM。
 - **当前状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / ADB_REMOUNT_CONFIGURED_REBOOT_REQUIRED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
 - **能耗/范围：** CI 启动期一次性 Guest；无 APK 常驻任务、timer/polling/scan/listener 或能耗测量；无 Production/app runtime/E4/真机/Armbian/部署改动。
+
+
+### 15.16 Run 15：remount 后 reboot 未恢复 ADB；改按 AOSP 两阶段流程（2026-12-27）
+
+- **Run：** #52123008187，run_number 15，tested SHA 3f19b5da16ac527bac726885613e0eace67b5e55，最终 completed/failure；Job #... failure；artifact #17982211318（19,311 bytes，SHA256 68e8db8aead82392b29d45b409e5cf954644d03df7bdbf49d9f6a69297fbf4ef）。
+- AVD 使用 -writable-system；static RRO AAPT2 build/sign 成功；adb root 成功。
+- adb remount 自动关闭 system verity，并成功配置 OverlayFS：system/vendor/product/system_ext 均报告 Using overlayfs；命令返回 remount succeeded。
+- 脚本随后立即 adb reboot，等待 emulator-5554 重新出现 300 秒，最终 exit 124。Guest ADB 没有恢复；emulator host log 仅记录初始 Boot completed，随后 cleanup 时 adb 显示 device not found/offline。没有执行第二次 root、没有 push RRO/feature XML、没有第二次启动验证。
+- **判断：** 当前流程把 adb remount 的“disable verity + overlayfs setup”合并操作放在 reboot 之前；这不是 AOSP 文档建议的标准顺序。AOSP OverlayFS cookbook 建议 adb root → adb disable-verity → adb reboot → adb wait-for-device → adb root → adb remount。需要按该顺序重试，避免在第一次重启前就执行完整 remount setup。
+- **下一步：** 保留 -writable-system；改为 adb root → adb disable-verity → reboot/wait → adb root/wait_boot → adb remount → 检查 system 可写 → push RRO/feature XML → reboot/wait → 验证 feature/overlay/service/eth1 Network。若第二阶段 remount 或 reboot 仍失败，停止该路线。
+- **状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / WRITABLE_SYSTEM_ENABLED / DISABLE_VERITY_REBOOT_ADB_RECONNECT_UNVERIFIED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
+- **范围/能耗：** disposable CI Guest only；无 app/runtime/Production/E4 改动；无手机常驻任务/能耗测量；无真机/Armbian/部署。
+
