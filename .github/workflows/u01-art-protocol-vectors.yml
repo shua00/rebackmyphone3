@@ -107,9 +107,7 @@ jobs:
           disable-animations: true
           script: |
             set +e
-            gradle connectedDebugAndroidTest \
-              -Pandroid.testInstrumentationRunnerArguments.class=com.example.devicefinder.U01ArtProtocolVectorTest \
-              --stacktrace
+            gradle connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.devicefinder.U01ArtProtocolVectorTest --stacktrace
             test_status=$?
             # Capture device-side diagnostics before android-emulator-runner tears
             # down the guest; an instrumentation abort otherwise leaves no cause.
