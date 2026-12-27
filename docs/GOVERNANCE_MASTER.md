@@ -2750,3 +2750,11 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - Keep the approved bounded maximum-eight-fragment SQLite authorization flight; measure lock/ACK latency before any transaction-boundary revision.
 - BC-06C schema tests still need NOT NULL/index/migration rollback/cache/business-data preservation coverage. BC-06C remains OPEN; Run #4749 failure evidence unchanged.
 - No runtime implementation, CI, device action or Production promotion is authorized by this documentation event.
+
+
+## 4.14 Run #4749 failure baseline triage（2026-12-27）
+
+- Governance event GOV-2026-12-27-03; canonical details in the G0/G1 audit §12 and BC-06 design §14.
+- Run #4749 all jobs terminal but overall failed: 10 SUCCESS, Python FAILURE, APK build SKIPPED; Python 673 tests / 23 failures / 15 errors / 1 skipped.
+- Triage distinguishes stale tests/fixtures from a real retry-provenance defect: due-query must use last_attempt_endpoint, not ACK-overwritten last_endpoint. Loopback ACK tests must inject a test-only Path; production loopback remains excluded.
+- Next action is one consolidated Integration-only schema/test-fixture repair and exact-SHA rerun. No Production runtime or device action.

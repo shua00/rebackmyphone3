@@ -349,3 +349,12 @@ This section supplements G0/G1 with exact implementation contracts, based on Int
 - BC-06C schema: current four tests do not yet cover all NOT NULL attributes, index UNIQUE/partial flags, target Path-token columns, atomic rollback/cache consistency or full business-row preservation. The validator does not yet cover those properties. Use the existing migration gate; do not add a framework or speculative retirement polling.
 - Energy: no new runtime resource is authorized. Per-datagram interface enumeration is active-burst cost; 1-second recovery Event waits remain BC-07B. No battery/CPU measurements.
 - Status: contract calibration is recorded, not implementation. BC-06C remains OPEN. Run #4749 remains failed (673 Python tests: 23 failures, 15 errors, 1 skipped); this review ran no tests/CI.
+
+
+## 12. Run #4749 failure baseline triage — 2026-12-27
+
+- Run #4749 / 52035518822, exact code SHA 2489db78f2279d075d5f8b7f24f8a0b2198b774c. All 12 jobs reached terminal state: 10 SUCCESS, Python FAILURE, Android APK build SKIPPED by change detection. Python job 160891892121: 673 tests, 23 failures, 15 errors, 1 skipped.
+- Static log triage found old-schema tests still reading route columns from lan_peers; source-contract tests anchored to sock.sendto after Path-bound ingress reply migration; AST-executed test handlers missing send_datagram_on_path injection; restart scripts importing _record_peer but calling record_peer; active-route tests using record_peer(status='active') without ingress Path/challenge; suspect-route and no-lease fragment retry expectations contrary to the approved fail-closed model.
+- Real UDP ACK timeouts used 127.0.0.1. The receiver logs show fragments durably stored but no ACK. Production Path enumeration intentionally excludes loopback, so the missing ingress Path is correctly rejected. Use a test-only loopback Path injection; do not weaken production.
+- A real code-contract defect remains: retry query uses overloaded last_endpoint even though mark_outgoing_attempt writes last_attempt_endpoint and ACK processing also writes last_endpoint. BC-06D must use attempt provenance for cooldown and keep ACK ingress separate from last_sent provenance.
+- These findings do not close the run. Re-run after one consolidated Integration-only fixture/schema batch and classify every residual failure from fresh logs. No Production runtime or device action.

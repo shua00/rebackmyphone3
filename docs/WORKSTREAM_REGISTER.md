@@ -1472,3 +1472,13 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - Transaction: retain max-eight-fragment bounded BEGIN IMMEDIATE flight as current baseline; measure lock/ACK latency before a separate revision.
 - BC-06C remains OPEN. Schema validator/test gaps and exact-SHA Run #4749 failures are documented; no tests/CI run in this calibration.
 - WS-ARCH remains PAUSED under the full Stage-0 → Design Freeze → Implementation gate. No runtime code or Production promotion.
+
+
+## 1315. Run #4749 failure baseline triage（2026-12-27）
+
+- Decision/Audit: DEC-20261227-001 / ARCH-G0G1-20261227-01; governance event GOV-2026-12-27-03.
+- Run #4749 / 52035518822: 12 jobs terminal; 10 success, Python failure, APK build skipped. Python job 160891892121: 673 tests, 23 failures, 15 errors, 1 skipped.
+- Canonical failure taxonomy: Production G0/G1 audit §12; Integration BC-06 design §14.
+- Main stale test categories: old lan_peers route-column assertions; sendto source anchors after path-bound ingress; missing send_datagram_on_path in AST test namespace; active-route fixtures that omit ingress Path/challenge; suspect/no-lease expectations; subprocess _record_peer/record_peer mismatch; loopback tests without test-only Path injection.
+- Real defect to fix: retry endpoint-change query reads last_endpoint, which ACK processing overwrites; use last_attempt_endpoint and separate ACK ingress provenance.
+- Next: one consolidated Integration-only BC-06C schema/test-fixture batch; exact-SHA Python and full Actions rerun. No Production runtime/device action.
