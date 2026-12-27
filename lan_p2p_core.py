@@ -785,6 +785,10 @@ def persist_outgoing_message(db_path, sender_scope, sender_peer_id, message_id,
             last_recovery_at_ms INTEGER NOT NULL DEFAULT 0,
             fragment_count INTEGER NOT NULL DEFAULT 0,
             fragment_ack_bitmap TEXT NOT NULL DEFAULT '',
+            last_attempt_path_fingerprint TEXT NOT NULL DEFAULT '',
+            last_attempt_route_version INTEGER NOT NULL DEFAULT 0,
+            last_sent_path_fingerprint TEXT NOT NULL DEFAULT '',
+            last_sent_route_version INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(message_id, peer_id)
         )""")
         target_columns = {row[1] for row in conn.execute("PRAGMA table_info(lan_outbox_targets)")}
@@ -861,6 +865,10 @@ def ensure_outbox_retry_schema(db_path):
             last_recovery_at_ms INTEGER NOT NULL DEFAULT 0,
             fragment_count INTEGER NOT NULL DEFAULT 0,
             fragment_ack_bitmap TEXT NOT NULL DEFAULT '',
+            last_attempt_path_fingerprint TEXT NOT NULL DEFAULT '',
+            last_attempt_route_version INTEGER NOT NULL DEFAULT 0,
+            last_sent_path_fingerprint TEXT NOT NULL DEFAULT '',
+            last_sent_route_version INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(message_id, peer_id))""")
         columns = {row[1] for row in conn.execute("PRAGMA table_info(lan_outbox_targets)")}
         migrations = {
@@ -875,6 +883,10 @@ def ensure_outbox_retry_schema(db_path):
             "last_recovery_at_ms": "INTEGER NOT NULL DEFAULT 0",
             "fragment_count": "INTEGER NOT NULL DEFAULT 0",
             "fragment_ack_bitmap": "TEXT NOT NULL DEFAULT ''",
+            "last_attempt_path_fingerprint": "TEXT NOT NULL DEFAULT ''",
+            "last_attempt_route_version": "INTEGER NOT NULL DEFAULT 0",
+            "last_sent_path_fingerprint": "TEXT NOT NULL DEFAULT ''",
+            "last_sent_route_version": "INTEGER NOT NULL DEFAULT 0",
         }
         for column, declaration in migrations.items():
             if column not in columns:
@@ -885,6 +897,7 @@ def ensure_outbox_retry_schema(db_path):
         conn.execute("CREATE INDEX IF NOT EXISTS idx_lan_outbox_sender_state "
                      "ON lan_outbox(sender_scope,state)")
         conn.commit()
+        _ensure_peer_route_schema(db_path)
         return True
     except Exception as exc:
         if conn is not None:
