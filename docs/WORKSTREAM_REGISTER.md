@@ -1312,3 +1312,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **状态：** BC-06A–F COMPLETE on Integration（SHA 0eb79f960a584c5a3b7b9048c848d745f92f14e0 / Run #52087552403 14/14 SUCCESS）；Production runtime 未同步。U01 ART Run #52090413360 FAILED，仍 OPEN；OEM/现场/功耗验证未完成。
 - **能耗审计：** BC-06 未新增常驻 worker/thread/timer/polling/scan/socket/listener/multicast/wake lock；ingress 时接口枚举属于 active-burst 成本，尚无 idle/battery/CPU 实测。
 - 本次仅文档同步，无 runtime/test/workflow/schema/build 变更、无 PR merge、无部署/安装/真机操作。
+
+
+## 1322. AVD 验收平台资产化与演进规划（2026-12-27）
+
+- **工作线/资产：** WS-AVD / `AVD-PLATFORM-001`；主记录 `docs/repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md`。
+- **状态：** `DESIGN_BASELINED / IMPLEMENTATION_NOT_STARTED`。本次完成既有资产盘点和架构/路线图沉淀；尚未改动 AVD 测试代码或 workflow。
+- **既有资产：** E4 双 AVD G0 UDP 拓扑、G1 TrackingService 生产投递、AVD-N1/N2 Wi-Fi loss/recovery 与 callback burst、独立 PID/SQLite 隔离、U01 ART 协议向量、Debug E4 process harness、共享 Python/Android golden vectors。
+- **重要边界：** G1 测试配置含 `skipRouteBinding`，不能据此宣称 Peer discovery/authentication/Peer×Path route authorization 已由 AVD 完整证明；U01 ART Run #52090413360 FAILED/OPEN；OEM/真实无线/功耗仍需独立证据。
+- **平台原则：** 轻量 Scenario Modules + 统一 Host Orchestrator/Topology Profile/Shared Harness/Evidence；不做动态插件框架或第二套 runner。新增场景复用 ADB timeout、snapshot、diagnostics、timing、cleanup。
+- **计划：** Phase A 资产基线（本批完成）；Phase B 复用边界审计；Phase C 可选择场景；Phase D 抽取经证明重复的共享 harness；Phase E G1/G2完整链路与故障恢复；Phase F ART/API矩阵与回归策略。
+- **授权/非动作：** 仅 Integration 文档；无 runtime/test/workflow/build/schema 修改，无 CI 运行，无 Production 同步，无 PR merge、部署、安装、服务重启、Armbian或真机操作。

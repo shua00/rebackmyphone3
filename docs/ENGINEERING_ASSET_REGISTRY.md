@@ -173,3 +173,14 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - **本项目验证状态：** Build Run #4538 10/10 Jobs success；93 suites、602 tests、0 failures/errors/skipped；目标类14/14。E4 Gate1 #52 双AVD生产UDP交付通过，两条2700字符消息均9/9 fragment ACK并提交Receiver Inbox，`partialFragments=0`；AVD清理后无应用/Service/8887/8888 Socket残留。无重试、无本批CI失败。
 - **跨项目状态：** `CANDIDATE_REUSABLE_PATTERN / NOT_INDEPENDENTLY_VALIDATED`。其他项目采用前必须映射其线程取消语义、join边界、Service teardown和资源所有权；本项目反射字段、类名与helper不可直接照搬。
 - **维护要求：** 若Service startup/teardown线程模型变化，重新验证join超时和终态断言；新建测试前搜索既有helper，但只在生命周期语义一致时复用。
+
+
+## 20. AVD 可选择验收平台资产（AVD-PLATFORM-001）
+
+- **主记录：** `docs/repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md`。
+- **类别：** Android AVD / Instrumentation / 双设备网络 / 生产调用链 / 网络切换 / 协议 ART / CI orchestration。
+- **状态：** `DESIGN_BASELINED / IMPLEMENTATION_NOT_STARTED`。
+- **现有代码资产：** `e4-gate1-dual-avd.yml`、`E4DualAvdUdpTopologySmokeTest`、`E4DualAvdProductionDeliveryTest`、`E4NetworkSwitchIntegrationTest`、`E4IndependentProcessIsolationTest`、`U01ArtProtocolVectorTest`、`E4CrossProcessSessionHarness` 与 E4 Debug process services。
+- **复用原则：** 场景模块可选组合；Host AVD lifecycle、bounded ADB、Guest snapshot、diagnostic/artifact、phase timing 和 cleanup 只维护一份；先证明重复再抽取共享 helper；不做重量级动态插件系统。
+- **证据边界：** G1 的 `skipRouteBinding` 限制、U01 ART FAILED/OPEN、OEM/真实无线/功耗未覆盖，详见主记录。
+- **维护触发：** workflow/AVD image/API/runner变化、场景新增/废弃、U01状态变化、测试逃逸或cleanup策略变化时复核。

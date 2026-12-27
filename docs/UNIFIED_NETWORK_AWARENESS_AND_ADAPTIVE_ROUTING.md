@@ -362,3 +362,10 @@ Network Model Patch 是对知识/规则的版本化增量，不是下载或执�
 - **尚未完成：** Production runtime 未同步；STA/AP/VPN/漫游/OEM 路径与三设备互通仍需真机矩阵；ZTE→Rescue2 final ACK 仍 UNVERIFIED；U01 ART API30/API35 Run #52090413360 FAILED，继续 OPEN；idle CPU/wakeup/battery 与 fragment-burst CPU 未测量。
 - **TrackingService：** 负责服务生命周期与编排，不得复制 Peer×Path route authority、Lease 或 final authorization。重构只能按 seam 渐进提取，不整体拆类或建立平行 Manager/Registry。
 - **资源约束：** BC-06 未新增常驻 worker/thread/timer/polling/scan/socket/listener/multicast/wake lock；Python ingress 时接口枚举属于 active-burst 成本，仍需测量。不得宣称 near-zero-energy 已实测。
+
+
+## 11. AVD 自动化验收平台索引（2026-12-27）
+
+- AVD 既有资产、G0–G3 证据分层、轻量可选场景模块、复用边界与 Phase A–F 演进计划，统一见 [DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md](repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md)。
+- 本文继续负责网络感知、Peer×Path、Path/Listener 生命周期与路由架构；AVD 专题只定义如何验证这些契约，不改变生产架构，也不授予任何 runtime 修改权限。
+- AVD/CI 证据与 OEM 真机、真实无线、现场交付和功耗证据必须分开记录。G1 当前仍有 Peer discovery/authentication/Peer×Path route binding 覆盖缺口；U01 ART API30/API35 仍 OPEN。
