@@ -1,0 +1,249 @@
+name: E2 Isolated TAP Dual-Network PoC
+
+on:
+  push:
+    branches:
+      - integration/device-finder-mainline
+    paths:
+      - ".github/workflows/e2-tap-dual-network-poc.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2-tap-single-avd-poc:
+    name: Host TAP preflight and single-AVD dual-network probe
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout Integration
+        uses: actions/checkout@v4
+
+      - name: Enable KVM permissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install host network tools and emulator dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            dnsmasq iproute2 iputils-ping tcpdump \
+            libpulse0 libasound2 libnss3 libglu1-mesa libglib2.0-0 \
+            libx11-6 libxcb1 libxcomposite1 libxcursor1 libxdamage1 \
+            libxext6 libxfixes3 libxi6 libxrandr2 libxrender1 \
+            libxtst6 libxkbcommon0
+
+      - name: Host TAP and namespace preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/e2-tap-host-preflight.txt"
+          exec > >(tee "$OUT") 2>&1
+          echo "utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "runner=$(uname -a)"
+          echo "user=$(id)"
+          echo "capabilities=$(grep '^CapEff:' /proc/self/status || true)"
+          echo "tun_device:"
+          ls -l /dev/net/tun
+          test -c /dev/net/tun
+          echo "iproute:"
+          ip -Version
+          echo "dnsmasq:"
+          dnsmasq --version | head -n 1
+          echo "kvm:"
+          test -r /dev/kvm && test -w /dev/kvm
+          echo "create disposable namespace and TAP:"
+          sudo ip netns add df-e2-preflight
+          sudo ip tuntap add dev tapdfp0 mode tap user "$USER"
+          sudo ip link set tapdfp0 up
+          sudo ip link set tapdfp0 netns df-e2-preflight
+          sudo ip -n df-e2-preflight link set tapdfp0 up
+          sudo ip -n df-e2-preflight -o link show tapdfp0
+          sudo ip netns del df-e2-preflight
+          echo "HOST_PREFLIGHT=PASS"
+
+      - name: Install Emulator 36.5+ and API 30 image
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platform-tools" "platforms;android-30" "emulator" \
+            "system-images;android-30;google_apis;x86_64"
+          version="$("$ANDROID_HOME/emulator/emulator" -version | head -n 1 | grep -oE '[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+' | head -n 1)"
+          python3 - "$version" <<'PY'
+          import sys
+          from packaging.version import Version
+          version = Version(sys.argv[1])
+          if version < Version("36.5"):
+              raise SystemExit(f"Android Emulator >=36.5 required; got {version}")
+          print(f"Android Emulator version accepted: {version}")
+          PY
+          "$ANDROID_HOME/emulator/emulator" -help-net-tap | tee "$RUNNER_TEMP/e2-net-tap-help.txt"
+
+      - name: Create isolated TAP bridge and DHCP namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          E2_NS="df-e2-router"
+          E2_BR="brdfe2"
+          E2_TAP="tapdfe20"
+          E2_VETH_HOST="vethdfe2h"
+          E2_VETH_NS="vethdfe2n"
+          E2_DHCP_PID="$RUNNER_TEMP/e2-dnsmasq.pid"
+          E2_DHCP_LOG="$RUNNER_TEMP/e2-dnsmasq.log"
+          sudo ip netns add "$E2_NS"
+          sudo ip link add "$E2_BR" type bridge
+          sudo ip link set "$E2_BR" up
+          sudo ip tuntap add dev "$E2_TAP" mode tap user "$USER"
+          sudo ip link set "$E2_TAP" master "$E2_BR"
+          sudo ip link set "$E2_TAP" up
+          sudo ip link add "$E2_VETH_HOST" type veth peer name "$E2_VETH_NS"
+          sudo ip link set "$E2_VETH_HOST" master "$E2_BR"
+          sudo ip link set "$E2_VETH_HOST" up
+          sudo ip link set "$E2_VETH_NS" netns "$E2_NS"
+          sudo ip -n "$E2_NS" addr add 192.168.77.1/24 dev "$E2_VETH_NS"
+          sudo ip -n "$E2_NS" link set lo up
+          sudo ip -n "$E2_NS" link set "$E2_VETH_NS" up
+          sudo ip netns exec "$E2_NS" dnsmasq --no-daemon \
+            --interface="$E2_VETH_NS" --bind-interfaces \
+            --dhcp-range=192.168.77.100,192.168.77.150,255.255.255.0,1h \
+            --dhcp-option=option:dns-server,192.168.77.1 \
+            --pid-file="$E2_DHCP_PID" --log-dhcp > "$E2_DHCP_LOG" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/e2-dnsmasq-wrapper.pid"
+          for _ in $(seq 1 20); do
+            if [[ -s "$E2_DHCP_PID" ]] && sudo kill -0 "$(cat "$E2_DHCP_PID")" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          test -s "$E2_DHCP_PID"
+          sudo ip -d link show "$E2_BR"
+          sudo ip -n "$E2_NS" addr show
+          echo "E2_TAP_NETWORK=READY"
+
+      - name: Create isolated API 30 AVD
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/e2-tap-avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
+            --name e2_tap_single --package "system-images;android-30;google_apis;x86_64" \
+            --device pixel_2 --force
+          test -f "$ANDROID_AVD_HOME/e2_tap_single.avd/config.ini"
+
+      - name: Boot one AVD with TAP default NIC and inspect both Android networks
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/e2-tap-avds"
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          EMULATOR="$ANDROID_HOME/emulator/emulator"
+          EMULATOR_PID=""
+          cleanup_avd() {
+            local rc=$?
+            set +e
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5554 emu kill >/dev/null 2>&1 || true
+            if [[ -n "$EMULATOR_PID" ]]; then
+              kill -TERM "$EMULATOR_PID" 2>/dev/null || true
+              wait "$EMULATOR_PID" 2>/dev/null || true
+            fi
+            return "$rc"
+          }
+          trap cleanup_avd EXIT
+          setsid "$EMULATOR" -avd e2_tap_single -port 5554 -no-window -no-audio -no-boot-anim \
+            -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect \
+            -cores 2 -memory 1536 -net-tap tapdfe20 \
+            > "$RUNNER_TEMP/e2-tap-emulator.log" 2>&1 &
+          EMULATOR_PID=$!
+          timeout --signal=TERM --kill-after=5s 300 "$ADB" -s emulator-5554 wait-for-device
+          deadline=$((SECONDS + 300))
+          until [[ "$("$ADB" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; do
+            if (( SECONDS >= deadline )); then echo "AVD boot timeout"; exit 1; fi
+            sleep 2
+          done
+          "$ADB" -s emulator-5554 shell svc wifi enable
+          deadline=$((SECONDS + 180))
+          TAP_IP=""
+          WIFI_IP=""
+          while (( SECONDS < deadline )); do
+            "$ADB" -s emulator-5554 shell ip -o -4 addr show > "$RUNNER_TEMP/e2-guest-ip.txt" 2>&1 || true
+            TAP_IP="$(awk '$2 != "wlan0" && $2 != "lo" {split($4,a,"/"); if (a[1] ~ /^192[.]168[.]77[.]/) {print a[1]; exit}}' "$RUNNER_TEMP/e2-guest-ip.txt" | tr -d '\r')"
+            WIFI_IP="$(awk '$2 == "wlan0" {split($4,a,"/"); print a[1]; exit}' "$RUNNER_TEMP/e2-guest-ip.txt" | tr -d '\r')"
+            if [[ -n "$TAP_IP" && -n "$WIFI_IP" ]]; then break; fi
+            sleep 3
+          done
+          {
+            echo "=== Emulator version ==="
+            "$EMULATOR" -version
+            echo "=== Guest IPv4 ==="
+            "$ADB" -s emulator-5554 shell ip -o -4 addr show
+            echo "=== Guest routes ==="
+            "$ADB" -s emulator-5554 shell ip route show table all
+            echo "=== Guest rules ==="
+            "$ADB" -s emulator-5554 shell ip rule show
+            echo "=== Android connectivity ==="
+            "$ADB" -s emulator-5554 shell dumpsys connectivity
+            echo "=== Android wifi ==="
+            "$ADB" -s emulator-5554 shell dumpsys wifi
+            echo "=== Emulator log ==="
+            tail -n 250 "$RUNNER_TEMP/e2-tap-emulator.log"
+            echo "=== DHCP log ==="
+            cat "$RUNNER_TEMP/e2-dnsmasq.log"
+          } > "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt" 2>&1
+          cat "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt"
+          test -n "$TAP_IP" || { echo "TAP NIC did not receive DHCP address"; exit 1; }
+          test -n "$WIFI_IP" || { echo "Wi-Fi NIC did not receive IPv4 address"; exit 1; }
+          grep -q "TRANSPORT_WIFI" "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt" || {
+            echo "Android WIFI transport not found"; exit 1; }
+          grep -Eq "TRANSPORT_ETHERNET|TRANSPORT_CELLULAR" "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt" || {
+            echo "Android TAP-side transport not found"; exit 1; }
+          test "$TAP_IP" != "$WIFI_IP"
+          echo "SINGLE_AVD_DUAL_NETWORK=PASS tap_ip=$TAP_IP wifi_ip=$WIFI_IP"
+
+      - name: Capture diagnostics and cleanup Host TAP namespace
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          {
+            echo "=== Host links ==="
+            ip -d link show
+            echo "=== namespace ==="
+            sudo ip netns list
+            sudo ip -n df-e2-router addr show
+            echo "=== DHCP log ==="
+            cat "$RUNNER_TEMP/e2-dnsmasq.log"
+            echo "=== Emulator log ==="
+            tail -n 250 "$RUNNER_TEMP/e2-tap-emulator.log"
+            echo "=== Guest evidence ==="
+            cat "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt"
+          } > "$RUNNER_TEMP/e2-tap-cleanup-diagnostics.txt" 2>&1
+          if [[ -f "$RUNNER_TEMP/e2-dnsmasq.pid" ]]; then sudo kill "$(cat "$RUNNER_TEMP/e2-dnsmasq.pid")" 2>/dev/null || true; fi
+          if [[ -f "$RUNNER_TEMP/e2-dnsmasq-wrapper.pid" ]]; then kill "$(cat "$RUNNER_TEMP/e2-dnsmasq-wrapper.pid")" 2>/dev/null || true; fi
+          sudo ip netns del df-e2-router 2>/dev/null || true
+          sudo ip link del brdfe2 2>/dev/null || true
+          sudo ip link del tapdfe20 2>/dev/null || true
+
+      - name: Upload E2 TAP PoC evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2-tap-dual-network-poc-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/e2-tap-host-preflight.txt
+            ${{ runner.temp }}/e2-net-tap-help.txt
+            ${{ runner.temp }}/e2-dnsmasq.log
+            ${{ runner.temp }}/e2-tap-emulator.log
+            ${{ runner.temp }}/e2-guest-ip.txt
+            ${{ runner.temp }}/e2-tap-single-avd-evidence.txt
+            ${{ runner.temp }}/e2-tap-cleanup-diagnostics.txt
+          if-no-files-found: warn
+          retention-days: 14
