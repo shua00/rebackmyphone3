@@ -209,7 +209,8 @@ jobs:
             "$ADB" -s "$RECEIVER" shell getprop ro.boot.serialno
             "$ADB" -s "$RECEIVER" shell settings get secure android_id
           } > "$RUNNER_TEMP/android-tv-dual-guest-identities.txt" 2>&1
-          grep -q '^df_android_tv_sender
+          "$ADB" -s "$SENDER" shell getprop ro.boot.qemu.avd_name | grep -q 'df_android_tv_sender'
+          "$ADB" -s "$RECEIVER" shell getprop ro.boot.qemu.avd_name | grep -q 'df_android_tv_receiver'
 
           "$ADB" -s "$SENDER" shell pm list features > "$RUNNER_TEMP/emulator-5554-features.txt" 2>&1 || true
           "$ADB" -s "$RECEIVER" shell pm list features > "$RUNNER_TEMP/emulator-5556-features.txt" 2>&1 || true
