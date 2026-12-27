@@ -174,14 +174,12 @@ During each BC-01–BC-09 batch, cross-map the touched feature slices to relevan
 
 ## BC-06 approved architecture and implementation checkpoint — 2026-12-27
 
-- User explicitly approved BC-06 architecture design and implementation with maintainability and maximum benefit as priorities. Old internal recovery/database compatibility and downgrade support are not required; keep LAN P2P v2 wire protocol unchanged unless proven necessary.
-- Architecture decision record: `docs/repair-reviews/DEVICE_FINDER_PEER_PATH_RECOVERY_ARCHITECTURE_20261227.md`.
-- Key correction to prior proposal: do not keep route authorization fields in `lan_peers` for compatibility. Make it identity-only and move all route authority to Peer×Path `lan_peer_routes`. Do not migrate old endpoints as verified routes.
-- Python Path provenance is the first implementation dependency. Retain one wildcard listener; capture ingress interface/local address via Linux IP_PKTINFO recvmsg or Windows IP_PKTINFO WSARecvMsg; send on the exact same path via Linux sendmsg or Windows WSASendMsg. Unknown/ambiguous metadata fails closed.
-- Replace separate due-Peer/known-Peer/pending-target reads with one immutable target×route snapshot. Snapshot is candidate only. Final write-serialized transaction rechecks route_version, endpoint, active+verified+unexpired lease, ACK/terminal state and backoff, then sends with exact Path metadata. Stale route: no attempt increment and no datagram.
-- Android uses its existing Path Gate and Peer×Path RouteBinding; add an in-gate exact target guard immediately before socket.send. Do not copy whole Cross-Platform TrackingService.
-- Implementation order: BC-06B Python packet metadata; BC-06C schema and route lifecycle; BC-06D atomic recovery/dispatch; BC-06E Android guard; BC-06F cross-platform tests/CI. Each sub-batch closes before next.
-- Current status: BC-06A approved design baseline committed to Integration; BC-06B is the sole next task. U28 remains OPEN. No runtime/schema code changed yet.
-- Preserve business data during migration: Outbox/Inbox/dedup/ACK/attempt/fragment bitmap and peer identity survive; unverifiable old route state is invalidated and must be reverified. No downgrade guarantee.
-- Energy/resource: no periodic scans/polling, new timers/workers/listeners/sockets/locks; existing wildcard listener and bounded dispatcher remain. Measure DB lock and active-send costs. No physical energy claim.
-- Production unchanged; PR #17/#19 remain Open/Draft/Unmerged; no deployment/install/service restart/device operation. BC-07A/07B, U08 and BC-08 remain separate.
+- User approved architecture design and implementation; optimize maintainability and maximum benefit. Old internal Python/Android recovery compatibility and database downgrade support are not requirements; preserve LAN P2P v2 wire protocol unless evidence proves otherwise.
+- Canonical design: `docs/repair-reviews/DEVICE_FINDER_PEER_PATH_RECOVERY_ARCHITECTURE_20261227.md`.
+- BC-06A design baseline CLOSED.
+- BC-06B Path metadata CLOSED on exact Integration SHA `e31c0a6423422168d6803ca9d4433a7a388f0852`, Actions Run #4731 / ID `52028335664`. Linux IP_PKTINFO and Windows WSARecvMsg/WSASendMsg adapters are implemented; server2/rescue2/chat receive loops propagate OS-derived Path metadata through the existing bounded dispatcher, outside wire JSON. Ubuntu 669 Python tests pass/1 skipped; Windows real UDP WSA loopback 10/10; Windows socket binding 14 tests/1 skip; simulators/packages/reference models, Android E4 process/SQLite and API30 dual-AVD UDP pass. APK build skipped by change detection (no Android source changed).
+- BC-06B first CI failures were fixed: receive wrappers now proxy recvmsg, static import assertion updated, Windows Path object source-address normalization fixed. Final exact-SHA run terminal success.
+- Energy: no new listener/socket/thread/timer/poll/scan/lock; ancillary metadata on existing sockets. Interface enumeration currently runs on packet ingress only; measure active fragment-burst CPU before considering demand-driven cache. No battery claim.
+- Next sole task BC-06C: atomic versioned schema migration, identity-only `lan_peers`, Peer×Path `lan_peer_routes`, route tombstones/monotonic route_version and challenge-bound route activation. Do not start BC-06D dispatch until migration and route lifecycle tests close.
+- BC-06D atomic RecoverySnapshot/final send authorization; BC-06E Android in-gate RouteBinding guard; BC-06F cross-platform race/CI closeout remain subsequent batches.
+- BC-07A/07B, U08 and BC-08 remain separate. Production unchanged; PR #17/#19 remain Open/Draft/Unmerged; no deployment/install/restart/device operation. U28 remains OPEN.
