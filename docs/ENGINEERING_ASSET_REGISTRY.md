@@ -201,3 +201,11 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - AOSP Android 11 SystemServer skips EthernetService when `ro.kernel.qemu=1`; EthernetServiceImpl.start() is required to start EthernetTracker. API30 Automotive image availability does not prove the emulator guard is bypassed or that Wi-Fi/Netsim coexists with Ethernet Network.
 - Decision: no dedicated Automotive image download/dual-Guest CI and no AOSP system-image build. If an API30 Automotive image is already available later, permit only a read-only preflight; stop if `dumpsys ethernet` has no service. A custom patched image is technically possible but its full platform/framework maintenance cost is not justified now. Hardware testing requires separate authorization.
 - E2 remains `E2_TAP_KERNEL_NIC_PRESENT / ANDROID11_EMULATOR_ETHERNET_SERVICE_ABSENT / NETWORK_BINDING_NOT_TESTED`. The diagnostic workflow commit `7f026f44f8a6adc4525a0fbd7cd3822f9f62af94` has no verified Actions run; no CI pass is claimed. Main evidence: AVD platform review §15.7; Workstream Register §1328.
+
+
+#### Phase E E2 API30 Ethernet source-analysis correction (2026-12-27)
+
+- Supersedes the earlier claim that the exact Android 11.0.0_r5 SystemServer skips EthernetService due to `ro.kernel.qemu`. The exact tag starts EthernetService only when `FEATURE_ETHERNET || FEATURE_USB_HOST`; the emulator guard exists in a different AOSP snapshot not yet tied to the current Google APIs API30 image.
+- A 2021 generic-car product overlay sets `config_ethernet_iface_regex=do_not_match` to prevent EthernetTracker from taking over Wi-Fi, but its inclusion in the official API30 Automotive image is unverified.
+- Root cause remains unresolved among missing feature declaration, platform branch guard, and tracker regex. A cached Automotive image may receive one read-only preflight only: features, Ethernet service, regex/eth1 tracking, and coexistence with Wi-Fi/Netsim. Main record §15.8; Workstream §1329.
+- Run #52119190746 / SHA `7f026f44f8a6adc4525a0fbd7cd3822f9f62af94` was in progress when recorded; current workflow diagnostics do not explicitly include PackageManager features or regex. E2 remains `E2_TAP_KERNEL_NIC_PRESENT / ANDROID11_ETHERNET_SERVICE_OR_TRACKER_NOT_ADOPTING_ETH1 / NETWORK_BINDING_NOT_TESTED`.
