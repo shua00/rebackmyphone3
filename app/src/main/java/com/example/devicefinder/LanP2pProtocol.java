@@ -415,7 +415,7 @@ public final class LanP2pProtocol {
         for (String key : keys) {
             if (!first) out.append(',');
             first = false;
-            out.append(JSONObject.quote(key)).append(':').append(canonicalValue(object.get(key)));
+            out.append(quoteCanonicalString(key)).append(':').append(canonicalValue(object.get(key)));
         }
         return out.append('}').toString();
     }
@@ -436,6 +436,12 @@ public final class LanP2pProtocol {
         return leftOffset == left.length() ? -1 : 1;
     }
 
+    private static String quoteCanonicalString(String value) {
+        // Python json.dumps(ensure_ascii=False) leaves forward slashes unescaped.
+        // org.json may emit \/, which changes HMAC bytes despite equivalent JSON values.
+        return JSONObject.quote(value).replace("\\/", "/");
+    }
+
     private static String canonicalValue(Object value) throws Exception {
         if (value == null || value == JSONObject.NULL) return "null";
         if (value instanceof JSONObject) return canonical((JSONObject) value);
@@ -448,7 +454,7 @@ public final class LanP2pProtocol {
             }
             return out.append(']').toString();
         }
-        if (value instanceof String) return JSONObject.quote((String) value);
+        if (value instanceof String) return quoteCanonicalString((String) value);
         if (value instanceof Number || value instanceof Boolean) return value.toString();
         throw new IllegalArgumentException("Unsupported JSON value");
     }
