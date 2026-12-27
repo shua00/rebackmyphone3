@@ -296,3 +296,12 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - Android 官方文档列出 API30/API32/API35 Automotive emulator images，但没有 EthernetService 或 TRANSPORT_ETHERNET 能力承诺。
 - AOSP Android 11 源码存在 emulator 条件下跳过 EthernetService 的实现；另一个 mainline-extservices 分支按 FEATURE_ETHERNET/FEATURE_USB_HOST 启动。需按镜像对应源码分支核实，不得推断。
 - 下一步仅静态检查预置镜像与 SystemServer/eth regex；若没有可验证的启动条件，不启动 CI。主记录 §15.23 / Workstream §1343。
+
+
+#### Phase E E2 API32/API35 Automotive 预置镜像静态审计
+
+- AOSP Android 12/较新 SystemServer 以 FEATURE_ETHERNET 或 FEATURE_USB_HOST 为 EthernetService 启动门槛，但尚无具体 Google Automotive image revision 的 feature 包级证据。
+- AOSP device/generic/car common overlay 的历史配置把 config_ethernet_iface_regex 设为 do_not_match，注释明确为避免 EthernetTracker 接管 Wi-Fi 默认网络；不能据此断言 API32/API35 包必然沿用，但必须将其作为强负向先验。
+- 当前缺少具体镜像的 feature XML/PackageManager feature、最终合并 regex（需 eth1 匹配且 eth0 隔离）和 SystemServer 对应分支证据。
+- 结论：API32/API35 Automotive = UNVERIFIED / NO-GO FOR BOOT-ONLY CI；不启动 CI、不做 system injection/remount。主记录 §15.24 / Workstream §1344。
+- 纯静态研究，无 runtime/workflow/Production/设备/Armbian/部署改动，无能耗测量。
