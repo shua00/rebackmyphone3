@@ -321,6 +321,11 @@ jobs:
             grep -q 'uid=0(root)' "$RUNNER_TEMP/e2-$serial-root-id.txt"
 
             "$ADB" -s "$serial" remount
+            "$ADB" -s "$serial" reboot
+            timeout --signal=TERM --kill-after=5s 300 "$ADB" -s "$serial" wait-for-device
+            "$ADB" -s "$serial" root
+            timeout --signal=TERM --kill-after=5s 30 "$ADB" -s "$serial" wait-for-device
+            wait_boot "$serial"
             "$ADB" -s "$serial" shell mkdir -p /system/overlay /system/etc/permissions
             "$ADB" -s "$serial" push "$RUNNER_TEMP/e2-ethernet-eth1-overlay.apk" \
               /system/overlay/DeviceFinderE2Eth1Overlay.apk
