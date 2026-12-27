@@ -1435,3 +1435,13 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **Run11：** #52121090811 queued，等待终态和 artifact。任何 root/remount/fabricate 前置失败均停止，不跳过检查。
 - **边界：** 仅 disposable Guest 的 test shim；即使通过也只代表 modified API30 Emulator，不代表 stock Android/AAOS/OEM；不构建完整 AOSP、不改 app/Instrumentation/Production/E4。
 - **能耗/范围：** 仅 CI 启动期执行，不引入 APK 常驻任务，无能耗实测；无真机/Armbian/部署/服务重启。
+
+
+## 1333. AVD E2 Run 11：root 可用但 API30 不支持 overlay fabricate（2026-12-27）
+
+- **主记录：** AVD 平台文档 §15.12。
+- **Run11：** #52121090811 / SHA 3399412a235f83fdda2180a7848d3224f2886a41 最终 FAILED；Job #161165898154 failure；artifact #17980743894（22,079 bytes，SHA256 36cb5b4e45461d904ae52261e3ca37b74542f13b65554e7467f6ad4fd6769a9a）。
+- **证据：** adb root 成功，Guest uid=0；cmd overlay fabricate 返回 Unknown command，脚本按预期停止；未执行 remount/feature XML injection/reboot/ethernet service test。
+- **下一方案：** disposable Guest 内构建 static RRO APK（framework resource regex=eth1），预置到 /product/overlay；Ethernet feature XML 预置到 /product/etc/permissions；先试 adb remount。若 remount/RRO build/load/eth0 isolation 任一失败则停止，不做完整 AOSP build。RRO target android 若无 overlayable resource 必须预装系统镜像/分区，不能普通 data install。
+- **状态：** E2_KERNEL_ETH1_PRESENT / API30_ETHERNET_AND_USB_HOST_FEATURES_ABSENT / CMD_OVERLAY_FABRICATE_UNAVAILABLE / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
+- **范围/能耗：** 只改 E2 workflow；Guest root 测试在 disposable AVD；无 app/runtime/Production/E4 改动、无手机常驻任务或能耗测量，无真机/Armbian/部署。
