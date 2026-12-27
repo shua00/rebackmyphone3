@@ -31,7 +31,7 @@
 | WS-THIRD-PARTY | 第三方审计制度与供应方能力矩阵 | P2 | IN_PROGRESS（制度文档阶段性完成） | 建立审计者筛选、小范围试审和成本收益评估 | THIRD_PARTY_AUDIT_STANDARD.md |
 | WS-SELF-AUDIT | 助手/开发者自我审计与独立复核 | P1 | PLANNED | 将开工前、执行中、交付前自检变成每批验收清单 | ENGINEERING_VALIDATION_STANDARD.md |
 | WS-ASSETS | 长期工程资产治理、经验学习与跨项目验证 | P1 | IN_PROGRESS / A1-A2-COMPLETE / A3-COMPLETE | 维护项目专属与通用资产；将缺陷经验转成可执行规则/测试/门禁；跟踪成熟度、复用、跨项目采用与独立验证；执行复审、去重、替代/退役及效果评估 | ENGINEERING_ASSET_REGISTRY.md §15–§21；EXPERIENCE_LEARNING_PREVENTION_STANDARD.md；docs/knowledge/；本文件 §22 |
-| WS-ARCH | LAN P2P 架构与阶段性开发 | P2 | PAUSED / 按门禁恢复 | 遵守 Stage-0 → Design Freeze → Implementation 门禁 | GOVERNANCE_MASTER.md |
+| WS-ARCH | LAN P2P 架构与阶段性开发 | P2 | PAUSED / bounded G0-G1 static review complete; full gate retained | 遵守 Stage-0 → Design Freeze → Implementation 门禁；G0/G1 结果见本文件 §1313 | GOVERNANCE_MASTER.md；ARCH-G0G1-20261227-01 |
 | WS-PR19 | PR #19 INIT-04/Stage-0 选择性吸收与语义复核 | P1 | IN_PROGRESS / SELECTIVE_IMPLEMENTATION | NetworkCallback filter 已吸收；NSP-01 已完成；先完成 AVD-01，再执行已授权的 NSP-02；Outbox eligibility 与 peer backoff 沿用既有决定，分批实现并同步专项测试 | GOVERNANCE_MASTER.md §3.105、§3.110；REPOSITORY_BRANCH_REGISTER_2026-12-24.md §8–§9；AVD_INTEGRATION_ACCEPTANCE_PLAN_20261225.md |
 
 本表中 WS-STAGE0 已按 2026-12-22 实时 GitHub 证据更新；其余工作线状态仍沿用最近登记快照，不能据此推断其在 2026-12-22 均已重新核验。恢复任何工作线时必须刷新证据。WS-FIELD 的 BLOCKED 表示等待现场原始证据，不表示工作取消。
@@ -1448,3 +1448,16 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - **No automatic closure:** branch absorption, source supersession, CI green or AVD success never auto-closes a third-party finding or field issue. Unknown root cause stays UNKNOWN; physical-device-only findings require authorized physical-device evidence.
 - **Separate milestones:** `BRANCH_CONVERGENCE_COMPLETE`, `AUDIT_RECHECK_COMPLETE`, `FIELD_ISSUE_CLOSURE_COMPLETE`, and `DEVICE_VERIFICATION_COMPLETE` are distinct statuses.
 - **Details and required issue fields:** see canonical plan §8. Every finding must retain original IDs/evidence/hash and map to current Integration commit/Blob, exact tests/CI, device evidence tier, residual risk, energy/resource assessment and final disposition/deferral gate.
+
+
+## 1313. WS-ARCH bounded G0/G1 architecture audit — 2026-12-27
+
+- **Decision/Audit:** DEC-20261227-001 / ARCH-G0G1-20261227-01; governance event GOV-2026-12-27-01.
+- **Status:** bounded G0/G1 static architecture review complete; dynamic validation pending. WS-ARCH remains PAUSED under the Stage-0 → Design Freeze → Implementation gate; this documentation/audit slice does not resume the full workstream.
+- **Canonical technical record:** docs/repair-reviews/DEVICE_FINDER_LAN_P2P_G0_G1_ARCHITECTURE_AUDIT_20261227.md.
+- **Code baselines:** Production 22ca1da4d741045a8cc9ce944edd8d7fc655ecda; Integration 2489db78f2279d075d5f8b7f24f8a0b2198b774c.
+- **G0 result:** current Android Path/Listener/Peer×Path/Chat and adjacent File Transfer boundaries are mapped; Python shared core/network-path adapter and three service wrappers are mapped. Existing architecture docs remain primary; the new report records current implementation gaps and cross-module constraints.
+- **G1 result:** TrackingService remains the Android Service composition root but still contains substantial LAN Chat/Transfer orchestration state. Do not rewrite it now. After BC-06F, consider one seam at a time: Path/Listener orchestration, Peer discovery/control, then Chat delivery. Keep File Transfer separate.
+- **Blocking findings:** Android exact RouteBinding final check and route mutation must share Path Write Gate; Python fixed-target unicast must use current route token + path-bound send; ACK source must not write last-sent provenance.
+- **Resource observations:** Python per-datagram interface enumeration is active traffic cost; 1-second worker Event waits are idle-wakeup cost tracked by BC-07B. No physical energy measurement.
+- **Next:** reconcile BC-06C/D/E contracts against the report, then resume BC-06C. No Stage-0 exit, protocol change, Production runtime change, PR merge, deployment or device action is implied.

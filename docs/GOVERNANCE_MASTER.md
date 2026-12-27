@@ -2725,3 +2725,18 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - Milestones are distinct: `BRANCH_CONVERGENCE_COMPLETE`, `AUDIT_RECHECK_COMPLETE`, `FIELD_ISSUE_CLOSURE_COMPLETE`, and `DEVICE_VERIFICATION_COMPLETE`. Do not report the latter milestones as complete merely because BC-09 is closed.
 - BC-10 follows BC-09 under the current branch-convergence-first priority, unless the user explicitly reprioritizes a P0 safety/reliability issue. Existing WS-AUDIT and WS-FIELD obligations remain visible while queued.
 - This governance entry and the canonical plan do not authorize implementation, Production promotion, deployment or real-device operations.
+
+
+## 4.12 LAN-P2P G0/G1 有限范围整体架构审计（2026-12-27）
+
+- **Decision:** DEC-20261227-001；**Audit:** ARCH-G0G1-20261227-01；**Governance event:** GOV-2026-12-27-01。
+- **Status:** G0/G1 static review complete; dynamic validation pending. This is a bounded LAN-P2P architecture review, not a full application audit and not Stage-0 Exit or Framework Design Freeze.
+- **Canonical technical record:** docs/repair-reviews/DEVICE_FINDER_LAN_P2P_G0_G1_ARCHITECTURE_AUDIT_20261227.md.
+- **Existing architecture sources remain authoritative:** UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md; TRACKING_SERVICE_OWNERSHIP_AND_LIFECYCLE.md; LAN_P2P_RELIABLE_DELIVERY_DESIGN.md; LAN_P2P_ARCHITECTURE_DECISIONS.md; Integration BC-06 design baseline.
+- **Decision:** retain current Path/Listener/Peer×Path Route/Outbox/ACK/Transfer boundaries and LAN-P2P v2 wire semantics. No parallel global manager/EventBus and no whole TrackingService rewrite.
+- **Blocking architecture gaps:** Android exact RouteBinding must be checked inside the existing Path Gate and all route authorization mutations must share that gate; Python fixed-target unicast must consume a current route token and path-bound send, and ACK ingress must not overwrite local successful-send provenance.
+- **Resource observations:** Python path metadata currently re-enumerates local interfaces on each received datagram (active-burst cost); server2/rescue2/chat recovery workers use Event.wait(1.0) (idle wakeup cost, tracked separately by BC-07B). No battery/CPU measurement; no near-zero-energy claim.
+- **TrackingService direction:** retain Service lifecycle and composition-root duties; after BC-06F, extract only stable Path/Listener, Peer control and Chat delivery coordination seams. File Transfer remains separate.
+- **BC-06 note:** the schema slice remains open. Reconcile Gate/route-token contracts and the bounded 8-fragment transaction/ACK-blocking tradeoff before continuing BC-06C/D implementation.
+- **No execution side effects:** this review changed no runtime code, tests, workflow, schema, PR status, Production promotion, deployment, APK, service or device state. No tests or CI were run as part of the audit.
+- **Authorization boundary:** this documentation record does not authorize Production runtime promotion, PR merge/closure, deployment, APK installation, service restart or physical-device operation.
