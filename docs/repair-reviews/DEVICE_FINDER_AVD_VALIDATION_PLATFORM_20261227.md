@@ -651,3 +651,39 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - Automotive generic product overlay 存在 `do_not_match` regex 以防 EthernetTracker 抢占 Wi-Fi 的证据，但尚未证明该 overlay 对应官方 API30 Automotive 镜像。原版 Automotive 仍只允许低成本只读 preflight；不得直接开完整双 Guest 测试。
 - **状态：** `E2_TAP_KERNEL_NIC_PRESENT / ANDROID11_ETHERNET_SERVICE_OR_TRACKER_NOT_ADOPTING_ETH1 / NETWORK_BINDING_NOT_TESTED`。E2 失败是平台 Network 暴露前置条件失败，不是 LAN P2P 协议或应用 Socket 绑定失败。
 - **成本/能耗：** 诊断仅在 CI 启动期运行，不在 Android Guest/Production 常驻；没有手机 idle/能耗测量。无生产改动、部署、安装、服务重启、Armbian 或真机操作。
+
+
+### 15.10 Run 10 根因收敛：API30 Google APIs 镜像缺少 Ethernet/USB Host feature（2026-12-27）
+
+#### Run 10 终态证据
+
+- **Run：** #52120060472，run_number 10，tested SHA `404960da9222df354fdae8987f53cb71f4feb419`，最终 `completed / failure`；Job #161162603622 failure；artifact #17979939112（20,124 bytes，SHA256 `7435f50084a2d1825af7fbcf59c8f1c89fd5894ea76a9c33c62e6c4fb3533961`）。
+- Host TAP/namespace、Emulator/API30 image、APK build、双 AVD 创建均成功；Guest 网络验收仍因 eth1 没有 Android Network 而失败；diagnostics 与 cleanup、artifact upload 成功。
+- **关键 feature 证据：** Guest `pm list features` 输出不包含 `android.hardware.ethernet`，也不包含 `android.hardware.usb.host`。Guest `ro.kernel.qemu=1`，`ro.boot.hardware=ro.hardware=ranchu`。
+- **关键资源证据：** `cmd overlay lookup --verbose android android:string/config_ethernet_iface_regex` 得到默认值 `eth\\d`，overlay list 中 framework `android` 没有启用覆盖。该 regex 能匹配 eth1，但也匹配 QEMU SLIRP 的 eth0；不能在启动 EthernetService 后不加限制地使用。
+- **服务与网络证据：** `dumpsys ethernet` 仍为 `Can't find service: ethernet`；Android Network 仍只有 WIFI/wlan0 与 CELLULAR/eth0；Guest eth1 由 virtio_net 驱动枚举，但 RX/TX 为 0、无 IPv4；DHCP 没有 Discover/Request/ACK，pcap 24 bytes（空）。
+- **根因收敛：** 精确 AOSP tag `android-11.0.0_r5` 的 SystemServer 仅在 PackageManager 声明 `FEATURE_ETHERNET` 或 `FEATURE_USB_HOST` 时启动 EthernetService。结合当前镜像缺少两项 feature 且无 Ethernet Binder service，当前 Google APIs API30 镜像最直接、可验证的阻塞是**系统镜像未声明 Ethernet/USB Host feature，故 EthernetService 根本没有启动**。这比此前的 emulator-guard 假设有更直接的运行时证据；仍保留产品分支差异可能，但不再作为首要根因。
+
+#### 方案更新：不构建完整 AOSP，先做 disposable AVD feature + eth1-only overlay PoC
+
+- 现有默认 regex `eth\\d` 会匹配 eth0 与 eth1。只增加 Ethernet feature 而不限定接口，会有接管 QEMU SLIRP eth0 的风险。因此测试 shim 必须同时满足：
+  1. 在一次性 Guest 的系统权限 feature XML 中加入标准 `android.hardware.ethernet` 声明；
+  2. 在启动服务前把 `config_ethernet_iface_regex` 运行时覆盖为仅 `eth1`；
+  3. 重启 Guest 后确认 `dumpsys ethernet` 存在、有效 regex 为 eth1、Ethernet Network 的 InterfaceName=eth1，且原 Cellular eth0 / Wi-Fi wlan0 仍保持；
+  4. 只有上述成立，才继续 DHCP、Network.bindSocket、双 Guest UDP unicast/broadcast。
+- 下一轮仅在 disposable API30 AVD 内探测 `adb root` / `adb remount` 和 Android 11 `cmd overlay fabricate` 能否完成上述 test-only shim；若 root/remount/fabricated overlay 任一不可用，立即停止，不手工绕过 Android framework、不修改 Production、不启动完整 AOSP 构建。
+- 即使 PoC 成功，它证明的是**带测试 feature 与 eth1-only resource overlay 的修改版 API30 Emulator** 能暴露第二个 Android Network，不是 stock Google APIs、stock AAOS 或 OEM 真机证据。Automotive 官方 API30 image 的实际 feature/regex 仍未知；一个 AAOS 产品分支曾使用 `do_not_match` regex 的线索仍需视为分支证据，不外推到 API30 镜像。
+
+#### 当前状态、成本与范围
+
+- **状态更新：** `E2_KERNEL_ETH1_PRESENT / API30_ETHERNET_AND_USB_HOST_FEATURES_ABSENT / DEFAULT_REGEX_ETH_DIGIT_MATCHES_ETH0_AND_ETH1 / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED`。
+- **CI：** Run 9 #52119190746 FAILED；Run 10 #52120060472 FAILED。两轮失败均发生在 Android Network 暴露前置条件，非应用 bindSocket/UDP 失败。Run10 诊断增强已证明 feature 与 regex 状态。
+- **成本：** Run10 仅增强 diagnostics，未改 Android app/runtime；下一轮计划是短小的 disposable Guest system overlay PoC，不引入完整 AOSP 构建系统。
+- **近零能耗：** 所有工作均在 CI 启动期 disposable AVD；无 APK 常驻 timer/polling/scan/listener/网络任务，无能耗测量，不作近零能耗实测声明。
+- **范围：** 未改 Production、E4、LAN P2P runtime/protocol/database；无 PR merge、部署、APK 安装到真机、服务重启、Armbian 或真实设备操作。Guest system overlay 方案尚未执行。
+
+#### 外部依据
+
+- Android 11.0.0_r5 SystemServer feature gate：https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-11.0.0_r5/services/java/com/android/server/SystemServer.java
+- 标准 Ethernet feature XML：https://android.googlesource.com/platform/frameworks/native/+/7ca6bd603d274a58ccf5749cb6df079b1b570022/data/etc/android.hardware.ethernet.xml
+- Android 11 `cmd overlay fabricate` shell implementation：https://android.googlesource.com/platform/frameworks/base/+/6a2ca782d497e6fdb616f6a273409786a0b81f99/services/core/java/com/android/server/om/OverlayManagerShellCommand.java
