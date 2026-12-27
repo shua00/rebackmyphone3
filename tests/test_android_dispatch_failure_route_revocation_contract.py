@@ -40,7 +40,7 @@ class DispatchFailureOutboundSuppressionContractTest(unittest.TestCase):
         revoke_start = tracking.index("private void recordLanChatDispatchFailure(")
         revoke_end = tracking.index("boolean handleLanChatPrimaryDispatchFailure(", revoke_start)
         revoke = tracking[revoke_start:revoke_end]
-        self.assertIn("lanDispatchGate.withPathWrite(", revoke)
+        self.assertIn("lanDispatchGate.withPathWrites(", revoke)
         self.assertIn("failedBinding.pathVersion.pathIdentity", revoke)
         self.assertIn("lanChatPathRegistry.recordDispatchFailure(failedBinding)", revoke)
         self.assertIn("LanAdaptiveRouteSelector.selectPrimaryBinding", revoke)

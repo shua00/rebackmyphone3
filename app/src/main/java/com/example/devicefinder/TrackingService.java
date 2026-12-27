@@ -8397,8 +8397,8 @@ public class TrackingService extends Service implements LocationListener {
                                 ? socketDispatchContext
                                 : LanChatDispatchContext.capture(lanChatListenerRuntime, peerSocket,
                                         routeBinding.route.pathFingerprint, routeBinding.route.listenerGeneration);
-                        if (peerDispatchContext == null || peer == null || !isCurrentLanChatTargetBinding(
-                                routeBinding, socket, socketGeneration, peerId, peer)) continue;
+                        if (peerDispatchContext == null || peer == null
+                                || !isCurrentLanChatTargetBinding(routeBinding, peerId, peer)) continue;
                         // Keep the immutable payload references in the catch scope so a failed
                         // primary dispatch can use the exact same message bytes on a verified path.
                         byte[] peerData = preparedPeerPackets.get(peerId);
@@ -8681,8 +8681,8 @@ public class TrackingService extends Service implements LocationListener {
                 || failedBinding.pathVersion == null) return;
         String peerId = failedBinding.route.peerId;
         final boolean[] suppressedResult = new boolean[1];
-        boolean gateOpen = lanDispatchGate.withPathWrite(
-                failedBinding.pathVersion.pathIdentity,
+        boolean gateOpen = lanDispatchGate.withPathWrites(
+                java.util.Collections.singletonList(failedBinding.pathVersion.pathIdentity),
                 () -> suppressedResult[0] = lanChatPathRegistry.recordDispatchFailure(failedBinding));
         boolean suppressed = gateOpen && suppressedResult[0];
         boolean alternateRouteAvailable = false;
@@ -9463,8 +9463,8 @@ public class TrackingService extends Service implements LocationListener {
                                                 "Authenticated peer route requires a versioned Path Lease");
                                     }
                                     final boolean[] routeCommitted = new boolean[1];
-                                    boolean pathGateOpen = lanDispatchGate.withPathWrite(
-                                            ingressPathVersion.pathIdentity, () -> {
+                                    boolean pathGateOpen = lanDispatchGate.withPathWrites(
+                                            java.util.Collections.singletonList(ingressPathVersion.pathIdentity), () -> {
                                                 if (verifiedIngressContext.isCurrent()) {
                                                     lanChatPathRegistry.recordVerifiedPeer(senderId,
                                                             verifiedPathFingerprint,

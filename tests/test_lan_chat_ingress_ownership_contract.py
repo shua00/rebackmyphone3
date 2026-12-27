@@ -383,7 +383,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         )
         self.assertIn("verifiedAt, verifiedAt + 120_000L", peer_ack)
         self.assertIn("ingressPathVersion.pathIdentity", peer_ack)
-        self.assertIn("lanDispatchGate.withPathWrite(", peer_ack)
+        self.assertIn("lanDispatchGate.withPathWrites(", peer_ack)
         self.assertIn("lanChatPathRegistry.recordVerifiedPeer(", peer_ack)
         self.assertIn("verifiedIngressContext.isCurrent()", peer_ack)
         self.assertIn('logPeerChallengeStageFailure(challengeTraceId, "registry"', peer_ack)
