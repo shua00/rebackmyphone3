@@ -77,12 +77,14 @@ jobs:
           gradle-version: 8.4
 
       - name: Run U01 protocol vectors on Android ART
+        id: u01-art-tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api-level }}
           arch: x86_64
           profile: pixel_2
-          emulator-boot-timeout: 900
+          # Fail within a bounded window if the runner never exposes its ADB serial.
+          emulator-boot-timeout: 360
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -cores 2 -memory 2048
           disable-animations: true
           script: >-
@@ -91,7 +93,7 @@ jobs:
             --stacktrace
 
       - name: Require all U01 ART test cases in XML reports
-        if: always()
+        if: always() && steps.u01-art-tests.outcome == 'success'
         shell: bash
         run: |
           python3 - <<'PY'

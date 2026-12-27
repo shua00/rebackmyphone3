@@ -391,3 +391,26 @@ AVD 本身不是手机 idle 功耗测量工具。对生产代码的验收仍需�
 - network profile 仍只验证 AVD 可模拟的 Wi-Fi Network/Listener 生命周期；不证明 OEM STA+AP、VPN、多接口、漫游或真实射频行为。
 - AVD profile 是 CI active workload，不改变生产 Android idle 能耗；近零能耗仍须通过生产源码资源生命周期审计与真机 idle/active 测量验证。
 - Phase C 没有抽取共享 harness，也没有改动 runtime、Instrumentation test source、Gradle build 或 APK 内容；本批只改 workflow 编排/触发和治理文档。
+
+## 14. Phase C CI failure analysis and bounded AVD diagnostics (2026-12-27)
+
+### 14.1 Observed runs
+
+- E4 final workflow revision run `52099331298` (commit `3a0bc741392f864775c5d4be4df79a82e7785275`) failed before G0/G1 scenario execution. The dual-AVD boot phase completed in 40.451 s; `guest_network_and_route_ready` ended as interrupted after 120.602 s. The diagnostics artifact `17971857724` contains both emulator logs and phase timings.
+- Both E4 emulator logs report Android boot completion (sender 37.398 s, receiver 41.487 s) and successful Netsim Wi-Fi initialization. The workflow then failed to obtain wlan0 IPv4 within its 120 s readiness window. The logs alone do not establish whether Wi-Fi association, guest interface configuration, or Netsim lifecycle caused the missing address.
+- U01 run `52099057719` had API 30 and API 35 jobs on separate hosted runners. Both logs repeatedly queried `emulator-5554` and received `device not found` from the first boot polling attempts. The user manually cancelled the jobs; therefore the subsequent missing-XML checks are cancellation fallout, not evidence of ART test failures.
+- Earlier E4 run `52099307700` completed successfully on the preceding workflow revision. This demonstrates run-to-run variability and does not validate the later revision's readiness diagnostics.
+
+### 14.2 Corrective workflow hardening
+
+- E4 wlan0 readiness now checks that the expected ADB serial remains present and, on timeout/disappearance, captures bounded diagnostics: `adb devices`, device state, IPv4 addresses, link state, Wi-Fi status, `dumpsys wifi`, and `dumpsys connectivity`. The diagnostics are written to the existing E4 artifact path.
+- U01 emulator boot timeout is reduced from 900 s to 360 s so a missing ADB serial cannot occupy most of a job indefinitely.
+- U01 XML assertions now run only after the emulator/instrumentation action succeeds. A boot failure remains a failed test job, but no longer creates a second misleading “no XML reports” failure; successful instrumentation still requires all three expected ART test cases.
+- These changes improve failure localization and bound waiting. They do not claim to repair a hosted-runner/Netsim root cause; a clean rerun is required to determine whether the infrastructure failure recurs.
+
+### 14.3 Evidence boundary and status
+
+- No Android runtime, instrumentation test source, Gradle build, APK, or Production branch runtime file is changed by this hardening.
+- E4 G0/G1/N1/N2 have not been validated by run `52099331298`; it stopped before scenario execution. U01 ART vectors remain unverified because both jobs were cancelled before instrumentation.
+- Phase C remains CI-pending until the hardened E4 full run and U01 API 30/35 required coverage reach successful terminal states.
+- Energy impact: no phone runtime behavior changes. A bounded AVD boot timeout limits CI runner occupancy; it is not evidence of handset energy improvement.

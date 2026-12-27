@@ -304,13 +304,34 @@ jobs:
           }
           wait_wlan_ip() {
             local serial="$1" deadline=$((SECONDS + 120)) ip=""
+            local label="${serial//[^a-zA-Z0-9_-]/_}"
             while (( SECONDS < deadline )); do
+              if ! timeout --signal=TERM --kill-after=2s 5 "$ADB" -s "$serial" get-state >/dev/null 2>&1; then
+                echo "AVD serial disappeared while waiting for wlan0 IPv4: $serial" >&2
+                break
+              fi
               ip="$(get_wlan_ip "$serial")"
               if [[ -n "$ip" ]]; then printf '%s' "$ip"; return 0; fi
               sleep 2
             done
-            "$ADB" -s "$serial" shell ip addr
-            "$ADB" -s "$serial" shell cmd wifi status || true
+            {
+              echo "=== AVD network readiness failure: $serial ==="
+              echo "=== adb devices -l ==="
+              "$ADB" devices -l || true
+              echo "=== adb get-state ==="
+              timeout --signal=TERM --kill-after=2s 5 "$ADB" -s "$serial" get-state || true
+              echo "=== ip -4 addr ==="
+              timeout --signal=TERM --kill-after=2s 10 "$ADB" -s "$serial" shell ip -4 addr || true
+              echo "=== ip link ==="
+              timeout --signal=TERM --kill-after=2s 10 "$ADB" -s "$serial" shell ip link show || true
+              echo "=== cmd wifi status ==="
+              timeout --signal=TERM --kill-after=2s 10 "$ADB" -s "$serial" shell cmd wifi status || true
+              echo "=== dumpsys wifi (tail) ==="
+              timeout --signal=TERM --kill-after=2s 12 "$ADB" -s "$serial" shell dumpsys wifi 2>&1 | tail -n 100 || true
+              echo "=== dumpsys connectivity (tail) ==="
+              timeout --signal=TERM --kill-after=2s 12 "$ADB" -s "$serial" shell dumpsys connectivity 2>&1 | tail -n 100 || true
+            } > "$RUNNER_TEMP/e4-gate1-${label}-network-readiness-failure.txt" 2>&1
+            cat "$RUNNER_TEMP/e4-gate1-${label}-network-readiness-failure.txt" >&2
             return 1
           }
           SENDER_IP="$(wait_wlan_ip emulator-5554)"

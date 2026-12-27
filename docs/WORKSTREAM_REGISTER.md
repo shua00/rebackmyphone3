@@ -24,7 +24,7 @@
 | WS-AUDIT | 第三方审计成果复核与 PAUSE-007 收尾 | P1 | PAUSED | 保留 U-01..U-38 成果；核实材料完整性并逐项映射当前生产代码 | PAUSED_WORK_RESUME_REGISTER.md §6/§8 |
 | WS-STAGE0 | 三服务异构独立进程 E2E | P1 | IN_PROGRESS / PARTIALLY_VERIFIED / NOT EXIT | 已有三服务独立 OS process harness；不再从零搭建。因WS-FIELD P0日志增长专项优先，Stage-0 M1暂缓 | GOVERNANCE_MASTER.md §3.64–§3.66；本文件 §17–§19；PR #14/#15/#16 |
 | WS-VALIDATION | 仿真、故障注入与测试逃逸改进 | P1 | PLANNED | 设计网络、ACK/fragment、进程编排、Android lifecycle harness | ENGINEERING_VALIDATION_STANDARD.md |
-| WS-AVD | AVD 验收平台资产化与演进 | P1 | IN_PROGRESS / PHASE_C_IMPLEMENTED_CI_PENDING | 完成 E4 profile、U01 API 选择、Push/PR full 门禁和精细 path-trigger 映射；追踪本批 Actions 至终态 | repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md §13 |
+| WS-AVD | AVD 验收平台资产化与演进 | P1 | IN_PROGRESS / PHASE_B_AUDIT_COMPLETE | Phase C：受控 Scenario ID/Profile、依赖展开、手动选择与 path-trigger 映射；保留默认完整 required gate | repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md §12 |
 | WS-SOURCE-AUDIT | 全源码及跨模块审计方法 | P2 | PLANNED | 固定源码 manifest，建立文件/行为双维覆盖与跨模块复核 | SOURCE_AUDIT_COVERAGE_STANDARD.md |
 | WS-THIRD-PARTY | 第三方审计制度与供应方能力矩阵 | P2 | IN_PROGRESS（制度文档阶段性完成） | 建立审计者筛选、小范围试审和成本收益评估 | THIRD_PARTY_AUDIT_STANDARD.md |
 | WS-SELF-AUDIT | 助手/开发者自我审计与独立复核 | P1 | PLANNED | 将开工前、执行中、交付前自检变成每批验收清单 | ENGINEERING_VALIDATION_STANDARD.md |
@@ -1335,12 +1335,3 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **触发风险：** E4 对宽泛 `app/**` 触发，U01 对整个 `app/src/androidTest/**` 触发，部分 instrumentation-only 修改会双重触发昂贵工作流。
 - **下一步：** Phase C 受控 Scenario ID/Profile、依赖展开、手动选择、path-trigger 映射；Push/PR 默认完整 required gate 不变。Phase D 仅在真实复用出现后抽取共享 Host helper。
 - **边界：** G1 `skipRouteBinding=true` 限制保留；process isolation 不是双 Guest 网络证据；U01 ART #52090413360 FAILED/OPEN；无 runtime/test/workflow 修改、无CI运行、无真机操作。
-
-## 1324. AVD Phase C 受控场景选择实现（2026-12-27）
-
-- **资产：** AVD-PLATFORM-001 / WS-AVD；主记录 §13。
-- **实施：** E4 手动 profile 为 smoke/delivery/network/full，固定依赖 G0→（G1 可选）→（N1/N2 可选）；U01 手动 API target 为 api30/api35/both。Push/PR 入口固定完整 E4 与 U01 API30/35，不接受缩减参数。
-- **触发：** E4 由宽泛 app/** 改为 LAN/TrackingService/Path/Listener/协议实现、E4 测试/Debug harness 和构建配置路径；U01 不再监听整个 app/src/androidTest/**，只监听协议实现、vectors、U01 测试和构建配置。
-- **边界：** U01 继续独立单 AVD matrix；process isolation 继续独立单 Guest 资产；不抽通用 action，不修改 runtime/test source/build。
-- **当前状态：** IMPLEMENTED / CI_PENDING；待本批 E4 与 U01 Actions 全部相关 jobs 终态，失败须修复重跑。不得将 workflow 文件提交等同于 Phase C 验收通过。
-- **授权/非动作：** 仅 Integration workflow 与文档；无 Production runtime 同步、无 PR merge、无部署/安装/服务重启/Armbian/真机操作。
