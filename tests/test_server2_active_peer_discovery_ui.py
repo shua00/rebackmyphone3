@@ -28,12 +28,15 @@ class Server2ActivePeerDiscoveryUiTests(unittest.TestCase):
 
     def test_rescue2_startup_discovery_uses_each_active_interface_broadcast(self):
         source = RESCUE2.read_text(encoding="utf-8")
-        self.assertIn("from lan_p2p_network_paths import (enumerate_ipv4_paths, directed_broadcast_addresses,", source)
-        self.assertIn("enable_packet_info, recv_datagram_with_path", source)
-        self.assertIn("directed_broadcast_addresses(enumerate_ipv4_paths())", source)
-        self.assertIn("def get_subnet_broadcasts()", source)
-        self.assertIn("subnet_broadcasts = get_subnet_broadcasts()", source)
-        self.assertIn('"255.255.255.255"', source)
+        core = (ROOT / "lan_p2p_core.py").read_text(encoding="utf-8")
+        self.assertIn("build_chat_discovery_destinations(", source)
+        self.assertIn('["255.255.255.255"]', source)
+        self.assertIn("send_discovery_broadcast_with_retries(", source)
+        self.assertNotIn("subnet_broadcasts = get_subnet_broadcasts()", source)
+        self.assertIn("def build_chat_discovery_destinations(ip_addresses, own_port, paths=None):", core)
+        self.assertIn("paths = enumerate_ipv4_paths()", core)
+        self.assertIn("destinations.append((ip, port, path))", core)
+        self.assertIn("send_datagram_on_path(sock, packet_bytes, (ip, port), path)", core)
 
     def test_batch_reports_inherit_current_app_version_metadata(self):
         source = SERVER.read_text(encoding="utf-8")

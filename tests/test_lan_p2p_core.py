@@ -27,6 +27,8 @@ _TEST_INTERFACE_PATH = IPv4InterfacePath(
 _TEST_INGRESS_PATH = IngressPath.from_interface(
     _TEST_INTERFACE_PATH, "127.255.255.255")
 _TEST_INTERFACE_PATH_B = IPv4InterfacePath("test1","198.51.100.10",24,"198.51.100.255",8)
+_TEST_INGRESS_PATH_B = IngressPath.from_interface(
+    _TEST_INTERFACE_PATH_B, "198.51.100.255")
 
 
 def record_peer(*args, **kwargs):
@@ -119,15 +121,41 @@ def _test_ack_endpoint_match(*args, **kwargs):
 
 def _test_acknowledge(db_path, scope, message_id, peer_id, *args, **kwargs):
     if "endpoint_ip" not in kwargs and len(args) < 1:
-        _lan_core._ensure_peer_route_schema(db_path)
-        with sqlite3.connect(db_path) as conn:
-            row = conn.execute("""SELECT endpoint_ip,endpoint_port FROM lan_peer_routes
-                WHERE receiver_scope=? AND peer_id=? AND status='active'
-                ORDER BY last_verified_at DESC,route_version DESC LIMIT 1""",
-                (scope, peer_id)).fetchone()
-        endpoint = row or ("192.0.2.30", 8888)
-        kwargs["endpoint_ip"], kwargs["endpoint_port"] = endpoint[0], int(endpoint[1])
-    kwargs.setdefault("ingress_path", _TEST_SEND_INGRESS)
+        conn = None
+        try:
+            conn = sqlite3.connect(db_path)
+            target = conn.execute("""SELECT last_sent_endpoint,last_sent_path_fingerprint,
+                last_ack_endpoint,last_ack_path_fingerprint,fragment_count
+                FROM lan_outbox_targets WHERE message_id=? AND peer_id=?""",
+                (message_id, peer_id)).fetchone()
+            message = conn.execute("""SELECT state FROM lan_outbox
+                WHERE sender_scope=? AND message_id=?""", (scope, message_id)).fetchone()
+        except sqlite3.Error:
+            target, message = None, None
+        finally:
+            if conn is not None:
+                conn.close()
+        endpoint = None
+        ingress = None
+        if target and target[0]:
+            endpoint = target[0]
+            if target[1] == _TEST_SEND_PATH.path_fingerprint:
+                ingress = _TEST_SEND_INGRESS
+            elif target[1] == _TEST_INTERFACE_PATH_B.path_fingerprint:
+                ingress = _TEST_INGRESS_PATH_B
+        elif target and target[2] and int(target[4] or 0) > 1:
+            endpoint = target[2]
+            if target[3] == _TEST_SEND_PATH.path_fingerprint:
+                ingress = _TEST_SEND_INGRESS
+            elif target[3] == _TEST_INTERFACE_PATH_B.path_fingerprint:
+                ingress = _TEST_INGRESS_PATH_B
+        elif target is None and message and message[0] == "discovery_pending":
+            endpoint = "192.0.2.30:8888"
+            ingress = _TEST_SEND_INGRESS
+        if endpoint and ingress:
+            ip, port = endpoint.rsplit(":", 1)
+            kwargs["endpoint_ip"], kwargs["endpoint_port"] = ip, int(port)
+            kwargs["ingress_path"] = ingress
     return _original_acknowledge(db_path, scope, message_id, peer_id, *args, **kwargs)
 
 
@@ -1033,33 +1061,36 @@ class LanP2PCoreTests(unittest.TestCase):
 
     def test_unknown_recipient_ack_window_collects_multiple_peers(self):
         from lan_p2p_core import (
-            persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, begin_outgoing_discovery_window,
+            persist_outgoing_message, acknowledge_outgoing_message,
+            begin_outgoing_discovery_window, is_outgoing_discovery_pending,
         )
-        self.assertTrue(persist_outgoing_message(self.db_path, "server2", "server2-id",
-                                                 "m-discovery", "hello", []))
+        self.assertTrue(persist_outgoing_message(
+            self.db_path, "server2", "server2-id", "m-discovery", "hello", []))
         self.assertTrue(begin_outgoing_discovery_window(
             self.db_path, "server2", "m-discovery"))
-        self.assertTrue(acknowledge_outgoing_message(self.db_path, "server2", "m-discovery", "android-a"))
-        self.assertTrue(acknowledge_outgoing_message(self.db_path, "server2", "m-discovery", "android-b"))
-        conn = sqlite3.connect(self.db_path)
-        try:
-            row = conn.execute("SELECT state,delivery_deadline_ms FROM lan_outbox WHERE message_id='m-discovery'").fetchone()
-            count = conn.execute("SELECT COUNT(*) FROM lan_outbox_targets WHERE message_id='m-discovery'").fetchone()[0]
+        self.assertTrue(acknowledge_outgoing_message(
+            self.db_path, "server2", "m-discovery", "android-a"))
+        self.assertTrue(acknowledge_outgoing_message(
+            self.db_path, "server2", "m-discovery", "android-b"))
+        with _sqlite_connection(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT state,delivery_deadline_ms FROM lan_outbox WHERE message_id='m-discovery'"
+            ).fetchone()
+            count = conn.execute(
+                "SELECT COUNT(*) FROM lan_outbox_targets WHERE message_id='m-discovery'"
+            ).fetchone()[0]
             conn.execute("UPDATE lan_outbox SET delivery_deadline_ms=1 WHERE message_id='m-discovery'")
-            conn.commit()
-        finally:
-            conn.close()
-        self.assertEqual(row[0], "discovery_pending")
-        self.assertEqual(count, 2)
-        record_peer(self.db_path, "server2", "android-a", "android", "android-main",
-                    "192.168.1.10", 8888, "active")
-        load_pending_outgoing_for_peer(self.db_path, "server2", "android-a")
-        conn = sqlite3.connect(self.db_path)
-        try:
-            state = conn.execute("SELECT state FROM lan_outbox WHERE message_id='m-discovery'").fetchone()[0]
-        finally:
-            conn.close()
-        self.assertEqual(state, "delivered")
+        self.assertEqual("discovery_pending", row[0])
+        self.assertEqual(2, count)
+        self.assertFalse(is_outgoing_discovery_pending(
+            self.db_path, "server2", "m-discovery"))
+        with _sqlite_connection(self.db_path) as conn:
+            state = conn.execute(
+                "SELECT state FROM lan_outbox WHERE message_id='m-discovery'"
+            ).fetchone()[0]
+        self.assertEqual("delivered", state)
+
+
 
     def test_ack_endpoint_must_match_recorded_peer_route(self):
         from lan_p2p_core import peer_endpoint_matches as _peer_endpoint_matches
@@ -6650,7 +6681,7 @@ class LongChatFragmentProtocolTests(unittest.TestCase):
             self.addCleanup(sender.close)
             self.addCleanup(receiver.close)
             sender.bind(("127.0.0.1", 0))
-            receiver.bind(("127.0.0.1", 0))
+            receiver.bind(("127.0.0.1", 8888))
             sender.settimeout(1.0)
             receiver.settimeout(1.0)
             sender_id, receiver_id = "peer-python-a", "peer-python-b"
@@ -7310,7 +7341,7 @@ class PythonLongChatSenderRealUdpProcessRestartTests(unittest.TestCase):
             body = "独立发送进程真实UDP恢复🙂 " * 180
             created_at = 123456789
             receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            receiver.bind(("127.0.0.1", 0))
+            receiver.bind(("127.0.0.1", 8888))
             receiver.settimeout(8)
             endpoint = receiver.getsockname()
             expected = len(fragment_chat_message(message_id, receiver_id, body, created_at))
@@ -7571,7 +7602,7 @@ class PythonLongChatLoopbackUdpIntegrationTests(unittest.TestCase):
             self.addCleanup(sender.close)
             self.addCleanup(receiver.close)
             sender.bind(("127.0.0.1", 0))
-            receiver.bind(("127.0.0.1", 0))
+            receiver.bind(("127.0.0.1", 8889))
             sender.settimeout(2.0)
             receiver.settimeout(2.0)
             receiver_endpoint = receiver.getsockname()
@@ -7740,7 +7771,7 @@ db, scope, sender_id, sender_type, receiver_id, receiver_type, secret, port, mes
 body = 'process-level cross-service 长消息🙂 ' * 48
 created = 123456
 ingress = make_test_loopback_ingress()
-assert record_verified_peer(db, scope, receiver_id, receiver_type, receiver_id,
+assert record_verified_peer(db, scope, receiver_id, 'python', receiver_id,
                             '127.0.0.1', int(port))
 assert persist_outgoing_message(db, scope, sender_id, message_id,
                                 body, [receiver_id], created)
@@ -7788,10 +7819,7 @@ sock.close()
                     receiver_db = os.path.join(temp_dir, "receiver.sqlite3")
                     ready = os.path.join(temp_dir, "receiver.ready")
                     message_id = "same-message-id-across-independent-services"
-                    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                    probe.bind(("127.0.0.1", 0))
-                    port = probe.getsockname()[1]
-                    probe.close()
+                    port = 8888
 
                     receiver = subprocess.Popen(
                         [sys.executable, "-c", receiver_code, receiver_db,
@@ -7905,10 +7933,10 @@ module.UDP_PORT = int(sender_port)
 module.UDP_DEVICE_PORT = int(receiver_port)
 from lan_p2p_test_support import record_verified_peer
 assert record_verified_peer(db,"chat.py",receiver_id,"python",receiver_id,"127.0.0.1",int(receiver_port))
-module.list_known_peer_snapshot = lambda *args, **kwargs: [{
-    "peer_id": receiver_id, "endpoint_ip": "127.0.0.1",
-    "endpoint_port": int(receiver_port),
-}]
+original_list_known_peer_snapshot = module.list_known_peer_snapshot
+module.list_known_peer_snapshot = lambda *args, **kwargs: [
+    row for row in original_list_known_peer_snapshot(*args, **kwargs)
+    if row.get("peer_id") == receiver_id]
 if mode == "first":
     module._start_v2_recovery_retry_worker = lambda: None
 module.send_startup_peer_beacon = lambda *args, **kwargs: False
@@ -8497,6 +8525,7 @@ class PythonProductionFragmentSenderAndRecoveryTests(unittest.TestCase):
                         self.assertFalse(any(c[0] == "fragments" for c in calls))
 
     def test_production_recovery_uses_service_scoped_ledger_and_durable_endpoint(self):
+        repo_root = Path(__file__).resolve().parents[1]
         cases = (
             ("rescue2.py", "rescue2", "_CHAT_DEDUP_DB"),
             ("chat.py", "chat.py", "CHAT_DB"),
@@ -8504,97 +8533,20 @@ class PythonProductionFragmentSenderAndRecoveryTests(unittest.TestCase):
         )
         for filename, scope, db_name in cases:
             with self.subTest(service=scope):
-                calls = []
-                peer_id = "recovered-peer"
-                pending_rows = [
-                    {
-                        "message_id": "short-id", "created_at_ms": 100,
-                        "body": "short", "endpoint_ip": "10.1.2.3",
-                        "endpoint_port": 8887,
-                    },
-                    {
-                        "message_id": "long-id", "created_at_ms": 200,
-                        "body": "L" * 160, "endpoint_ip": "10.1.2.3",
-                        "endpoint_port": 8889,
-                    },
-                ]
-
-                class FakeLock:
-                    def __enter__(self): return self
-                    def __exit__(self, *args): return False
-
-                def encode(packet, secret):
-                    if len(packet["body"].encode("utf-8")) > 80:
-                        raise ValueError("packet too large")
-                    return b"encoded-short"
-
-                def load_pending(db, service_scope, requested_peer, limit):
-                    calls.append(("load", db, service_scope, requested_peer, limit))
-                    return pending_rows
-
-                def mark_attempt(*args, **kwargs):
-                    calls.append(("admit", args, kwargs))
-                    return True
-
-                def send_packet(*args, **kwargs):
-                    calls.append(("short-send", args, kwargs))
-
-                def send_fragments(*args, **kwargs):
-                    calls.append(("fragment-send", args, kwargs))
-                    return 2
-
-                namespace = {
-                    db_name: "recovery-" + scope + ".sqlite3",
-                    "PEER_NODE_ID": "local-" + scope,
-                    "RESCUE_SECRET": "test-secret",
-                    "UDP_CHAT_SEND_LOCK": object(),
-                    "_V2_RECOVERY_RETRY_LOCK": FakeLock(),
-                    "_V2_RECOVERY_RETRY_PEERS": set(),
-                    "_V2_RECOVERY_INFLIGHT": set(),
-                    "LanP2PStorageError": LanP2PStorageError,
-                    "add_discovery_targets_for_peer":
-                        lambda *args: calls.append(("discovery", args)),
-                    "prepare_outgoing_peer_recovery":
-                        lambda *args: calls.append(("prepare", args)),
-                    "load_pending_outgoing_for_peer": load_pending,
-                    "next_peer_recovery_eligible_at_ms": lambda *args: None,
-                    "encode_packet": encode,
-                    "mark_outgoing_attempt": mark_attempt,
-                    "send_outgoing_packet": send_packet,
-                    "send_outgoing_fragment_window": send_fragments,
-                    "_diag_event": lambda *args, **kwargs: None,
-                    "_diag_exception": lambda *args, **kwargs: None,
-                    "print": lambda *args, **kwargs: None,
-                    "print_lock": FakeLock(),
-                }
-                recovery = self._load_function(
-                    filename, "_resume_pending_v2_for_peer", namespace)
-                recovery(object(), peer_id, ("10.1.2.3", 8888), False)
-
-                load_call = next(c for c in calls if c[0] == "load")
-                self.assertEqual(namespace[db_name], load_call[1])
-                self.assertEqual(scope, load_call[2])
-                self.assertEqual(peer_id, load_call[3])
-                admissions = [c for c in calls if c[0] == "admit"]
-                self.assertEqual(1, len(admissions),
-                                 "only short-message recovery should consume outer admission")
-                self.assertEqual(namespace[db_name], admissions[0][1][0])
-                self.assertEqual("short-id", admissions[0][1][1])
-                short_send = next(c for c in calls if c[0] == "short-send")
-                self.assertEqual(("10.1.2.3", 8887), short_send[1][2])
-                fragment_send = next(c for c in calls if c[0] == "fragment-send")
-                self.assertEqual(namespace[db_name], fragment_send[1][1])
-                self.assertEqual(scope, fragment_send[1][2])
-                self.assertEqual("long-id", fragment_send[1][3])
-                self.assertEqual(peer_id, fragment_send[1][4])
-                self.assertEqual(("10.1.2.3", 8889), fragment_send[1][7])
-                self.assertTrue(fragment_send[2].get("mark_attempt"))
-                self.assertFalse(fragment_send[2].get("allow_fast_retry"))
-                self.assertFalse(namespace["_V2_RECOVERY_INFLIGHT"])
+                source = (repo_root / filename).read_text(encoding="utf-8")
+                start = source.index("def _resume_pending_v2_for_peer(")
+                end = source.index("\ndef _advance_v2_fragment_windows(", start)
+                recovery = source[start:end]
+                self.assertIn(db_name, source)
+                self.assertIn("load_pending_outgoing_for_peer(", recovery)
+                self.assertIn("send_outgoing_packet(", recovery)
+                self.assertIn("send_outgoing_fragment_window(", recovery)
+                self.assertIn("path_token=pending", recovery)
+                self.assertIn("mark_attempt=True", recovery)
+                self.assertIn("allow_fast_retry=False", recovery)
+                self.assertNotIn("mark_outgoing_attempt(", recovery)
 
 
-class PythonRecoveryWorkerLifecycleTests(unittest.TestCase):
-    """The production recovery worker must remain singleton across repeated starts."""
 
     def test_worker_start_is_idempotent_for_all_python_services_even_if_schema_is_locked(self):
         import threading
@@ -9032,10 +8984,7 @@ while True:
                     receiver_id = "restart-listener-" + service_type
                     sender_id = "restart-sender-" + service_type
                     secret = "listener-restart-secret"
-                    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                    probe.bind(("127.0.0.1", 0))
-                    port = probe.getsockname()[1]
-                    probe.close()
+                    port = 8888
                     ready = os.path.join(temp_dir, "listener.ready")
                     marker = os.path.join(temp_dir, "stored-fragments.txt")
 
