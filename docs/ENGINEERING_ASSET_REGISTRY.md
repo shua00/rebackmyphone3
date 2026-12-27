@@ -222,3 +222,9 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - Run #52120060472 FAILED; artifact #17979939112. Guest feature list lacks both `android.hardware.ethernet` and `android.hardware.usb.host`; `ro.kernel.qemu=1`; effective regex is default `eth\\d`; no overlays; Ethernet service absent. API30 SystemServer feature gate explains the missing service. Default regex matches eth0 and eth1, so test shim must narrow to eth1 before adding feature.
 - Next: disposable AVD only, probe adb root/remount + standard Ethernet feature XML + fabricated eth1-only resource overlay, reboot and verify service/Network coexistence. Stop if any prerequisite fails. No complete AOSP build or Production changes. See main record §15.10 / Workstream §1331.
 - Current E2: `E2_KERNEL_ETH1_PRESENT / API30_ETHERNET_AND_USB_HOST_FEATURES_ABSENT / DEFAULT_REGEX_ETH_DIGIT_MATCHES_ETH0_AND_ETH1 / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED`.
+
+
+#### Phase E E2 disposable API30 feature/overlay shim attempt (2026-12-27)
+
+- E2 workflow commit 3399412a235f83fdda2180a7848d3224f2886a41 adds disposable Guest-only adb root/remount, fabricated config_ethernet_iface_regex=eth1, standard Ethernet feature XML injection, reboot and preflight. Run11 #52121090811 queued; no result yet. See main record §15.11 / Workstream §1332.
+- No app/runtime/Production/E4 changes; no full AOSP build, real-device, Armbian or deployment action.
