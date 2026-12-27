@@ -6,11 +6,38 @@ on:
       - "integration/device-finder-mainline"
     paths:
       - "app/src/main/java/com/example/devicefinder/LanP2pProtocol.java"
-      - "app/src/androidTest/**"
+      - "app/src/androidTest/java/com/example/devicefinder/U01ArtProtocolVectorTest.java"
       - "app/src/test/resources/lan_p2p_chat_vectors.json"
       - "app/build.gradle"
+      - "build.gradle"
+      - "settings.gradle"
+      - "gradle.properties"
+      - "gradle/**"
+      - ".github/workflows/u01-art-protocol-vectors.yml"
+  pull_request:
+    branches:
+      - "integration/device-finder-mainline"
+    paths:
+      - "app/src/main/java/com/example/devicefinder/LanP2pProtocol.java"
+      - "app/src/androidTest/java/com/example/devicefinder/U01ArtProtocolVectorTest.java"
+      - "app/src/test/resources/lan_p2p_chat_vectors.json"
+      - "app/build.gradle"
+      - "build.gradle"
+      - "settings.gradle"
+      - "gradle.properties"
+      - "gradle/**"
       - ".github/workflows/u01-art-protocol-vectors.yml"
   workflow_dispatch:
+    inputs:
+      api_target:
+        description: "Select ART API coverage (Push/PR always run both APIs)"
+        type: choice
+        required: true
+        default: both
+        options:
+          - api30
+          - api35
+          - both
 
 permissions:
   contents: read
@@ -23,10 +50,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api-level: [30, 35]
+        api-level: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.api_target == 'api30' && '[30]' || github.event_name == 'workflow_dispatch' && inputs.api_target == 'api35' && '[35]' || '[30,35]') }}
     steps:
       - name: Checkout Integration source
         uses: actions/checkout@v4
+
+      - name: Publish ART API selection metadata
+        shell: bash
+        run: |
+          {
+            echo "## U01 ART protocol scenario"
+            echo
+            echo "- API level: ${{ matrix.api-level }}"
+            echo "- Selection: ${{ github.event_name == 'workflow_dispatch' && inputs.api_target || 'both' }}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
