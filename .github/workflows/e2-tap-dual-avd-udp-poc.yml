@@ -311,6 +311,45 @@ jobs:
             cp "$overlay_dir/overlay-unsigned.apk" "$RUNNER_TEMP/e2-ethernet-eth1-overlay-unsigned.apk"
           }
 
+          wait_for_rebooted_guest() {
+            local serial="$1"
+            local state=""
+            echo "Waiting for rebooted Guest transport: $serial"
+            if timeout --signal=TERM --kill-after=5s 45 "$ADB" -s "$serial" wait-for-device; then
+              state="$(timeout --signal=TERM --kill-after=2s 5 "$ADB" -s "$serial" get-state 2>/dev/null | tr -d '\r' || true)"
+              if [[ "$state" == "device" ]]; then
+                echo "Guest transport recovered without ADB server restart: $serial"
+                return 0
+              fi
+            fi
+
+            echo "Guest did not return online in the first window; requesting transport reconnect."
+            "$ADB" devices -l || true
+            "$ADB" reconnect device || true
+            for _ in $(seq 1 15); do
+              state="$(timeout --signal=TERM --kill-after=2s 5 "$ADB" -s "$serial" get-state 2>/dev/null | tr -d '\r' || true)"
+              if [[ "$state" == "device" ]]; then
+                echo "Guest transport recovered after adb reconnect: $serial"
+                return 0
+              fi
+              sleep 2
+            done
+
+            echo "Guest remains unavailable; restarting host ADB server once."
+            "$ADB" kill-server || true
+            "$ADB" start-server
+            "$ADB" devices -l
+            timeout --signal=TERM --kill-after=5s 180 "$ADB" -s "$serial" wait-for-device
+            state="$(timeout --signal=TERM --kill-after=2s 5 "$ADB" -s "$serial" get-state 2>/dev/null | tr -d '\r' || true)"
+            if [[ "$state" != "device" ]]; then
+              echo "Guest transport did not reach device state after ADB server restart: $serial (state=$state)" >&2
+              "$ADB" devices -l >&2 || true
+              ps -eo pid,stat,args | grep -E '[e]mulator.*(5554|5556)|[q]emu-system' >&2 || true
+              return 1
+            fi
+            echo "Guest transport recovered after host ADB server restart: $serial"
+          }
+
           prepare_guest_ethernet_service() {
             local serial="$1"
             local feature_xml="$RUNNER_TEMP/e2-ethernet-feature.xml"
@@ -332,7 +371,7 @@ jobs:
               fi
               echo "adb remount -R initiated the requested reboot; adb transport exited $remount_r_rc during disconnect. Waiting for the Guest to return."
             fi
-            timeout --signal=TERM --kill-after=5s 300 "$ADB" -s "$serial" wait-for-device
+            wait_for_rebooted_guest "$serial"
             "$ADB" -s "$serial" root
             timeout --signal=TERM --kill-after=5s 30 "$ADB" -s "$serial" wait-for-device
             wait_boot "$serial"
