@@ -68,7 +68,7 @@ public final class E2TapNetworkPathTest {
             for (Network network : manager.getAllNetworks()) {
                 LinkProperties properties = manager.getLinkProperties(network);
                 NetworkCapabilities capabilities = manager.getNetworkCapabilities(network);
-                if (properties == null || !"eth0".equals(properties.getInterfaceName())
+                if (properties == null || !"eth1".equals(properties.getInterfaceName())
                         || capabilities == null) {
                     continue;
                 }
