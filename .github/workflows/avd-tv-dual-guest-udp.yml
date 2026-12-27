@@ -294,7 +294,7 @@ jobs:
           REASON="UDP exchange not completed"
           # Run tcpdump under a stable PID written by the process that execs it.
           # Signal the actual capture process, then wait for its pcap flush/summary.
-          sudo sh -c 'echo "$" > "$1"; exec tcpdump -U -nn -s0 -ni any -w "$2" "udp port 18887"' \
+          sudo sh -c 'echo "$$" > "$1"; exec tcpdump -U -nn -s0 -ni any -w "$2" "udp port 18887"' \
             sh "$RUNNER_TEMP/android-tv-dual-tcpdump.pid" "$RUNNER_TEMP/android-tv-dual-udp.pcap" \
             > "$RUNNER_TEMP/android-tv-dual-tcpdump.log" 2>&1 &
           CAPTURE_WRAPPER_PID=$!
