@@ -202,8 +202,8 @@ jobs:
 
           deadline=$((SECONDS + 240))
           while (( SECONDS < deadline )); do
-            "$ADB" -s "$SENDER" shell ip -o -4 addr show > "$RUNNER_TEMP/sender-ip.txt" 2>&1 || true
-            "$ADB" -s "$RECEIVER" shell ip -o -4 addr show > "$RUNNER_TEMP/receiver-ip.txt" 2>&1 || true
+            "$ADB" -s "$SENDER" shell 'toybox ip -o -4 addr show' > "$RUNNER_TEMP/sender-ip.txt" 2>&1 || true
+            "$ADB" -s "$RECEIVER" shell 'toybox ip -o -4 addr show' > "$RUNNER_TEMP/receiver-ip.txt" 2>&1 || true
             if grep -Eq 'eth1[[:space:]].*inet 192[.]168[.]77[.]111/' "$RUNNER_TEMP/sender-ip.txt" \
               && grep -Eq 'eth1[[:space:]].*inet 192[.]168[.]77[.]112/' "$RUNNER_TEMP/receiver-ip.txt"; then
               break
@@ -213,12 +213,16 @@ jobs:
           # Collect guest and host network evidence before assertions. A failed NIC/IP gate
           # must still leave enough live-state data to distinguish QEMU/TAP from Android
           # Ethernet framework or DHCP configuration failures.
-          "$ADB" -s "$SENDER" shell ip -o link show > "$RUNNER_TEMP/emulator-5554-links.txt" 2>&1 || true
-          "$ADB" -s "$RECEIVER" shell ip -o link show > "$RUNNER_TEMP/emulator-5556-links.txt" 2>&1 || true
-          "$ADB" -s "$SENDER" shell ip -d link show > "$RUNNER_TEMP/emulator-5554-links-detail.txt" 2>&1 || true
-          "$ADB" -s "$RECEIVER" shell ip -d link show > "$RUNNER_TEMP/emulator-5556-links-detail.txt" 2>&1 || true
-          "$ADB" -s "$SENDER" shell cat /sys/class/net/*/address > "$RUNNER_TEMP/emulator-5554-macs.txt" 2>&1 || true
-          "$ADB" -s "$RECEIVER" shell cat /sys/class/net/*/address > "$RUNNER_TEMP/emulator-5556-macs.txt" 2>&1 || true
+          "$ADB" -s "$SENDER" shell 'toybox ip -o link show' > "$RUNNER_TEMP/emulator-5554-links.txt" 2>&1 || true
+          "$ADB" -s "$RECEIVER" shell 'toybox ip -o link show' > "$RUNNER_TEMP/emulator-5556-links.txt" 2>&1 || true
+          "$ADB" -s "$SENDER" shell 'toybox ip -d link show' > "$RUNNER_TEMP/emulator-5554-links-detail.txt" 2>&1 || true
+          "$ADB" -s "$RECEIVER" shell 'toybox ip -d link show' > "$RUNNER_TEMP/emulator-5556-links-detail.txt" 2>&1 || true
+          "$ADB" -s "$SENDER" shell 'for n in /sys/class/net/*; do echo "=== $n ==="; cat "$n/address" "$n/operstate" "$n/flags" 2>&1; done' > "$RUNNER_TEMP/emulator-5554-macs.txt" 2>&1 || true
+          "$ADB" -s "$RECEIVER" shell 'for n in /sys/class/net/*; do echo "=== $n ==="; cat "$n/address" "$n/operstate" "$n/flags" 2>&1; done' > "$RUNNER_TEMP/emulator-5556-macs.txt" 2>&1 || true
+          "$ADB" -s "$SENDER" logcat -b all -d -v threadtime -t 12000 > "$RUNNER_TEMP/emulator-5554-logcat.txt" 2>&1 || true
+          "$ADB" -s "$RECEIVER" logcat -b all -d -v threadtime -t 12000 > "$RUNNER_TEMP/emulator-5556-logcat.txt" 2>&1 || true
+          grep -iE 'EthernetTracker|EthernetNetworkFactory|IpClient|DhcpClient|eth1|NetworkAgent|netd' "$RUNNER_TEMP/emulator-5554-logcat.txt" > "$RUNNER_TEMP/emulator-5554-ethernet-logcat.txt" || true
+          grep -iE 'EthernetTracker|EthernetNetworkFactory|IpClient|DhcpClient|eth1|NetworkAgent|netd' "$RUNNER_TEMP/emulator-5556-logcat.txt" > "$RUNNER_TEMP/emulator-5556-ethernet-logcat.txt" || true
           "$ADB" -s "$SENDER" shell dumpsys ethernet > "$RUNNER_TEMP/emulator-5554-ethernet.txt" 2>&1 || true
           "$ADB" -s "$RECEIVER" shell dumpsys ethernet > "$RUNNER_TEMP/emulator-5556-ethernet.txt" 2>&1 || true
           "$ADB" -s "$SENDER" shell dumpsys connectivity > "$RUNNER_TEMP/sender-connectivity.txt" 2>&1 || true
@@ -261,6 +265,10 @@ jobs:
             cat "$RUNNER_TEMP/emulator-5554-ethernet.txt"
             echo "=== Receiver Ethernet ==="
             cat "$RUNNER_TEMP/emulator-5556-ethernet.txt"
+            echo "=== Sender Ethernet logcat ==="
+            cat "$RUNNER_TEMP/emulator-5554-ethernet-logcat.txt"
+            echo "=== Receiver Ethernet logcat ==="
+            cat "$RUNNER_TEMP/emulator-5556-ethernet-logcat.txt"
             echo "=== Sender Connectivity ==="
             cat "$RUNNER_TEMP/sender-connectivity.txt"
             echo "=== Receiver Connectivity ==="
@@ -418,6 +426,12 @@ jobs:
             ${{ runner.temp }}/emulator-5556-ethernet.txt
             ${{ runner.temp }}/emulator-5554-links.txt
             ${{ runner.temp }}/emulator-5556-links.txt
+            ${{ runner.temp }}/emulator-5554-links-detail.txt
+            ${{ runner.temp }}/emulator-5556-links-detail.txt
+            ${{ runner.temp }}/emulator-5554-macs.txt
+            ${{ runner.temp }}/emulator-5556-macs.txt
+            ${{ runner.temp }}/emulator-5554-ethernet-logcat.txt
+            ${{ runner.temp }}/emulator-5556-ethernet-logcat.txt
             ${{ runner.temp }}/android-tv-adb-devices-sender.txt
             ${{ runner.temp }}/android-tv-adb-devices-receiver.txt
             ${{ runner.temp }}/android-tv-adb-devices-all.txt
