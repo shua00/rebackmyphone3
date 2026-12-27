@@ -92,7 +92,7 @@
 
 | ID | 级别 | 当前结论 | 当前处置/下一步 |
 |---|---|---|---|
-| U01 | HIGH | Android API30/34 JSON canonicalization 对斜杠转义与 Python 默认 JSON 字节不同；URL 等消息字段可能导致 HMAC 输入字节不一致；非 BMP 扩展键排序也需跨端固定 | `PROTOCOL_CANONICALIZATION`；API30/35 ART + Python 双向 golden vectors |
+| U01 | HIGH / PARTIALLY_FIXED | Integration Java serializer 已修正 slash escaping 与非 BMP key code-point 排序，并通过共享六类 v2 wire/HMAC vectors；ART API30/API35 仍未执行 | 保留 OPEN：增加 ART API30/API35↔Python 双向 vectors，并补齐 quote/backslash/C0、malformed UTF-8、duplicate-key policy |
 | U02 | HIGH | server2 用户指定未知 IP 时，空 fixed Peer 集合可能退化为全接口/全网广播，扩大目标范围 | 当前源码确认；保留原始 IP 目标意图，定向发现或明确失败；当前 HEAD loopback 回归待补 |
 | U03 | MEDIUM | Python Fragment Session 注释称 completed tombstone，但实际 TTL 未延长；过期后重放尾片会创建不完整 Session，无法恢复最终 ACK | 当前源码确认；超过 TTL 的 final-ACK replay regression |
 | U04 | MEDIUM | Python Fragment Session 数量/字节预算全局 COUNT/SUM，不按 Peer/receiver scope 公平隔离 | 当前源码确认；按 Peer/Scope 配额和公平性测试 |
@@ -119,9 +119,9 @@
 | U25 | LOW | NetworkEventFilter Map 各自最多 32 项；事件合并/PathVersion 去重，额外 reconcile 有界 | 低优先级性能监测 |
 | U26 | TEST_CANDIDATE | Audit 分支 Android Fragment receive 测试比当前多 7 项跨 Path/并发/迟到尾片场景 | 适配当前接口后优先 test-only 吸收 |
 | U27 | MEDIUM | Pairing ReplayGuard 256 全局槽位、120s TTL；TCP Transport 在 Host 活动会话准入前消耗槽位；三个生产类 Blob 与 Audit 完全相同 | Audit Run `50198652198` 6/6 loopback；当前 HEAD 需重跑，先做会话准入/身份验证再占容量 |
-| U28 | MEDIUM | Python Worker due Peer 查询与 known Peer snapshot 分开；endpoint/status/lease 可在两次查询间变化，后续直接使用当前 endpoint | 与 U06/U07/U08 同批，原子 Peer/Path/Lease provenance snapshot |
+| U28 | MEDIUM / CLOSED_ON_INTEGRATION | due-Peer/known-Peer 两次读取不再直接授权 egress；每个目标经 immutable RecoverySnapshot + final Route/Lease/target CAS | BC-06D/F exact-SHA CI 与 Windows/Linux race evidence 通过；ZTE→Rescue2 field final-ACK remains separately UNVERIFIED; BC-07B/U39/U08 remain separate |
 | U29 | NOT_CONFIRMED | 两端 duplicate JSON key 都 last-key-wins；改变字段不重签名会两端都拒绝 | 非已证实认证绕过 |
-| U30 | TEST_CANDIDATE | Audit 有六类跨语言 codec 固定向量：hello/ack/message/chat ack/fragment/fragment ack，未知扩展字段参与 HMAC | test-only 候选；适配 API30/35 双端 |
+| U30 | ADOPTED_SHARED_TEST_ASSET | 六类 v2 packet vectors 已合并为 Python/Android 共用 fixture，逐字节比较 wire/HMAC 并验证 v2-only 拒绝路径 | Python + Robolectric Android exact-SHA CI pass；ART API30/API35 remains U01 residual |
 | U31 | LOW | FileLogger CR/LF 编码不覆盖全部控制字符；Rescue2 diag 字面替换需实测真实控制字符 | 日志卫生/隐私硬化；不宣称已脱敏 |
 | U32 | TEST_CANDIDATE | Android Fragment 跨 Path、最终 ACK 恢复、并发 commit、517 片完整提交等候选测试 | 前六项优先适配；性能项单独基准 |
 | U33 | LOW | PSK overload 多为防御性硬化，当前无生产调用触发证据 | 可保留，不阻塞主线 |
@@ -1473,7 +1473,7 @@ Disposition:
 - U24: local READY bit is not authorization; Runtime Lease/Owner gate remains authoritative.
 - U25: event maps bounded and callback bursts coalesced; bounded reconcile overhead.
 - U29: duplicate JSON keys are last-key-wins on both sides; no authentication bypass shown.
-- U30: six cross-language codec packet-type vectors are test-only candidate; preserve.
+- U30: six packet-type vectors are now adopted as a shared Python/Android fixture with exact wire/HMAC checks; Robolectric/Python pass, ART API30/API35 remains under U01.
 - U33: PSK overload defensive hardening; no production callsite evidence.
 - U34: non-P256 JCA provider rejection has JVM evidence, ART/OEM test pending.
 - U35: per-fragment ACK schema PRAGMA measured about 0.165ms/ACK; low performance risk.
@@ -1867,7 +1867,9 @@ Current blobs:
 6. Android API30 + API35 实际运行时和 Python 互相 encode/decode，逐字节 canonical bytes 与 HMAC 都一致。
 7. 负向：unpaired surrogate、fractional/NaN/Infinity/out-of-range number、malformed UTF-8、duplicate keys policy。
 
-结论：`U01 / HIGH / CURRENT_SOURCE_CONFIRMED / CROSS_LANGUAGE_GOLDEN_TEST_MISSING`。这是协议兼容/消息可靠性问题，不是已证明的 HMAC authentication bypass。
+历史审计结论：`U01 / HIGH / CURRENT_SOURCE_CONFIRMED / CROSS_LANGUAGE_GOLDEN_TEST_MISSING`（当时状态）。这是协议兼容/消息可靠性问题，不是已证明的 HMAC authentication bypass。
+
+**Current disposition (2026-12-27; supersedes only the test-missing status above):** Integration commits `f8a9b5e0` and `cd9650f1` corrected Java code-point key ordering and slash escaping. Shared fixture `app/src/test/resources/lan_p2p_chat_vectors.json` now covers all six v2 packet types, URL/script slash sequences, Chinese/newline and U+E000/U+10000 mixed extension keys; Python and Robolectric Android independently encode/decode the same exact wire/HMAC bytes. v1-tagged chat and legacy plaintext are rejected by the v2-only decoder. Exact tested HEAD `0eb79f960a584c5a3b7b9048c848d745f92f14e0`, Run #52087552403: Android 720/720 and Python 688 passed/1 skipped. The Android vector test uses Robolectric, not ART; API30/API35 ART vectors, quote/backslash/all C0 controls, malformed UTF-8 and duplicate-key policy remain open. U01 is therefore `PARTIALLY_FIXED / ART_VALIDATION_OPEN`, not closed.
 
 
 ---
@@ -2746,3 +2748,13 @@ The second-pass checkpoint is `docs/repair-reviews/DEVICE_FINDER_44_BRANCH_SECON
 The 42-branch compare table, verified edges, provisional branch classes, and Pass B currentization queue are recorded in the second-pass checkpoint. The checkpoint is the current source for the refreshed structural snapshot; this section does not claim all 42 branches' feature semantics are fully closed.
 
 No runtime/test/workflow changes or merge/promotion/deployment/device operations were performed.
+
+
+## 29. BC-06F cross-platform closeout and U01/U28/U30 audit/field cross-map — 2026-12-27
+
+- Exact Integration HEAD `0eb79f960a584c5a3b7b9048c848d745f92f14e0`; Build Run #52087552403: 14/14 jobs SUCCESS. Android 105 suites/720 tests; Python 688 pass/1 skip; Windows/Linux selected simulator and BC-06D race suites pass.
+- U28's original two-read Peer/endpoint TOCTOU is closed at the fixed-target authorization boundary by the per-target immutable RecoverySnapshot and final exact Route/Path/Lease/Outbox/target/retry/bitmap transaction. All three Python service wrappers carry the exact route token into core dispatch. This does not close BC-07B worker polling/Stop lifecycle, U39 observation ordering or U08 peer-type semantics.
+- U30's six packet-kind vectors are adopted as a shared fixture and pass Python + Robolectric Android exact wire/HMAC tests. This is stronger than the former test-only candidate but not actual ART API30/API35 proof.
+- U01's two confirmed canonicalization defects are fixed in Integration Java: slash escaping and Unicode code-point key ordering. Shared tests include slash/script text, Unicode/newline and mixed BMP/non-BMP extension keys. Keep U01 PARTIALLY_FIXED until ART API30/API35 execution and remaining quote/backslash/control/UTF-8/duplicate-key policy tests are supplied.
+- Field cross-map: prior ZTE→Rescue2 long-message missing-final-ACK sample remains unresolved/UNVERIFIED; this batch has no current installed server/APK identity or post-change field trace. AVD Gate 1 is controlled API30 evidence, not OEM/Armbian evidence.
+- Resource boundary: no new runtime idle work primitive or energy claim; no device/battery measurement. Production remains untouched; PR #17/#19 remain Draft/Open/Unmerged.

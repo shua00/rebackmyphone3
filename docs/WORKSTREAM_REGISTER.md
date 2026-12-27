@@ -1285,3 +1285,20 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **Energy/resource:** no new production worker/thread/timer/polling/scan/socket/Listener/multicast or wake lock; no idle/battery measurement or near-zero-energy claim. Pre-gate attempt reservation may remain charged after a stale-route rejection; SQLite remains outside Path Gate.
 - **Non-actions:** Production runtime untouched/unpromoted; PR #17/#19 remain Draft/Open/Unmerged; no merge, deployment, APK installation, physical-device or Armbian operation. OEM field evidence remains outstanding.
 - **Next:** BC-06F cross-platform race/closeout and audit/field cross-map; U28 stays OPEN until BC-06F closeout.
+
+
+## 1320. BC-06F cross-platform race, protocol-vector and audit/field closeout — 2026-12-27
+
+- **Status:** BC-06F COMPLETE on Integration only. U28 recovery-authorization finding is CLOSED on Integration at the code/CI layer. U01 remains PARTIALLY_FIXED / ART_VALIDATION_OPEN; U30's six-type test asset is adopted.
+- **Exact tested Integration HEAD:** `0eb79f960a584c5a3b7b9048c848d745f92f14e0`; Build Run [#52087552403](https://github.com/shua00/rebackmyphone3/actions/runs/52087552403) completed **14/14 jobs SUCCESS**.
+- **Android:** 105 suites / 720 tests / 0 failures / 0 errors / 0 skips (artifact `17967701335`). Includes two shared Python/Android protocol vector tests. They run under Robolectric, not actual ART API30/API35.
+- **Python:** 688 passed / 1 skipped on Ubuntu. Windows/Linux selected cross-platform evidence: three-node simulator 57/57 each; BC-06D concurrency 2/2 each; Rescue2 reference model, RS/CH minimal packages and Windows socket binding passed. Full 688-test Python suite was not run on Windows.
+- **E4:** exact-HEAD dual-AVD direct UDP smoke passed with sender echo success on attempt 1 and receiver echo/DONE; diagnostics artifact `17967900268`. Separate Gate 1 Run #52085010794 passed on parent SHA `cd9650f19ec10646e75cd982db4a12c8bea0022d`; only later delta is the ADB-timeout workflow wrapper, so record Gate 1 as runtime/test-source-equivalent, not exact full-HEAD evidence. Gate 1 confirms two 2700-character production deliveries, complete ACK bitmaps, receiver restart recovery, durable Inbox commits, Wi-Fi loss/recovery and callback-burst stability.
+- **Build:** Debug and slim Release APK builds succeeded; APK artifact `17967695986`. Android E4 process/SQLite artifact `17967422266`.
+- **Cross-platform races:** same immutable RecoverySnapshot concurrent retry admission allows only one send/attempt; an eight-datagram flight serializes ACK and Route updates until commit. Synthetic writer-hold/ACK-wait/Route-wait metrics (ms): Linux 152.17/230.40/192.14; Windows 176.96/204.31/303.81. These are test contention proxies, not production latency or energy.
+- **Protocol vectors:** six v2 packet types now share one fixture and exact wire/HMAC bytes; slash and BMP/non-BMP key sorting defects corrected in Java. v1-tagged chat and legacy plaintext are rejected by the v2-only decoder. U01 still requires actual ART API30/API35 vector runs and remaining quote/backslash/control/UTF-8/duplicate-key edge coverage; do not close U01.
+- **Audit/field map:** U28's stale due-Peer/known-Peer TOCTOU no longer authorizes sends because each target is re-read as an immutable RecoverySnapshot and final Route/Lease/target CAS is required. BC-07B worker lifecycle, U39 ingress observation ordering and U08 peer-type semantics remain separate. ZTE→Rescue2 final-ACK field issue remains unverified and separate; no device/server post-change evidence.
+- **Energy:** no new runtime idle-work primitive; no battery measurement or near-zero-energy claim. OEM STA/AP/VPN/roaming/power-management behavior remains outside AVD proof.
+- **Non-actions:** Production runtime untouched; PR #17/#19 remain Draft/Open/Unmerged; no merge, deployment, APK installation, Armbian or physical-device operation.
+- **Next:** treat U01 ART/API30/API35 protocol validation and the unresolved field trace as separate follow-ups; do not reopen completed BC-06C/D/E/F implementation without new evidence.
+

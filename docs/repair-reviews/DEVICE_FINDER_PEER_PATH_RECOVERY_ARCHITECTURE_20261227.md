@@ -1,7 +1,7 @@
 # Peer×Path Recovery Authorization Architecture — 2026-12-27
 
 **Work batch:** BC-06 / U28  
-**Status:** APPROVED DESIGN BASELINE — IMPLEMENTATION IN PROGRESS  
+**Status:** BC-06A–F IMPLEMENTED/VERIFIED ON INTEGRATION; U28 CLOSED ON INTEGRATION. U01 ART API30/API35 parity and OEM field validation remain open.  
 **Authority:** `integration/device-finder-mainline`  
 **Scope:** Python LAN P2P route persistence/recovery dispatch and the Android final target-dispatch gate.  
 **Not in scope:** U39 observation ordering (BC-07A), Python recovery worker Event/deadline/Stop lifecycle (BC-07B), U08 ACK Peer-type handling, Stage-0 E2E/shutdown (BC-08), whole-branch PR #19 absorption, Production promotion, deployment, APK installation, or physical-device operation.
@@ -644,3 +644,52 @@ No new runtime primitive is required: reuse the existing Path Read/Write Gate, R
 - Production runtime remains unchanged. Production file blobs remain distinct from Integration: `TrackingService.java` `b344abf59ad1f6529a3a9cb7ab04fe23dc4a1a03`; `LanChatPathDatagramSender.java` `8ad34ea00bd2816c2b483f417d0aed2d3b88c125`; `LanChatPathRegistry.java` `8b39a146f8e716daf65d0489be332a3a5fa27b99`.
 - PR #17 and #19 remain Draft/Open/Unmerged. No Production runtime promotion, PR merge/closure, deployment, APK installation, physical-device action or Armbian smoke occurred. OEM RF, multi-interface STA/AP/VPN, OEM power-management and field evidence remain outstanding.
 - **Next dependency:** BC-06F cross-platform race/closeout and audit/field cross-map. U28 remains OPEN until BC-06F and the required closeout evidence are complete.
+
+
+## 16.9 BC-06F cross-platform integration, protocol vectors and closeout — 2026-12-27
+
+**Status: BC-06F COMPLETE ON INTEGRATION ONLY. U28 recovery-authorization finding is closed on Integration with CI evidence and explicit field cross-map. This does not close U01's remaining ART-version test gap or the separate OEM field issues.**
+
+### Exact tested baseline and CI
+
+- Tested Integration HEAD: `0eb79f960a584c5a3b7b9048c848d745f92f14e0`.
+- Canonical Java/Python serializer fix commits: `f8a9b5e019d340ea9cfa4fe50b68583cf243c8bf` (Unicode code-point key comparator) and `cd9650f19ec10646e75cd982db4a12c8bea0022d` (Python-compatible slash escaping). Final HEAD commit `0eb79f960a584c5a3b7b9048c848d745f92f14e0` changes only `.github/workflows/build.yml` to bound ADB execution.
+- Exact-SHA Build Run [#52087552403](https://github.com/shua00/rebackmyphone3/actions/runs/52087552403): **14/14 jobs terminal SUCCESS; 0 failures; 0 cancellations**.
+- Android unit report artifact `17967701335`: **105 suites / 720 tests / 0 failures / 0 errors / 0 skips**. The two new `LanP2pProtocolCrossLanguageVectorTest` tests passed. This test class uses Robolectric; it is not an ART/API30 or ART/API35 execution.
+- Python: **688 passed / 1 existing skipped** on Ubuntu. The full 688-test suite was not run on Windows. Selected cross-platform suites did run on both Windows and Linux: three-node simulator 57/57 each; BC-06D contention tests 2/2 each; Rescue2 reference model and RS/CH minimal-package jobs; Windows socket binding.
+- Android Debug and slim Release APK builds succeeded. E4 process/SQLite job passed its two required independent-process/SQLite cases; unrelated instrumentation classes were intentionally skipped by that focused job.
+- Dual-AVD direct UDP smoke ran on the exact tested HEAD: both instrumentation roles returned `OK (1 test)`; sender emitted `SENDER_ECHO_OK` on its first attempt, receiver emitted `RECEIVED_AND_ECHOED` and `RECEIVER_DONE`. Diagnostics artifact: `17967900268`.
+- Separate production E4 Gate 1 Run [#52085010794](https://github.com/shua00/rebackmyphone3/actions/runs/52085010794) passed on parent SHA `cd9650f19ec10646e75cd982db4a12c8bea0022d`. The only delta to the final tested HEAD is the ADB-timeout-only `.github/workflows/build.yml` commit; runtime and test sources are unchanged. Treat Gate 1 as runtime/test-source-equivalent evidence, not exact full-HEAD evidence. Its logs prove two independent API30 AVDs, two 2700-character messages with full fragment ACK bitmaps, receiver restart recovery, durable Inbox commits, ACK after Lease revoke, Wi-Fi loss/recovery and callback-burst stability.
+- The cancelled earlier Build Run `52085010766` remains a historical cancelled attempt; it is superseded for current acceptance by exact-SHA Run `52087552403`, not rewritten as a pass.
+
+### ADB harness correction
+
+- Commit `0eb79f960a584c5a3b7b9048c848d745f92f14e0` changes only the Build workflow's dual-AVD smoke harness. All ADB invocations in that step now pass through a bounded wrapper: default 45s, instrumentation 100s, APK install 120s, logcat/dumpsys 12s, emulator kill 8s, and device boot wait 300s. This prevents a completed guest instrumentation process from leaving an unbounded host-side ADB client.
+- The wrapper's Bash syntax was independently checked with `bash -n`; the exact-SHA CI then exercised it and completed all jobs. No production Android/Python runtime code was changed by this harness repair.
+
+### Cross-platform RecoverySnapshot/Route authorization evidence
+
+- Current `lan_p2p_core.py` blob: `3a025545d6cadb609f00cf72be546b57ea5cac05`. `load_recovery_snapshot()` reads one immutable Outbox/target/Route candidate; `_dispatch_recovery_packets()` performs final transactional Route/Path/Lease/Outbox/target/retry/latest-bitmap revalidation and Path-bound egress.
+- Service wrapper blobs: `server2.py` `bb4d3b149cb418f473e959966de44e520028f3a1`; `rescue2.py` `bcabe8e6d8b2ac0b13fa1a9e7c967edc6bd96ecd`; `chat.py` `e2ff91331f5c66125b0c7bd46813c153f80ee582`. Their fixed-target short/fragment/retry call sites pass the exact target row as `path_token`; core dispatch re-snapshots and validates it before send.
+- Cross-platform race test file `tests/test_bc06d_recovery_concurrency.py` runs on both Windows and Linux. It proves an eight-datagram bounded flight blocks concurrent ACK and Route mutations until commit, and that two concurrent dispatches from the same immutable snapshot charge/send at most one retry.
+- Synthetic lock metrics (writer-hold proxy / ACK wait / Route-update wait, ms): Linux **152.17 / 230.40 / 192.14**; Windows **176.96 / 204.31 / 303.81**. The fake first egress is deliberately blocked; these are bounded test contention measurements, not production network latency, battery or idle-energy measurements.
+- Android BC-06E final sender RouteBinding tests are included in the 720-test exact-SHA Android unit report. They cover exact target/endpoint/Listener/socket/generation/PathVersion/Owner/fingerprint, expiry/suppression, both Path Gate race orderings, no-binding no-send and real Path-A→fresh Path-B integration.
+- U28's original due-Peer versus known-Peer snapshot TOCTOU is closed at the send-authorization boundary: the outer due query is only a candidate; no endpoint from that stale candidate authorizes egress. Each target is re-read as an immutable RecoverySnapshot and the final Route/Lease/target token is revalidated transactionally immediately before the bounded flight. BC-07B worker wait/scan lifecycle, U39 ingress-observation ordering and U08 Peer-type handling remain separate work; they are not silently absorbed into U28.
+
+### U01 / U30 protocol audit cross-map
+
+- Shared fixture: `app/src/test/resources/lan_p2p_chat_vectors.json` blob `28fb3259f8d4a2a657f5484fecdb4358dcca1703`; six v2 packet kinds: `peer.hello`, `peer.ack`, `chat.message`, `chat.ack`, `chat.fragment`, `chat.fragment.ack`. It includes Chinese/Unicode punctuation/newline, URL and `</script>` slash sequences, and mixed BMP U+E000/non-BMP U+10000 extension keys participating in HMAC.
+- Python test blob `e801a39988e2a64f3788e9326d9eacf0d394b39a`; Android test blob `7b79e4029e5ded1c7941a2a0f409452a2cd0d041`; Android protocol blob `be138f3504fda65fc2d984fc066e74de477241c9`. Each side independently encodes to the shared exact wire bytes and decodes those bytes; both sides reject a v1-tagged chat envelope and legacy plaintext on the v2-only decoder path.
+- The Java canonical serializer now sorts keys by Unicode code point rather than UTF-16 code unit and removes `\/` slash escaping to match Python `json.dumps(ensure_ascii=False)`. HMAC derivation/domain separation, packet fields, v2 version and Python production codec were not changed.
+- **U30:** the six packet-type test asset is now adopted as a shared fixture and exercised by Python + Android unit tests; it is no longer merely an unabsorbed candidate.
+- **U01:** the confirmed slash and non-BMP key-order serializer defects are corrected in Integration and covered by the shared vectors. U01 remains **PARTIALLY_FIXED / ART_VALIDATION_OPEN** because the Android vector test uses Robolectric, not actual ART API30/API35. The current fixture also does not yet exhaust quote/backslash/all C0 control escapes, malformed UTF-8 and duplicate-key policy. Do not claim full U01 closure or an authentication bypass.
+- This is byte-level codec evidence against one shared fixture, not a live Android↔Python LAN deployment test. The separate API30 Gate 1 verifies production Android↔Android delivery; it does not substitute for API30/API35 ART↔Python protocol vectors.
+
+### Audit and field cross-map / non-promotion
+
+- U28 code authorization is closed on Integration only. The related field record remains separate: the previously audited ZTE→Rescue2 long-message sample still lacks a field-confirmed final ACK for the Rescue2 target; no current installed-server/APK identity or post-change field trace was supplied in this batch. Do not infer that this field issue is fixed by simulator/AVD CI.
+- OEM STA/AP, VPN, hotspot, roaming, OEM power-management and idle-energy measurements remain unverified. The AVD tests use a controlled Wi-Fi topology and do not model OEM multi-interface routing.
+- No new runtime worker, timer, polling, scan, socket, Listener, multicast lock or wake lock was added by BC-06F. The ADB timeout wrapper is CI-only. No battery measurement; no near-zero-energy claim.
+- Production branch remains separate; no Production runtime change, PR merge/closure, deployment, APK installation, Armbian operation or physical-device action. PR #17/#19 remain Draft/Open/Unmerged.
+- **Exit:** BC-06F is COMPLETE on Integration with exact-SHA CI and explicit audit/field cross-map. U28 is CLOSED on Integration at the code/CI authorization layer; field validation remains open as a separate evidence item. U01 remains partially fixed and open for ART/edge-case parity.
+
