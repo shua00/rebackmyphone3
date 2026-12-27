@@ -699,7 +699,7 @@ This document remains the detailed implementation contract for BC-06 Peer×Path 
 - `docs/UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING.md`: project-wide Network Awareness, Route Registry, Selector, transport separation and staged acceptance.
 - `docs/TRACKING_SERVICE_OWNERSHIP_AND_LIFECYCLE.md`: Android Service lifecycle, ownership and orchestration boundaries.
 - `docs/GOVERNANCE_MASTER.md` and `docs/WORKSTREAM_REGISTER.md`: current state, evidence, authorization and next-work sequencing.
-- `docs/repair-reviews/DEVICE_FINDER_LAN_P2P_G0_G1_ARCHITECTURE_AUDIT_20261227.md`: G0/G1 static architecture map and TrackingService future refactor boundary.
+- Production authority branch `feature/lan-p2p-v2-only`: [G0/G1 static architecture map and TrackingService future refactor boundary](https://github.com/shua00/rebackmyphone3/blob/feature/lan-p2p-v2-only/docs/repair-reviews/DEVICE_FINDER_LAN_P2P_G0_G1_ARCHITECTURE_AUDIT_20261227.md).
 
 BC-06 does not overturn the overall architecture. It makes the trusted route and reliable-dispatch boundary concrete: Peer Identity is distinct from Path and Endpoint; Peer×Path RouteBinding is the only trusted route authorization; OS ingress Path metadata is local/non-wire evidence; RecoverySnapshot is only a candidate snapshot; final dispatch revalidates exact Route/Path/Lease/target/outbox/ACK state; ACK ingress, attempt and successful-egress provenance remain separate.
 
