@@ -149,6 +149,11 @@ jobs:
             > "$RUNNER_TEMP/android-tv-emulator.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/android-tv-emulator.pid"
 
+          # Capture host-side packet evidence before the Guest starts.
+          sudo timeout --signal=INT 240 tcpdump -U -ni brdftv -e -vvv -w "$RUNNER_TEMP/android-tv-single-tap.pcap" 'ether host 52:54:00:12:34:57 or udp port 67 or 68' > "$RUNNER_TEMP/android-tv-single-tap-tcpdump.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/android-tv-single-tap-tcpdump.pid"
+          sudo ip -s link show tapdftv0 > "$RUNNER_TEMP/android-tv-tap-before.txt" 2>&1 || true
+          sleep 2
           if ! timeout --signal=TERM --kill-after=5s 300 "$ADB" -s emulator-5554 wait-for-device; then
             REASON="ADB transport did not become ready"
           else
@@ -164,6 +169,36 @@ jobs:
             if [[ "$booted" != true ]]; then
               REASON="Android TV Guest did not complete boot"
             else
+              # Prove ADB identity and capture Guest-side NIC/kernel/framework state.
+              {
+                echo "=== ADB serial ==="
+                "$ADB" -s emulator-5554 get-serialno 2>&1 || true
+                echo "=== AVD identity ==="
+                "$ADB" -s emulator-5554 shell getprop ro.boot.qemu.avd_name 2>&1 || true
+                "$ADB" -s emulator-5554 shell getprop ro.boot.serialno 2>&1 || true
+                "$ADB" -s emulator-5554 shell settings get secure android_id 2>&1 || true
+                echo "=== Boot identity ==="
+                "$ADB" -s emulator-5554 shell getprop sys.boot_completed 2>&1 || true
+              } > "$RUNNER_TEMP/android-tv-guest-identity.txt" 2>&1
+              "$ADB" -s emulator-5554 shell ip -d link show > "$RUNNER_TEMP/android-tv-links-detailed.txt" 2>&1 || true
+              "$ADB" -s emulator-5554 shell cat /proc/net/dev > "$RUNNER_TEMP/android-tv-proc-net-dev.txt" 2>&1 || true
+              "$ADB" -s emulator-5554 shell sh -c 'for f in /sys/class/net/*/address; do echo "$f: $(cat "$f")"; done' > "$RUNNER_TEMP/android-tv-interface-macs.txt" 2>&1 || true
+              "$ADB" -s emulator-5554 shell dmesg > "$RUNNER_TEMP/android-tv-dmesg.txt" 2>&1 || true
+              "$ADB" -s emulator-5554 logcat -b all -d > "$RUNNER_TEMP/android-tv-logcat-all.txt" 2>&1 || true
+              # Capture the exact emulator process arguments and host TAP/bridge counters.
+              {
+                echo "=== Emulator PID ==="
+                cat "$RUNNER_TEMP/android-tv-emulator.pid"
+                echo "=== Emulator command line ==="
+                pid="$(cat "$RUNNER_TEMP/android-tv-emulator.pid")"
+                if [[ -r "/proc/$pid/cmdline" ]]; then tr '\0' ' ' < "/proc/$pid/cmdline"; echo; else echo "process cmdline unavailable"; fi
+                echo "=== Matching QEMU/emulator processes ==="
+                ps -eo pid,ppid,args | grep -E '[e]mulator|[q]emu-system'
+                echo "=== TAP stats ==="
+                sudo ip -s link show tapdftv0
+                echo "=== Bridge ports ==="
+                sudo bridge link show
+              } > "$RUNNER_TEMP/android-tv-host-qemu-network.txt" 2>&1
               "$ADB" -s emulator-5554 shell pm list features > "$RUNNER_TEMP/android-tv-features.txt" 2>&1 || true
               "$ADB" -s emulator-5554 shell service list > "$RUNNER_TEMP/android-tv-services.txt" 2>&1 || true
               "$ADB" -s emulator-5554 shell dumpsys ethernet > "$RUNNER_TEMP/android-tv-ethernet.txt" 2>&1 || true
@@ -294,6 +329,12 @@ jobs:
             ip -d link show
             echo "=== DHCP ==="
             cat "$RUNNER_TEMP/android-tv-dnsmasq.log" 2>/dev/null || true
+            echo "=== TAP final stats ==="
+            sudo ip -s link show tapdftv0 2>/dev/null || true
+            sudo bridge link show 2>/dev/null || true
+            sudo kill -INT "$(cat "$RUNNER_TEMP/android-tv-single-tap-tcpdump.pid")" 2>/dev/null || true
+            echo "=== TAP packet capture log ==="
+            cat "$RUNNER_TEMP/android-tv-single-tap-tcpdump.log" 2>/dev/null || true
             echo "=== Emulator tail ==="
             tail -n 250 "$RUNNER_TEMP/android-tv-emulator.log" 2>/dev/null || true
           } > "$RUNNER_TEMP/android-tv-cleanup-diagnostics.txt" 2>&1
@@ -308,6 +349,16 @@ jobs:
           path: |
             ${{ runner.temp }}/android-tv-sdk-packages.txt
             ${{ runner.temp }}/android-tv-host-topology.txt
+            ${{ runner.temp }}/android-tv-guest-identity.txt
+            ${{ runner.temp }}/android-tv-links-detailed.txt
+            ${{ runner.temp }}/android-tv-proc-net-dev.txt
+            ${{ runner.temp }}/android-tv-interface-macs.txt
+            ${{ runner.temp }}/android-tv-dmesg.txt
+            ${{ runner.temp }}/android-tv-logcat-all.txt
+            ${{ runner.temp }}/android-tv-host-qemu-network.txt
+            ${{ runner.temp }}/android-tv-single-tap.pcap
+            ${{ runner.temp }}/android-tv-single-tap-tcpdump.log
+            ${{ runner.temp }}/android-tv-tap-before.txt
             ${{ runner.temp }}/android-tv-features.txt
             ${{ runner.temp }}/android-tv-services.txt
             ${{ runner.temp }}/android-tv-ethernet.txt
