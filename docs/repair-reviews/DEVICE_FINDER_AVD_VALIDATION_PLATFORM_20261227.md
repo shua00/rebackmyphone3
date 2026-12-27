@@ -836,3 +836,14 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - **可保留资产：** Host TAP/namespace 能力预检、双 AVD 创建、唯一 MAC、静态 DHCP 分配、Instrumentation 编译和静态 RRO 构建/签名均有独立价值；但本轮没有端到端 Guest TAP 网络证明。后续若继续 E2，先评估无需 Guest reboot/system injection 的预置 Ethernet-capable system image 或其他明确支持第二 Android Ethernet Network 的平台；必须先证明 EthernetService 与 eth1 Network 可用，再投入 UDP 数据面。不得把 Host relay 当作 Guest-to-Guest LAN 证据。
 - **最终状态：** E2_HOST_TAP_NAMESPACE_PREFLIGHT_PASS / E2_DUAL_AVD_CREATED / E2_TAP_SECOND_GUEST_NO_CARRIER / API30_SYSTEM_INJECTION_STOPPED / GUEST_ADB_RECONNECT_FAILED / ETHERNET_SERVICE_NOT_VERIFIED / NETWORK_BINDING_NOT_TESTED / UDP_NOT_TESTED。
 - **范围/能耗：** disposable CI only；无成功的 Guest system file injection，无 app/runtime/Production/E4/真实设备/Armbian/部署操作；无手机常驻 timer/polling/scan/listener 或能耗测量。
+
+
+### 15.23 Run19 后的预置镜像候选评估：AAOS 不能直接视为 Ethernet 解决方案（2026-12-27）
+
+- Android 官方 Automotive Emulator 文档列出 API30 x86_64 Automotive with Play Store system image；也列出 API32、API35 Automotive images。但官方文档没有承诺这些 images 提供 Android Ethernet transport、EthernetService 或 eth1 管理能力。
+- AOSP Android 11 SystemServer 的一个正式源码版本明确在 isEmulator 为 true 时不启动 EthernetService，注释原因是避免与 QEMU SLIRP 在 eth0 上冲突。因此，单纯把当前 API30 Google APIs image 换成 API30 Automotive image，并不能据此推断 EthernetService 会启动。
+- 另一 Android 11 mainline-extservices 源码分支使用 PackageManager FEATURE_ETHERNET 或 FEATURE_USB_HOST 条件启动 EthernetService，说明启动策略存在分支差异；但不能把该分支行为直接套用到 Google 发布的 Automotive image。
+- Android EthernetTracker 本身支持多个匹配 config_ethernet_iface_regex 的接口；因此下一候选的关键不是“是否 AAOS”，而是目标预置 image 是否同时满足：SystemServer 确实启动 EthernetService、FEATURE_ETHERNET/USB_HOST 状态符合启动条件、资源中 eth regex 覆盖 eth1、eth1 出现后能注册独立 TRANSPORT_ETHERNET Network。
+- **下一步仅做静态可行性审计：** 对可公开获取的 API32/API35 Automotive image 包元数据、AOSP 对应版本 SystemServer 启动条件和资源配置做比对；只有找到明确的 image/source 证据后，才提议一次 disposable CI boot-only probe。不得启动 Guest system injection、不得改写 system 分区、不得开始 UDP 数据面。
+- **来源：** Android Automotive Emulator image availability: https://developer.android.com/training/cars/testing/emulator ; Android 11 emulator EthernetService guard: https://android.googlesource.com/platform/frameworks/base/%2B/f62d690b00c3808496e6a5c35f3942c78fbb15d5/services/java/com/android/server/SystemServer.java ; Android 11 mainline-extservices feature-gated startup: https://android.googlesource.com/platform/frameworks/base/%2B/refs/heads/android11-mainline-extservices-release/services/java/com/android/server/SystemServer.java ; API30 EthernetTracker multi-interface behavior: https://android.googlesource.com/platform/prebuilts/fullsdk/sources/android-30/%2B/refs/heads/androidx-room-release/com/android/server/ethernet/EthernetTracker.java .
+- **状态：** API30_GOOGLE_APIS_SYSTEM_INJECTION_STOPPED / AAOS_PREBUILT_IMAGE_STATIC_AUDIT_CANDIDATE / ETHERNET_SERVICE_NOT_YET_PROVEN / UDP_NOT_TESTED。
