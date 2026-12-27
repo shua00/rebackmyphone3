@@ -1456,3 +1456,13 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **下一步：** commit 34382e9b2a0da2413c41047121fed081edb192ff 给两个 AVD 加 -writable-system，RRO/feature XML 改写入 /system/overlay 和 /system/etc/permissions。Run14 #52122484791 in_progress，等待终态。
 - **状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / AVD_WRITABLE_SYSTEM_NOT_YET_ENABLED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
 - **范围/能耗：** disposable AVD/CI only；无 app/runtime/Production/E4 改动，无设备常驻任务或能耗测量，无真机/Armbian/部署。
+
+
+## 1335. AVD E2 Run14：remount 已成功配置，需先 reboot 后写入（2026-12-27）
+
+- **主记录：** AVD 平台文档 §15.14。
+- **Run14：** #52122484791 / SHA 34382e9b2a0da2413c41047121fed081edb192ff FAILED；artifact #17981680741。
+- **证据：** -writable-system 后 adb remount succeeded，OverlayFS 已为 system/vendor/product/system_ext 配置，但 adb 提示先 reboot 才生效。脚本未 reboot 就 mkdir /system/overlay，返回 Read-only file system；无 RRO/feature 文件 push、无 Ethernet service/Network 测试。
+- **下一步：** remount → reboot → adb root/wait_boot → push RRO + feature XML → reboot → 验证 feature/regex/service/eth1 Network；失败即停止。
+- **状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / ADB_REMOUNT_CONFIGURED_REBOOT_REQUIRED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
+- **范围/能耗：** disposable CI Guest only；无 app/runtime/Production/E4 改动、无设备常驻任务或能耗测量，无真机/Armbian/部署。
