@@ -19,6 +19,25 @@ public class LanChatPathRegistryTest {
         return new InetSocketAddress(InetAddress.getByName(ip), 8888);
     }
 
+    @Test public void expiredRouteLookupsAreSideEffectFree() throws Exception {
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        DatagramSocket listener = socket();
+        try {
+            String path = "sta|wlan0|192.168.1.20/24";
+            InetSocketAddress peer = endpoint("192.168.1.31");
+            registry.registerListener(path, listener, 91L);
+            registry.recordVerifiedPeer("peer", path, peer, NOW, NOW + 10L);
+            assertNull(registry.getFreshPeerRouteBinding("peer", path, NOW + 10L));
+            assertNotNull(registry.getFreshPeerRouteBinding("peer", path, NOW + 1L));
+            assertTrue(registry.getFreshPeerRouteBindings("peer", NOW + 10L).isEmpty());
+            assertEquals(1, registry.getFreshPeerRouteBindings("peer", NOW + 1L).size());
+            assertNull(registry.findCurrentPeerRouteBinding(
+                    "peer", path, listener, 91L, peer, NOW + 10L));
+            assertNotNull(registry.findCurrentPeerRouteBinding(
+                    "peer", path, listener, 91L, peer, NOW + 1L));
+        } finally { listener.close(); }
+    }
+
     @Test public void concurrentStaAndApAuthenticationRetainsBothPeerRoutes() throws Exception {
         final LanChatPathRegistry registry = new LanChatPathRegistry();
         final DatagramSocket sta = socket(), ap = socket();

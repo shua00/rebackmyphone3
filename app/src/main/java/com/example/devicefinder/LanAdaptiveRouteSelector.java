@@ -26,7 +26,7 @@ public final class LanAdaptiveRouteSelector {
         if (registry.unicastListenerCount() <= 1) {
             LanChatPathRegistry.RouteBinding only =
                     registry.getFreshPeerRouteBinding(peerId, preferredPath, nowElapsedMs);
-            return registry.isDispatchEligible(only) ? only : null;
+            return registry.isDispatchEligible(only, nowElapsedMs) ? only : null;
         }
 
         List<LanChatPathRegistry.RouteBinding> bindings =
@@ -35,11 +35,11 @@ public final class LanAdaptiveRouteSelector {
         if (preferredPath != null && !preferredPath.isEmpty()) {
             for (LanChatPathRegistry.RouteBinding binding : bindings) {
                 if (preferredPath.equals(binding.route.pathFingerprint)
-                        && registry.isDispatchEligible(binding)) return binding;
+                        && registry.isDispatchEligible(binding, nowElapsedMs)) return binding;
             }
         }
         for (LanChatPathRegistry.RouteBinding binding : bindings) {
-            if (registry.isDispatchEligible(binding)) return binding;
+            if (registry.isDispatchEligible(binding, nowElapsedMs)) return binding;
         }
         return null;
     }
@@ -67,7 +67,7 @@ public final class LanAdaptiveRouteSelector {
                 && (primary == null || !preferredPath.equals(primary.route.pathFingerprint))) {
             for (LanChatPathRegistry.RouteBinding binding : available) {
                 if (preferredPath.equals(binding.route.pathFingerprint)
-                        && registry.isDispatchEligible(binding)) {
+                        && registry.isDispatchEligible(binding, nowElapsedMs)) {
                     result.add(binding);
                     break;
                 }
@@ -84,7 +84,7 @@ public final class LanAdaptiveRouteSelector {
                     break;
                 }
             }
-            if (!duplicate && registry.isDispatchEligible(binding)) result.add(binding);
+            if (!duplicate && registry.isDispatchEligible(binding, nowElapsedMs)) result.add(binding);
         }
         return result.isEmpty() ? Collections.emptyList()
                 : Collections.unmodifiableList(result);

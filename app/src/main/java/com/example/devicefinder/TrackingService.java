@@ -7431,7 +7431,7 @@ public class TrackingService extends Service implements LocationListener {
             // canonical JSON/HMAC/fragment work. The result is advisory; send-time gates remain final.
             final long routeAdmissionStartedAt = android.os.SystemClock.elapsedRealtime();
             final LanChatTargetRouteSnapshot candidateRouteSnapshot =
-                    resolveLanChatTargetRoutes(messageId, preparedTargets, store, socket, socketGeneration);
+                    resolveLanChatTargetRoutes(messageId, preparedTargets, store);
             final long preLockRouteAdmissionMs = Math.max(0L,
                     android.os.SystemClock.elapsedRealtime() - routeAdmissionStartedAt);
             final int routeCandidatePeerCount = candidateRouteSnapshot.dispatchEndpoints.size();
@@ -8431,7 +8431,7 @@ public class TrackingService extends Service implements LocationListener {
                             // may authorize a delayed chat.ack / chat.fragment.ack.
                             // Persist the exact endpoint before UDP dispatch and revalidate the
                             // immutable recipient snapshot immediately before any datagram.
-                            if (!isCurrentLanChatTargetBinding(routeBinding, socket, socketGeneration, peerId, peer)) {
+                            if (!isCurrentLanChatTargetBinding(routeBinding, peerId, peer)) {
                                 FileLogger.logD("CHAT", "P2P route binding expired before dispatch peer=" + peerId);
                                 continue;
                             }
@@ -8451,9 +8451,9 @@ public class TrackingService extends Service implements LocationListener {
                             if (peerData != null) {
                                 DatagramPacket p = new DatagramPacket(peerData, peerData.length,
                                         peer.getAddress(), peer.getPort());
-                                if (!isCurrentLanChatTargetBinding(routeBinding, socket, socketGeneration, peerId, peer))
+                                if (!isCurrentLanChatTargetBinding(routeBinding, peerId, peer))
                                     throw new java.net.SocketException("stale LAN route binding");
-                                dispatchedAny = dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, p,
+                                dispatchedAny = dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, routeBinding, p,
                                         verifiedRoutePeerIds.contains(peerId) ? "CHAT_UNICAST_VERIFIED" : "CHAT_UNICAST_CACHED_ENDPOINT", -1, false);
                                 if (dispatchedAny) hadUdpDispatchAttempt.set(true);
                             } else {
@@ -8469,23 +8469,22 @@ public class TrackingService extends Service implements LocationListener {
                                     byte[] finalProbe = encoded.copyPacket();
                                     DatagramPacket p = new DatagramPacket(finalProbe, finalProbe.length,
                                             peer.getAddress(), peer.getPort());
-                                    if (!isCurrentLanChatTargetBinding(routeBinding, socket, socketGeneration, peerId, peer))
+                                    if (!isCurrentLanChatTargetBinding(routeBinding, peerId, peer))
                                         throw new java.net.SocketException("stale LAN route binding");
                                     dispatchedAny = dispatchLanChatTargetPacket(messageId, peerId, store,
-                                            peerDispatchContext, p, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
+                                            peerDispatchContext, routeBinding, p, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
                                     if (dispatchedAny) hadUdpDispatchAttempt.set(true);
                                 } else {
                                     for (LanChatFragmentWindowBuilder.EncodedFragment encoded
                                             : peerFragments.fragments) {
-                                        if (!isCurrentLanChatTargetBinding(routeBinding, socket,
-                                                socketGeneration, peerId, peer)) break;
+                                        if (!isCurrentLanChatTargetBinding(routeBinding, peerId, peer)) break;
                                         int fragmentIndex = encoded.index;
                                         if (bitmap.charAt(fragmentIndex) == '1') continue;
                                         byte[] fragmentPacket = encoded.copyPacket();
                                         DatagramPacket p = new DatagramPacket(fragmentPacket,
                                                 fragmentPacket.length, peer.getAddress(), peer.getPort());
                                         boolean fragmentDispatched = dispatchLanChatTargetPacket(
-                                                messageId, peerId, store, peerDispatchContext, p,
+                                                messageId, peerId, store, peerDispatchContext, routeBinding, p,
                                                 verifiedRoutePeerIds.contains(peerId)
                                                         ? "CHAT_FRAGMENT_UNICAST_VERIFIED"
                                                         : "CHAT_FRAGMENT_UNICAST_CACHED_ENDPOINT",
@@ -8676,10 +8675,16 @@ public class TrackingService extends Service implements LocationListener {
      * route remains, reopen discovery cooldown for the next existing Outbox wake only.
      * This does not create a timer or immediate scan.
      */
+    // TS 2026-12-27 BC-06E: negative egress evidence mutates only under the owning Path Write Gate.
     private void recordLanChatDispatchFailure(LanChatPathRegistry.RouteBinding failedBinding) {
-        if (failedBinding == null || failedBinding.route == null) return;
+        if (failedBinding == null || failedBinding.route == null
+                || failedBinding.pathVersion == null) return;
         String peerId = failedBinding.route.peerId;
-        boolean suppressed = lanChatPathRegistry.recordDispatchFailure(failedBinding);
+        final boolean[] suppressedResult = new boolean[1];
+        boolean gateOpen = lanDispatchGate.withPathWrite(
+                failedBinding.pathVersion.pathIdentity,
+                () -> suppressedResult[0] = lanChatPathRegistry.recordDispatchFailure(failedBinding));
+        boolean suppressed = gateOpen && suppressedResult[0];
         boolean alternateRouteAvailable = false;
         if (suppressed) {
             LanChatPathRegistry.RouteBinding alternate =
@@ -8687,7 +8692,8 @@ public class TrackingService extends Service implements LocationListener {
                             peerId, rescueSocketPathFingerprint,
                             android.os.SystemClock.elapsedRealtime());
             alternateRouteAvailable = alternate != null
-                    && lanChatPathRegistry.isCurrentBinding(alternate);
+                    && lanChatPathRegistry.isDispatchEligible(
+                            alternate, android.os.SystemClock.elapsedRealtime());
         }
         if (LanChatRetryPolicy.shouldResetDiscoveryAfterDispatchFailure(
                 suppressed, alternateRouteAvailable)) {
@@ -8789,8 +8795,7 @@ public class TrackingService extends Service implements LocationListener {
                     || !lanChatPathRegistry.isDispatchEligible(fallback)) continue;
             java.net.InetSocketAddress endpoint = fallback.route.endpoint;
             if (endpoint == null || endpoint.getAddress() == null
-                    || !isCurrentLanChatTargetBinding(fallback, rescueSocketRef,
-                            lanSocketGeneration.get(), peerId, endpoint)) continue;
+                    || !isCurrentLanChatTargetBinding(fallback, peerId, endpoint)) continue;
             LanChatDispatchContext context = LanChatDispatchContext.capture(
                     lanChatListenerRuntime, fallback.listener.socket,
                     fallback.route.pathFingerprint, fallback.route.listenerGeneration);
@@ -8813,9 +8818,8 @@ public class TrackingService extends Service implements LocationListener {
                 if (peerData != null) {
                     DatagramPacket packet = new DatagramPacket(peerData, peerData.length,
                             endpoint.getAddress(), endpoint.getPort());
-                    if (!isCurrentLanChatTargetBinding(fallback, rescueSocketRef,
-                            lanSocketGeneration.get(), peerId, endpoint)) continue;
-                    dispatched = dispatchLanChatTargetPacket(messageId, peerId, store, context, packet, "CHAT_UNICAST_FALLBACK", -1, false);
+                    if (!isCurrentLanChatTargetBinding(fallback, peerId, endpoint)) continue;
+                    dispatched = dispatchLanChatTargetPacket(messageId, peerId, store, context, fallback, packet, "CHAT_UNICAST_FALLBACK", -1, false);
                 } else {
                     if (peerFragments == null || peerFragments.fragments.isEmpty()
                             || !store.initializeTargetFragmentProgress(
@@ -8824,17 +8828,16 @@ public class TrackingService extends Service implements LocationListener {
                     if (bitmap == null || bitmap.length() != peerFragments.totalFragmentCount) continue;
                     if (peerFragments.completionProbe) {
                         byte[] bytes = peerFragments.fragments.get(0).copyPacket();
-                        dispatched = dispatchLanChatTargetPacket(messageId, peerId, store, context,
+                        dispatched = dispatchLanChatTargetPacket(messageId, peerId, store, context, fallback,
                                 new DatagramPacket(bytes, bytes.length, endpoint.getAddress(), endpoint.getPort()),
                                 "CHAT_FRAGMENT_COMPLETION_FALLBACK", -1, true);
                     } else {
                         for (LanChatFragmentWindowBuilder.EncodedFragment encoded : peerFragments.fragments) {
                             int index = encoded.index;
                             if (bitmap.charAt(index) == '1') continue;
-                            if (!isCurrentLanChatTargetBinding(fallback, rescueSocketRef,
-                                    lanSocketGeneration.get(), peerId, endpoint)) break;
+                            if (!isCurrentLanChatTargetBinding(fallback, peerId, endpoint)) break;
                             byte[] bytes = encoded.copyPacket();
-                            dispatched |= dispatchLanChatTargetPacket(messageId, peerId, store, context,
+                            dispatched |= dispatchLanChatTargetPacket(messageId, peerId, store, context, fallback,
                                     new DatagramPacket(bytes, bytes.length, endpoint.getAddress(), endpoint.getPort()),
                                     "CHAT_FRAGMENT_UNICAST_FALLBACK", index, false);
                         }
@@ -8887,13 +8890,14 @@ public class TrackingService extends Service implements LocationListener {
 
     /** Serialize one target-state decision with exactly one datagram; retain the Path Gate. */
     private boolean dispatchLanChatTargetPacket(String messageId, String peerId,
-            LanChatStore store, LanChatDispatchContext context, DatagramPacket packet,
+            LanChatStore store, LanChatDispatchContext context,
+            LanChatPathRegistry.RouteBinding binding, DatagramPacket packet,
             String kind, int fragmentIndex, boolean completionProbe) throws Exception {
-        if (store == null || store != lanChatStore) return false;
+        if (store == null || store != lanChatStore || binding == null) return false;
         try {
             boolean dispatched = lanChatTargetDatagramDispatcher.dispatchIfPending(
                     messageId, peerId, fragmentIndex, completionProbe,
-                    () -> sendLanUdpPacket(context, packet, kind));
+                    () -> sendLanUdpPacket(context, packet, kind, binding, peerId));
             if (BuildConfig.DEBUG && kind != null && kind.startsWith("CHAT_FRAGMENT")) {
                 FileLogger.log(this, "CHAT", "E4_DIAG fragment dispatch message=" + messageId
                         + " peer=" + peerId + " index=" + fragmentIndex
@@ -8936,6 +8940,26 @@ public class TrackingService extends Service implements LocationListener {
                     + " sendMs=" + sendMs + " bytes=" + packet.getLength());
         } else if (sendMs >= 50L) {
             FileLogger.logD("UDP", "slow send kind=" + kind
+                    + " sendMs=" + sendMs + " bytes=" + packet.getLength());
+        }
+    }
+
+    // TS 2026-12-27 BC-06E: fixed-target payloads cannot use the endpoint-only sender overload.
+    private void sendLanUdpPacket(LanChatDispatchContext dispatchContext, DatagramPacket packet,
+            String kind, LanChatPathRegistry.RouteBinding binding, String peerId)
+            throws java.io.IOException {
+        if (dispatchContext == null || packet == null || dispatchContext.socket == null
+                || dispatchContext.socket.isClosed()) {
+            throw new java.net.SocketException("UDP socket or Lease context unavailable before target send");
+        }
+        long sendStarted = android.os.SystemClock.elapsedRealtime();
+        lanChatPathDatagramSender.sendTarget(dispatchContext, packet, lanChatPathRegistry, binding, peerId);
+        long sendMs = android.os.SystemClock.elapsedRealtime() - sendStarted;
+        if (sendMs >= 250L) {
+            FileLogger.log(this, "UDP", "P2P UDP slow target dispatch kind=" + kind
+                    + " sendMs=" + sendMs + " bytes=" + packet.getLength());
+        } else if (sendMs >= 50L) {
+            FileLogger.logD("UDP", "slow target send kind=" + kind
                     + " sendMs=" + sendMs + " bytes=" + packet.getLength());
         }
     }
@@ -9432,11 +9456,28 @@ public class TrackingService extends Service implements LocationListener {
                                     // Registry leases and ACK freshness use elapsed realtime,
                                     // never wall-clock time (which can jump after clock sync).
                                     long verifiedAt = android.os.SystemClock.elapsedRealtime();
-                                    lanChatPathRegistry.recordVerifiedPeer(senderId,
-                                            verifiedPathFingerprint,
-                                            new java.net.InetSocketAddress(peerAddress, port),
-                                            verifiedAt, verifiedAt + 120_000L,
-                                            socket, verifiedListenerGeneration);
+                                    LanPathVersion ingressPathVersion = verifiedIngressContext == null
+                                            ? null : verifiedIngressContext.pathVersion;
+                                    if (ingressPathVersion == null) {
+                                        throw new IllegalStateException(
+                                                "Authenticated peer route requires a versioned Path Lease");
+                                    }
+                                    final boolean[] routeCommitted = new boolean[1];
+                                    boolean pathGateOpen = lanDispatchGate.withPathWrite(
+                                            ingressPathVersion.pathIdentity, () -> {
+                                                if (verifiedIngressContext.isCurrent()) {
+                                                    lanChatPathRegistry.recordVerifiedPeer(senderId,
+                                                            verifiedPathFingerprint,
+                                                            new java.net.InetSocketAddress(peerAddress, port),
+                                                            verifiedAt, verifiedAt + 120_000L,
+                                                            socket, verifiedListenerGeneration);
+                                                    routeCommitted[0] = true;
+                                                }
+                                            });
+                                    if (!pathGateOpen || !routeCommitted[0]) {
+                                        throw new IllegalStateException(
+                                                "Path Lease retired before authenticated route publication");
+                                    }
                                 } catch (RuntimeException registryFailure) {
                                     logPeerChallengeStageFailure(challengeTraceId, "registry",
                                             senderId, registryFailure.getClass().getSimpleName(),
@@ -9726,13 +9767,12 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     /**
-     * Capture the same live RouteBinding and narrowly guarded cached-route candidates used by
-     * the existing dispatch path. This is advisory only: send boundaries must revalidate the
-     * binding, listener lease, socket generation and durable route again.
+     * Capture only current in-memory Peer×Path bindings for fixed-target payload dispatch.
+     * A persisted endpoint without a live binding remains a directed-challenge hint only.
      */
     private LanChatTargetRouteSnapshot resolveLanChatTargetRoutes(
             String messageId, java.util.List<LanChatStore.Target> savedTargets,
-            LanChatStore store, DatagramSocket socket, long socketGeneration) {
+            LanChatStore store) {
         java.util.Map<String, java.net.InetSocketAddress> dispatchEndpoints = new java.util.HashMap<>();
         java.util.Map<String, LanChatPathRegistry.RouteBinding> dispatchBindings =
                 new java.util.HashMap<>();
@@ -9742,46 +9782,14 @@ public class TrackingService extends Service implements LocationListener {
         for (LanChatStore.Target target : savedTargets) {
             if (target == null || target.peerId == null || "acked".equals(target.status)
                     || store.isTargetAcked(messageId, target.peerId)) continue;
-            // Keep the production selector's O(1) single-listener fast path and path-scoped binding.
-            LanChatPathRegistry.RouteBinding liveBinding =
-                    LanAdaptiveRouteSelector.selectPrimaryBinding(
-                            lanChatPathRegistry, target.peerId, preferredChatPath, routeLookupNow);
-            if (liveBinding != null && lanChatPathRegistry.isCurrentBinding(liveBinding)) {
+            // A cached SQLite endpoint cannot be upgraded into a send binding by a
+            // single-listener heuristic. Without a current authenticated binding, leave
+            // this target out of fixed-target dispatch; challenge/discovery may refresh it.
+            if (liveBinding != null
+                    && lanChatPathRegistry.isDispatchEligible(liveBinding, routeLookupNow)) {
                 dispatchBindings.put(target.peerId, liveBinding);
                 dispatchEndpoints.put(target.peerId, liveBinding.route.endpoint);
                 verifiedRoutePeerIds.add(target.peerId);
-                continue;
-            }
-            // The SQLite endpoint is a directed-challenge candidate by default; it is chat-eligible
-            // only under the existing strict single-listener gate and fresh path-bound verification.
-            LanChatListenerRuntime.Lease cachedLease = preferredChatPath == null
-                    ? null : lanChatListenerRuntime.get(preferredChatPath);
-            LanChatListenerPathPlan cachedPlan = lanChatListenerPathPlan;
-            LanNetworkPath cachedPath = cachedPlan == null ? null : cachedPlan.primary();
-            java.net.Inet4Address cachedPeerAddress =
-                    LanChatCachedRoutePolicy.parseIpv4Literal(target.endpointIp);
-            long cachedPathGeneration = cachedLease == null || cachedLease.pathVersion == null
-                    ? socketGeneration : cachedLease.pathVersion.pathGeneration;
-            boolean singleCurrentListener = cachedLease != null && cachedPath != null
-                    && lanChatListenerRuntime.unicastListenerCount() == 1
-                    && lanChatPathRegistry.unicastListenerCount() == 1
-                    && cachedLease.socket == socket
-                    && cachedLease.generation == cachedPathGeneration
-                    && cachedLease.pathFingerprint.equals(preferredChatPath)
-                    && cachedPath.diagnosticFingerprint().equals(preferredChatPath)
-                    && lanChatListenerRuntime.isCurrent(cachedLease)
-                    && isCurrentLanChatSocket(socket, socketGeneration);
-            boolean durableCurrentRoute = cachedPeerAddress != null && target.endpointPort > 0
-                    && store.hasFreshVerifiedPeerRoute(target.peerId, target.endpointIp,
-                            target.endpointPort, System.currentTimeMillis(),
-                            preferredChatPath, cachedPathGeneration, serviceInstanceId);
-            if (LanChatCachedRoutePolicy.isEligible(singleCurrentListener, durableCurrentRoute,
-                    cachedPath == null ? null : cachedPath.localAddress,
-                    cachedPath == null ? 0 : cachedPath.prefixLength, cachedPeerAddress)) {
-                dispatchEndpoints.put(target.peerId, new java.net.InetSocketAddress(
-                        cachedPeerAddress, target.endpointPort));
-                FileLogger.logD("CHAT", "P2P single-listener cached route fallback peer="
-                        + target.peerId + " path=" + preferredChatPath);
             }
         }
         return new LanChatTargetRouteSnapshot(
@@ -9858,51 +9866,23 @@ public class TrackingService extends Service implements LocationListener {
             DatagramSocket fallbackSocket, long fallbackGeneration) {
         if (binding != null) {
             return binding.isCurrentAndUsable()
-                    && lanChatPathRegistry.isDispatchEligible(binding);
+                    && lanChatPathRegistry.isDispatchEligible(
+                            binding, android.os.SystemClock.elapsedRealtime());
         }
         // A peer-wide persisted endpoint has no authenticated local path identity.
         // It may seed a directed challenge, but can never authorize chat payload dispatch.
         return false;
     }
 
-    /** Revalidate a fixed-recipient route at every send boundary, including the legacy fallback. */
+    /** Advisory preflight only; production sender repeats exact authorization inside Path Gate. */
     private boolean isCurrentLanChatTargetBinding(LanChatPathRegistry.RouteBinding binding,
-            DatagramSocket socket, long generation, String peerId,
-            java.net.InetSocketAddress endpoint) {
-        if (binding != null) {
-            return binding.isCurrentAndUsable() && lanChatPathRegistry.isCurrentBinding(binding);
-        }
-        if (peerId == null || endpoint == null || endpoint.getAddress() == null
-                || !(endpoint.getAddress() instanceof java.net.Inet4Address)
-                || !isCurrentLanChatSocket(socket, generation)
-                || lanChatListenerRuntime.unicastListenerCount() != 1
-                || lanChatPathRegistry.unicastListenerCount() != 1) return false;
-        String pathFingerprint = rescueSocketPathFingerprint;
-        if (pathFingerprint == null || pathFingerprint.isEmpty()) return false;
-        LanChatListenerRuntime.Lease lease = lanChatListenerRuntime.get(pathFingerprint);
-        LanChatPathRegistry.RouteBinding retainedRoute =
-                lanChatPathRegistry.getFreshPeerRouteBinding(peerId, pathFingerprint,
-                        android.os.SystemClock.elapsedRealtime());
-        if (retainedRoute != null && !lanChatPathRegistry.isDispatchEligible(retainedRoute)) {
-            // Do not let the legacy SQLite cached-endpoint path bypass an in-memory
-            // outbound suppression marker. The binding remains valid for inbound ACKs.
-            return false;
-        }
-        LanChatListenerPathPlan plan = lanChatListenerPathPlan;
-        LanNetworkPath path = plan == null ? null : plan.primary();
-        long pathGeneration = lease == null || lease.pathVersion == null
-                ? generation : lease.pathVersion.pathGeneration;
-        if (lease == null || path == null || lease.socket != socket
-                || lease.generation != pathGeneration
-                || !pathFingerprint.equals(lease.pathFingerprint)
-                || !pathFingerprint.equals(path.diagnosticFingerprint())
-                || !lanChatListenerRuntime.isCurrent(lease)) return false;
-        LanChatStore store = lanChatStore;
-        if (store == null || !store.hasFreshVerifiedPeerRoute(peerId,
-                endpoint.getAddress().getHostAddress(), endpoint.getPort(),
-                System.currentTimeMillis(), pathFingerprint, pathGeneration, serviceInstanceId)) return false;
-        return LanChatCachedRoutePolicy.isEligible(true, true, path.localAddress,
-                path.prefixLength, (java.net.Inet4Address) endpoint.getAddress());
+            String peerId, java.net.InetSocketAddress endpoint) {
+        return binding != null && binding.route != null
+                && peerId != null && peerId.equals(binding.route.peerId)
+                && endpoint != null && endpoint.equals(binding.route.endpoint)
+                && binding.isCurrentAndUsable()
+                && lanChatPathRegistry.isDispatchEligible(
+                        binding, android.os.SystemClock.elapsedRealtime());
     }
 
     /**
@@ -10032,7 +10012,7 @@ public class TrackingService extends Service implements LocationListener {
                         finalProbe, finalProbe.length, endpoint.getAddress(), endpoint.getPort());
                 if (!ingressContext.isCurrent()) return;
                 try {
-                    dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext,
+                    dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext, routeBinding,
                             probe, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
                 } catch (Exception primaryFailure) {
                     // A stale/revoked ingress receipt may persist its ACK, but it cannot
@@ -10051,7 +10031,7 @@ public class TrackingService extends Service implements LocationListener {
                     DatagramPacket packet = new DatagramPacket(
                             frame, frame.length, endpoint.getAddress(), endpoint.getPort());
                     try {
-                        if (dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext,
+                        if (dispatchLanChatTargetPacket(messageId, peerId, store, ingressContext, routeBinding,
                                 packet, "CHAT_FRAGMENT_ACK_WINDOW", encoded.index, false)) sent++;
                     } catch (Exception primaryFailure) {
                         // A retired Path/Lease cannot be used as an excuse to dispatch on
@@ -10164,8 +10144,12 @@ public class TrackingService extends Service implements LocationListener {
                 + " peer=" + senderId + " index=" + fragmentIndex
                 + " acked=" + acked + "/" + (bitmap == null ? 0 : bitmap.length())
                 + " finalDelivery=false");
-        scheduleLanChatFragmentWindowAdvance(messageId, senderId, sourceAddress, sourcePort,
-                ingressContext);
+        // A discovery-window ACK may be persisted without a reusable Peer×Path route.
+        // It therefore cannot authorize a fixed-target fragment continuation.
+        if (routeBinding != null) {
+            scheduleLanChatFragmentWindowAdvance(messageId, senderId, sourceAddress, sourcePort,
+                    ingressContext);
+        }
     }
 
     private void processAuthenticatedLanChatAck(String messageId, String senderId,

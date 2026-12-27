@@ -257,23 +257,17 @@ public final class LanChatPathRegistry {
     public synchronized List<RouteBinding> getFreshPeerRouteBindings(String peer, long now) {
         Map<String, PeerRoute> peerRoutes = routes.get(peer);
         if (peerRoutes == null) return Collections.emptyList();
+        // TS 2026-12-27 BC-06E: candidate reads never revoke or prune authorization state.
+        // Expired/stale entries are filtered here; lifecycle removal remains an explicit
+        // mutation under Path Write Gate, while re-authentication replaces this peer/path slot.
         List<RouteBinding> result = new ArrayList<>();
-        Iterator<PeerRoute> iterator = peerRoutes.values().iterator();
-        while (iterator.hasNext()) {
-            PeerRoute route = iterator.next();
-            if (now >= route.expiresAtMs) {
-                iterator.remove();
-                continue;
-            }
+        for (PeerRoute route : peerRoutes.values()) {
+            if (now >= route.expiresAtMs) continue;
             Listener listener = listeners.get(LanChatListenerKey.unicast(route.pathFingerprint));
             if (listener == null || !listener.isUsable()
-                    || listener.generation != route.listenerGeneration) {
-                iterator.remove();
-            } else {
-                result.add(new RouteBinding(route, listener));
-            }
+                    || listener.generation != route.listenerGeneration) continue;
+            result.add(new RouteBinding(route, listener));
         }
-        if (peerRoutes.isEmpty()) routes.remove(peer);
         Collections.sort(result, new Comparator<RouteBinding>() {
             @Override public int compare(RouteBinding a, RouteBinding b) {
                 int newest = Long.compare(b.route.verifiedAtMs, a.route.verifiedAtMs);
@@ -297,11 +291,7 @@ public final class LanChatPathRegistry {
         if (peerRoutes == null) return null;
         PeerRoute route = peerRoutes.get(path);
         if (route == null) return null;
-        if (now >= route.expiresAtMs || route.listenerGeneration != listener.generation) {
-            peerRoutes.remove(path);
-            if (peerRoutes.isEmpty()) routes.remove(peer);
-            return null;
-        }
+        if (now >= route.expiresAtMs || route.listenerGeneration != listener.generation) return null;
         return new RouteBinding(route, listener);
     }
 
@@ -324,13 +314,7 @@ public final class LanChatPathRegistry {
         PeerRoute route = peerRoutes.get(path);
         if (route == null) return null;
         if (now >= route.expiresAtMs || route.listenerGeneration != expectedGeneration
-                || !route.endpoint.equals(expectedEndpoint)) {
-            if (now >= route.expiresAtMs || route.listenerGeneration != expectedGeneration) {
-                peerRoutes.remove(path);
-                if (peerRoutes.isEmpty()) routes.remove(peer);
-            }
-            return null;
-        }
+                || !route.endpoint.equals(expectedEndpoint)) return null;
         return new RouteBinding(route, listener);
     }
 
@@ -366,6 +350,47 @@ public final class LanChatPathRegistry {
      */
     public synchronized boolean isDispatchEligible(RouteBinding binding) {
         return isCurrentBinding(binding) && !binding.route.dispatchSuppressed;
+    }
+
+    /** Time-aware candidate check; final send repeats this inside the Path Read Gate. */
+    public synchronized boolean isDispatchEligible(RouteBinding binding, long nowElapsedMs) {
+        return binding != null && nowElapsedMs < binding.route.expiresAtMs
+                && isCurrentBinding(binding) && !binding.route.dispatchSuppressed;
+    }
+
+    /**
+     * Final fixed-target authorization. Caller holds the matching Path Read Gate, so route
+     * publication/suppression under Path Write Gate cannot race this check and the send.
+     */
+    public synchronized boolean isCurrentDispatchBinding(RouteBinding binding, String peerId,
+            InetSocketAddress endpoint, String expectedPathFingerprint,
+            Listener expectedListener, DatagramSocket expectedSocket,
+            LanPathVersion expectedPathVersion, LanPathResourceOwner expectedOwner,
+            long expectedGeneration, long nowElapsedMs) {
+        if (binding == null || binding.route == null || binding.listener == null
+                || peerId == null || peerId.trim().isEmpty() || endpoint == null
+                || endpoint.isUnresolved() || expectedPathFingerprint == null
+                || expectedListener == null || expectedSocket == null
+                || expectedPathVersion == null || expectedOwner == null
+                || expectedGeneration < 0L || nowElapsedMs < 0L) return false;
+        PeerRoute route = binding.route;
+        Listener listener = binding.listener;
+        return peerId.equals(route.peerId)
+                && expectedPathFingerprint.equals(route.pathFingerprint)
+                && expectedPathFingerprint.equals(listener.pathFingerprint)
+                && endpoint.equals(route.endpoint)
+                && binding.pathVersion != null && expectedPathVersion.equals(binding.pathVersion)
+                && listener == expectedListener
+                && listener.role == LanChatListenerKey.Role.UNICAST
+                && listener.socket == expectedSocket
+                && listener.generation == expectedGeneration
+                && listener.pathVersion != null && expectedPathVersion.equals(listener.pathVersion)
+                && listener.resourceOwner == expectedOwner
+                && expectedOwner.isActive()
+                && listener.isUsable()
+                && nowElapsedMs < route.expiresAtMs
+                && !route.dispatchSuppressed
+                && isCurrentBinding(binding);
     }
 
     public synchronized boolean isCurrentBinding(RouteBinding binding) {

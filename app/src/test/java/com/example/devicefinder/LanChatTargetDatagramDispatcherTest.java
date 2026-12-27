@@ -65,6 +65,40 @@ public class LanChatTargetDatagramDispatcherTest {
                 (Inet4Address) InetAddress.getByName("192.168.50.255"));
     }
 
+    private static final class RecordingDatagramSocket extends DatagramSocket {
+        volatile int sendCount;
+        volatile CountDownLatch sendEntered;
+        volatile CountDownLatch releaseSend;
+        RecordingDatagramSocket() throws SocketException {
+            super(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
+        }
+        @Override public void send(DatagramPacket packet) throws java.io.IOException {
+            sendCount++;
+            if (sendEntered != null) sendEntered.countDown();
+            if (releaseSend != null) {
+                try {
+                    if (!releaseSend.await(5, TimeUnit.SECONDS)) throw new SocketException("send barrier timed out");
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new SocketException("send barrier interrupted");
+                }
+            }
+        }
+    }
+
+    private static void assertTargetSendRejected(LanChatPathDatagramSender sender,
+            LanChatDispatchContext context, RecordingDatagramSocket socket,
+            LanChatPathRegistry registry, LanChatPathRegistry.RouteBinding binding,
+            String peerId, InetSocketAddress endpoint) throws Exception {
+        byte[] bytes = new byte[]{1, 2, 3};
+        try {
+            sender.sendTarget(context, new DatagramPacket(bytes, bytes.length,
+                    endpoint.getAddress(), endpoint.getPort()), registry, binding, peerId);
+            throw new AssertionError("stale or mismatched target binding must not send");
+        } catch (SocketException expected) { }
+        assertEquals(0, socket.sendCount);
+    }
+
     @Test
     public void realLoopbackDatagramIsSerializedWithAckAndIsolatedPerPeer() throws Exception {
         InetAddress loopback = InetAddress.getLoopbackAddress();
@@ -273,6 +307,147 @@ public class LanChatTargetDatagramDispatcherTest {
             worker.shutdownNow();
             senderSocket.close();
             receiver.close();
+        }
+    }
+
+    @Test
+    public void finalSenderRejectsReplacedRouteWrongPeerAndWrongEndpoint() throws Exception {
+        RecordingDatagramSocket socket = new RecordingDatagramSocket();
+        LanPathLifecycle lifecycle = new LanPathLifecycle("target-binding-replacement-epoch");
+        LanNetworkPath path = testPath();
+        LanPathVersion version = lifecycle.reconcileCompletePlan(Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
+        LanChatListenerRuntime.Lease lease = runtime.register("udp-target-binding-path", socket, version, owner);
+        LanChatDispatchContext context = LanChatDispatchContext.capture(runtime, socket, "udp-target-binding-path", lease.generation);
+        LanDispatchGate gate = new LanDispatchGate("target-binding-replacement-epoch");
+        LanChatPathDatagramSender sender = new LanChatPathDatagramSender(gate, lifecycle);
+        long now = android.os.SystemClock.elapsedRealtime();
+        InetSocketAddress a = new InetSocketAddress(InetAddress.getByName("192.168.50.31"), 8888);
+        InetSocketAddress b = new InetSocketAddress(InetAddress.getByName("192.168.50.32"), 8888);
+        try {
+            assertNotNull(context);
+            registry.recordVerifiedPeer("peer-a", "udp-target-binding-path", a, now, now + 60_000L, socket, lease.generation);
+            LanChatPathRegistry.RouteBinding old = registry.getFreshPeerRouteBinding("peer-a", "udp-target-binding-path", now + 1L);
+            assertNotNull(old);
+            registry.recordVerifiedPeer("peer-a", "udp-target-binding-path", b, now + 2L, now + 60_002L, socket, lease.generation);
+            assertTargetSendRejected(sender, context, socket, registry, old, "peer-a", a);
+            LanChatPathRegistry.RouteBinding current = registry.getFreshPeerRouteBinding("peer-a", "udp-target-binding-path", now + 3L);
+            assertNotNull(current);
+            assertTargetSendRejected(sender, context, socket, registry, current, "peer-b", b);
+            assertTargetSendRejected(sender, context, socket, registry, current, "peer-a", a);
+            byte[] bytes = new byte[]{4, 5, 6};
+            sender.sendTarget(context, new DatagramPacket(bytes, bytes.length, b.getAddress(), b.getPort()),
+                    registry, current, "peer-a");
+            assertEquals(1, socket.sendCount);
+        } finally {
+            owner.revoke();
+            runtime.remove(lease);
+            socket.close();
+        }
+    }
+
+    @Test
+    public void finalSenderRejectsExpiredAndSuppressedRoutes() throws Exception {
+        RecordingDatagramSocket socket = new RecordingDatagramSocket();
+        LanPathLifecycle lifecycle = new LanPathLifecycle("target-binding-expiry-epoch");
+        LanNetworkPath path = testPath();
+        LanPathVersion version = lifecycle.reconcileCompletePlan(Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
+        LanChatListenerRuntime.Lease lease = runtime.register("udp-target-expiry-path", socket, version, owner);
+        LanChatDispatchContext context = LanChatDispatchContext.capture(runtime, socket, "udp-target-expiry-path", lease.generation);
+        LanDispatchGate gate = new LanDispatchGate("target-binding-expiry-epoch");
+        LanChatPathDatagramSender sender = new LanChatPathDatagramSender(gate, lifecycle);
+        long now = android.os.SystemClock.elapsedRealtime();
+        InetSocketAddress endpoint = new InetSocketAddress(InetAddress.getByName("192.168.50.33"), 8888);
+        try {
+            assertNotNull(context);
+            registry.recordVerifiedPeer("peer-a", "udp-target-expiry-path", endpoint,
+                    now - 2_000L, now - 1_000L, socket, lease.generation);
+            LanChatPathRegistry.RouteBinding expired = registry.findCurrentPeerRouteBinding(
+                    "peer-a", "udp-target-expiry-path", socket, lease.generation, endpoint, now - 1_500L);
+            assertNotNull(expired);
+            assertTargetSendRejected(sender, context, socket, registry, expired, "peer-a", endpoint);
+            long fresh = android.os.SystemClock.elapsedRealtime();
+            registry.recordVerifiedPeer("peer-a", "udp-target-expiry-path", endpoint,
+                    fresh, fresh + 60_000L, socket, lease.generation);
+            LanChatPathRegistry.RouteBinding suppressed = registry.getFreshPeerRouteBinding(
+                    "peer-a", "udp-target-expiry-path", fresh + 1L);
+            assertNotNull(suppressed);
+            assertTrue(registry.recordDispatchFailure(suppressed));
+            assertTargetSendRejected(sender, context, socket, registry, suppressed, "peer-a", endpoint);
+        } finally {
+            owner.revoke();
+            runtime.remove(lease);
+            socket.close();
+        }
+    }
+
+    @Test
+    public void routeWriteGateWaitsForAnAlreadyAuthorizedDatagram() throws Exception {
+        RecordingDatagramSocket socket = new RecordingDatagramSocket();
+        LanPathLifecycle lifecycle = new LanPathLifecycle("target-binding-gate-race-epoch");
+        LanNetworkPath path = testPath();
+        LanPathVersion version = lifecycle.reconcileCompletePlan(Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        LanChatListenerRuntime runtime = new LanChatListenerRuntime(registry);
+        LanChatListenerRuntime.Lease lease = runtime.register("udp-target-gate-race-path", socket, version, owner);
+        LanChatDispatchContext context = LanChatDispatchContext.capture(runtime, socket, "udp-target-gate-race-path", lease.generation);
+        LanDispatchGate gate = new LanDispatchGate("target-binding-gate-race-epoch");
+        LanChatPathDatagramSender sender = new LanChatPathDatagramSender(gate, lifecycle);
+        long now = android.os.SystemClock.elapsedRealtime();
+        InetSocketAddress a = new InetSocketAddress(InetAddress.getByName("192.168.50.34"), 8888);
+        InetSocketAddress b = new InetSocketAddress(InetAddress.getByName("192.168.50.35"), 8888);
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+        CountDownLatch updateStarted = new CountDownLatch(1), updateFinished = new CountDownLatch(1);
+        try {
+            assertNotNull(context);
+            registry.recordVerifiedPeer("peer-a", "udp-target-gate-race-path", a, now, now + 60_000L, socket, lease.generation);
+            LanChatPathRegistry.RouteBinding old = registry.getFreshPeerRouteBinding("peer-a", "udp-target-gate-race-path", now + 1L);
+            assertNotNull(old);
+            socket.sendEntered = entered;
+            socket.releaseSend = release;
+            Future<?> dispatch = workers.submit(() -> {
+                byte[] bytes = new byte[]{7, 8, 9};
+                sender.sendTarget(context, new DatagramPacket(bytes, bytes.length, a.getAddress(), a.getPort()),
+                        registry, old, "peer-a");
+                return null;
+            });
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            Future<?> update = workers.submit(() -> {
+                updateStarted.countDown();
+                try {
+                    gate.withPathWrite(path.identity(), () -> registry.recordVerifiedPeer(
+                            "peer-a", "udp-target-gate-race-path", b,
+                            android.os.SystemClock.elapsedRealtime(),
+                            android.os.SystemClock.elapsedRealtime() + 60_000L, socket, lease.generation));
+                } finally { updateFinished.countDown(); }
+                return null;
+            });
+            assertTrue(updateStarted.await(5, TimeUnit.SECONDS));
+            assertFalse(updateFinished.await(150, TimeUnit.MILLISECONDS));
+            release.countDown();
+            dispatch.get(5, TimeUnit.SECONDS);
+            update.get(5, TimeUnit.SECONDS);
+            assertTrue(updateFinished.await(1, TimeUnit.SECONDS));
+            assertEquals(1, socket.sendCount);
+            LanChatPathRegistry.RouteBinding replacement = registry.getFreshPeerRouteBinding(
+                    "peer-a", "udp-target-gate-race-path", android.os.SystemClock.elapsedRealtime());
+            assertNotNull(replacement);
+            assertEquals(b, replacement.route.endpoint);
+            socket.sendCount = 0;
+            assertTargetSendRejected(sender, context, socket, registry, old, "peer-a", a);
+        } finally {
+            release.countDown();
+            workers.shutdownNow();
+            owner.revoke();
+            runtime.remove(lease);
+            socket.close();
         }
     }
 
