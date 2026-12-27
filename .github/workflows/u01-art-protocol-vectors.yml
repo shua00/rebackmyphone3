@@ -1,0 +1,101 @@
+name: U01 Android ART Protocol Vectors
+
+on:
+  push:
+    branches:
+      - "integration/device-finder-mainline"
+    paths:
+      - "app/src/main/java/com/example/devicefinder/LanP2pProtocol.java"
+      - "app/src/androidTest/**"
+      - "app/src/test/resources/lan_p2p_chat_vectors.json"
+      - "app/build.gradle"
+      - ".github/workflows/u01-art-protocol-vectors.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  art-protocol-vectors:
+    name: Android ART protocol vectors (API ${{ matrix.api-level }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [30, 35]
+    steps:
+      - name: Checkout Integration source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.4
+
+      - name: Run U01 protocol vectors on Android ART
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          arch: x86_64
+          profile: pixel_2
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -cores 2 -memory 2048
+          disable-animations: true
+          script: >-
+            gradle connectedDebugAndroidTest
+            -Pandroid.testInstrumentationRunnerArguments.class=com.example.devicefinder.U01ArtProtocolVectorTest
+            --stacktrace
+
+      - name: Require all U01 ART test cases in XML reports
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          root = Path("app/build/outputs/androidTest-results/connected")
+          reports = list(root.rglob("*.xml")) if root.exists() else []
+          if not reports:
+              raise SystemExit("No Android ART instrumentation XML reports found")
+
+          expected = {
+              "artEncoderAndDecoderMatchAllSharedPythonVectors",
+              "artV2OnlyDecoderRejectsV1AndLegacyPlainText",
+              "artDecoderRejectsMalformedUtf8BeforeJsonOrHmac",
+          }
+          found = {}
+          for report in reports:
+              try:
+                  document = ET.parse(report).getroot()
+              except ET.ParseError as error:
+                  raise SystemExit(f"Invalid report {report}: {error}")
+              for case in document.iter("testcase"):
+                  if case.attrib.get("classname", "").endswith(".U01ArtProtocolVectorTest"):
+                      found[case.attrib.get("name", "").split("[", 1)[0]] = case
+
+          missing = expected - set(found)
+          if missing:
+              raise SystemExit("Missing required ART tests: " + ", ".join(sorted(missing)))
+          for name, case in found.items():
+              if name in expected and any(case.find(tag) is not None for tag in ("failure", "error", "skipped")):
+                  raise SystemExit("ART test did not pass: " + name)
+          print("U01_ART_PROTOCOL_VECTORS_PASSED tests=3")
+          PY
+
+      - name: Upload API-level ART reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: u01-art-protocol-api-${{ matrix.api-level }}
+          if-no-files-found: warn
+          path: |
+            app/build/outputs/androidTest-results/connected/**
+            app/build/reports/androidTests/connected/**
