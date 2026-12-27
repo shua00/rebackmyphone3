@@ -584,3 +584,46 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - AOSP Android 11.0.0_r5 SystemServer： https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-11.0.0_r5/services/java/com/android/server/SystemServer.java
 - Android 11 EthernetService： https://android.googlesource.com/platform/frameworks/opt/net/ethernet/+/refs/tags/platform-tools-30.0.0/java/com/android/server/ethernet/EthernetService.java
 - Android Automotive emulator image availability (API 30 x86_64)： https://developer.android.com/training/cars/testing/emulator
+
+
+### 15.8 §15.7 源码分支校准与 API30 根因重新定界（2026-12-27）
+
+> **更正声明：本节优先于 §15.7 中关于“Android 11.0.0_r5 因 ro.kernel.qemu 跳过 EthernetService”的表述。该表述将不同 AOSP 源码快照混用，不能作为当前 API30 Google APIs 镜像的已证实根因。**
+
+#### 校准后的源码事实
+
+- 精确查看 AOSP tag `android-11.0.0_r5` 的 `frameworks/base/services/java/com/android/server/SystemServer.java`，其 Ethernet 启动条件是 `FEATURE_ETHERNET || FEATURE_USB_HOST`，随后启动 `ETHERNET_SERVICE_CLASS`；该 tag 对应片段没有 `!isEmulator` 门控。源码链接：https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-11.0.0_r5/services/java/com/android/server/SystemServer.java（StartEthernet 段）。
+- 另一份 AOSP SystemServer 快照确实包含 `if (!isEmulator) start EthernetService; else skip because QEMU SLIRP uses eth0`，但目前未证明该快照就是当前 Google APIs API30 system image 所使用的确切源码版本。因此只能作为一个可能的产品/分支差异，不能据此认定 API30 根因。
+- 当前 Run #52117792364 的实测仍然有效：Guest Kernel 有 eth1、`dumpsys ethernet` 无服务、无 eth1 IPv4、DHCP 没有收到 Guest Discover/Request。它证明服务/接口接管未发生，但没有单独证明原因是 emulator guard、缺少 `FEATURE_ETHERNET/USB_HOST`，还是产品资源配置。
+- AOSP Android 11 Ethernet Service 启动后才会创建 EthernetTracker；Tracker 只管理匹配 `config_ethernet_iface_regex` 的接口。服务存在与 eth1 被接管是两个独立验收点。
+
+#### Automotive 线索的正确解释
+
+- 官方 API30 Automotive x86_64 image 确实存在，但官方列表不披露其 PackageManager feature、SystemServer 分支或 Ethernet regex。
+- AOSP `device/generic/car` 的一个 2021-07-30 产品 overlay 变更，将 `config_ethernet_iface_regex` 设为 `do_not_match`，注释明确说这是为避免内置 EthernetTracker 运行并抢占 Wi-Fi 默认网络。该证据说明某些 AAOS 产品配置可能主动禁用 EthernetTracker；但目前没有确认该 overlay 是否进入官方 API30 Automotive 镜像，不能直接套用到该镜像。
+- 因此 Automotive 镜像并非已证实不可用，也并非已证实可用。唯一可靠的低成本判别方式是对实际镜像做只读 preflight：
+  1. `pm list features` / PackageManager API：确认 `android.hardware.ethernet` 或 `android.hardware.usb.host`；
+  2. `dumpsys ethernet`：确认 Binder service 是否存在；
+  3. `dumpsys ethernet` 输出/系统资源或启动日志：确认 Tracker regex 是否匹配 eth1；
+  4. `dumpsys connectivity`：确认是否出现 InterfaceName=eth1 的 ETHERNET Network，且现有 Wi-Fi/Netsim 仍在。
+  任一前置条件失败即停止，不启动 DHCP/双 Guest/UDP 测试。
+
+#### 更新后的方案与状态
+
+- **原版 API30 Automotive image：** 从“无须尝试”调整为“仅在镜像已缓存或安装成本很低时，做一次只读 preflight”。若 feature 缺失、service 缺失、regex 不匹配或 Wi-Fi/Netsim 被破坏，立即停止；不得直接进入完整双 Guest PoC。
+- **自建测试镜像：** 不预设需要修改 SystemServer。先根据实际镜像证据决定是否只需产品 feature 声明与 Ethernet regex overlay；若确需修改 framework/SystemServer，必须独立评估构建成本与服务冲突。任何自建镜像均只作为修改过的平台测试证据，不代表 stock Android/OEM 行为。
+- **当前 E2 状态不变：** `E2_TAP_KERNEL_NIC_PRESENT / ANDROID11_ETHERNET_SERVICE_OR_TRACKER_NOT_ADOPTING_ETH1 / NETWORK_BINDING_NOT_TESTED`。具体缺失点仍待 Run 9 与后续只读 feature/资源探针进一步定位；不能宣称 Network.bindSocket、UDP 或广播已测。
+- **Run 9：** E2 Run #52119190746（run_number 9）对应诊断增强 SHA `7f026f44f8a6adc4525a0fbd7cd3822f9f62af94`。本节记录时该 run 为 `in_progress`；Host preflight、Emulator/API30 image 安装、APK build、TAP bridge、双 AVD 创建均已完成，Guest 网络验收步骤仍运行。Workflow 当前诊断包含 Ethernet service、properties、Connectivity、eth1 sysfs 和 logcat，但未显式输出 `pm list features` 或实际资源 regex；即使该 run 结束，也需按 artifact 实际覆盖范围判断，不能从无服务单独推断 feature 根因。
+
+#### 成本、能耗与范围
+
+- 本节为源码分支纠错和审计范围收敛，代码成本 0；未下载 Automotive image、未构建 AOSP、未改 workflow/runtime/Instrumentation/Production。
+- 没有 Guest/手机常驻任务、timer、polling、scan、socket/listener 或能耗测量；不作近零能耗实测声明。
+- 无 Production 同步、PR merge、部署、APK 安装、服务重启、Armbian 或真机操作。
+
+#### 依据
+
+- AOSP Android 11.0.0_r5 SystemServer（feature gate）：https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-11.0.0_r5/services/java/com/android/server/SystemServer.java
+- AOSP EthernetService startup：https://android.googlesource.com/platform/frameworks/opt/net/ethernet/+/refs/tags/platform-tools-30.0.0/java/com/android/server/ethernet/EthernetService.java
+- AOSP generic car overlay commit (2021-07-30, regex do_not_match)：https://android.googlesource.com/device/generic/car/+/e25acc5fdc73f7c00d003be81c542a4112f71ba6%5E1..e25acc5fdc73f7c00d003be81c542a4112f71ba6/
+- Official API30 Automotive image availability：https://developer.android.com/training/cars/testing/emulator
