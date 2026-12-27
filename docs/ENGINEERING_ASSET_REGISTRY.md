@@ -194,3 +194,10 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - Phase D only when a second real Host workflow consumer justifies shared helper extraction. Phase E E1 is complete; QEMU2 -net-tap + isolated Host bridge/netns is a static PoC candidate; E2 remains pending Host TUN/CAP_NET_ADMIN and Guest dual-Network runtime proof. Phase F broader ART/API policy remains separate.
 
 - **Phase E E2 update (2026-12-27):** Dual TAP PoC Run #52117792364 FAILED. Guest kernel enumerated second `virtio-net-pci` as `eth1`, but Android 11 Emulator has no registered Ethernet service (`dumpsys ethernet: Can't find service: ethernet`); AOSP SystemServer intentionally skips Ethernet Service on Emulator. No second ETHERNET Network, app Network.bindSocket, UDP unicast, or broadcast evidence. Main record §15.6; Workstream Register §1327. Next candidate is read-only feasibility audit of an API30 Automotive/AOSP image that starts EthernetService while retaining Wi-Fi/Netsim; do not repeat MAC/DHCP tweaks on current image.
+
+
+#### Phase E E2 API30 image feasibility audit (2026-12-27)
+
+- AOSP Android 11 SystemServer skips EthernetService when `ro.kernel.qemu=1`; EthernetServiceImpl.start() is required to start EthernetTracker. API30 Automotive image availability does not prove the emulator guard is bypassed or that Wi-Fi/Netsim coexists with Ethernet Network.
+- Decision: no dedicated Automotive image download/dual-Guest CI and no AOSP system-image build. If an API30 Automotive image is already available later, permit only a read-only preflight; stop if `dumpsys ethernet` has no service. A custom patched image is technically possible but its full platform/framework maintenance cost is not justified now. Hardware testing requires separate authorization.
+- E2 remains `E2_TAP_KERNEL_NIC_PRESENT / ANDROID11_EMULATOR_ETHERNET_SERVICE_ABSENT / NETWORK_BINDING_NOT_TESTED`. The diagnostic workflow commit `7f026f44f8a6adc4525a0fbd7cd3822f9f62af94` has no verified Actions run; no CI pass is claimed. Main evidence: AVD platform review §15.7; Workstream Register §1328.
