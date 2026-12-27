@@ -466,7 +466,7 @@ The prior contract requires late ACKs to remain valid after the original Route i
 
 **Decision — APPROVED: latest-successful-egress single-slot binding.** Do not add a historical egress-evidence ledger or table. For each fixed target, the existing `last_sent_endpoint`, `last_sent_path_fingerprint` and `last_sent_route_version` fields describe only the most recent successful local egress. A known-target ACK is accepted only when its remote endpoint and OS-derived ingress Path fingerprint match that slot. The route version is retained as audit provenance; the route need not still be current/active when the ACK arrives.
 
-If a later successful send on Path B overwrites a previous Path-A binding, a late ACK arriving on A is rejected, even if A carried an earlier fragment. The unacknowledged fragment may be retransmitted over the currently authorized Path. This is an explicit reliability/cost trade-off: at-least-once delivery remains, with possible bounded benign retransmission; no false historical proof is inferred from a single slot. A failed Path-B send does not overwrite the prior successful Path-A slot. Discovery admission remains a separate bounded exception and never populates unicast egress evidence.
+If a later successful send on Path B overwrites a previous Path-A binding, a late ACK arriving on A is rejected, even if A carried an earlier fragment. The unacknowledged fragment may be retransmitted over the currently authorized Path. This is an explicit reliability/cost trade-off: at-least-once delivery remains, with possible bounded benign retransmission; no false historical proof is inferred from a single slot. A failed datagram does not overwrite the slot. If earlier datagrams in the same Path-B flight succeeded, those successful B datagrams already made B the latest slot; a later failed datagram leaves that B slot unchanged. Discovery admission remains a separate bounded exception and never populates unicast egress evidence.
 
 This decision keeps schema and cleanup complexity lower. It does not authorize endpoint-only ACK acceptance, active-route-only acceptance, or ordinary `sendto()` fallback. ACK ingress provenance remains separate from attempt and successful-egress provenance.
 
@@ -490,4 +490,49 @@ The user approved the latest-successful-egress single-slot policy. This resolves
 7. **Discovery:** explicit-interface broadcasts use the selected local Path-bound send adapter but do not require a Peer Route token. First-discovery ACK admission remains restricted to the open initial window and first eight fragments; it never becomes fixed-target egress evidence.
 8. **No new idle work:** no new worker, timer, polling, interface scan, socket, listener, multicast lock or background cleanup. Record active-traffic interface enumeration cost and benchmark SQLite writer hold/ACK wait/Route-update wait on Windows and Linux. Do not claim near-zero energy without measurement.
 
-Runtime implementation remains NOT STARTED. The prior authorization covers design audit/preparation only; a separate explicit user confirmation is required before BC-06D runtime implementation.
+At the time this design freeze was recorded, runtime implementation had not started. The user subsequently authorized Integration-only implementation; implementation and verification evidence are recorded in §16.6. Production runtime remains untouched.
+
+### 16.6 BC-06D Integration runtime implementation and verification — 2026-12-27
+
+**Status: COMPLETE on Integration; not promoted to Production.** Runtime implementation was authorized separately after the §16.5 design freeze. Tested code head: `ee304613713c42d6e55be67a2cb1104f21b3dde9`; Actions Run #4765 / ID `52060577896`.
+
+#### Implemented contract
+
+1. `RecoverySnapshot` is a frozen value built from one coherent, side-effect-free read transaction. It captures immutable message identity/body/creation time, Outbox and target state, retry attempt provenance (endpoint + Path fingerprint/version), latest ACK bitmap, and the exact active verified Route token with endpoint, interface name/index, local address/prefix and Lease expiry.
+2. The final dispatcher acquires the existing socket send lock **before** `BEGIN IMMEDIATE`, then re-reads and validates sender identity, Outbox state, target state, exact Route key/version, endpoint, all Path metadata, verified/unexpired Lease, retry/backoff and the latest durable ACK bitmap. Snapshot values are candidates, never send authorization.
+3. Every fixed-target datagram in `server2.py`, `rescue2.py` and `chat.py` consumes the Route token and goes through `send_datagram_on_path()`. No fixed-target endpoint-only or ordinary `sendto()` fallback remains. A stale snapshot is rejected without charging an attempt.
+4. A fragment flight is prebuilt outside the writer transaction and sends at most eight datagrams under one final authorization transaction. A retry flight charges one attempt; ACK-driven continuation does not. The first Path-bound send failure stops that flight. The failed datagram is never recorded as successful; successful datagrams earlier in a partially failed flight remain the latest egress evidence.
+5. Retry cooldown is bound to endpoint **and** last-attempt Path fingerprint. A newly verified Path may retry immediately even if the remote endpoint string is unchanged; an unknown legacy attempt Path remains conservatively cooldown-bound.
+6. Fragment ACK validation/persistence and final ACK validation/persistence are atomic with OS-derived ingress Path metadata. Known-target ACKs must match the latest successful-egress endpoint + Path slot. A late ACK on an overwritten Path is rejected; this intentionally permits benign retransmission. ACK ingress, retry attempt and successful egress are separate persisted facts.
+7. Explicit-interface discovery broadcast destinations carry their local Path and use `send_datagram_on_path()`. Discovery admission remains a separate bounded exception and does not create unicast Route evidence.
+
+#### Schema, protocol and resource boundary
+
+- Added ACK-ingress provenance fields to the existing `lan_outbox_targets` table through additive migration. No egress history table/ledger and no second Peer/Route registry.
+- No wire protocol change, new dependency, socket, listener, worker, timer, polling loop, multicast/wake lock or background cleanup.
+- Interface enumeration remains demand-driven by existing discovery events; it is not added to idle sensing.
+- Battery/idle-energy was not measured. These results do **not** establish a quantified near-zero-energy claim.
+
+#### Verification evidence
+
+Run #4765 completed with overall conclusion **success** on the exact tested head above:
+- Python: **686 passed, 1 skipped**.
+- Windows socket binding; Windows and Ubuntu three-node simulator; Windows and Ubuntu Rescue2 diagnostic reference model; Windows and Ubuntu RS/CH minimal packages: passed.
+- BC-06D SQLite concurrency test on both Ubuntu and Windows: passed.
+- Android E4 process/SQLite isolation and dual-AVD direct bidirectional UDP topology smoke: passed.
+- APK build: skipped by change detection (no Android source change).
+
+The targeted lock test intentionally blocks the first send in one bounded flight for approximately 150 ms and records the dispatcher hold proxy plus ACK/Route writer wait. Results (milliseconds):
+
+| Platform | Writer-hold proxy | ACK wait | Route-update wait |
+|---|---:|---:|---:|
+| Ubuntu/Linux | 163.49 | 344.65 | 254.67 |
+| Windows | 176.30 | 252.81 | 292.56 |
+
+The writer-hold value is measured from first datagram egress to dispatcher completion; ACK/Route values include lock wait and function overhead. These are synthetic contention measurements, not production network latency or idle-energy measurements.
+
+Loopback ingress in service-process regression tests uses a test-only injected Path enumerator. Production interface enumeration continues to exclude loopback.
+
+#### Explicit non-actions and next dependency
+
+No Production runtime modification, PR merge/closure, deployment, APK installation, physical-device action or Armbian smoke was performed. OEM field evidence remains outstanding. BC-06E (Android final RouteBinding Gate) is the next dependent slice and requires its own audit/authorization; BC-06F remains the cross-platform race/closeout gate.
