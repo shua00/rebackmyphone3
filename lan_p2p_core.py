@@ -1451,7 +1451,8 @@ def record_outgoing_fragment_ack(db_path, sender_scope, message_id, peer_id,
             _safe_rollback(conn)
             return None
         target = conn.execute("""SELECT fragment_count,fragment_ack_bitmap,status,
-                last_sent_endpoint,last_sent_path_fingerprint
+                last_sent_endpoint,last_sent_path_fingerprint,last_ack_endpoint,
+                last_ack_path_fingerprint,last_ack_at
             FROM lan_outbox_targets WHERE message_id=? AND peer_id=?""",
             (message_id, peer_id)).fetchone()
         if target is None:
@@ -1472,9 +1473,6 @@ def record_outgoing_fragment_ack(db_path, sender_scope, message_id, peer_id,
                  count, "0" * count))
             target = (count, "0" * count, "pending", "", "")
         existing_count, bitmap, status = int(target[0] or 0), target[1] or "", target[2]
-        if status == "acked":
-            conn.commit()
-            return bitmap if len(bitmap) == count else "1" * count
         if existing_count not in (0, count):
             _safe_rollback(conn)
             return None
@@ -1482,9 +1480,20 @@ def record_outgoing_fragment_ack(db_path, sender_scope, message_id, peer_id,
             if target[3] != endpoint or target[4] != path["path_fingerprint"]:
                 _safe_rollback(conn)
                 return None
+        elif status == "acked":
+            discovery_duplicate = bool(
+                target[5] == endpoint and target[6] == path["path_fingerprint"]
+                and int(target[7] or 0) > 0 and int(deadline or 0) > 0
+                and int(target[7]) <= int(deadline))
+            if not discovery_duplicate:
+                _safe_rollback(conn)
+                return None
         elif state != "discovery_pending" or not deadline or now >= int(deadline) or fragment_index >= 8:
             _safe_rollback(conn)
             return None
+        if status == "acked":
+            conn.commit()
+            return bitmap if len(bitmap) == count else "1" * count
         if existing_count == 0:
             bitmap = "0" * count
         if len(bitmap) != count or any(ch not in "01" for ch in bitmap):
@@ -1680,7 +1689,7 @@ def _dispatch_recovery_packets(sock, db_path, snapshot, packets, send_lock=None,
                 return 0
             attempt_count, last_attempt_at, last_attempt_endpoint = int(row[4]), int(row[5]), str(row[6] or "")
             endpoint = snapshot.endpoint_ip + ":" + str(snapshot.endpoint_port)
-            if attempt_count >= MAX_OUTBOX_TARGET_ATTEMPTS:
+            if mark_attempt and attempt_count >= MAX_OUTBOX_TARGET_ATTEMPTS:
                 _safe_rollback(conn)
                 return 0
             if mark_attempt and not allow_fast_retry and attempt_count > 0 and last_attempt_endpoint == endpoint:
@@ -1786,6 +1795,42 @@ def send_outgoing_fragment_window(sock, db_path, sender_scope, message_id, peer_
 
 
 
+def send_discovery_fragment_window(sock, db_path, sender_scope, message_id,
+        body, created_at_ms, destinations, sender_peer_id, sender_peer_type,
+        service_id, secret, send_lock=None, display_name=""):
+    """Send only the first eight discovery fragments through explicit local Path bindings."""
+    if sock is None or not db_path or not sender_scope or not message_id:
+        return 0
+    packets = build_authenticated_chat_fragment_packets(
+        message_id, "*", body, created_at_ms, sender_peer_id,
+        sender_peer_type, service_id, secret, display_name)
+    if not begin_outgoing_discovery_window(db_path, sender_scope, message_id):
+        return 0
+    targets = []
+    for destination in (destinations or []):
+        if not isinstance(destination, (tuple, list)) or len(destination) != 3:
+            continue
+        ip, port, path = str(destination[0]), int(destination[1]), destination[2]
+        if ip and path is not None and 1 <= port <= 65535:
+            targets.append((ip, port, path))
+    sent = 0
+    lock_context = send_lock if send_lock is not None else nullcontext()
+    try:
+        for raw in packets[:8]:
+            for ip, port, path in targets:
+                try:
+                    with lock_context:
+                        result = send_datagram_on_path(sock, raw, (ip, port), path)
+                    if result is None or int(result) == len(raw):
+                        sent += 1
+                except OSError:
+                    continue
+    finally:
+        if sent == 0:
+            _reset_unsent_discovery_window(db_path, sender_scope, message_id)
+    return sent
+
+
 def load_outgoing_fragment_targets_for_peer(db_path, sender_scope, peer_id, limit=50):
     """Load fragment recipients only when a current verified Peer×Path lease exists."""
     if not db_path or not sender_scope or not peer_id:
@@ -1829,7 +1874,7 @@ def load_outgoing_fragment_targets_for_peer(db_path, sender_scope, peer_id, limi
             _safe_close(conn)
 
 def mark_outgoing_attempt(db_path, message_id, peer_id, endpoint_ip, endpoint_port,
-                         allow_fast_retry=True):
+                         allow_fast_retry=True, path_token=None):
     """Persist a send attempt before network I/O; this is not ACK evidence.
 
     Recovery workers must revalidate the persisted backoff.
@@ -1845,9 +1890,13 @@ def mark_outgoing_attempt(db_path, message_id, peer_id, endpoint_ip, endpoint_po
         conn = sqlite3.connect(db_path, timeout=10)
         conn.execute("PRAGMA busy_timeout=10000")
         endpoint = str(endpoint_ip) + ":" + str(endpoint_port)
+        path = _route_path_fields(path_token)
+        path_fingerprint = path["path_fingerprint"] if path else ""
+        route_version = int(path_token.get("route_version") or 0) if path else 0
         cur = conn.execute("""UPDATE lan_outbox_targets SET status='sent',
-            attempt_count=attempt_count+1,last_attempt_at=?,last_endpoint=?,
-            last_attempt_endpoint=?,last_error=''
+            attempt_count=attempt_count+1,last_attempt_at=?,
+            last_attempt_endpoint=?,last_attempt_path_fingerprint=?,
+            last_attempt_route_version=?,last_error=''
             WHERE message_id=? AND peer_id=? AND status!='acked' AND attempt_count<?
               AND (?=1 OR attempt_count=0 OR last_attempt_endpoint<>? OR last_attempt_at +
                    CASE attempt_count WHEN 1 THEN 1500 WHEN 2 THEN 4000
@@ -1856,8 +1905,8 @@ def mark_outgoing_attempt(db_path, message_id, peer_id, endpoint_ip, endpoint_po
               AND EXISTS (SELECT 1 FROM lan_outbox o
                           WHERE o.message_id=lan_outbox_targets.message_id
                             AND o.state NOT IN ('delivered','expired','waiting_peers'))""",
-            (now_ms, endpoint, endpoint, message_id, peer_id, MAX_OUTBOX_TARGET_ATTEMPTS,
-             1 if allow_fast_retry else 0, endpoint, now_ms))
+            (now_ms, endpoint, path_fingerprint, route_version, message_id, peer_id,
+             MAX_OUTBOX_TARGET_ATTEMPTS, 1 if allow_fast_retry else 0, endpoint, now_ms))
         conn.commit()
         return cur.rowcount > 0
     except Exception as exc:
@@ -2438,10 +2487,11 @@ def load_pending_fixed_targets(db_path, sender_scope, message_id, limit=500):
             _safe_close(conn)
 
 def record_successful_send_endpoint(db_path, sender_scope, message_id, peer_id,
-                                     endpoint_ip, endpoint_port):
+                                     endpoint_ip, endpoint_port, path_token=None):
     """Persist ACK provenance only after the UDP socket accepted the datagram."""
+    path = _route_path_fields(path_token)
     if (not db_path or not sender_scope or not message_id or not peer_id
-            or not endpoint_ip or not 1 <= int(endpoint_port or 0) <= 65535):
+            or not endpoint_ip or not 1 <= int(endpoint_port or 0) <= 65535 or path is None):
         return False
     conn = None
     endpoint = str(endpoint_ip) + ":" + str(int(endpoint_port))
@@ -2450,13 +2500,14 @@ def record_successful_send_endpoint(db_path, sender_scope, message_id, peer_id,
             conn = sqlite3.connect(db_path, timeout=10)
             conn.execute("PRAGMA busy_timeout=10000")
             cur = conn.execute("""UPDATE lan_outbox_targets
-                SET last_sent_endpoint=?
+                SET last_sent_endpoint=?,last_sent_path_fingerprint=?,last_sent_route_version=?
                 WHERE message_id=? AND peer_id=?
                   AND EXISTS (SELECT 1 FROM lan_outbox o
                               WHERE o.message_id=lan_outbox_targets.message_id
                                 AND o.sender_scope=?
                                 AND o.state NOT IN ('expired','waiting_peers'))""",
-                (endpoint, message_id, peer_id, sender_scope))
+                (endpoint, path["path_fingerprint"], int(path_token.get("route_version") or 0),
+                 message_id, peer_id, sender_scope))
             conn.commit()
             return cur.rowcount == 1
     except Exception:

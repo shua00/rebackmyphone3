@@ -61,6 +61,79 @@ def peer_endpoint_matches(*args, **kwargs):
     return _peer_endpoint_matches(*args, **kwargs)
 
 
+# Test-only local Path injection: production discovery excludes loopback and never uses this adapter.
+import lan_p2p_core as _lan_core
+_TEST_SEND_PATH = _TEST_INTERFACE_PATH
+_TEST_SEND_INGRESS = _TEST_INGRESS_PATH
+_original_record_fragment_ack = _lan_core.record_outgoing_fragment_ack
+_original_send_outgoing_packet = _lan_core.send_outgoing_packet
+_original_send_fragment_window = _lan_core.send_outgoing_fragment_window
+_original_send_broadcast = _lan_core.send_broadcast_packet_with_retries
+_original_send_discovery_fragments = _lan_core.send_discovery_fragment_window
+_original_ack_endpoint_match = _lan_core.outgoing_ack_endpoint_matches
+
+
+def _test_path_send(sock, payload, destination, path):
+    return sock.sendto(payload, destination)
+
+
+def _ensure_test_sender_route(db_path, scope, peer_id, endpoint):
+    if not db_path or not scope or not peer_id or not endpoint:
+        return
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT 1 FROM lan_peer_routes WHERE receiver_scope=? AND peer_id=? LIMIT 1",
+            (scope, peer_id)).fetchone()
+    if row is None:
+        record_peer(db_path, scope, peer_id, "test", "test-service",
+                    str(endpoint[0]), int(endpoint[1]), "active",
+                    ingress_path=_TEST_SEND_INGRESS)
+
+
+def _test_send_outgoing_packet(*args, **kwargs):
+    endpoint = args[2] if len(args) > 2 else kwargs.get("destination")
+    if kwargs.get("path_token") is None and len(args) >= 7:
+        _ensure_test_sender_route(args[3], args[4], args[6], endpoint)
+    return _original_send_outgoing_packet(*args, **kwargs)
+
+
+def _test_send_fragment_window(*args, **kwargs):
+    endpoint = args[7] if len(args) > 7 else kwargs.get("endpoint")
+    if kwargs.get("path_token") is None and len(args) >= 8:
+        _ensure_test_sender_route(args[1], args[2], args[4], endpoint)
+    return _original_send_fragment_window(*args, **kwargs)
+
+
+def _test_record_fragment_ack(*args, **kwargs):
+    kwargs.setdefault("ingress_path", _TEST_SEND_INGRESS)
+    return _original_record_fragment_ack(*args, **kwargs)
+
+
+def _test_ack_endpoint_match(*args, **kwargs):
+    kwargs.setdefault("ingress_path", _TEST_SEND_INGRESS)
+    return _original_ack_endpoint_match(*args, **kwargs)
+
+
+def _test_broadcast_send(sock, packet, destinations, *args, **kwargs):
+    bound = [(d[0], d[1], _TEST_SEND_PATH) if len(d) == 2 else d for d in destinations]
+    return _original_send_broadcast(sock, packet, bound, *args, **kwargs)
+
+
+def _test_discovery_fragments(sock, db, scope, message_id, body, created, destinations, *args, **kwargs):
+    bound = [(d[0], d[1], _TEST_SEND_PATH) if len(d) == 2 else d for d in destinations]
+    return _original_send_discovery_fragments(
+        sock, db, scope, message_id, body, created, bound, *args, **kwargs)
+
+
+_lan_core.send_datagram_on_path = _test_path_send
+_lan_core.send_outgoing_packet = _test_send_outgoing_packet
+_lan_core.send_outgoing_fragment_window = _test_send_fragment_window
+_lan_core.record_outgoing_fragment_ack = _test_record_fragment_ack
+_lan_core.outgoing_ack_endpoint_matches = _test_ack_endpoint_match
+_lan_core.send_broadcast_packet_with_retries = _test_broadcast_send
+_lan_core.send_discovery_fragment_window = _test_discovery_fragments
+
+
 import re
 
 
@@ -2497,11 +2570,10 @@ class LanP2PCoreTests(unittest.TestCase):
             start = source.index("def _resume_pending_v2_for_peer(")
             end = source.index("\ndef _handle_authenticated_v2_packet", start)
             replay = source[start:end]
-            record = replay.index("attempt_admitted = mark_outgoing_attempt(")
-            send = replay.index("send_outgoing_packet(")
-            self.assertLess(record, send, filename)
-            self.assertIn("if not attempt_admitted:", replay[record:send], filename)
-            self.assertIn("continue", replay[record:send], filename)
+            self.assertNotIn("attempt_admitted = mark_outgoing_attempt(", replay, filename)
+            self.assertIn("path_token=pending", replay, filename)
+            self.assertIn("mark_attempt=True", replay, filename)
+            self.assertIn("send_outgoing_packet(", replay, filename)
 
 
     def test_android_service_first_startup_work_runs_off_main_looper(self):
@@ -3314,13 +3386,14 @@ class LanP2PCoreTests(unittest.TestCase):
         start = source.index('if packet_type == "chat.ack":')
         end = source.index('if packet_type == "chat.fragment":', start)
         handler = source[start:end]
-        route = handler.index("peer_endpoint_matches(")
         persist = handler.index("acknowledge_outgoing_message(")
         cleanup = handler.index("_remove_chat_fallback_for_message(")
-        self.assertLess(route, persist)
         self.assertLess(persist, cleanup)
-        self.assertIn("(active_route or sent_endpoint_route)", handler)
-        self.assertIn("if active_route:", handler)
+        self.assertIn("endpoint_ip=addr[0]", handler)
+        self.assertIn("endpoint_port=int(addr[1])", handler)
+        self.assertIn("ingress_path=ingress_path", handler)
+        self.assertNotIn("active_route", handler)
+        self.assertNotIn("sent_endpoint_route", handler)
         self.assertIn('envelope.get("status") == "stored"', handler)
 
 
@@ -5797,9 +5870,9 @@ class LanPeerScopedRecoveryRegressionTests(unittest.TestCase):
             self.assertIn("next_peer_recovery_eligible_at_ms", resume)
             self.assertIn("recovery_event=False", resume.splitlines()[0])
             self.assertEqual(resume.count("chat_packet ="), 1)
-            attempt_error = resume[resume.index("except LanP2PStorageError as e:", resume.index("attempt_admitted = mark_outgoing_attempt")):resume.index("if not attempt_admitted")]
-            self.assertIn("_V2_RECOVERY_RETRY_PEERS.add(peer_id)", attempt_error)
-            self.assertLess(resume.index("attempt_admitted = mark_outgoing_attempt"),
+            self.assertNotIn("attempt_admitted = mark_outgoing_attempt", resume)
+            self.assertIn("path_token=pending", resume)
+            self.assertLess(resume.index("load_pending_outgoing_for_peer("),
                             resume.index("send_outgoing_packet("))
 
 
