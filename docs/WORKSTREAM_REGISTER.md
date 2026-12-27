@@ -1572,3 +1572,10 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - **结论：** E4 场景入口已分离，但 Host workflow 仍是单 job、无 profile；U01 是独立 API30/35 单 AVD matrix；两个 workflow 的 androidTest path filters 有重叠触发。E4 Debug harness 保持领域专用，不泛化。
 - **下一步：** Integration Phase C 受控 Scenario ID/Profile、依赖展开、dispatch选择和 path-trigger 映射；required Push/PR gate 不降低。
 - **边界：** 仅治理文档索引；无 Production runtime/test/workflow/build/schema 修改或 CI/设备操作。
+
+## 79. Integration AVD Phase C 场景选择实现索引（2026-12-27）
+
+- **主记录：** Integration DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md §13；资产 AVD-PLATFORM-001。
+- **状态：** Integration E4 profile smoke/delivery/network/full 与 U01 API target api30/api35/both 已实施；Push/PR 固定完整 gate；Actions 尚待终态，故不登记 Phase C 完成。
+- **Production 隔离：** 仅治理索引更新；Production runtime/test/workflow/build/schema 未同步。
+- **证据边界：** G1 skipRouteBinding、单 Guest process isolation、OEM/真实无线/能耗限制均保留。

@@ -2850,3 +2850,11 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - **关键判断：** 场景入口已有 G0/G1/N1/N2/U01/process isolation；Host orchestration 尚未模块化。E4 单 job 无 profile；U01 独立 API30/35 单 AVD matrix，不应合并拓扑。E4/U01 path filters 存在 androidTest 重叠触发风险。
 - **演进：** Phase C 先做受控 Scenario ID/Profile、依赖展开、手动选择和 path-trigger 映射；Push/PR 默认完整 required gate 不变。只有出现第二个真实双 AVD workflow 消费者后才抽通用 action。
 - **授权边界：** 仅文档审计和治理索引；无 runtime/test/workflow/build/schema 修改、无CI运行、无PR merge、无部署/安装/服务重启/真机操作。
+
+### 3.71 Integration AVD Phase C 场景选择实现索引（2026-12-27）
+
+- **Integration 主记录：** [DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md §13](https://github.com/shua00/rebackmyphone3/blob/integration/device-finder-mainline/docs/repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md#13-phase-c-%E5%8F%97%E6%8E%A7%E5%9C%BA%E6%99%AF%E9%80%89%E6%8B%A9%E4%B8%8E%E8%A7%A6%E5%8F%91%E6%98%A0%E5%B0%84%E5%AE%9E%E6%96%BD-2026-12-27)；资产 AVD-PLATFORM-001。
+- **状态：** Integration 已实施 E4 手动 profile（smoke/delivery/network/full）、U01 手动 API 选择（api30/api35/both）、Push/PR full 门禁和 path-trigger 收敛；当前 CI_PENDING，尚不登记 Phase C 验收完成。
+- **关键边界：** E4 G1 仍含 skipRouteBinding；network profile 不证明 OEM 多接口/STA+AP/VPN/漫游或真实无线；process isolation 仍是独立单 Guest 证据。
+- **Production 隔离：** 本次只索引 Integration workflow 与治理文档；Production runtime、测试代码、workflow、build/schema 均未同步或修改。
+- **授权边界：** 不含 PR merge、部署、APK 安装、服务重启、Armbian 或真机操作。
