@@ -1294,7 +1294,7 @@ def load_pending_outgoing_for_peer(db_path, sender_scope, peer_id, limit=10):
               AND o.state NOT IN ('delivered','expired','waiting_peers')
               AND t.attempt_count<?
               AND (t.attempt_count=0
-                   OR t.last_endpoint != (r.endpoint_ip || ':' || r.endpoint_port)
+                   OR t.last_attempt_endpoint != (r.endpoint_ip || ':' || r.endpoint_port)
                    OR t.last_attempt_at +
                       CASE t.attempt_count WHEN 1 THEN 1500 WHEN 2 THEN 4000
                         WHEN 3 THEN 10000 WHEN 4 THEN 20000 WHEN 5 THEN 40000
