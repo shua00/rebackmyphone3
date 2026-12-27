@@ -234,3 +234,9 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 
 - Run #52121090811 FAILED; artifact #17980743894. adb root succeeds (uid=0), but API30 guest reports Unknown command: fabricate; no remount, feature injection or reboot was attempted.
 - Next disposable-Guest-only route: prebuilt static RRO under /product/overlay plus standard Ethernet feature XML under /product/etc/permissions, subject to adb remount and overlay-load proof. Stop on failure; no full AOSP build. Main record §15.12 / Workstream §1333.
+
+
+#### Phase E E2 Run12/13 static RRO and remount evidence (2026-12-27)
+
+- Run12 #52121908993 and Run13 #52121935120 FAILED at adb remount. Static RRO build itself succeeded in Run13 (signed APK 8,526 bytes; unsigned 1,331 bytes), but AVD was not started with -writable-system, so scratch/OverlayFS remount failed. No system files were pushed.
+- Run14 #52122484791 adds -writable-system and targets /system/overlay + /system/etc/permissions; pending. Main record §15.13 / Workstream §1334.
