@@ -523,3 +523,28 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - **代码/维护成本：** 本轮为源码/工作流静态审计与文档更新，代码成本 0。未来 PoC 会增加 Host 网络编排与清理复杂度；必须单独隔离、可选择启停、失败即清理，只有第二个真实场景消费者出现后再评估抽取共享 helper。
 - **近零能耗：** TAP/bridge/netns/DHCP 仅在 CI Host 活跃验收期间创建，不能在 Android Guest/生产 APK 中引入常驻轮询、扫描、Socket 或 Listener；PoC 完全在 CI 侧，不改变手机 idle 行为。无手机能耗实测，不作近零能耗结论。
 - **范围：** 仅 Integration 治理文档；没有修改 E4 workflow、AVD 参数、Instrumentation source、Android runtime、APK、协议、数据库或 Production 文件；未启动 PoC、未运行 Actions、未安装 APK、未部署/重启服务、未操作 Armbian 或真机。
+
+### 15.6 QEMU2 双 Guest 第二块 TAP 网卡 PoC 结果与 Android 11 Emulator 服务边界（2026-12-27）
+
+#### 实测结果（Run #52117792364）
+
+- Integration tested SHA：`99b4ab20516577e3bf4e84b7a5f72572b23184bb`；E2 专用 workflow Run #52117792364 FAILED，Job #161155346332；artifact #17979900752。
+- Host TAP/namespace、Emulator 37.3.10.0、API30 AVD、Debug/Instrumentation APK build、双 AVD 启动均通过。QEMU 启动命令分别添加第二个 `virtio-net-pci`，并使用唯一 MAC。
+- Guest 内核确实创建第二接口：`/sys/class/net/eth1` 指向 `devices/pci0000:00/0000:00:17.0/virtio19/net/eth1`；`/proc/net/dev` 也列出 eth1。但 eth1 收发计数为 0，没有 IPv4 地址；当前 NetworkAgent 仍只有 Wi-Fi `wlan0` 和 Cellular `eth0`。DHCP 服务端日志没有看到来自两台 Guest 的 DHCP Discover/Request/ACK，因此本轮没有进入 Network.bindSocket、UDP unicast 或 broadcast。
+- Guest 的 `dumpsys ethernet` 返回 `Can't find service: ethernet`。AOSP Android 11 SystemServer 源码明确在 Emulator 环境跳过 Ethernet Service 启动，注释说明其会干扰 QEMU SLIRP 的 eth0 网络。故当前 API30 Google APIs Emulator 镜像没有 EthernetTracker 系统服务接管新增 eth1；接口名 eth1 符合默认 regex 也不能弥补服务未启动。
+- 官方源码证据：AOSP Android 11 SystemServer 对 Emulator 跳过 Ethernet Service；非 Emulator 设备则按 FEATURE_ETHERNET/FEATURE_USB_HOST 等条件启动；EthernetServiceImpl.start() 才创建并启动 EthernetTracker。参考 Android 11 SystemServer 与 platform-tools-30 EthernetServiceImpl。
+
+#### 结论与下一步决策
+
+- **结论：** QEMU2 第二块 virtio-net-pci 已经到达 Guest Kernel；失败边界不在 Host TAP、QEMU PCI 枚举或 DHCP 地址池，而在 Android 11 Emulator 没有启动 Ethernet Service。此前把问题归为“第二块网卡未呈现”不准确，现已更正。
+- **停止条件：** 不再对当前 API30 Emulator 反复调整 eth1 MAC、DHCP、接口名或通过 adb shell 手工拉起接口来冒充 Android Ethernet 管理。此类操作无法证明应用 UID 通过系统 Ethernet Network 绑定 Socket。
+- **后续候选：** 单独评估具备 FEATURE_ETHERNET 且实际启动 EthernetService 的 API30 Automotive/AOSP 系统镜像，或可复现的自建 AOSP API30 Emulator system image。先做只读镜像/启动服务条件审计；再决定是否值得新建独立单 Guest PoC。不能把 Automotive 镜像默认认定为 Wi-Fi/Netsim 同时可用，必须先验证。
+- **备选边界：** 若找不到可维护且不修改系统镜像的 API30 Ethernet Service 环境，则 E2 的 Android Network.bindSocket + 双 AVD LAN E2E 继续标记为当前 Emulator 平台阻塞；保留 E1 + E4 + Robolectric真实 Service dispatch证据组合，等待硬件多网络验收。Host relay、手工地址或 UID/权限放宽不得标记为真实 LAN E2E。
+
+#### 成本、资源与状态
+
+- **实现收益：** 本轮证明第二个 QEMU virtio NIC 可枚举为 Guest eth1，并查明 API30 Emulator 系统服务限制，避免继续浪费在 DHCP/MAC 层的无效试错。
+- **代码成本：** 增加独立 PoC 工作流诊断（Guest sysfs/PCI/Connectivity/Ethernet service）；没有 Android 生产代码变化。诊断 workflow 后续运行仍需验证。
+- **近零能耗：** 所有 TAP/bridge/netns/DHCP 均为 CI Host 临时资源；不进入 APK，不创建手机常驻任务、timer、polling、scan、Socket 或 Listener。无手机能耗测量，不作近零能耗实测声明。
+- **当前状态：** `E2_TAP_KERNEL_NIC_PRESENT / ANDROID11_EMULATOR_ETHERNET_SERVICE_ABSENT / NETWORK_BINDING_NOT_TESTED`。PoC失败不是LAN协议失败，也不是Android应用Socket绑定失败。
+- **范围：** 仅 Integration PoC workflow/test probe 与文档；没有修改 E4、Production runtime、协议、数据库、TrackingService 或 APK生产配置；无Production同步、PR merge、部署、真机/Armbian操作。
