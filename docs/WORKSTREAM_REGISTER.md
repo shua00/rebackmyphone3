@@ -24,7 +24,7 @@
 | WS-AUDIT | 第三方审计成果复核与 PAUSE-007 收尾 | P1 | PAUSED | 保留 U-01..U-38 成果；核实材料完整性并逐项映射当前生产代码 | PAUSED_WORK_RESUME_REGISTER.md §6/§8 |
 | WS-STAGE0 | 三服务异构独立进程 E2E | P1 | IN_PROGRESS / PARTIALLY_VERIFIED / NOT EXIT | 已有三服务独立 OS process harness；不再从零搭建。因WS-FIELD P0日志增长专项优先，Stage-0 M1暂缓 | GOVERNANCE_MASTER.md §3.64–§3.66；本文件 §17–§19；PR #14/#15/#16 |
 | WS-VALIDATION | 仿真、故障注入与测试逃逸改进 | P1 | PLANNED | 设计网络、ACK/fragment、进程编排、Android lifecycle harness | ENGINEERING_VALIDATION_STANDARD.md |
-| WS-AVD | AVD 验收平台资产化与演进 | P1 | IN_PROGRESS / PHASE_C_CI_VERIFIED / PHASE_E_E1_COMPLETE / E2_BLOCKED_CURRENT_AVD | Phase D：仅在第二个真实消费者出现后评估抽取共享 Host helper；Phase E 下一步评估不重叠子网/独立路由的可控虚拟网络拓扑，未通过前不实施伪多路径 E2；Phase F ART/API 矩阵与回归策略 | repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md §15 |
+| WS-AVD | AVD 验收平台资产化与演进 | P1 | IN_PROGRESS / PHASE_C_CI_VERIFIED / PHASE_E_E1_COMPLETE / E2_POC_CANDIDATE_PENDING_RUNNER_AND_GUEST_PROBE | Phase E：独立审计 QEMU2 -net-tap + Host bridge/network namespace 候选；下一步仅在获准后执行隔离 PoC，先验 Host TUN/CAP_NET_ADMIN、再验 Guest 双 Network/Socket 绑定/双向 UDP/广播；保持现有 E4 Wi-Fi-only 基线不变。Phase F ART/API 矩阵与回归策略 | repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md §15 |
 | WS-SOURCE-AUDIT | 全源码及跨模块审计方法 | P2 | PLANNED | 固定源码 manifest，建立文件/行为双维覆盖与跨模块复核 | SOURCE_AUDIT_COVERAGE_STANDARD.md |
 | WS-THIRD-PARTY | 第三方审计制度与供应方能力矩阵 | P2 | IN_PROGRESS（制度文档阶段性完成） | 建立审计者筛选、小范围试审和成本收益评估 | THIRD_PARTY_AUDIT_STANDARD.md |
 | WS-SELF-AUDIT | 助手/开发者自我审计与独立复核 | P1 | PLANNED | 将开工前、执行中、交付前自检变成每批验收清单 | ENGINEERING_VALIDATION_STANDARD.md |
@@ -1359,3 +1359,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **实现收益/成本：** 增加只读、每 Guest 一次、有界 ADB 网络快照；只改 E4 Host workflow 与文档，没有 Android runtime、Instrumentation source、APK、协议、数据库或 Service 代码变化。
 - **能耗/资源：** 快照不创建常驻任务、定时器、轮询、网络扫描或手机端 Socket/Listener；CI Host 诊断开销不代表手机功耗，未作近零能耗实测声明。
 - **非动作：** 仅 Integration；无 Production 同步、PR merge、部署、APK 安装、服务重启、Armbian 或真机操作。
+
+## 1326. AVD Phase E QEMU2 TAP/namespace 可行性静态审计（2026-12-27）
+
+- **工作线/资产：** WS-AVD / AVD-PLATFORM-001；主记录 §15.5。
+- **审计基线：** Integration HEAD 28099888f2d8d8b290f78b0737ca3f2c10d08d07；E4 workflow 当前使用 Emulator 36.5+、ubuntu-22.04 标准 hosted runner；现有启动参数未启用 TAP。
+- **关键发现：** 当前 QEMU2 源码将 -net-tap 作为默认 NIC 的 TAP backend；Wi-Fi virtio 设备在独立网络初始化分支。可形成保留 Wi-Fi/Netsim、只将默认 NIC 接入独立 TAP subnet 的具体 PoC 候选。相反，-shared-net-id 的 QEMU2 inter-emulator NIC 配置仍为 TODO/#if 0，classic engine deprecated，不作为当前方案。
+- **未验证项：** 当前 hosted runner 的 /dev/net/tun、CAP_NET_ADMIN、namespace/TAP 创建权限、Emulator 用户访问 TAP 的权限；本项目下载的 Emulator 36.5 二进制是否与上游源码行为一致；Guest 实际 Transport/NetworkCapabilities/LinkProperties/Socket 绑定；双 AVD TAP UDP 与广播。没有启动任何 PoC 或 Actions。
+- **决策/下一步：** E2 状态由 BLOCKED_CURRENT_AVD 更新为 POC_CANDIDATE_PENDING_RUNNER_AND_GUEST_PROBE。如获准执行，先 Host preflight，再单 Guest 双 Network，再双 Guest L2/UDP/broadcast，最后 Network.bindSocket 与应用层 E2E；失败即清理，不改现有 E4。
+- **收益/代码成本：** 静态定位出一条可能复用现有双 AVD 的独立网络接入方式；本轮只有文档与源码审计，代码成本 0。未来 Host bridge/netns/DHCP 编排有额外维护成本，PoC 必须独立可选并有有界 cleanup。
+- **能耗/资源：** 不改 Android runtime/生产 APK；未来虚拟网络只在 CI Host 活跃测试期间运行，不增加手机端 idle wakeup、polling、scan、socket/listener。无手机能耗实测，不作近零能耗声明。
+- **非动作：** 仅 Integration 文档；无 workflow/runtime/Instrumentation 改动、无 Production 同步、PR merge、部署、APK 安装、服务重启、Armbian 或真机操作。

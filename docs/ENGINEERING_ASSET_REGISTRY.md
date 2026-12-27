@@ -179,7 +179,7 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 
 - **主记录：** `docs/repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md`。
 - **类别：** Android AVD / Instrumentation / 双设备网络 / 生产调用链 / 网络切换 / 协议 ART / CI orchestration。
-- **状态：** `DESIGN_BASELINED / PHASE_B_AUDIT_COMPLETE / PHASE_C_CI_VERIFIED / PHASE_E_E1_COMPLETE / E2_BLOCKED_CURRENT_AVD`（Phase C：Integration SHA `48de1240eec81edbe5c52e71f1bc73d5b7d696ca`；Phase E E1：tested SHA `beaf43c7b7db87b05891f254106b78239eb165ea`，E4 Run #52108676040 SUCCESS，artifact #17976680275）。
+- **状态：** `DESIGN_BASELINED / PHASE_B_AUDIT_COMPLETE / PHASE_C_CI_VERIFIED / PHASE_E_E1_COMPLETE / E2_POC_CANDIDATE_PENDING_RUNNER_AND_GUEST_PROBE`（Phase C：Integration SHA `48de1240eec81edbe5c52e71f1bc73d5b7d696ca`；Phase E E1：tested SHA `beaf43c7b7db87b05891f254106b78239eb165ea`，E4 Run #52108676040 SUCCESS，artifact #17976680275）。
 - **现有代码资产：** `e4-gate1-dual-avd.yml`、`E4DualAvdUdpTopologySmokeTest`、`E4DualAvdProductionDeliveryTest`、`E4NetworkSwitchIntegrationTest`、`E4IndependentProcessIsolationTest`、`U01ArtProtocolVectorTest`、`E4CrossProcessSessionHarness` 与 E4 Debug process services。
 - **复用原则：** 场景模块可选组合；Host AVD lifecycle、bounded ADB、Guest snapshot、diagnostic/artifact、phase timing 和 cleanup 只维护一份；先证明重复再抽取共享 helper；不做重量级动态插件系统。
 - **证据边界：** U01 API30/API35 已通过；E4 G0/G1/N1/N2 full profile 已通过。G1 的 `skipRouteBinding` 仅清空 Harness 预置状态，场景内部会自然发现并提交单 Wi-Fi Peer×Path RouteBinding；Sender ACK ingress 仍由 Harness Socket 承担。E1 证明当前 AVD 的 Wi-Fi/Cellular Network 虽不同但共享重叠子网且 Cellular eth0 地址跨 Guest 重复，因此 E2 双 Network Path A→B 在当前拓扑阻塞；OEM/真实无线/功耗未覆盖，详见主记录 §15。
@@ -191,4 +191,4 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - E4 full: Run #52106613365 SUCCESS (G0/G1/N1/N2).
 - U01 ART: Run #52106613462 SUCCESS (API30 + API35, three cases each).
 - Build/regression: Run #52106613405 SUCCESS (720 unit tests, 0 failures/errors/skips; dual-AVD topology and process/SQLite isolation pass).
-- Phase D only when a second real Host workflow consumer justifies shared helper extraction. Phase E E1 is complete; E2 is blocked on current AVD topology pending an isolated-subnet virtual network option. Phase F broader ART/API policy remains separate.
+- Phase D only when a second real Host workflow consumer justifies shared helper extraction. Phase E E1 is complete; QEMU2 -net-tap + isolated Host bridge/netns is a static PoC candidate; E2 remains pending Host TUN/CAP_NET_ADMIN and Guest dual-Network runtime proof. Phase F broader ART/API policy remains separate.

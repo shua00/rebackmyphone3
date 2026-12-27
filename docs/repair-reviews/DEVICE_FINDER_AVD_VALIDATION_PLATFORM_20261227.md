@@ -2,7 +2,7 @@
 
 - **记录日期：** 2026-12-27
 - **资产 ID：** `AVD-PLATFORM-001`
-- **状态：** `DESIGN_BASELINED / PHASE_C_CI_VERIFIED / PHASE_E_E1_COMPLETE / E2_BLOCKED_CURRENT_AVD`
+- **状态：** `DESIGN_BASELINED / PHASE_C_CI_VERIFIED / PHASE_E_E1_COMPLETE / E2_POC_CANDIDATE_PENDING_RUNNER_AND_GUEST_PROBE`
 - **权威实现分支：** `integration/device-finder-mainline`
 - **治理映射：** Production `feature/lan-p2p-v2-only` 仅记录 Integration 资产与状态，不表示 Production 已同步。
 - **范围：** Android Virtual Device (AVD) 自动化验收平台、场景模块、执行选择、诊断和证据管理。
@@ -477,5 +477,49 @@ AVD 本身不是手机 idle 功耗测量工具。对生产代码的验收仍需�
 - **Emulator 36.5+ Netsim shared Wi-Fi：** 官方互联模型将同一 Host 上的多个 AVD 放到共享虚拟 Wi-Fi 网络，适合当前 G0/G1 Guest-to-Guest LAN；官方高级参数只记录单个 `--wifi <SSID> [PASSWORD]` AP 配置，没有 documented 的“每 Guest 多个独立 Wi-Fi AP / 多个独立 L2 网络”能力。不能据此构造同一 Guest 的两条 Wi-Fi Path。
 - **Legacy Emulator networking：** 使用 `-feature -WiFiPacketStream` 可回退到旧模型，但官方说明每个 Emulator 位于各自隔离的虚拟路由器后；Guest-to-Guest 需要 Host 端口重定向。它适合验证经 Host redirection 的控制/代理链，不等同于两个 Guest 之间直接可达的 LAN Path，也不能直接作为 E2 的生产路径证据。
 - **Host UDP relay / port redirection：** 可以作为单独的“Network-bound Socket + relay”实验，检查应用是否确实将 Socket 绑定到不同 Android Network，并检查 relay 前后的协议/ACK；但中继改变了数据路径和对端可达性，不能标记为 LAN P2P 的真实 Path A→B 或广播发现验收。
-- **Host TAP / Linux network namespaces：** 理论上可构造不同子网和独立路由域，但目前没有在本项目的 API30/Emulator 36.5 CI 镜像上证明 Guest NIC 能以受支持方式接入两套独立 TAP 网络。若继续研究，先做独立最小 PoC，验证 Android NetworkCapabilities、LinkProperties、接口地址、策略路由和双向 UDP 数据面；不得先改现有 E4 workflow 或生产代码。
+- **Host TAP / Linux network namespaces：** 进一步静态核对发现，当前 Android Emulator QEMU2 源码将 -net-tap 接入默认 mynet NIC；同一 QEMU2 启动路径另行创建 virtio-wifi 设备及独立网络 backend。因此存在“保留现有 Wi-Fi/Netsim、仅将默认 eth0 网络接到 Host TAP”的双 Network 候选，不再视为纯理论方案。GitHub-hosted runner 的 /dev/net/tun、CAP_NET_ADMIN、network namespace 与 TAP owner 权限尚未在本项目实际 Runner 上探测；Guest Transport/NetworkCapabilities 也尚未实测。进入独立 PoC 候选，不能提前认定通过。
 - **方案取舍：** 暂不采用 Host relay 冒充 LAN Path，也不修改现有 E4 的 Wi-Fi-only 稳定拓扑。当前最可靠的证据组合是：Robolectric 真实 Service send-entry Path A→B 覆盖调度/Lease/RouteBinding 逻辑；E4 双 AVD 覆盖单 Wi-Fi 自然发现/认证/消息 ACK；真实多网络端到端仍由具备独立 STA/AP/VPN/蜂窝路径的硬件环境验收。
+
+### 15.5 QEMU2 Host TAP + isolated network namespace：静态可行性审计（2026-12-27）
+
+#### 源码与拓扑证据
+
+- 当前 QEMU2 主启动路径 android-qemu2-glue/main.cpp 为默认网络设备创建 mynet backend：若提供 opts->net_tap，backend 使用 tap,id=mynet,...,ifname=<tap>；否则回退 user-mode backend。随后将该 backend 连接到目标架构的默认 virtio-net 设备。
+- 同一启动路径在 kFeature_VirtioWifi 启用时，另外创建 virtio-wifi 网络设备和独立 backend；该设备有自己的 Wi-Fi backend 配置分支。结合 E1 已实测的 wlan0 + eth0，可提出一个具体实验：只把默认 NIC（当前快照中的 eth0 对应路径）改接 TAP，保留 Wi-Fi/Netsim 不变，以此消除当前 Cellular/默认 NIC 与 Wi-Fi 共用 10.0.2.0/24 的地址/路由重叠。
+- Android Emulator QEMU2 参数组装代码会把 opts->net_tap 传入 QEMU2；QEMU2 网络初始化代码明确实现 TAP backend。这里的证据是上游源码静态实现，不等于本项目下载的 Emulator 36.5 二进制已运行验证；PoC 必须先记录精确 Emulator 版本并实测。
+- -shared-net-id 不作为当前首选：QEMU2 源码只设置 net.shared_net_ip boot property，实际 inter-emulator NIC/socket 配置仍在 #if 0 的 TODO 块中；经典 QEMU1 分支虽然保留共享 NIC/multicast 实现，但 -engine classic 已被官方标为 deprecated，不应为 API30 E2E 建立在弃用引擎上。
+- TAP 运行前提：QEMU TAP 文档要求 Host 存在 /dev/net/tun；非特权 Emulator 进程必须能打开指定 TAP。当前 E4 workflow 使用 runs-on: ubuntu-22.04 标准 GitHub-hosted runner，并已有 sudo 的 KVM/软件包操作；但 workflow 没有检查 /dev/net/tun、CAP_NET_ADMIN、ip netns 或 Emulator 用户对 TAP 的访问权限。GitHub 文档说明标准 hosted job 在独立 VM 上运行，但不能据此推断本仓库当前 Runner 的 TUN/TAP 设备和内核能力必然可用。以上 Host 前提全部标记为待 PoC 探测。
+- 官方参考与源码：Android Emulator QEMU2 网络 backend（android-qemu2-glue/main.cpp：opts->net_tap → tap,id=mynet；独立 virtio-wifi backend）；QEMU2 Emulator 参数组装（android/main-qemu-parameters.cpp）；Android Emulator engine 文档（-engine classic 为 deprecated）；QEMU TAP 文档（需要 /dev/net/tun；非特权进程需预配置 TAP 权限/helper）；GitHub-hosted runner 文档（标准 runner 为每个 job 新建 VM）。这些静态来源不替代当前 Runner/Guest 的实测。
+
+#### 候选 PoC 拓扑（尚未执行）
+
+```text
+AVD Sender wlan0 (existing Wi-Fi/Netsim)  <------>  AVD Receiver wlan0
+AVD Sender default NIC -- tap-sender --+
+                                       +-- br-df-e2 -- veth-host <--> veth-router
+AVD Receiver default NIC - tap-receiver+                         isolated netns
+                                                                  DHCP only
+                                                                  192.168.77.0/24
+```
+
+- 两个 TAP 设备保留在 Emulator 进程所在 Host namespace，以便 Emulator 通过 -net-tap <tap-name> 打开；通过 Host bridge 接入 veth，再把 veth peer 移入独立 router namespace。DHCP 服务只在该隔离网段提供地址，不配置外网 NAT/默认出口；Wi-Fi/Netsim 保持原样。
+- TAP 侧使用与 Wi-Fi/Netsim 不重叠的独立 IPv4 子网。具体网段、DHCP lease、bridge multicast/IGMP snooping 参数在 PoC 时固定并记录，不能在此先假设 Guest 已获得目标地址。
+- 若 Host 探测失败（缺少 TUN、权限/Capability 不足、network namespace 不可创建或 TAP 无法被 Emulator 打开），立即停止并保留 E4，不转用 UDP relay 冒充 LAN。
+- 该拓扑仍是 CI 虚拟 Ethernet/默认 NIC + Wi-Fi 仿真，不等同于真实蜂窝射频、OEM STA+AP、VPN 或多物理无线电；它只可能为 Android Network 并发、Socket 绑定、独立路由和 LAN 数据面提供更真实的虚拟证据。
+
+#### PoC 分阶段验收门槛
+
+1. **Host preflight（不启动 AVD）：** 记录 runner image/kernel；检查 /dev/net/tun、ip tuntap、ip netns、CAP_NET_ADMIN；创建并删除临时 TAP/netns，验证 Emulator 运行用户能打开 TAP。任何失败均 fail-fast，不进入后续步骤。
+2. **单 AVD 双 Network：** 用独立临时 AVD 启动现有 Wi-Fi/Netsim + -net-tap；采集 ip -o -4 addr、ip route show table all、ip rule、dumpsys connectivity、dumpsys wifi。必须看到两个不同 Android Network、不同接口/Transport、非重叠地址与可区分路由；明确记录默认 NIC 实际 Transport，不能把接口名当作 Transport 证据。
+3. **双 AVD TAP L2：** 两个 Guest 使用不同 TAP、同一隔离 bridge/DHCP subnet；确认各自唯一地址、ARP/邻居解析、双向 UDP unicast。再单独验证 broadcast/multicast discovery；不以 unicast 成功替代广播证据。
+4. **Android Network 绑定：** 在测试代码中枚举 NetworkCapabilities/LinkProperties，并分别用对应 Network.bindSocket() 发包；从 Host pcap 与 Guest 日志核对实际出接口、源/目的 IP、ACK。要求 Wi-Fi 与 TAP 两条路径分别可用，且关闭其中一路后另一路仍可达。
+5. **应用层 E2E：** 只有前四步通过，才设计独立 E2 场景/工作流；先覆盖真实 Service send-entry、自然发现/授权、Path A→B、ACK/Inbox 和撤销/恢复。不得修改现有 E4 Wi-Fi-only 基线，除非新场景能证明完全不影响其原有 G0/G1/N1/N2。
+6. **清理：** 以 EXIT trap 有界停止 AVD/ADB/DHCP，删除 netns、veth、bridge、TAP；清理失败必须在 artifact 中明确报告，不能静默吞掉。
+
+#### 当前判定、成本与资源边界
+
+- **判定：** E2 从 BLOCKED_CURRENT_AVD 调整为 POC_CANDIDATE_PENDING_RUNNER_AND_GUEST_PROBE。源码路径已找到，Host 权限和 Guest 双 Network 数据面仍未验证；这不是 E2 完成或 CI 通过。
+- **实现收益：** 若 PoC 成功，可在现有双 AVD 上增加一个独立、可控子网，同时保留 Wi-Fi/Netsim，覆盖 Android 多 Network、Socket 绑定、路由选择、LAN UDP 与广播。无需引入 Host UDP relay，也不要求先修改生产网络代码。
+- **代码/维护成本：** 本轮为源码/工作流静态审计与文档更新，代码成本 0。未来 PoC 会增加 Host 网络编排与清理复杂度；必须单独隔离、可选择启停、失败即清理，只有第二个真实场景消费者出现后再评估抽取共享 helper。
+- **近零能耗：** TAP/bridge/netns/DHCP 仅在 CI Host 活跃验收期间创建，不能在 Android Guest/生产 APK 中引入常驻轮询、扫描、Socket 或 Listener；PoC 完全在 CI 侧，不改变手机 idle 行为。无手机能耗实测，不作近零能耗结论。
+- **范围：** 仅 Integration 治理文档；没有修改 E4 workflow、AVD 参数、Instrumentation source、Android runtime、APK、协议、数据库或 Production 文件；未启动 PoC、未运行 Actions、未安装 APK、未部署/重启服务、未操作 Armbian 或真机。
