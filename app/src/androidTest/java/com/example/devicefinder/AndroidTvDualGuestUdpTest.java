@@ -2,11 +2,17 @@ package com.example.devicefinder;
 
 import android.content.Context;
 import android.net.ConnectivityManager;
+import android.net.EthernetNetworkSpecifier;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.os.Bundle;
 import android.os.SystemClock;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -46,40 +52,95 @@ public final class AndroidTvDualGuestUdpTest {
 
         String ownIp = receiver ? RECEIVER_IP : SENDER_IP;
         String peerIp = receiver ? SENDER_IP : RECEIVER_IP;
-        Network ethernet = findEthernetNetwork(ownIp);
-        InetAddress ownAddress = InetAddress.getByName(ownIp);
-        InetAddress peerAddress = InetAddress.getByName(peerIp);
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        ConnectivityManager manager = (ConnectivityManager)
+                context.getSystemService(Context.CONNECTIVITY_SERVICE);
+        assertNotNull("ConnectivityManager unavailable", manager);
 
-        try (DatagramSocket socket = new DatagramSocket(null)) {
-            ethernet.bindSocket(socket);
-            socket.setSoTimeout(TIMEOUT_MS);
-            socket.bind(new InetSocketAddress(ownAddress, receiver ? RECEIVER_PORT : 0));
+        // A passive getAllNetworks() lookup does not keep an Ethernet Network alive.
+        // Request the exact eth1 Network and retain this callback until UDP exchange ends.
+        NetworkRequest request = new NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+                .setNetworkSpecifier(new EthernetNetworkSpecifier(IFACE))
+                .build();
+        CountDownLatch networkReady = new CountDownLatch(1);
+        AtomicReference<Network> ethernetRef = new AtomicReference<>();
+        AtomicReference<String> lastState = new AtomicReference<>("Waiting for eth1 Network");
+        ConnectivityManager.NetworkCallback callback =
+                new ConnectivityManager.NetworkCallback() {
+                    private void inspect(Network network) {
+                        NetworkCapabilities caps = manager.getNetworkCapabilities(network);
+                        LinkProperties links = manager.getLinkProperties(network);
+                        lastState.set("network=" + network + " caps=" + caps + " links=" + links);
+                        if (caps == null || links == null
+                                || !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                                || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+                                || !IFACE.equals(links.getInterfaceName())) return;
+                        for (android.net.LinkAddress address : links.getLinkAddresses()) {
+                            if (ownIp.equals(address.getAddress().getHostAddress())) {
+                                ethernetRef.set(network);
+                                networkReady.countDown();
+                                return;
+                            }
+                        }
+                    }
 
-            if (receiver) {
-                DatagramPacket request = receive(socket, "DF-TV-PING");
-                byte[] pong = "DF-TV-PONG".getBytes(StandardCharsets.UTF_8);
-                socket.send(new DatagramPacket(pong, pong.length,
-                        request.getAddress(), request.getPort()));
+                    @Override
+                    public void onAvailable(Network network) {
+                        inspect(network);
+                    }
 
-                byte[] reverse = "DF-TV-REVERSE".getBytes(StandardCharsets.UTF_8);
-                socket.send(new DatagramPacket(reverse, reverse.length,
-                        request.getAddress(), request.getPort()));
+                    @Override
+                    public void onLinkPropertiesChanged(Network network, LinkProperties links) {
+                        inspect(network);
+                    }
+                };
 
-                DatagramPacket finalAck = receive(socket, "DF-TV-FINAL");
-                assertEquals(SENDER_IP, finalAck.getAddress().getHostAddress());
-            } else {
-                byte[] ping = "DF-TV-PING".getBytes(StandardCharsets.UTF_8);
-                socket.send(new DatagramPacket(ping, ping.length, peerAddress, RECEIVER_PORT));
+        manager.requestNetwork(request, callback, 30000);
+        try {
+            assertTrue("Timed out acquiring non-restricted eth1 Network for " + ownIp
+                    + "; last=" + lastState.get(),
+                    networkReady.await(30, TimeUnit.SECONDS));
+            Network ethernet = ethernetRef.get();
+            assertNotNull("Ethernet Network callback returned no Network", ethernet);
 
-                DatagramPacket pong = receive(socket, "DF-TV-PONG");
-                assertEquals(RECEIVER_IP, pong.getAddress().getHostAddress());
+            InetAddress ownAddress = InetAddress.getByName(ownIp);
+            InetAddress peerAddress = InetAddress.getByName(peerIp);
+            try (DatagramSocket socket = new DatagramSocket(null)) {
+                ethernet.bindSocket(socket);
+                socket.setSoTimeout(TIMEOUT_MS);
+                socket.bind(new InetSocketAddress(ownAddress, receiver ? RECEIVER_PORT : 0));
 
-                DatagramPacket reverse = receive(socket, "DF-TV-REVERSE");
-                assertEquals(RECEIVER_IP, reverse.getAddress().getHostAddress());
+                if (receiver) {
+                    DatagramPacket ping = receive(socket, "DF-TV-PING");
+                    byte[] pong = "DF-TV-PONG".getBytes(StandardCharsets.UTF_8);
+                    socket.send(new DatagramPacket(pong, pong.length,
+                            ping.getAddress(), ping.getPort()));
 
-                byte[] ack = "DF-TV-FINAL".getBytes(StandardCharsets.UTF_8);
-                socket.send(new DatagramPacket(ack, ack.length, peerAddress, RECEIVER_PORT));
+                    byte[] reverse = "DF-TV-REVERSE".getBytes(StandardCharsets.UTF_8);
+                    socket.send(new DatagramPacket(reverse, reverse.length,
+                            ping.getAddress(), ping.getPort()));
+
+                    DatagramPacket finalAck = receive(socket, "DF-TV-FINAL");
+                    assertEquals(SENDER_IP, finalAck.getAddress().getHostAddress());
+                } else {
+                    byte[] ping = "DF-TV-PING".getBytes(StandardCharsets.UTF_8);
+                    socket.send(new DatagramPacket(ping, ping.length, peerAddress, RECEIVER_PORT));
+
+                    DatagramPacket pong = receive(socket, "DF-TV-PONG");
+                    assertEquals(RECEIVER_IP, pong.getAddress().getHostAddress());
+
+                    DatagramPacket reverse = receive(socket, "DF-TV-REVERSE");
+                    assertEquals(RECEIVER_IP, reverse.getAddress().getHostAddress());
+
+                    byte[] ack = "DF-TV-FINAL".getBytes(StandardCharsets.UTF_8);
+                    socket.send(new DatagramPacket(ack, ack.length, peerAddress, RECEIVER_PORT));
+                }
             }
+        } finally {
+            manager.unregisterNetworkCallback(callback);
         }
     }
 
@@ -93,30 +154,4 @@ public final class AndroidTvDualGuestUdpTest {
         return packet;
     }
 
-    private static Network findEthernetNetwork(String ownIp) throws Exception {
-        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        ConnectivityManager manager = (ConnectivityManager)
-                context.getSystemService(Context.CONNECTIVITY_SERVICE);
-        assertNotNull("ConnectivityManager unavailable", manager);
-        InetAddress expected = InetAddress.getByName(ownIp);
-        long deadline = SystemClock.elapsedRealtime() + 90000L;
-        String last = "No matching Ethernet Network";
-        while (SystemClock.elapsedRealtime() < deadline) {
-            for (Network network : manager.getAllNetworks()) {
-                NetworkCapabilities caps = manager.getNetworkCapabilities(network);
-                LinkProperties links = manager.getLinkProperties(network);
-                if (caps == null || links == null
-                        || !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-                        || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
-                        || !IFACE.equals(links.getInterfaceName())) continue;
-                for (android.net.LinkAddress address : links.getLinkAddresses()) {
-                    if (expected.equals(address.getAddress())) return network;
-                }
-                last = "Network=" + network + " caps=" + caps + " links=" + links;
-            }
-            SystemClock.sleep(500);
-        }
-        throw new AssertionError("No non-restricted Ethernet Network on eth1 for "
-                + ownIp + "; last=" + last);
-    }
 }
