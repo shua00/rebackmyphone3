@@ -1414,3 +1414,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **诊断补强：** E2 workflow 增加 `pm list features`、qemu/boot/hardware properties、`cmd overlay lookup ... config_ethernet_iface_regex` 与 overlay list；提交 `404960da9222df354fdae8987f53cb71f4feb419`。Run10 #52120060472 queued，等待终态及 artifact。
 - **状态：** `E2_TAP_KERNEL_NIC_PRESENT / ANDROID11_ETHERNET_SERVICE_OR_TRACKER_NOT_ADOPTING_ETH1 / NETWORK_BINDING_NOT_TESTED`。当前失败定位于 Android Network 暴露前置条件，非应用 LAN 协议或 Socket 绑定结论。
 - **能耗/范围：** 仅 CI failure diagnostics；无 Guest/Production 常驻轮询/扫描/监听或能耗实测。未改 APK/runtime/E4/Production，无部署、安装、服务重启、真机/Armbian 操作。
+
+
+## 1331. AVD E2 Run 10 根因收敛与 disposable feature/overlay PoC（2026-12-27）
+
+- **主记录：** AVD 平台文档 §15.10。
+- **Run10：** #52120060472 / SHA `404960da9222df354fdae8987f53cb71f4feb419` 最终 FAILED；Job #161162603622 failure；artifact #17979939112（20,124 bytes，SHA256 `7435f50084a2d1825af7fbcf59c8f1c89fd5894ea76a9c33c62e6c4fb3533961`）。Host TAP/API30/Build/双 AVD 均通过；Guest 网络验收失败，diagnostics/cleanup/upload 成功。
+- **根因证据：** Guest `pm list features` 无 `android.hardware.ethernet` 和 `android.hardware.usb.host`；`ro.kernel.qemu=1`、hardware=ranchu；有效 `config_ethernet_iface_regex=eth\\d`，仅默认 android overlay；无 Ethernet Binder service。Android11.0.0_r5 SystemServer 按 ETHERNET 或 USB_HOST feature 启动 EthernetService。因此当前 Google APIs API30 镜像缺少两项 feature 是最直接的服务未启动原因。
+- **附加风险：** 默认 `eth\\d` 同时匹配 eth0（QEMU SLIRP/Cellular）与 eth1，不能只增加 feature 后就继续；必须先将测试资源覆盖为 eth1-only，避免接管 eth0。
+- **下一步：** 仅在 disposable AVD 内尝试 `adb root/remount`、注入标准 Ethernet feature XML、用 Android 11 `cmd overlay fabricate` 覆盖 regex=eth1，重启后验证服务、eth1 ETHERNET Network、wlan0/eth0 保持；任何权限/overlay 失败即停止。成功也只代表 modified API30 Emulator test evidence，不代表 stock AAOS/OEM。无完整 AOSP build。
+- **状态：** `E2_KERNEL_ETH1_PRESENT / API30_ETHERNET_AND_USB_HOST_FEATURES_ABSENT / DEFAULT_REGEX_ETH_DIGIT_MATCHES_ETH0_AND_ETH1 / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED`。Run9/Run10 均未触达 bindSocket/UDP/broadcast。
+- **成本/能耗/范围：** Run10 只增加 CI diagnostics；下一步为一次性 Guest system shim，不改 APK/runtime/Production；无常驻手机任务/能耗测量。无 PR merge、部署、真机或 Armbian 操作。
