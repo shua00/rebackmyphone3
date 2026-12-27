@@ -24,7 +24,7 @@
 | WS-AUDIT | 第三方审计成果复核与 PAUSE-007 收尾 | P1 | PAUSED | 保留 U-01..U-38 成果；核实材料完整性并逐项映射当前生产代码 | PAUSED_WORK_RESUME_REGISTER.md §6/§8 |
 | WS-STAGE0 | 三服务异构独立进程 E2E | P1 | IN_PROGRESS / PARTIALLY_VERIFIED / NOT EXIT | 已有三服务独立 OS process harness；不再从零搭建。因WS-FIELD P0日志增长专项优先，Stage-0 M1暂缓 | GOVERNANCE_MASTER.md §3.64–§3.66；本文件 §17–§19；PR #14/#15/#16 |
 | WS-VALIDATION | 仿真、故障注入与测试逃逸改进 | P1 | PLANNED | 设计网络、ACK/fragment、进程编排、Android lifecycle harness | ENGINEERING_VALIDATION_STANDARD.md |
-| WS-AVD | AVD 验收平台资产化与演进 | P1 | IN_PROGRESS / PHASE_B_AUDIT_COMPLETE | Phase C：受控 Scenario ID/Profile、依赖展开、手动选择与 path-trigger 映射；保留默认完整 required gate | repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md §12 |
+| WS-AVD | AVD 验收平台资产化与演进 | P1 | IN_PROGRESS / PHASE_C_CI_VERIFIED | Phase D：仅在第二个真实消费者出现后评估抽取共享 Host helper；Phase E 完整 G1/G2 链路与故障恢复；Phase F ART/API 矩阵与回归策略 | repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md §14.5 |
 | WS-SOURCE-AUDIT | 全源码及跨模块审计方法 | P2 | PLANNED | 固定源码 manifest，建立文件/行为双维覆盖与跨模块复核 | SOURCE_AUDIT_COVERAGE_STANDARD.md |
 | WS-THIRD-PARTY | 第三方审计制度与供应方能力矩阵 | P2 | IN_PROGRESS（制度文档阶段性完成） | 建立审计者筛选、小范围试审和成本收益评估 | THIRD_PARTY_AUDIT_STANDARD.md |
 | WS-SELF-AUDIT | 助手/开发者自我审计与独立复核 | P1 | PLANNED | 将开工前、执行中、交付前自检变成每批验收清单 | ENGINEERING_VALIDATION_STANDARD.md |
@@ -1335,3 +1335,15 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **触发风险：** E4 对宽泛 `app/**` 触发，U01 对整个 `app/src/androidTest/**` 触发，部分 instrumentation-only 修改会双重触发昂贵工作流。
 - **下一步：** Phase C 受控 Scenario ID/Profile、依赖展开、手动选择、path-trigger 映射；Push/PR 默认完整 required gate 不变。Phase D 仅在真实复用出现后抽取共享 Host helper。
 - **边界：** G1 `skipRouteBinding=true` 限制保留；process isolation 不是双 Guest 网络证据；U01 ART #52090413360 FAILED/OPEN；无 runtime/test/workflow 修改、无CI运行、无真机操作。
+
+
+## 1324. AVD Phase C 受控场景与 CI 验收完成（2026-12-27）
+
+- **工作线/资产：** WS-AVD / `AVD-PLATFORM-001`；主记录 §13–§14.5。
+- **Integration tested SHA：** `48de1240eec81edbe5c52e71f1bc73d5b7d696ca`。
+- **U01：** Run #52106613462 API30/API35 两 job SUCCESS；两份 XML 均为 3 tests / 0 failures / 0 errors / 0 skipped。为 U01 codec-only build 使用 BootReceiver test placeholder=false 与 AGP legacy test platform；默认 app build 仍启用 BootReceiver。
+- **E4：** Run #52106613365 full profile SUCCESS；G0/G1/N1/N2 全部 passed。G1 的 `skipRouteBinding` 证据边界不变。
+- **Build/regression：** Run #52106613405 SUCCESS；720 unit tests 0 failures/errors/skips；E4 dual-AVD topology、Debug process/SQLite isolation 及 Python/Windows/Ubuntu 回归任务全部通过。先前单项 Robolectric ACK 测试失败在无源码变更重跑中通过，保留为 flake/watch 项。
+- **实现收益/代码成本：** E4 支持受控 smoke/delivery/network/full profile 和依赖展开；U01 支持 api30/api35/both；Push/PR 仍执行完整 required coverage；收窄 workflow path filters，减少无关双 AVD 启动。没有新增共享 runner/harness 或插件框架；少量 Gradle/Manifest test-build wiring 支持 U01 隔离。
+- **能耗/运行时：** 无生产 runtime 变化；U01 的 BootReceiver 禁用仅限 codec-only 测试 APK，普通 APK 默认保持 enabled。未声称手机近零能耗，OEM/真实无线/idle 功耗仍需独立证据。
+- **非动作：** 仅 Integration；无 Production 同步、PR merge、部署、安装、服务重启、Armbian 或真机操作。

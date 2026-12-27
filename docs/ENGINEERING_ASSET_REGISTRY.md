@@ -179,8 +179,16 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 
 - **主记录：** `docs/repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md`。
 - **类别：** Android AVD / Instrumentation / 双设备网络 / 生产调用链 / 网络切换 / 协议 ART / CI orchestration。
-- **状态：** `DESIGN_BASELINED / PHASE_B_AUDIT_COMPLETE / PHASE_C_PENDING`；本批仅静态审计和文档更新。
+- **状态：** `DESIGN_BASELINED / PHASE_B_AUDIT_COMPLETE / PHASE_C_CI_VERIFIED`（Integration SHA `48de1240eec81edbe5c52e71f1bc73d5b7d696ca`；E4 full、U01 API30/API35、720 unit tests 均通过）。
 - **现有代码资产：** `e4-gate1-dual-avd.yml`、`E4DualAvdUdpTopologySmokeTest`、`E4DualAvdProductionDeliveryTest`、`E4NetworkSwitchIntegrationTest`、`E4IndependentProcessIsolationTest`、`U01ArtProtocolVectorTest`、`E4CrossProcessSessionHarness` 与 E4 Debug process services。
 - **复用原则：** 场景模块可选组合；Host AVD lifecycle、bounded ADB、Guest snapshot、diagnostic/artifact、phase timing 和 cleanup 只维护一份；先证明重复再抽取共享 helper；不做重量级动态插件系统。
-- **证据边界：** G1 的 `skipRouteBinding` 限制、U01 ART FAILED/OPEN、OEM/真实无线/功耗未覆盖，详见主记录。
+- **证据边界：** U01 API30/API35 已通过；E4 G0/G1/N1/N2 full profile 已通过，但 G1 的 `skipRouteBinding` 限制仍在；OEM/真实无线/功耗未覆盖，详见主记录 §14.5。
 - **维护触发：** workflow/AVD image/API/runner变化、场景新增/废弃、U01状态变化、测试逃逸或cleanup策略变化时复核。
+
+
+### Phase C CI evidence (2026-12-27)
+
+- E4 full: Run #52106613365 SUCCESS (G0/G1/N1/N2).
+- U01 ART: Run #52106613462 SUCCESS (API30 + API35, three cases each).
+- Build/regression: Run #52106613405 SUCCESS (720 unit tests, 0 failures/errors/skips; dual-AVD topology and process/SQLite isolation pass).
+- Continue with Phase D only when a second real Host workflow consumer justifies shared helper extraction; keep Phase E full G1/G2 route-binding/failure recovery and Phase F broader ART/API policy as separate work.
