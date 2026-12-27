@@ -1014,7 +1014,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             return
         message_id = str(envelope.get("message_id") or "")
         target = str(envelope.get("target_peer_id") or "")
-        active_route = peer_endpoint_matches(_CHAT_DEDUP_DB, "rescue2", sender, addr[0], addr[1])
+        active_route = peer_endpoint_matches(_CHAT_DEDUP_DB, "rescue2", sender, addr[0], addr[1], ingress_path=ingress_path)
         sent_endpoint_route = outgoing_ack_endpoint_matches(
             _CHAT_DEDUP_DB, "rescue2", message_id, sender, addr[0], addr[1])
         ack_accepted = (target == PEER_NODE_ID and envelope.get("status") == "stored"
@@ -1330,8 +1330,7 @@ def udp_listener():
             UDP_OK = True
             _diag_event("udp_listener_bound", bind="0.0.0.0", port=UDP_PORT,
                         socket_fd=sock.fileno())
-            try:
-                interface_paths = enumerate_ipv4_paths()
+            interface_paths = enumerate_ipv4_paths()
             subnet_broadcasts = list(directed_broadcast_addresses(interface_paths))
             announced = send_startup_peer_beacon(
                 sock, PEER_NODE_ID, "rescue2", PEER_NODE_ID, RESCUE_SECRET,
