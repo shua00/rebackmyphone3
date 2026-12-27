@@ -209,3 +209,9 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - A 2021 generic-car product overlay sets `config_ethernet_iface_regex=do_not_match` to prevent EthernetTracker from taking over Wi-Fi, but its inclusion in the official API30 Automotive image is unverified.
 - Root cause remains unresolved among missing feature declaration, platform branch guard, and tracker regex. A cached Automotive image may receive one read-only preflight only: features, Ethernet service, regex/eth1 tracking, and coexistence with Wi-Fi/Netsim. Main record §15.8; Workstream §1329.
 - Run #52119190746 / SHA `7f026f44f8a6adc4525a0fbd7cd3822f9f62af94` was in progress when recorded; current workflow diagnostics do not explicitly include PackageManager features or regex. E2 remains `E2_TAP_KERNEL_NIC_PRESENT / ANDROID11_ETHERNET_SERVICE_OR_TRACKER_NOT_ADOPTING_ETH1 / NETWORK_BINDING_NOT_TESTED`.
+
+
+#### Phase E E2 Run 9 terminal evidence and API30 diagnostic expansion (2026-12-27)
+
+- Run #52119190746 FAILED (Job #161159870866); artifact #17979304272, 18,792 bytes, SHA256 `b0b3eba6ca85fade12eb6cecae0319ea7381879a190323662927bb5346881055`. eth1 exists in Guest kernel but counters 0/no IPv4; only WIFI wlan0 + CELLULAR eth0; no Ethernet service; no DHCP packets; pcap empty. No Network.bindSocket/UDP/broadcast reached.
+- Cause not isolated because artifact lacks PackageManager feature list and effective Ethernet tracker regex. Workflow diagnostics expanded in commit `404960da9222df354fdae8987f53cb71f4feb419`; Run10 #52120060472 queued. See main record §15.9 / Workstream §1330.
