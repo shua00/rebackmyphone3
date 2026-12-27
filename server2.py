@@ -1728,7 +1728,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             return
         active_route = peer_endpoint_matches(CHAT_DEDUP_DB, "server2", sender, addr[0], addr[1], ingress_path=ingress_path)
         sent_endpoint_route = outgoing_ack_endpoint_matches(
-            CHAT_DEDUP_DB, "server2", message_id, sender, addr[0], addr[1])
+            CHAT_DEDUP_DB, "server2", message_id, sender, addr[0], addr[1], ingress_path=ingress_path)
         discovery_flight = fragment_index < 8 and is_outgoing_discovery_pending(
             CHAT_DEDUP_DB, "server2", message_id)
         if not (active_route or sent_endpoint_route or discovery_flight):
@@ -1751,7 +1751,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             return
         message_id = str(envelope.get("message_id") or "")
         target = str(envelope.get("target_peer_id") or "")
-        active_route = peer_endpoint_matches(CHAT_DEDUP_DB, "server2", sender, addr[0], addr[1])
+        active_route = peer_endpoint_matches(CHAT_DEDUP_DB, "server2", sender, addr[0], addr[1], ingress_path=ingress_path)
         sent_endpoint_route = outgoing_ack_endpoint_matches(
             CHAT_DEDUP_DB, "server2", message_id, sender, addr[0], addr[1])
         if (target == PEER_NODE_ID and envelope.get("status") == "stored"
@@ -1801,7 +1801,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             return
         record_peer(CHAT_DEDUP_DB, "server2", sender,
                     envelope.get("sender_peer_type", "unknown"),
-                    envelope.get("service_id", ""), addr[0], addr[1], "suspect")
+                    envelope.get("service_id", ""), addr[0], addr[1], "suspect", ingress_path=ingress_path)
         final_ack = {"type": "chat.ack", "sender_peer_id": PEER_NODE_ID,
                      "sender_peer_type": "server2", "service_id": PEER_NODE_ID,
                      "target_peer_id": sender, "message_id": message_id, "status": "stored"}
