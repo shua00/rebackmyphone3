@@ -76,10 +76,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          NS="df-tv-router"
           BR="brdftv"
-          sudo ip netns add "$NS"
           sudo ip link add "$BR" type bridge
+          sudo ip addr add 192.168.77.1/24 dev "$BR"
           sudo ip link set "$BR" up
 
           for tap in tapdftv0 tapdftv1; do
@@ -88,16 +87,8 @@ jobs:
             sudo ip link set "$tap" up
           done
 
-          sudo ip link add vethdftvh type veth peer name vethdftvn
-          sudo ip link set vethdftvh master "$BR"
-          sudo ip link set vethdftvh up
-          sudo ip link set vethdftvn netns "$NS"
-          sudo ip -n "$NS" addr add 192.168.77.1/24 dev vethdftvn
-          sudo ip -n "$NS" link set lo up
-          sudo ip -n "$NS" link set vethdftvn up
-
-          sudo ip netns exec "$NS" dnsmasq --no-daemon --port=0 --no-resolv --no-hosts \
-            --interface=vethdftvn --bind-interfaces --dhcp-authoritative \
+          sudo dnsmasq --no-daemon --port=0 --no-resolv --no-hosts \
+            --interface="$BR" --bind-interfaces --dhcp-authoritative \
             --dhcp-range=192.168.77.120,192.168.77.150,255.255.255.0,1h \
             --dhcp-host=52:54:00:12:34:57,192.168.77.111 \
             --dhcp-host=52:54:00:12:34:58,192.168.77.112 \
@@ -124,8 +115,8 @@ jobs:
             echo "=== TAP interfaces ==="
             sudo ip -d link show tapdftv0
             sudo ip -d link show tapdftv1
-            echo "=== Router namespace ==="
-            sudo ip -n "$NS" addr show
+            echo "=== Bridge DHCP address ==="
+            ip -4 addr show "$BR"
             echo "=== AVD definitions ==="
             cat "$ANDROID_AVD_HOME/df_android_tv_sender.avd/config.ini"
             cat "$ANDROID_AVD_HOME/df_android_tv_receiver.avd/config.ini"
@@ -144,7 +135,7 @@ jobs:
           setsid "$EMULATOR" -avd df_android_tv_sender -port 5554 \
             -no-window -no-audio -no-boot-anim -no-snapshot-load -no-snapshot-save \
             -wipe-data -gpu swiftshader_indirect -cores 2 -memory 2048 \
-            -netdev tap,id=tvTap0,ifname=tapdftv0,script=no,downscript=no \
+            -qemu -netdev tap,id=tvTap0,ifname=tapdftv0,script=no,downscript=no \
             -device virtio-net-pci,netdev=tvTap0,mac=52:54:00:12:34:57 \
             > "$RUNNER_TEMP/android-tv-sender-emulator.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/android-tv-sender-emulator.pid"
@@ -152,7 +143,7 @@ jobs:
           setsid "$EMULATOR" -avd df_android_tv_receiver -port 5556 \
             -no-window -no-audio -no-boot-anim -no-snapshot-load -no-snapshot-save \
             -wipe-data -gpu swiftshader_indirect -cores 2 -memory 2048 \
-            -netdev tap,id=tvTap1,ifname=tapdftv1,script=no,downscript=no \
+            -qemu -netdev tap,id=tvTap1,ifname=tapdftv1,script=no,downscript=no \
             -device virtio-net-pci,netdev=tvTap1,mac=52:54:00:12:34:58 \
             > "$RUNNER_TEMP/android-tv-receiver-emulator.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/android-tv-receiver-emulator.pid"
@@ -311,12 +302,12 @@ jobs:
           if [[ -f "$RUNNER_TEMP/android-tv-dual-tcpdump.pid" ]]; then
             sudo kill -INT "$(cat "$RUNNER_TEMP/android-tv-dual-tcpdump.pid")" 2>/dev/null || true
           fi
-          sudo ip netns del df-tv-router 2>/dev/null || true
+          if [[ -f "$RUNNER_TEMP/android-tv-dual-dnsmasq.pid" ]]; then
+            sudo kill "$(cat "$RUNNER_TEMP/android-tv-dual-dnsmasq.pid")" 2>/dev/null || true
+          fi
           sudo ip link del brdftv 2>/dev/null || true
           sudo ip link del tapdftv0 2>/dev/null || true
           sudo ip link del tapdftv1 2>/dev/null || true
-          sudo ip link del vethdftvh 2>/dev/null || true
-          sudo ip link del vethdftvn 2>/dev/null || true
           {
             echo "=== Host interfaces ==="
             ip -d link show
