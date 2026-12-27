@@ -118,8 +118,10 @@ jobs:
           sudo ip -n "$NS" link set lo up
           sudo ip -n "$NS" link set vethdfe2n up
           sudo ip netns exec "$NS" dnsmasq --no-daemon --port=0 --no-resolv --no-hosts \
-            --interface=vethdfe2n --bind-interfaces \
-            --dhcp-range=192.168.77.100,192.168.77.150,255.255.255.0,1h \
+            --interface=vethdfe2n --bind-interfaces --dhcp-authoritative \
+            --dhcp-range=192.168.77.120,192.168.77.150,255.255.255.0,1h \
+            --dhcp-host=52:54:00:12:34:57,192.168.77.111 \
+            --dhcp-host=52:54:00:12:34:58,192.168.77.112 \
             --log-dhcp > "$RUNNER_TEMP/e2-dual-dnsmasq.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/e2-dual-dnsmasq.pid"
           sleep 1
@@ -199,14 +201,14 @@ jobs:
           wait_boot emulator-5556
 
           wait_guest_addresses() {
-            local serial="$1" deadline=$((SECONDS + 180)) tap_ip="" wifi_ip=""
+            local serial="$1" expected_tap_ip="$2" deadline=$((SECONDS + 180)) tap_ip="" wifi_ip=""
             local label="guest"
             if [[ "$serial" == "emulator-5554" ]]; then label="sender"; else label="receiver"; fi
             while (( SECONDS < deadline )); do
               "$ADB" -s "$serial" shell ip -o -4 addr show > "$RUNNER_TEMP/e2-$label-ip.txt" 2>&1 || true
               tap_ip="$(awk '$2 == "eth0" {split($4,a,"/"); if (a[1] ~ /^192[.]168[.]77[.]/) print a[1]}' "$RUNNER_TEMP/e2-$label-ip.txt" | tr -d '\r')"
               wifi_ip="$(awk '$2 == "wlan0" {split($4,a,"/"); print a[1]; exit}' "$RUNNER_TEMP/e2-$label-ip.txt" | tr -d '\r')"
-              if [[ -n "$tap_ip" && -n "$wifi_ip" ]]; then
+              if [[ "$tap_ip" == "$expected_tap_ip" && -n "$wifi_ip" ]]; then
                 printf '%s %s\n' "$tap_ip" "$wifi_ip"
                 return 0
               fi
@@ -216,8 +218,8 @@ jobs:
             echo "Guest did not receive both TAP and Wi-Fi IPv4 addresses: $serial" >&2
             return 1
           }
-          read -r SENDER_TAP_IP SENDER_WIFI_IP < <(wait_guest_addresses emulator-5554)
-          read -r RECEIVER_TAP_IP RECEIVER_WIFI_IP < <(wait_guest_addresses emulator-5556)
+          read -r SENDER_TAP_IP SENDER_WIFI_IP < <(wait_guest_addresses emulator-5554 192.168.77.111)
+          read -r RECEIVER_TAP_IP RECEIVER_WIFI_IP < <(wait_guest_addresses emulator-5556 192.168.77.112)
 
           SENDER_TAP_MAC="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5554 shell cat /sys/class/net/eth0/address 2>/dev/null | tr -d '\r' || true)"
           RECEIVER_TAP_MAC="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell cat /sys/class/net/eth0/address 2>/dev/null | tr -d '\r' || true)"
