@@ -208,6 +208,25 @@ jobs:
           python -m py_compile lan_p2p_socket_binding.py tests/test_lan_p2p_socket_binding.py lan_p2p_network_paths.py tests/test_lan_p2p_network_paths.py
           python -m unittest discover -s tests -p test_lan_p2p_socket_binding.py -v
           python -m unittest discover -s tests -p test_lan_p2p_network_paths.py -v
+  validate-bc06d-recovery-concurrency:
+    name: Validate BC-06D recovery concurrency (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Compile BC-06D recovery concurrency test
+        run: python -m py_compile lan_p2p_core.py lan_p2p_network_paths.py tests/test_bc06d_recovery_concurrency.py
+      - name: Measure SQLite writer, ACK, and Route-update wait
+        run: python -m unittest discover -s tests -p test_bc06d_recovery_concurrency.py -v
+
   validate-three-node-simulator:
     name: Validate three-node simulator (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

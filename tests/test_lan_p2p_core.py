@@ -7974,7 +7974,8 @@ module.PEER_NODE_ID = sender_id
 module.RESCUE_SECRET = secret
 module.UDP_PORT = int(sender_port)
 module.UDP_DEVICE_PORT = int(receiver_port)
-from lan_p2p_test_support import record_verified_peer
+from lan_p2p_test_support import record_verified_peer, install_test_loopback_enumerator
+install_test_loopback_enumerator()
 assert record_verified_peer(db,"chat.py",receiver_id,"python",receiver_id,"127.0.0.1",int(receiver_port))
 original_list_known_peer_snapshot = module.list_known_peer_snapshot
 module.list_known_peer_snapshot = lambda *args, **kwargs: [
@@ -8165,7 +8166,8 @@ module.PEER_NODE_ID = sender_id
 module.RESCUE_SECRET = secret
 module.UDP_PORT = int(sender_port)
 module.UDP_DEVICE_PORT = int(receiver_port)
-from lan_p2p_test_support import record_verified_peer
+from lan_p2p_test_support import record_verified_peer, install_test_loopback_enumerator
+install_test_loopback_enumerator()
 assert record_verified_peer(db,"rescue2",receiver_id,"python",receiver_id,"127.0.0.1",int(receiver_port))
 original_list_known_peer_snapshot = module.list_known_peer_snapshot
 module.list_known_peer_snapshot = lambda *args, **kwargs: [
