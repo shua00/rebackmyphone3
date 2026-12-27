@@ -687,3 +687,18 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - Android 11.0.0_r5 SystemServer feature gate：https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-11.0.0_r5/services/java/com/android/server/SystemServer.java
 - 标准 Ethernet feature XML：https://android.googlesource.com/platform/frameworks/native/+/7ca6bd603d274a58ccf5749cb6df079b1b570022/data/etc/android.hardware.ethernet.xml
 - Android 11 `cmd overlay fabricate` shell implementation：https://android.googlesource.com/platform/frameworks/base/+/6a2ca782d497e6fdb616f6a273409786a0b81f99/services/core/java/com/android/server/om/OverlayManagerShellCommand.java
+
+
+### 15.11 Disposable AVD feature/eth1-only overlay PoC 已启动（2026-12-27）
+
+- **目的：** 在不构建完整 AOSP、不修改 APK/Android app runtime 的前提下，验证一次性 API30 Guest 能否通过系统 feature 声明启动 EthernetService，并通过资源覆盖只跟踪 eth1，避免默认 eth\d 同时匹配 QEMU SLIRP eth0。
+- **实现：** E2 专用 workflow 在两个 Guest 的首次网络验收前执行：
+  1. adb root 并验证 uid 0；
+  2. 用 Android 11 cmd overlay fabricate 将 android:string/config_ethernet_iface_regex 临时覆盖为 eth1，验证有效资源值；
+  3. adb remount，仅向 disposable Guest 的 /system/etc/permissions/df-e2-ethernet-feature.xml 注入标准 android.hardware.ethernet feature XML；
+  4. 重启 Guest，确认 PackageManager feature、有效 regex=eth1 和 Ethernet Binder service；
+  5. 只有前置条件通过，才继续 DHCP、eth1 IPv4、双 Network、Network.bindSocket 与双 Guest UDP/broadcast。
+- **代码范围：** 仅修改 .github/workflows/e2-tap-dual-avd-udp-poc.yml，提交 3399412a235f83fdda2180a7848d3224f2886a41。不修改 app source、Instrumentation test source、Production runtime、E4 workflow 或协议。
+- **Run 11：** #52121090811，run_number 11；记录时状态 queued，尚无结论。必须跟踪至 terminal state 并检查 artifacts；若 root/remount/fabricate 任一步失败，视为 test-shim 前置条件失败，不跳过检查继续网络测试。
+- **证据边界：** 即使通过，也只证明带 test-only feature XML 与 eth1-only resource overlay 的修改版 API30 Emulator 能创建第二 Network，不代表 stock Google APIs/AAOS/OEM 行为。失败则停止，不扩大为完整 AOSP 构建。
+- **近零能耗/范围：** 只在 CI 启动期的一次性 Guest 中执行；不引入 APK timer/polling/scan/listener；无设备能耗测量。没有 Production/真机/Armbian 操作。
