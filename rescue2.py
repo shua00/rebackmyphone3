@@ -693,27 +693,6 @@ def _resume_pending_v2_for_peer(sock, peer_id, addr, recovery_event=False):
                 with print_lock:
                     print(f"⚠️ rescue2 pending chat retry payload preparation failed peer={peer_id}: {type(e).__name__}")
                 return
-            # Long-message admission belongs to the fragment sender: it first
-            # determines the missing flight, then consumes retry budget only for
-            # an actual recovery send. Short messages retain the original admission.
-            if not long_message:
-                try:
-                    attempt_admitted = mark_outgoing_attempt(
-                        _CHAT_DEDUP_DB, pending["message_id"], peer_id,
-                        pending["endpoint_ip"], target_port, allow_fast_retry=False)
-                except LanP2PStorageError as e:
-                    _diag_exception("chat_recovery_attempt_admission_failed", peer_id=peer_id,
-                                    message_id=pending["message_id"], error_type=type(e).__name__)
-                    if recovery_event:
-                        with _V2_RECOVERY_RETRY_LOCK:
-                            _V2_RECOVERY_RETRY_PEERS.add(peer_id)
-                    with print_lock:
-                        print(f"⚠️ rescue2 pending chat attempt admission failed; recovery retained: {type(e).__name__}")
-                    return
-                if not attempt_admitted:
-                    _diag_event("chat_recovery_attempt_not_admitted", peer_id=peer_id,
-                                message_id=pending["message_id"])
-                    continue
             try:
                 _diag_event("chat_recovery_send_started", peer_id=peer_id,
                             message_id=pending["message_id"], endpoint_ip=pending["endpoint_ip"],
@@ -724,12 +703,14 @@ def _resume_pending_v2_for_peer(sock, peer_id, addr, recovery_event=False):
                         pending["body"], pending["created_at_ms"],
                         (pending["endpoint_ip"], target_port), PEER_NODE_ID, "rescue2",
                         PEER_NODE_ID, RESCUE_SECRET, send_lock=UDP_CHAT_SEND_LOCK,
-                        display_name="PC_Terminal", mark_attempt=True, allow_fast_retry=False)
+                        display_name="PC_Terminal", mark_attempt=True, allow_fast_retry=False,
+                        path_token=pending)
                 else:
                     send_outgoing_packet(
                         sock, raw, (pending["endpoint_ip"], target_port),
                         _CHAT_DEDUP_DB, "rescue2", pending["message_id"], peer_id,
-                        send_lock=UDP_CHAT_SEND_LOCK)
+                        send_lock=UDP_CHAT_SEND_LOCK, path_token=pending,
+                        mark_attempt=True, allow_fast_retry=False)
                     sent = 1
                 _diag_event("chat_recovery_send_submitted", peer_id=peer_id,
                             message_id=pending["message_id"], endpoint_ip=pending["endpoint_ip"],
@@ -756,7 +737,7 @@ def _resume_pending_v2_for_peer(sock, peer_id, addr, recovery_event=False):
             _V2_RECOVERY_INFLIGHT.discard(peer_id)
 
 
-def _advance_v2_fragment_windows(sock, peer_id, fallback_addr=None, retry_round=False):
+def _advance_v2_fragment_windows(sock, peer_id, retry_round=False):
     """Advance only fully ACKed 8-fragment flights; never consume a retry epoch."""
     try:
         rows = load_outgoing_fragment_targets_for_peer(
@@ -768,8 +749,6 @@ def _advance_v2_fragment_windows(sock, peer_id, fallback_addr=None, retry_round=
     for row in rows:
         endpoint_ip = row.get("endpoint_ip") or ""
         endpoint_port = int(row.get("endpoint_port") or 0)
-        if (not endpoint_ip or endpoint_port not in (8887, 8888, 8889, 8890)) and fallback_addr:
-            endpoint_ip, endpoint_port = fallback_addr[0], int(fallback_addr[1])
         if not endpoint_ip or endpoint_port not in (8887, 8888, 8889, 8890):
             continue
         try:
@@ -778,7 +757,7 @@ def _advance_v2_fragment_windows(sock, peer_id, fallback_addr=None, retry_round=
                 row["body"], row["created_at_ms"], (endpoint_ip, endpoint_port),
                 PEER_NODE_ID, "rescue2", PEER_NODE_ID, RESCUE_SECRET,
                 send_lock=UDP_CHAT_SEND_LOCK, display_name="PC_Terminal",
-                mark_attempt=retry_round, allow_fast_retry=False)
+                mark_attempt=retry_round, allow_fast_retry=False, path_token=row)
             if sent:
                 _diag_event("chat_fragment_window_advanced", peer_id=peer_id,
                             message_id=row["message_id"], sent=sent)
@@ -837,10 +816,7 @@ def _retry_deferred_v2_peer_recoveries():
                 print(f"⚠️ rescue2 LAN recovery retry scan deferred: {type(exc).__name__}")
             continue
         for fragment_peer_id in fragment_window_peers:
-            peer = known_peers.get(fragment_peer_id)
-            fallback_addr = ((peer["endpoint_ip"], int(peer.get("endpoint_port") or 0))
-                             if peer and peer.get("endpoint_ip") else None)
-            _advance_v2_fragment_windows(sock, fragment_peer_id, fallback_addr)
+            _advance_v2_fragment_windows(sock, fragment_peer_id)
         unresolved_recovery_peers = recovery_event_peers - set(known_peers)
         with _V2_RECOVERY_RETRY_LOCK:
             _V2_RECOVERY_RETRY_PEERS.update(unresolved_recovery_peers)
@@ -985,17 +961,10 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                 or not sender or type(fragment_index) is not int
                 or int(addr[1]) not in (8887, 8888, 8889, 8890)):
             return
-        active_route = peer_endpoint_matches(_CHAT_DEDUP_DB, "rescue2", sender, addr[0], addr[1], ingress_path=ingress_path)
-        sent_endpoint_route = outgoing_ack_endpoint_matches(
-            _CHAT_DEDUP_DB, "rescue2", message_id, sender, addr[0], addr[1])
-        discovery_flight = fragment_index < 8 and is_outgoing_discovery_pending(
-            _CHAT_DEDUP_DB, "rescue2", message_id)
-        if not (active_route or sent_endpoint_route or discovery_flight):
-            return
         try:
             bitmap = record_outgoing_fragment_ack(
                 _CHAT_DEDUP_DB, "rescue2", message_id, sender, fragment_index,
-                addr[0], int(addr[1]))
+                addr[0], int(addr[1]), ingress_path=ingress_path)
         except LanP2PStorageError as exc:
             _diag_exception("chat_fragment_ack_persist_failed", peer_id=sender,
                             message_id=message_id, fragment_index=fragment_index,
@@ -1014,20 +983,17 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             return
         message_id = str(envelope.get("message_id") or "")
         target = str(envelope.get("target_peer_id") or "")
-        active_route = peer_endpoint_matches(_CHAT_DEDUP_DB, "rescue2", sender, addr[0], addr[1], ingress_path=ingress_path)
-        sent_endpoint_route = outgoing_ack_endpoint_matches(
-            _CHAT_DEDUP_DB, "rescue2", message_id, sender, addr[0], addr[1])
         ack_accepted = (target == PEER_NODE_ID and envelope.get("status") == "stored"
-                        and sender and (active_route or sent_endpoint_route))
+                        and bool(sender) and acknowledge_outgoing_message(
+                            _CHAT_DEDUP_DB, "rescue2", message_id, sender,
+                            endpoint_ip=addr[0], endpoint_port=int(addr[1]),
+                            ingress_path=ingress_path))
         _diag_event("chat_ack_received", peer_id=sender, message_id=message_id,
                     status=envelope.get("status", "unknown"),
-                    active_route=bool(active_route), sent_endpoint_route=bool(sent_endpoint_route),
                     accepted=bool(ack_accepted), source_ip=addr[0], source_port=addr[1])
         if ack_accepted:
-            acknowledged = acknowledge_outgoing_message(
-                _CHAT_DEDUP_DB, "rescue2", message_id, sender)
             _diag_event("chat_ack_persisted", peer_id=sender, message_id=message_id,
-                        acknowledged=bool(acknowledged))
+                        acknowledged=True)
         return
     if packet_type == "chat.fragment":
         target = envelope.get("target_peer_id", "*")
@@ -1260,15 +1226,14 @@ def send_chat_v2(body, target_ips):
                             body, created, (endpoint_ip, endpoint_port), PEER_NODE_ID,
                             "rescue2", PEER_NODE_ID, RESCUE_SECRET,
                             send_lock=UDP_CHAT_SEND_LOCK, display_name="PC_Terminal",
-                            mark_attempt=True, allow_fast_retry=True)
+                            mark_attempt=True, allow_fast_retry=True, path_token=peer)
             else:
                 send_outbox_to_active_peers(
                     sock, _CHAT_DEDUP_DB, "rescue2", message_id, probe, RESCUE_SECRET,
                     send_lock=UDP_CHAT_SEND_LOCK, attempts=1, retry_delay_seconds=0.25)
         elif broadcast_all:
-            subnet_broadcasts = get_subnet_broadcasts()
             destinations = build_chat_discovery_destinations(
-                [*subnet_broadcasts, "255.255.255.255"], UDP_PORT)
+                ["255.255.255.255"], UDP_PORT)
             if long_message:
                 send_discovery_fragment_window(
                     sock, _CHAT_DEDUP_DB, "rescue2", message_id, body, created,

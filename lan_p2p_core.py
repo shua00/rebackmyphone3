@@ -5,8 +5,10 @@ import queue
 import sqlite3
 import threading
 import time
+from contextlib import nullcontext
+from dataclasses import dataclass
 
-from lan_p2p_network_paths import send_datagram_on_path
+from lan_p2p_network_paths import IPv4InterfacePath, send_datagram_on_path
 
 
 _ACK_ENDPOINT_LOCK = threading.RLock()
@@ -28,6 +30,43 @@ _PEER_ROUTE_SCHEMA_READY = set()
 
 class LanP2PStorageError(RuntimeError):
     """A durable LAN P2P ledger operation failed; callers must not treat it as empty state."""
+
+
+@dataclass(frozen=True)
+class RecoverySnapshot:
+    """Immutable coherent candidate for one Outbox recipient and exact Peer×Path."""
+    sender_scope: str
+    message_id: str
+    peer_id: str
+    sender_peer_id: str
+    body: str
+    created_at_ms: int
+    outbox_state: str
+    target_status: str
+    attempt_count: int
+    last_attempt_at: int
+    last_attempt_endpoint: str
+    fragment_count: int
+    fragment_ack_bitmap: str
+    endpoint_ip: str
+    endpoint_port: int
+    path_fingerprint: str
+    route_version: int
+    interface_name: str
+    interface_index: int
+    local_address: str
+    prefix_length: int
+    last_verified_at: float
+    lease_expires_at: float
+
+    @property
+    def endpoint(self):
+        return (self.endpoint_ip, self.endpoint_port)
+
+    @property
+    def path(self):
+        return IPv4InterfacePath(self.interface_name, self.local_address,
+                                 self.prefix_length, None, self.interface_index)
 
 
 class DispatchedPacket(dict):
@@ -921,6 +960,8 @@ def persist_outgoing_message(db_path, sender_scope, sender_peer_id, message_id,
             last_attempt_route_version INTEGER NOT NULL DEFAULT 0,
             last_sent_path_fingerprint TEXT NOT NULL DEFAULT '',
             last_sent_route_version INTEGER NOT NULL DEFAULT 0,
+            last_ack_endpoint TEXT NOT NULL DEFAULT '',
+            last_ack_path_fingerprint TEXT NOT NULL DEFAULT '',
             PRIMARY KEY(message_id, peer_id)
         )""")
         target_columns = {row[1] for row in conn.execute("PRAGMA table_info(lan_outbox_targets)")}
@@ -933,6 +974,10 @@ def persist_outgoing_message(db_path, sender_scope, sender_peer_id, message_id,
             conn.execute("ALTER TABLE lan_outbox_targets ADD COLUMN fragment_count INTEGER NOT NULL DEFAULT 0")
         if "fragment_ack_bitmap" not in target_columns:
             conn.execute("ALTER TABLE lan_outbox_targets ADD COLUMN fragment_ack_bitmap TEXT NOT NULL DEFAULT ''")
+        if "last_ack_endpoint" not in target_columns:
+            conn.execute("ALTER TABLE lan_outbox_targets ADD COLUMN last_ack_endpoint TEXT NOT NULL DEFAULT ''")
+        if "last_ack_path_fingerprint" not in target_columns:
+            conn.execute("ALTER TABLE lan_outbox_targets ADD COLUMN last_ack_path_fingerprint TEXT NOT NULL DEFAULT ''")
         conn.execute("BEGIN IMMEDIATE")
         existing = conn.execute(
             "SELECT sender_scope,sender_peer_id,body FROM lan_outbox WHERE message_id=?",
@@ -1001,6 +1046,8 @@ def ensure_outbox_retry_schema(db_path):
             last_attempt_route_version INTEGER NOT NULL DEFAULT 0,
             last_sent_path_fingerprint TEXT NOT NULL DEFAULT '',
             last_sent_route_version INTEGER NOT NULL DEFAULT 0,
+            last_ack_endpoint TEXT NOT NULL DEFAULT '',
+            last_ack_path_fingerprint TEXT NOT NULL DEFAULT '',
             PRIMARY KEY(message_id, peer_id))""")
         columns = {row[1] for row in conn.execute("PRAGMA table_info(lan_outbox_targets)")}
         migrations = {
@@ -1019,6 +1066,8 @@ def ensure_outbox_retry_schema(db_path):
             "last_attempt_route_version": "INTEGER NOT NULL DEFAULT 0",
             "last_sent_path_fingerprint": "TEXT NOT NULL DEFAULT ''",
             "last_sent_route_version": "INTEGER NOT NULL DEFAULT 0",
+            "last_ack_endpoint": "TEXT NOT NULL DEFAULT ''",
+            "last_ack_path_fingerprint": "TEXT NOT NULL DEFAULT ''",
         }
         for column, declaration in migrations.items():
             if column not in columns:
@@ -1178,80 +1227,86 @@ def decode_chat_http_fallback_payload(payload):
     }
 
 
-def acknowledge_outgoing_message(db_path, sender_scope, message_id, peer_id):
-    """Persist exactly one recipient ACK; unknown/non-target ACKs never complete an outbox row."""
+def acknowledge_outgoing_message(db_path, sender_scope, message_id, peer_id,
+                                 endpoint_ip=None, endpoint_port=None, ingress_path=None):
+    """Validate authenticated ACK ingress and persist it in one SQLite writer transaction."""
     if not sender_scope or not message_id or not peer_id:
         return False
+    require_ingress = endpoint_ip is not None or endpoint_port is not None or ingress_path is not None
+    path = _route_path_fields(ingress_path) if require_ingress else None
+    if require_ingress and (not endpoint_ip or type(endpoint_port) is not int
+                            or not 1 <= endpoint_port <= 65535 or path is None):
+        return False
+    endpoint = str(endpoint_ip) + ":" + str(endpoint_port) if require_ingress else ""
     conn = None
     try:
         conn = sqlite3.connect(db_path, timeout=10)
         conn.execute("PRAGMA busy_timeout=10000")
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("SELECT state FROM lan_outbox WHERE sender_scope=? AND message_id=?",
-                           (sender_scope, message_id)).fetchone()
-        # Expired is terminal. A delayed ACK must not mutate target rows or
-        # resurrect the aggregate outbox state, matching the Android ledger.
-        if row is None or row[0] == "expired":
+        message = conn.execute("""SELECT state,delivery_deadline_ms FROM lan_outbox
+            WHERE sender_scope=? AND message_id=?""", (sender_scope, message_id)).fetchone()
+        if message is None or message[0] == "expired":
             _safe_rollback(conn)
             return False
+        target = conn.execute("""SELECT status,last_sent_endpoint,last_sent_path_fingerprint,
+                last_ack_endpoint,last_ack_path_fingerprint,last_ack_at,fragment_count
+            FROM lan_outbox_targets WHERE message_id=? AND peer_id=?""",
+            (message_id, peer_id)).fetchone()
         now_ms = int(time.time() * 1000)
+        if require_ingress:
+            if target is None:
+                deadline = int(message[1] or 0)
+                if message[0] != "discovery_pending" or deadline <= 0 or now_ms >= deadline:
+                    _safe_rollback(conn)
+                    return False
+                conn.execute("""INSERT INTO lan_outbox_targets
+                    (message_id,peer_id,status,last_ack_at,last_ack_endpoint,last_ack_path_fingerprint)
+                    VALUES(?,?,'acked',?,?,?)""",
+                    (message_id, peer_id, now_ms, endpoint, path["path_fingerprint"]))
+                conn.commit()
+                return True
+            latest_egress = bool(target[1] and target[1] == endpoint
+                                 and target[2] == path["path_fingerprint"])
+            discovery_admission = bool(
+                not target[1] and target[3] == endpoint
+                and target[4] == path["path_fingerprint"]
+                and int(target[5] or 0) > 0 and int(target[6] or 0) > 1
+                and int(message[1] or 0) > 0 and int(target[5]) <= int(message[1]))
+            if not (latest_egress or discovery_admission):
+                _safe_rollback(conn)
+                return False
+        if target is not None and target[0] == "acked":
+            conn.commit()
+            return True
         cur = conn.execute("""UPDATE lan_outbox_targets
-            SET status='acked',last_ack_at=?
+            SET status='acked',last_ack_at=?,
+                last_ack_endpoint=CASE WHEN ?='' THEN last_ack_endpoint ELSE ? END,
+                last_ack_path_fingerprint=CASE WHEN ?='' THEN last_ack_path_fingerprint ELSE ? END
             WHERE message_id=? AND peer_id=? AND status!='acked'""",
-            (now_ms, message_id, peer_id))
-        if cur.rowcount == 0:
-            existing = conn.execute(
-                "SELECT status FROM lan_outbox_targets WHERE message_id=? AND peer_id=?",
-                (message_id, peer_id)
-            ).fetchone()
-            if existing and existing[0] == "acked":
-                # Duplicate ACKs are idempotent, including after aggregate delivery.
-                pass
-            else:
-                # With no known members at send time, authenticated ACKs populate the first bounded
-                # discovery snapshot. Once the window closes, non-target ACKs are rejected.
-                row = conn.execute("SELECT state,delivery_deadline_ms FROM lan_outbox WHERE sender_scope=? AND message_id=?",
-                                   (sender_scope, message_id)).fetchone()
-                if row is None or row[0] != "discovery_pending":
-                    _safe_rollback(conn)
-                    return False
-                deadline = int(row[1] or 0)
-                # Unknown ACKs may join only after the first actual UDP dispatch
-                # opened the bounded discovery window; handshakes alone cannot start it.
-                if not deadline or now_ms >= deadline:
-                    _safe_rollback(conn)
-                    return False
-                conn.execute("""INSERT OR IGNORE INTO lan_outbox_targets
-                    (message_id,peer_id,status,last_ack_at) VALUES(?,?,'acked',?)""",
-                    (message_id, peer_id, now_ms))
+            (now_ms, endpoint, endpoint, endpoint,
+             path["path_fingerprint"] if path else "", message_id, peer_id))
+        if cur.rowcount != 1:
+            _safe_rollback(conn)
+            return False
         total, acked = conn.execute("""SELECT COUNT(*),
             SUM(CASE WHEN status='acked' THEN 1 ELSE 0 END)
             FROM lan_outbox_targets WHERE message_id=?""", (message_id,)).fetchone()
-        row = conn.execute("SELECT state,delivery_deadline_ms FROM lan_outbox WHERE sender_scope=? AND message_id=?",
-                           (sender_scope, message_id)).fetchone()
-        discovery_open = bool(row and row[0] == "discovery_pending"
-                              and row[1] and now_ms < int(row[1]))
-        if discovery_open:
-            pass
-        elif total > 0 and total == (acked or 0):
+        discovery_open = bool(message[0] == "discovery_pending"
+                              and message[1] and now_ms < int(message[1]))
+        if not discovery_open and total > 0 and total == (acked or 0):
             conn.execute("UPDATE lan_outbox SET state='delivered' WHERE message_id=?", (message_id,))
-        else:
+        elif not discovery_open:
             conn.execute("UPDATE lan_outbox SET state='partial' WHERE message_id=?", (message_id,))
         conn.commit()
         return True
     except Exception:
         if conn is not None:
-            try:
-                _safe_rollback(conn)
-            except Exception:
-                pass
+            _safe_rollback(conn)
         return False
     finally:
         if conn is not None:
-            try:
-                _safe_close(conn)
-            except Exception:
-                pass
+            _safe_close(conn)
+
 
 
 def _finalize_expired_discovery_windows(conn, sender_scope, now_ms):
@@ -1280,8 +1335,7 @@ def load_pending_outgoing_for_peer(db_path, sender_scope, peer_id, limit=10):
         conn = sqlite3.connect(db_path, timeout=10)
         conn.execute("PRAGMA busy_timeout=10000")
         now_ms = int(time.time() * 1000)
-        _finalize_expired_discovery_windows(conn, sender_scope, now_ms)
-        conn.commit()
+        conn.execute("BEGIN")
         rows = conn.execute("""SELECT o.message_id,o.sender_peer_id,o.body,o.created_at_ms,
                     r.endpoint_ip,r.endpoint_port,r.path_fingerprint,r.route_version,
                     r.interface_name,r.interface_index,r.local_address,r.prefix_length
@@ -1367,11 +1421,14 @@ def initialize_outgoing_fragment_progress(db_path, message_id, peer_id, fragment
 
 def record_outgoing_fragment_ack(db_path, sender_scope, message_id, peer_id,
                                  fragment_index, endpoint_ip, endpoint_port,
-                                 now_ms=None):
-    """Persist a verified fragment ACK; only the first broadcast flight may admit a new peer."""
+                                 now_ms=None, ingress_path=None):
+    """Validate fragment ACK ingress and persist its bitmap atomically."""
     if (not db_path or not sender_scope or not message_id or not is_valid_peer_id(peer_id)
             or type(fragment_index) is not int or not 0 <= fragment_index < MAX_CHAT_MESSAGE_FRAGMENTS
             or not endpoint_ip or type(endpoint_port) is not int or not 1 <= endpoint_port <= 65535):
+        return None
+    path = _route_path_fields(ingress_path)
+    if path is None:
         return None
     now = int(now_ms if now_ms is not None else time.time() * 1000)
     endpoint = str(endpoint_ip) + ":" + str(endpoint_port)
@@ -1393,11 +1450,11 @@ def record_outgoing_fragment_ack(db_path, sender_scope, message_id, peer_id,
         if not 2 <= count <= MAX_CHAT_MESSAGE_FRAGMENTS or fragment_index >= count:
             _safe_rollback(conn)
             return None
-        target = conn.execute("""SELECT fragment_count,fragment_ack_bitmap,status
+        target = conn.execute("""SELECT fragment_count,fragment_ack_bitmap,status,
+                last_sent_endpoint,last_sent_path_fingerprint
             FROM lan_outbox_targets WHERE message_id=? AND peer_id=?""",
             (message_id, peer_id)).fetchone()
         if target is None:
-            # Unknown broadcast recipients may join only on the first bounded 8-fragment flight.
             if state != "discovery_pending" or not deadline or now >= int(deadline) or fragment_index >= 8:
                 _safe_rollback(conn)
                 return None
@@ -1408,17 +1465,24 @@ def record_outgoing_fragment_ack(db_path, sender_scope, message_id, peer_id,
                 _safe_rollback(conn)
                 return None
             conn.execute("""INSERT INTO lan_outbox_targets
-                (message_id,peer_id,status,attempt_count,last_attempt_at,last_ack_at,
-                 last_endpoint,last_attempt_endpoint,last_sent_endpoint,
-                 fragment_count,fragment_ack_bitmap)
-                VALUES(?,?,'sent',1,?,?,?,?,?,?,?)""",
-                (message_id, peer_id, now, now, endpoint, "", "", count, "0" * count))
-            target = (count, "0" * count, "sent")
+                (message_id,peer_id,status,attempt_count,last_ack_at,last_ack_endpoint,
+                 last_ack_path_fingerprint,fragment_count,fragment_ack_bitmap)
+                VALUES(?,?,'pending',0,?,?,?,?,?)""",
+                (message_id, peer_id, now, endpoint, path["path_fingerprint"],
+                 count, "0" * count))
+            target = (count, "0" * count, "pending", "", "")
         existing_count, bitmap, status = int(target[0] or 0), target[1] or "", target[2]
         if status == "acked":
             conn.commit()
             return bitmap if len(bitmap) == count else "1" * count
         if existing_count not in (0, count):
+            _safe_rollback(conn)
+            return None
+        if target[3]:
+            if target[3] != endpoint or target[4] != path["path_fingerprint"]:
+                _safe_rollback(conn)
+                return None
+        elif state != "discovery_pending" or not deadline or now >= int(deadline) or fragment_index >= 8:
             _safe_rollback(conn)
             return None
         if existing_count == 0:
@@ -1428,9 +1492,9 @@ def record_outgoing_fragment_ack(db_path, sender_scope, message_id, peer_id,
             return None
         updated = bitmap[:fragment_index] + "1" + bitmap[fragment_index + 1:]
         conn.execute("""UPDATE lan_outbox_targets SET fragment_count=?,fragment_ack_bitmap=?,
-            last_ack_at=?,last_endpoint=?
+            last_ack_at=?,last_ack_endpoint=?,last_ack_path_fingerprint=?
             WHERE message_id=? AND peer_id=? AND status!='acked'""",
-            (count, updated, now, endpoint, message_id, peer_id))
+            (count, updated, now, endpoint, path["path_fingerprint"], message_id, peer_id))
         conn.commit()
         return updated
     except Exception as exc:
@@ -1440,6 +1504,7 @@ def record_outgoing_fragment_ack(db_path, sender_scope, message_id, peer_id,
     finally:
         if conn is not None:
             _safe_close(conn)
+
 
 
 def load_outgoing_message(db_path, sender_scope, message_id):
@@ -1505,86 +1570,220 @@ def build_authenticated_chat_fragment_packets(message_id, target_peer_id, body,
     return packets
 
 
+def load_recovery_snapshot(db_path, sender_scope, message_id, peer_id, candidate=None):
+    """Read one immutable Outbox/target/Route candidate in a side-effect-free snapshot."""
+    if not db_path or not sender_scope or not message_id or not peer_id:
+        return None
+    conn = None
+    try:
+        ensure_outbox_retry_schema(db_path)
+        conn = sqlite3.connect(db_path, timeout=10)
+        conn.execute("PRAGMA busy_timeout=10000")
+        conn.execute("BEGIN")
+        now = time.time()
+        row = conn.execute("""SELECT o.sender_peer_id,o.body,o.created_at_ms,o.state,
+                t.status,t.attempt_count,t.last_attempt_at,t.last_attempt_endpoint,
+                t.fragment_count,t.fragment_ack_bitmap,
+                r.endpoint_ip,r.endpoint_port,r.path_fingerprint,r.route_version,
+                r.interface_name,r.interface_index,r.local_address,r.prefix_length,
+                r.last_verified_at,r.lease_expires_at
+            FROM lan_outbox o JOIN lan_outbox_targets t ON t.message_id=o.message_id
+            JOIN lan_peer_routes r ON r.receiver_scope=? AND r.peer_id=t.peer_id
+            WHERE o.sender_scope=? AND o.message_id=? AND t.peer_id=?
+              AND r.status='active' AND r.last_verified_at>0 AND r.lease_expires_at>?
+              AND r.path_fingerprint=(
+                SELECT r2.path_fingerprint FROM lan_peer_routes r2
+                WHERE r2.receiver_scope=r.receiver_scope AND r2.peer_id=r.peer_id
+                  AND r2.status='active' AND r2.last_verified_at>0 AND r2.lease_expires_at>?
+                ORDER BY r2.last_verified_at DESC,r2.route_version DESC,r2.path_fingerprint LIMIT 1)
+            LIMIT 1""",
+            (sender_scope, sender_scope, message_id, peer_id, now, now)).fetchone()
+        if row is None:
+            _safe_rollback(conn)
+            return None
+        snapshot = RecoverySnapshot(
+            str(sender_scope), str(message_id), str(peer_id), str(row[0]), str(row[1]),
+            int(row[2]), str(row[3]), str(row[4]), int(row[5]), int(row[6]),
+            str(row[7] or ""), int(row[8] or 0), str(row[9] or ""),
+            str(row[10]), int(row[11]), str(row[12]), int(row[13]), str(row[14]),
+            int(row[15]), str(row[16]), int(row[17]), float(row[18]), float(row[19]))
+        if candidate is not None:
+            expected = {
+                "endpoint_ip": snapshot.endpoint_ip, "endpoint_port": snapshot.endpoint_port,
+                "path_fingerprint": snapshot.path_fingerprint, "route_version": snapshot.route_version,
+                "interface_name": snapshot.interface_name, "interface_index": snapshot.interface_index,
+                "local_address": snapshot.local_address, "prefix_length": snapshot.prefix_length,
+            }
+            if any(str(candidate.get(key)) != str(value) for key, value in expected.items()):
+                _safe_rollback(conn)
+                return None
+        conn.commit()
+        return snapshot
+    except Exception as exc:
+        if conn is not None:
+            _safe_rollback(conn)
+        raise LanP2PStorageError("failed to load immutable LAN recovery snapshot") from exc
+    finally:
+        if conn is not None:
+            _safe_close(conn)
+
+
+def _dispatch_recovery_packets(sock, db_path, snapshot, packets, send_lock=None,
+                               mark_attempt=True, allow_fast_retry=True,
+                               fragment_flight=False):
+    """Authorize and emit one packet or one bounded eight-fragment flight atomically."""
+    if sock is None or not isinstance(snapshot, RecoverySnapshot) or not packets:
+        return 0
+    sent = 0
+    send_error = None
+    conn = None
+    lock_context = send_lock if send_lock is not None else nullcontext()
+    with lock_context:  # Lock order: existing socket send lock, then SQLite writer reservation.
+        try:
+            conn = sqlite3.connect(db_path, timeout=10)
+            conn.execute("PRAGMA busy_timeout=10000")
+            conn.execute("BEGIN IMMEDIATE")
+            now = time.time()
+            route = conn.execute("""SELECT endpoint_ip,endpoint_port,path_fingerprint,
+                    route_version,interface_name,interface_index,local_address,prefix_length,
+                    last_verified_at,lease_expires_at
+                FROM lan_peer_routes
+                WHERE receiver_scope=? AND peer_id=? AND path_fingerprint=?
+                  AND status='active' AND last_verified_at>0 AND lease_expires_at>?
+                  AND path_fingerprint=(
+                    SELECT r2.path_fingerprint FROM lan_peer_routes r2
+                    WHERE r2.receiver_scope=lan_peer_routes.receiver_scope
+                      AND r2.peer_id=lan_peer_routes.peer_id
+                      AND r2.status='active' AND r2.last_verified_at>0 AND r2.lease_expires_at>?
+                    ORDER BY r2.last_verified_at DESC,r2.route_version DESC,r2.path_fingerprint LIMIT 1)""",
+                (snapshot.sender_scope, snapshot.peer_id, snapshot.path_fingerprint, now, now)).fetchone()
+            if route is None or (
+                str(route[0]) != snapshot.endpoint_ip or int(route[1]) != snapshot.endpoint_port
+                or str(route[2]) != snapshot.path_fingerprint or int(route[3]) != snapshot.route_version
+                or str(route[4]) != snapshot.interface_name or int(route[5]) != snapshot.interface_index
+                or str(route[6]) != snapshot.local_address or int(route[7]) != snapshot.prefix_length
+                or float(route[8]) != snapshot.last_verified_at
+                or float(route[9]) != snapshot.lease_expires_at):
+                _safe_rollback(conn)
+                return 0
+            row = conn.execute("""SELECT o.body,o.created_at_ms,o.state,
+                    t.status,t.attempt_count,t.last_attempt_at,t.last_attempt_endpoint,
+                    t.fragment_count,t.fragment_ack_bitmap
+                FROM lan_outbox o JOIN lan_outbox_targets t ON t.message_id=o.message_id
+                WHERE o.sender_scope=? AND o.message_id=? AND t.peer_id=?""",
+                (snapshot.sender_scope, snapshot.message_id, snapshot.peer_id)).fetchone()
+            if row is None or str(row[0]) != snapshot.body or int(row[1]) != snapshot.created_at_ms:
+                _safe_rollback(conn)
+                return 0
+            if row[2] in ("delivered", "expired", "waiting_peers") or row[3] == "acked":
+                _safe_rollback(conn)
+                return 0
+            attempt_count, last_attempt_at, last_attempt_endpoint = int(row[4]), int(row[5]), str(row[6] or "")
+            endpoint = snapshot.endpoint_ip + ":" + str(snapshot.endpoint_port)
+            if attempt_count >= MAX_OUTBOX_TARGET_ATTEMPTS:
+                _safe_rollback(conn)
+                return 0
+            if mark_attempt and not allow_fast_retry and attempt_count > 0 and last_attempt_endpoint == endpoint:
+                cooldown = {1:1500,2:4000,3:10000,4:20000,5:40000}.get(attempt_count,60000)
+                if last_attempt_at + cooldown > int(time.time() * 1000):
+                    _safe_rollback(conn)
+                    return 0
+            indices = list(range(len(packets)))
+            if fragment_flight:
+                fragment_count = len(packets)
+                existing_count = int(row[7] or 0)
+                bitmap = str(row[8] or "")
+                if existing_count not in (0, fragment_count):
+                    _safe_rollback(conn)
+                    return 0
+                if existing_count == 0:
+                    bitmap = "0" * fragment_count
+                if len(bitmap) != fragment_count or any(ch not in "01" for ch in bitmap):
+                    _safe_rollback(conn)
+                    return 0
+                first_missing = bitmap.find("0")
+                if first_missing < 0:
+                    if not mark_attempt:
+                        _safe_rollback(conn)
+                        return 0
+                    indices = [fragment_count - 1]
+                else:
+                    if not mark_attempt and first_missing % 8 != 0:
+                        _safe_rollback(conn)
+                        return 0
+                    start = (first_missing // 8) * 8
+                    indices = [i for i in range(start, min(fragment_count, start + 8))
+                               if bitmap[i] == "0"]
+                if not indices:
+                    _safe_rollback(conn)
+                    return 0
+                conn.execute("""UPDATE lan_outbox_targets SET fragment_count=?,fragment_ack_bitmap=?
+                    WHERE message_id=? AND peer_id=?""",
+                    (fragment_count, bitmap, snapshot.message_id, snapshot.peer_id))
+            if mark_attempt:
+                cur = conn.execute("""UPDATE lan_outbox_targets SET status='sent',
+                    attempt_count=attempt_count+1,last_attempt_at=?,last_attempt_endpoint=?,
+                    last_attempt_path_fingerprint=?,last_attempt_route_version=?,last_error=''
+                    WHERE message_id=? AND peer_id=? AND status!='acked' AND attempt_count=?""",
+                    (int(time.time()*1000), endpoint, snapshot.path_fingerprint,
+                     snapshot.route_version, snapshot.message_id, snapshot.peer_id, attempt_count))
+                if cur.rowcount != 1:
+                    _safe_rollback(conn)
+                    return 0
+            for index in indices:
+                try:
+                    payload = packets[index]
+                    result = send_datagram_on_path(sock, payload, snapshot.endpoint, snapshot.path)
+                    if result is not None and int(result) != len(payload):
+                        raise OSError("short path-bound UDP send")
+                    cur = conn.execute("""UPDATE lan_outbox_targets SET last_sent_endpoint=?,
+                        last_sent_path_fingerprint=?,last_sent_route_version=?
+                        WHERE message_id=? AND peer_id=? AND status!='acked'""",
+                        (endpoint, snapshot.path_fingerprint, snapshot.route_version,
+                         snapshot.message_id, snapshot.peer_id))
+                    if cur.rowcount != 1:
+                        raise LanP2PStorageError("target changed while persisting successful egress")
+                    sent += 1
+                except Exception as exc:
+                    send_error = exc
+                    conn.execute("UPDATE lan_outbox_targets SET last_error=? WHERE message_id=? AND peer_id=?",
+                                 (type(exc).__name__, snapshot.message_id, snapshot.peer_id))
+                    break
+            conn.commit()
+        except Exception as exc:
+            if conn is not None:
+                _safe_rollback(conn)
+            if isinstance(exc, LanP2PStorageError):
+                raise
+            raise LanP2PStorageError("final path-bound recovery dispatch failed") from exc
+        finally:
+            if conn is not None:
+                _safe_close(conn)
+    if send_error is not None:
+        raise send_error
+    return sent
+
+
 def send_outgoing_fragment_window(sock, db_path, sender_scope, message_id, peer_id,
         body, created_at_ms, endpoint, sender_peer_id, sender_peer_type,
         service_id, secret, send_lock=None, display_name="", mark_attempt=False,
-        allow_fast_retry=False):
-    """Send one bounded 8-fragment flight or a final-fragment completion probe."""
+        allow_fast_retry=False, path_token=None):
+    """Send one current missing eight-fragment flight under one final Route/target transaction."""
     if sock is None or not endpoint or len(endpoint) != 2:
         return 0
     packets = build_authenticated_chat_fragment_packets(
         message_id, peer_id, body, created_at_ms, sender_peer_id,
         sender_peer_type, service_id, secret, display_name)
-    if not initialize_outgoing_fragment_progress(db_path, message_id, peer_id, len(packets)):
+    snapshot = load_recovery_snapshot(db_path, sender_scope, message_id, peer_id, path_token)
+    if snapshot is None or snapshot.body != str(body) or snapshot.created_at_ms != int(created_at_ms):
         return 0
-    bitmap = load_outgoing_fragment_ack_bitmap(db_path, message_id, peer_id)
-    if bitmap is None or len(bitmap) != len(packets):
+    if snapshot.endpoint != (str(endpoint[0]), int(endpoint[1])):
         return 0
-    if mark_attempt and not mark_outgoing_attempt(
-            db_path, message_id, peer_id, str(endpoint[0]), int(endpoint[1]),
-            allow_fast_retry=allow_fast_retry):
-        return 0
-    first_missing = bitmap.find("0")
-    if first_missing < 0:
-        # Completion probes are recovery traffic, not ACK-driven window advancement.
-        # Require the same durable retry admission as any other recovery resend.
-        if not mark_attempt:
-            return 0
-        indices = [len(packets) - 1]  # receiver suppresses duplicate fragment ACKs
-    else:
-        if not mark_attempt and first_missing % 8 != 0:
-            return 0  # ACK-driven advancement waits for the current flight to complete
-        window_start = (first_missing // 8) * 8
-        window_end = min(len(packets), window_start + 8)
-        indices = [index for index in range(window_start, window_end)
-                   if bitmap[index] == "0"]
-    sent = 0
-    for index in indices:
-        try:
-            send_outgoing_packet(sock, packets[index], endpoint, db_path,
-                                 sender_scope, message_id, peer_id, send_lock=send_lock)
-            sent += 1
-        except Exception:
-            continue
-    return sent
+    return _dispatch_recovery_packets(
+        sock, db_path, snapshot, packets, send_lock=send_lock,
+        mark_attempt=mark_attempt, allow_fast_retry=allow_fast_retry,
+        fragment_flight=True)
 
-
-def send_discovery_fragment_window(sock, db_path, sender_scope, message_id,
-        body, created_at_ms, destinations, sender_peer_id, sender_peer_type,
-        service_id, secret, send_lock=None, display_name=""):
-    """Broadcast only the first 8 fragments while the bounded empty-recipient window is open."""
-    if sock is None or not db_path or not sender_scope or not message_id:
-        return 0
-    packets = build_authenticated_chat_fragment_packets(
-        message_id, "*", body, created_at_ms, sender_peer_id,
-        sender_peer_type, service_id, secret, display_name)
-    if not begin_outgoing_discovery_window(db_path, sender_scope, message_id):
-        return 0
-    sent = 0
-    targets = []
-    for destination in (destinations or []):
-        if not isinstance(destination, (tuple, list)) or len(destination) != 2:
-            continue
-        ip, port = str(destination[0]), int(destination[1])
-        if ip and 1 <= port <= 65535:
-            targets.append((ip, port))
-    targets = list(dict.fromkeys(targets))
-    try:
-        for raw in packets[:8]:
-            for destination in targets:
-                try:
-                    if send_lock is None:
-                        sock.sendto(raw, destination)
-                    else:
-                        with send_lock:
-                            sock.sendto(raw, destination)
-                    sent += 1
-                except OSError:
-                    continue
-    finally:
-        if sent == 0:
-            _reset_unsent_discovery_window(db_path, sender_scope, message_id)
-    return sent
 
 
 def load_outgoing_fragment_targets_for_peer(db_path, sender_scope, peer_id, limit=50):
@@ -2269,32 +2468,23 @@ def record_successful_send_endpoint(db_path, sender_scope, message_id, peer_id,
 
 
 def send_outgoing_packet(sock, packet_bytes, destination, db_path, sender_scope,
-                         message_id, peer_id, send_lock=None):
-    """Send one fixed-target datagram and commit success evidence atomically vs ACK reads.
-
-    The attempt row must already be committed. The process-local lock prevents the
-    receive thread from observing the attempt-only interval between sendto() and the
-    post-send SQLite write; a failed send never creates last_sent_endpoint evidence.
-    """
+                         message_id, peer_id, send_lock=None, path_token=None,
+                         mark_attempt=True, allow_fast_retry=True):
+    """Send one fixed-target datagram through final Path/Route/target CAS."""
     if sock is None or not destination or len(destination) != 2:
         raise ValueError("invalid LAN outgoing datagram destination")
-    endpoint_ip, endpoint_port = str(destination[0]), int(destination[1])
-    with _ACK_ENDPOINT_LOCK:
-        if send_lock is None:
-            sock.sendto(packet_bytes, (endpoint_ip, endpoint_port))
-        else:
-            with send_lock:
-                sock.sendto(packet_bytes, (endpoint_ip, endpoint_port))
-        if not record_successful_send_endpoint(
-                db_path, sender_scope, message_id, peer_id, endpoint_ip, endpoint_port):
-            raise LanP2PStorageError("failed to persist successful LAN UDP send endpoint")
-    return True
+    snapshot = load_recovery_snapshot(db_path, sender_scope, message_id, peer_id, path_token)
+    if snapshot is None or snapshot.endpoint != (str(destination[0]), int(destination[1])):
+        return False
+    return _dispatch_recovery_packets(
+        sock, db_path, snapshot, [bytes(packet_bytes)], send_lock=send_lock,
+        mark_attempt=mark_attempt, allow_fast_retry=allow_fast_retry) == 1
 
 
 def send_outbox_to_active_peers(sock, db_path, sender_scope, message_id,
                                 packet_template, secret, send_lock=None,
                                 attempts=3, retry_delay_seconds=0.25):
-    """Send to all fixed targets with persisted endpoints, even if their lease is suspect or expired."""
+    """Send to unacked targets only through their current verified Peer×Path lease."""
     if sock is None or not db_path or not sender_scope or not message_id:
         return 0
     max_attempts = max(1, min(3, int(attempts)))
@@ -2310,14 +2500,10 @@ def send_outbox_to_active_peers(sock, db_path, sender_scope, message_id,
             destination = (target["endpoint_ip"], int(target["endpoint_port"]))
             try:
                 raw = encode_packet(packet, secret)
-                # Commit the retry attempt before network I/O. A ledger failure
-                # must fail closed; a crash after send must not erase the attempt.
-                if not mark_outgoing_attempt(db_path, message_id, target["peer_id"],
-                                             destination[0], destination[1]):
-                    continue
-                send_outgoing_packet(sock, raw, destination, db_path, sender_scope,
-                                     message_id, target["peer_id"], send_lock=send_lock)
-                sent_total += 1
+                sent_total += send_outgoing_packet(
+                    sock, raw, destination, db_path, sender_scope, message_id,
+                    target["peer_id"], send_lock=send_lock, path_token=target,
+                    mark_attempt=True, allow_fast_retry=True)
             except LanP2PStorageError:
                 raise
             except Exception:
@@ -2341,11 +2527,11 @@ def send_broadcast_packet_with_retries(sock, packet_bytes, destinations,
     delay = max(0.0, min(1.0, float(retry_delay_seconds)))
     targets = []
     for destination in (destinations or []):
-        if not isinstance(destination, (tuple, list)) or len(destination) != 2:
+        if not isinstance(destination, (tuple, list)) or len(destination) != 3:
             continue
-        ip, port = str(destination[0]), int(destination[1])
-        if ip and 1 <= port <= 65535:
-            targets.append((ip, port))
+        ip, port, path = str(destination[0]), int(destination[1]), destination[2]
+        if ip and path is not None and 1 <= port <= 65535:
+            targets.append((ip, port, path))
     targets = list(dict.fromkeys(targets))
     sent_total = 0
     for attempt in range(max_attempts):
@@ -2357,12 +2543,12 @@ def send_broadcast_packet_with_retries(sock, packet_bytes, destinations,
             if should_continue is not None and not should_continue():
                 break
             try:
-                if send_lock is None:
-                    sock.sendto(packet_bytes, destination)
-                else:
-                    with send_lock:
-                        sock.sendto(packet_bytes, destination)
-                sent_total += 1
+                ip, port, path = destination
+                lock_context = send_lock if send_lock is not None else nullcontext()
+                with lock_context:
+                    result = send_datagram_on_path(sock, packet_bytes, (ip, port), path)
+                if result is None or int(result) == len(packet_bytes):
+                    sent_total += 1
             except OSError:
                 continue
         if attempt + 1 < max_attempts and delay > 0:
@@ -2414,9 +2600,10 @@ def peer_endpoint_matches(db_path, receiver_scope, peer_id, endpoint_ip,
             _safe_close(conn)
 
 def outgoing_ack_endpoint_matches(db_path, sender_scope, message_id, peer_id,
-                                 endpoint_ip, endpoint_port):
-    """Match an ACK only to the endpoint where this fixed target was successfully sent."""
-    if not db_path or not sender_scope or not message_id or not peer_id or not endpoint_ip:
+                                 endpoint_ip, endpoint_port, ingress_path=None):
+    """Match ACK endpoint and OS-derived ingress Path to the latest successful egress slot."""
+    path = _route_path_fields(ingress_path)
+    if not db_path or not sender_scope or not message_id or not peer_id or not endpoint_ip or path is None:
         return False
     try:
         with _ACK_ENDPOINT_LOCK:
@@ -2428,9 +2615,10 @@ def outgoing_ack_endpoint_matches(db_path, sender_scope, message_id, peer_id,
                     WHERE o.sender_scope=? AND o.message_id=? AND t.peer_id=?
                       AND o.state NOT IN ('expired','waiting_peers')
                       AND t.status='sent' AND t.attempt_count>0
-                      AND t.last_sent_endpoint=? LIMIT 1""",
+                      AND t.last_sent_endpoint=? AND t.last_sent_path_fingerprint=? LIMIT 1""",
                     (sender_scope, message_id, peer_id,
-                     str(endpoint_ip) + ":" + str(int(endpoint_port)))).fetchone()
+                     str(endpoint_ip) + ":" + str(int(endpoint_port)),
+                     path["path_fingerprint"])).fetchone()
                 return row is not None
             finally:
                 _safe_close(conn)
@@ -2754,16 +2942,29 @@ def load_incoming_chat_fragments(db_path, receiver_scope, sender_peer_id,
 LAN_CHAT_DISCOVERY_PORTS = (8888, 8887, 8889, 8890)
 
 
-def build_chat_discovery_destinations(ip_addresses, own_port):
-    """Build deduplicated discovery destinations for every other LAN chat listener."""
+def build_chat_discovery_destinations(ip_addresses, own_port, paths=None):
+    """Build deduplicated destinations paired with the local interface Path used for egress."""
     try:
         excluded_port = int(own_port)
     except (TypeError, ValueError):
         return []
+    if paths is None:
+        from lan_p2p_network_paths import enumerate_ipv4_paths
+        paths = enumerate_ipv4_paths()
     ips = []
     for value in (ip_addresses or []):
         ip = str(value or "").strip()
         if ip and ip not in ips:
             ips.append(ip)
-    return [(ip, port) for ip in ips for port in LAN_CHAT_DISCOVERY_PORTS
-            if port != excluded_port]
+    destinations = []
+    seen = set()
+    for path in paths or ():
+        for ip in ips:
+            for port in LAN_CHAT_DISCOVERY_PORTS:
+                if port == excluded_port:
+                    continue
+                key = (ip, port, path.path_fingerprint)
+                if key not in seen:
+                    seen.add(key)
+                    destinations.append((ip, port, path))
+    return destinations
