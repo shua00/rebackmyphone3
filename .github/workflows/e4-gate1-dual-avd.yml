@@ -175,7 +175,7 @@ jobs:
           printf 'phase\tstarted_utc\tended_utc\tduration_ms\tresult\n' > "$PHASE_TIMINGS"
           printf 'scenario\tstatus\treason\n' > "$SCENARIO_RESULTS"
           record_scenario() {
-            printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$SCENARIO_RESULTS"
+            printf '%s|%s|%s\n' "$1" "$2" "$3" >> "$SCENARIO_RESULTS"
             echo "E4_SCENARIO id=$1 status=$2 reason=$3"
           }
           CURRENT_PHASE=""
@@ -882,40 +882,7 @@ jobs:
             echo "| Scenario | Status | Detail |"
             echo "|---|---|---|"
             if [[ -f "$result_file" ]]; then
-              tail -n +2 "$result_file" | while IFS=        if: always()
-        shell: bash
-        run: |
-          timing_file="$RUNNER_TEMP/e4-gate1-phase-timings.tsv"
-          {
-            echo "## E4 Gate 1 phase timings"
-            echo
-            if [[ -f "$timing_file" ]]; then
-              echo "| Phase | Start UTC | End UTC | Duration (ms) | Result |"
-              echo "|---|---|---|---:|---|"
-              tail -n +2 "$timing_file" | while IFS=$'\t' read -r phase started ended duration result; do
-                printf '| %s | %s | %s | %s | %s |\n' "$phase" "$started" "$ended" "$duration" "$result"
-              done
-            else
-              echo "Timing file was not created; inspect the failed setup step."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload Gate 1 diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: e4-gate1-dual-avd-diagnostics
-          if-no-files-found: warn
-          path: |
-            ${{ runner.temp }}/e4-gate1-*-emulator.log
-            ${{ runner.temp }}/e4-gate1-*-instrumentation.log
-            ${{ runner.temp }}/e4-gate1-*-network*.txt
-            ${{ runner.temp }}/e4-gate1-*-peer-route-failure.txt
-            ${{ runner.temp }}/e4-gate1-network-switch-*.txt
-            ${{ runner.temp }}/e4-gate1-network-storm-*.txt
-            ${{ runner.temp }}/e4-gate1-*-process-baseline.txt
-            ${{ runner.temp }}/e4-gate1-phase-timings.tsv
-\t' read -r scenario status detail; do
+              tail -n +2 "$result_file" | while IFS='|' read -r scenario status detail; do
                 printf '| %s | %s | %s |\n' "$scenario" "$status" "$detail"
               done
             else
@@ -949,11 +916,11 @@ jobs:
           name: e4-gate1-dual-avd-diagnostics
           if-no-files-found: warn
           path: |
-            ${{ runner.temp }}/e4-gate1-*-emulator.log
-            ${{ runner.temp }}/e4-gate1-*-instrumentation.log
-            ${{ runner.temp }}/e4-gate1-*-network*.txt
-            ${{ runner.temp }}/e4-gate1-*-peer-route-failure.txt
-            ${{ runner.temp }}/e4-gate1-network-switch-*.txt
-            ${{ runner.temp }}/e4-gate1-network-storm-*.txt
-            ${{ runner.temp }}/e4-gate1-*-process-baseline.txt
-            ${{ runner.temp }}/e4-gate1-phase-timings.tsv
+            \${{ runner.temp }}/e4-gate1-*-emulator.log
+            \${{ runner.temp }}/e4-gate1-*-instrumentation.log
+            \${{ runner.temp }}/e4-gate1-*-network*.txt
+            \${{ runner.temp }}/e4-gate1-*-peer-route-failure.txt
+            \${{ runner.temp }}/e4-gate1-network-switch-*.txt
+            \${{ runner.temp }}/e4-gate1-network-storm-*.txt
+            \${{ runner.temp }}/e4-gate1-*-process-baseline.txt
+            \${{ runner.temp }}/e4-gate1-phase-timings.tsv
