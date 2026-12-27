@@ -2823,3 +2823,11 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - Field cross-map: prior ZTE→Rescue2 final-ACK gap remains unverified; this Integration CI/AVD run does not prove a post-change field delivery. OEM STA/AP/VPN/roaming/power-management and battery/idle-energy evidence remain outstanding.
 - **Promotion boundary:** Production branch HEAD at documentation update is `361df698859c005b4927bed0c9fc01792c090ef0`; no Production runtime blob changed. PR #17/#19 remain Draft/Open/Unmerged. No merge/closure, deployment, APK installation, server restart, Armbian or physical-device operation.
 - **Disposition:** BC-06F COMPLETE on Integration; U28 CLOSED on Integration code/CI layer; U01 remains PARTIALLY_FIXED / ART_VALIDATION_OPEN; field issues remain separate and unresolved. No near-zero-energy claim.
+### 3.68 BC-06 Peer×Path 架构契约全局同步（2026-12-27）
+
+- BC-06A–F 将 Peer Identity、Path Identity、Endpoint、Listener/Socket、RouteBinding、RecoverySnapshot、final authorization 与 ACK provenance 的边界具体化；不推翻统一网络感知总体架构，不建立第二套路由管理体系。
+- 唯一专题契约：docs/repair-reviews/DEVICE_FINDER_PEER_PATH_RECOVERY_ARCHITECTURE_20261227.md；统一网络感知主文档负责总体分层，TrackingService ownership 专题负责 Service 职责，专题契约负责 Peer×Path 与恢复授权细节。
+- BC-06A–F COMPLETE on Integration（BC-06F SHA 0eb79f960a584c5a3b7b9048c848d745f92f14e0，Run #52087552403 14/14 SUCCESS）；Production runtime 未同步；PR #17/#19 仍 Draft/Open/Unmerged。CI/AVD 不等于 OEM 真机、现场安装或交付验收。
+- U01 ART API30/API35 Run #52090413360 FAILURE，继续 OPEN；STA/AP/VPN/漫游/OEM 与三设备互通待真机验证；ZTE→Rescue2 final ACK UNVERIFIED；idle CPU/wakeup/battery 和 ingress burst CPU 未测量。
+- TrackingService 是生命周期/编排入口，不得成为第二套 Peer×Path route authority；未来只按已审计 seam 渐进提取，不一次性全类拆分。
+- 本批仅权威 Markdown；不修改 runtime/tests/workflow/schema/build，不合并 PR、不部署、不安装 APK、不操作服务或真机。

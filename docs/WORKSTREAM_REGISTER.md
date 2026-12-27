@@ -1543,3 +1543,14 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - **Field boundary:** the prior ZTE→Rescue2 final-ACK issue has no new field trace or installed-version identity in this batch and remains UNVERIFIED. No OEM/Armbian validation or device operation.
 - **Resource/energy:** no new runtime worker/timer/poll/scan/socket/Listener/multicast/wake lock; no battery/idle measurement or near-zero-energy claim.
 - **Non-actions:** Production runtime unchanged; PR #17/#19 remain Draft/Open/Unmerged; no merge, deployment, APK installation or physical-device operation.
+## 76. BC-06 全局架构契约与后续 Service 重构边界（2026-12-27）
+
+- **专题契约：** docs/repair-reviews/DEVICE_FINDER_PEER_PATH_RECOVERY_ARCHITECTURE_20261227.md；统一网络感知主文档保持总体架构权威。
+- **架构不变量：** Peer identity 不等于 IP/endpoint；Peer×Path route 是唯一可信路由授权事实；OS ingress Path metadata 不进 wire；RecoverySnapshot 只是候选快照，最终发送重新验证 exact Route/Path/Lease/target/outbox/bitmap；ACK ingress、attempt 与 successful-egress provenance 分离。
+- **Android：** Route publication/suppression/revoke 与 final sender check 使用既有 Path Write/Read Gate；Registry 读取无副作用；不在 Path Gate 内访问 SQLite。
+- **Python：** fixed-target initial/retry/recovery/continuation 统一消费 Route token 并 path-bound send；保留单 datagram 或最多 8-fragment bounded flight 事务边界；禁止 endpoint-only/sendto fallback。
+- **Path fallback：** 由真实 Path A 发送失败链触发，再验证 Path B；测试不得直接调用 fallback helper 代替真实链。
+- **TrackingService：** 只承担服务生命周期与编排，不复制 Peer×Path Registry、Lease 或 final authorization；后续按 seam 渐进提取，不整体拆分类、不新建平行 Manager。
+- **状态：** BC-06A–F COMPLETE on Integration（SHA 0eb79f960a584c5a3b7b9048c848d745f92f14e0 / Run #52087552403 14/14 SUCCESS）；Production runtime 未同步。U01 ART Run #52090413360 FAILED，仍 OPEN；OEM/现场/功耗验证未完成。
+- **能耗审计：** BC-06 未新增常驻 worker/thread/timer/polling/scan/socket/listener/multicast/wake lock；ingress 时接口枚举属于 active-burst 成本，尚无 idle/battery/CPU 实测。
+- 本次仅文档同步，无 runtime/test/workflow/schema/build 变更、无 PR merge、无部署/安装/真机操作。
