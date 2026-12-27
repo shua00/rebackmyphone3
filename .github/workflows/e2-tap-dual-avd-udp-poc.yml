@@ -202,6 +202,34 @@ jobs:
           wait_boot emulator-5554
           wait_boot emulator-5556
 
+          capture_guest_network() {
+            local serial="$1" label="$2"
+            local out="$RUNNER_TEMP/e2-$label-network-diagnostics.txt"
+            {
+              echo "=== serial=$serial label=$label ==="
+              echo "=== ip -o link ==="
+              "$ADB" -s "$serial" shell ip -o link show
+              echo "=== ip -o -4 addr ==="
+              "$ADB" -s "$serial" shell ip -o -4 addr show
+              echo "=== /proc/net/dev ==="
+              "$ADB" -s "$serial" shell cat /proc/net/dev
+              echo "=== /sys/class/net ==="
+              "$ADB" -s "$serial" shell ls -la /sys/class/net
+              echo "=== PCI devices ==="
+              "$ADB" -s "$serial" shell ls -la /sys/bus/pci/devices
+              echo "=== vendor.net.shared_net_ip ==="
+              "$ADB" -s "$serial" shell getprop vendor.net.shared_net_ip
+              echo "=== routes ==="
+              "$ADB" -s "$serial" shell ip route show table all
+              echo "=== connectivity ==="
+              "$ADB" -s "$serial" shell dumpsys connectivity
+              echo "=== ethernet ==="
+              "$ADB" -s "$serial" shell dumpsys ethernet
+              echo "=== relevant kernel log ==="
+              "$ADB" -s "$serial" shell dmesg 2>&1 | grep -iE 'virtio|ethernet|eth[0-9]|pci' | tail -n 160 || true
+            } > "$out" 2>&1
+            cat "$out"
+          }
           wait_guest_addresses() {
             local serial="$1" expected_tap_ip="$2" deadline=$((SECONDS + 180)) tap_ip="" wifi_ip=""
             local label="guest"
@@ -216,12 +244,15 @@ jobs:
               fi
               sleep 3
             done
-            cat "$RUNNER_TEMP/e2-$label-ip.txt" || true
-            echo "Guest did not receive both TAP and Wi-Fi IPv4 addresses: $serial" >&2
+            echo "Guest did not receive expected eth1=$expected_tap_ip and Wi-Fi IPv4: $serial" >&2
+            cat "$RUNNER_TEMP/e2-$label-ip.txt" >&2 || true
+            capture_guest_network "$serial" "$label" >&2 || true
             return 1
           }
-          read -r SENDER_TAP_IP SENDER_WIFI_IP < <(wait_guest_addresses emulator-5554 192.168.77.111)
-          read -r RECEIVER_TAP_IP RECEIVER_WIFI_IP < <(wait_guest_addresses emulator-5556 192.168.77.112)
+          if ! sender_addresses="$(wait_guest_addresses emulator-5554 192.168.77.111)"; then exit 1; fi
+          read -r SENDER_TAP_IP SENDER_WIFI_IP <<< "$sender_addresses"
+          if ! receiver_addresses="$(wait_guest_addresses emulator-5556 192.168.77.112)"; then exit 1; fi
+          read -r RECEIVER_TAP_IP RECEIVER_WIFI_IP <<< "$receiver_addresses"
 
           SENDER_TAP_MAC="52:54:00:12:34:57"
           RECEIVER_TAP_MAC="52:54:00:12:34:58"
@@ -351,6 +382,8 @@ jobs:
             ${{ runner.temp }}/e2-dual-dnsmasq.log
             ${{ runner.temp }}/e2-sender-ip.txt
             ${{ runner.temp }}/e2-receiver-ip.txt
+            ${{ runner.temp }}/e2-sender-network-diagnostics.txt
+            ${{ runner.temp }}/e2-receiver-network-diagnostics.txt
             ${{ runner.temp }}/e2-emulator-5554-connectivity.txt
             ${{ runner.temp }}/e2-emulator-5556-connectivity.txt
             ${{ runner.temp }}/e2-emulator-5554-ethernet.txt
