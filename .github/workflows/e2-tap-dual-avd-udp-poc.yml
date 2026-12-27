@@ -221,11 +221,13 @@ jobs:
           read -r SENDER_TAP_IP SENDER_WIFI_IP < <(wait_guest_addresses emulator-5554 192.168.77.111)
           read -r RECEIVER_TAP_IP RECEIVER_WIFI_IP < <(wait_guest_addresses emulator-5556 192.168.77.112)
 
-          SENDER_TAP_MAC="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5554 shell cat /sys/class/net/eth0/address 2>/dev/null | tr -d '\r' || true)"
-          RECEIVER_TAP_MAC="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell cat /sys/class/net/eth0/address 2>/dev/null | tr -d '\r' || true)"
+          SENDER_TAP_MAC="52:54:00:12:34:57"
+          RECEIVER_TAP_MAC="52:54:00:12:34:58"
           echo "Sender: tap=$SENDER_TAP_IP mac=$SENDER_TAP_MAC wifi=$SENDER_WIFI_IP"
           echo "Receiver: tap=$RECEIVER_TAP_IP mac=$RECEIVER_TAP_MAC wifi=$RECEIVER_WIFI_IP"
-          echo "Guest MACs and addresses captured; validating uniqueness next."
+          grep -Fq "DHCPACK(vethdfe2n) 192.168.77.111 $SENDER_TAP_MAC" "$RUNNER_TEMP/e2-dual-dnsmasq.log"
+          grep -Fq "DHCPACK(vethdfe2n) 192.168.77.112 $RECEIVER_TAP_MAC" "$RUNNER_TEMP/e2-dual-dnsmasq.log"
+          echo "Guest MACs independently observed by DHCP server."
           test "$SENDER_TAP_IP" != "$RECEIVER_TAP_IP"
           test "$SENDER_TAP_MAC" != "$RECEIVER_TAP_MAC"
           test "$SENDER_WIFI_IP" != "$RECEIVER_WIFI_IP"
