@@ -62,6 +62,8 @@ class Rescue2UdpQueueOverflowIntegrationTests(unittest.TestCase):
 
                 def sendto(self, data, address):
                     return self.inner.sendto(data, address)
+                def sendmsg(self, buffers, ancdata=(), flags=0, address=None):
+                    return self.inner.sendmsg(buffers, ancdata, flags, address)
 
                 def fileno(self):
                     return self.inner.fileno()
