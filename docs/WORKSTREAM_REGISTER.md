@@ -1495,3 +1495,13 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **顺序：** adb root → adb disable-verity → reboot/wait → adb root/wait_boot → adb remount → push RRO/feature XML → reboot/wait → 验证 overlay/feature/service/eth1 Network。
 - **Run16：** #52124231836 queued，等待终态/artifact。
 - **边界：** disposable Guest only；失败停止；无 app/runtime/Production/E4/真机/Armbian/部署动作。
+
+
+## 1339. AVD E2 Run16：disable-verity 成功但 Guest reboot 后 ADB 不恢复（2026-12-27）
+
+- **主记录：** AVD 平台文档 §15.18。
+- **Run16：** #52124231836 / SHA 2011bb5f6776efff16298bb4fd006c90077a54d3 FAILED；artifact #17982565749。
+- **证据：** adb root 成功；adb disable-verity 成功并启用 OverlayFS；reboot 后 emulator-5554 300s 内未恢复，exit 124；host emulator log 只有初始 boot completed，之后 adb error: closed/device not found/offline。未执行第二阶段 remount/文件写入/feature/RRO/service 测试。
+- **最后低成本尝试：** adb remount -R 代替显式 disable-verity + reboot；若仍无法恢复 ADB，则停止当前 Google APIs API30 AVD 系统注入路线，不做完整 AOSP build。
+- **状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / DISABLE_VERITY_SUCCEEDED / GUEST_REBOOT_ADB_RECONNECT_FAILED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
+- **范围/能耗：** disposable AVD only；无 Guest 文件写入、无 app/runtime/Production/E4/真机/Armbian/部署改动，无能耗实测。
