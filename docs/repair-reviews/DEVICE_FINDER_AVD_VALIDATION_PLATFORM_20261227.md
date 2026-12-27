@@ -717,3 +717,17 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - **能耗/范围：** 仅 CI disposable Guest 启动期执行；无 APK 常驻 timer/polling/scan/listener、无能耗测量。无 app/runtime/Production/E4 修改，无部署、真机或 Armbian 操作。
 
 外部依据：Android RRO preinstall/signature policy https://source.android.com/docs/core/runtime/rros
+
+
+### 15.13 Run 12/13：静态 RRO 构建成功，但 AVD 默认系统分区不可 remount（2026-12-27）
+
+- **Run 12：** #52121908993，tested SHA 02ac628e3f4eb6ee3aca14e9af275e40675bf8f3，completed/failure；artifact #17980423825。
+- **Run 13：** #52121935120，tested SHA d223dad0213ec2ce440bc6a9a561019dd3f7d358，completed/failure；artifact #17981690647（19,295 bytes，SHA256 a6d2b6ae70d445e1f5609de8b5375ab1b0b79943fdc9d17efe4ea8ebae961597）。
+- 两轮 Host TAP/API30/APK build/双 AVD 均成功；Run13 额外把 static RRO 构建产物上传 artifact。AAPT2 成功拉取 framework-res.apk、compile/link overlay，keytool/apksigner 成功生成 signed RRO APK（8,526 bytes；unsigned 1,331 bytes）。因此 static RRO 的构建路径已验证。
+- 两轮均在 Guest adb remount 阶段停止。adb root 仍成功；但 Emulator 未以 -writable-system 启动，remount 尝试建立 scratch/OverlayFS 时失败：写入 logical partition metadata 返回 Operation not permitted，无法挂载 overlayfs，system/product 等分区仍为 read-only；exit code 10。没有向 Guest 分区 push 文件，没有 feature XML 注入或 reboot，也没有 EthernetService/Tracker 测试。
+- **根因：** 这不是静态 RRO 编译失败，而是当前 AVD 启动方式没有提供可写 system image。官方 Emulator 命令行文档明确要求启动时加 -writable-system，之后再执行 adb remount；该 flag 创建仅在本次 Emulator session 存活的临时可写 system image。
+- **下一步：** E2 workflow 已在提交 34382e9b2a0da2413c41047121fed081edb192ff 中给两个 AVD 的启动命令加 -writable-system，并把 RRO/feature XML 目标路径改为 /system/overlay 与 /system/etc/permissions，避免依赖 product partition remount。Run 14 #52122484791 已启动，等待终态。若 adb remount 仍失败，则停止静态 RRO/feature 注入路线。
+- **状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / AVD_WRITABLE_SYSTEM_NOT_YET_ENABLED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
+- **能耗/范围：** 只在 CI disposable AVD 执行；不引入 APK 常驻任务/轮询/扫描/监听，无能耗测量；无 app/runtime/Production/E4 修改，无部署、真机或 Armbian 操作。
+
+外部依据：Android Emulator -writable-system 指引 https://developer.android.com/studio/run/emulator-commandline ; AOSP adb remount OverlayFS sequence https://android.googlesource.com/platform/system/core/+/refs/heads/main/fs_mgr/README.overlayfs.md
