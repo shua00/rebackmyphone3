@@ -6,7 +6,7 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
-from lan_p2p_test_support import patch_test_loopback_enumerator
+from lan_p2p_test_support import make_test_loopback_ingress
 
 
 class Rescue2UdpQueueOverflowIntegrationTests(unittest.TestCase):
@@ -80,9 +80,13 @@ class Rescue2UdpQueueOverflowIntegrationTests(unittest.TestCase):
                 gated_production_handler, "udp-overflow-integration",
                 on_error=lambda exc, lane: errors.append((type(exc).__name__, lane)),
                 ack_capacity=4, peer_capacity=4, message_capacity=1)
-            loopback_patch,_loopback_path=patch_test_loopback_enumerator()
+            test_ingress_path = make_test_loopback_ingress()
+            def recv_with_test_path(sock, max_bytes):
+                data, addr = sock.recvfrom(max_bytes)
+                return data, addr, test_ingress_path
             patches = [
-                loopback_patch,
+                patch.object(rescue2, "recv_datagram_with_path",
+                             side_effect=recv_with_test_path),
                 patch.object(rescue2, "PEER_NODE_ID", receiver_id),
                 patch.object(rescue2, "RESCUE_SECRET", secret),
                 patch.object(rescue2, "_CHAT_DEDUP_DB", db_path),

@@ -6,12 +6,6 @@ def make_test_loopback_path():
     return IPv4InterfacePath("lo","127.0.0.1",8,"127.255.255.255",socket.if_nametoindex("lo"))
 def make_test_loopback_ingress():
     return IngressPath.from_interface(make_test_loopback_path(),"127.0.0.1")
-def patch_test_loopback_enumerator():
-    from unittest.mock import patch
-    import lan_p2p_network_paths
-    path=make_test_loopback_path()
-    p=patch.object(lan_p2p_network_paths,"enumerate_ipv4_paths",return_value=(path,))
-    return p,path
 def install_test_loopback_enumerator():
     import lan_p2p_network_paths
     path=make_test_loopback_path()

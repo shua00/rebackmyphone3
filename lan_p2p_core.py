@@ -1964,6 +1964,7 @@ def send_startup_peer_beacon(sock, peer_id, peer_type, service_id, secret,
                              listen_port, target_ports, interface_paths=None,
                              db_path=None, receiver_scope=None):
     """Send one authenticated, independently challenged HELLO on each local Path."""
+    import uuid
     paths = tuple(interface_paths or ())
     ports = sorted(set(int(port) for port in (target_ports or [])
                        if 1 <= int(port) <= 65535))
