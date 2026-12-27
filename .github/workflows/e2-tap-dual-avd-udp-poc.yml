@@ -1,0 +1,353 @@
+name: E2 TAP Dual-AVD UDP Unicast and Broadcast PoC
+
+on:
+  push:
+    branches:
+      - integration/device-finder-mainline
+    paths:
+      - ".github/workflows/e2-tap-dual-avd-udp-poc.yml"
+      - "app/src/androidTest/java/com/example/devicefinder/E2TapNetworkPathTest.java"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2-tap-dual-avd:
+    name: Two AVDs on isolated TAP subnet with Network-bound UDP
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout Integration
+        uses: actions/checkout@v4
+
+      - name: Enable KVM permissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install Host TAP and Emulator dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            dnsmasq iproute2 iputils-ping tcpdump \
+            libpulse0 libasound2 libnss3 libglu1-mesa libglib2.0-0 \
+            libx11-6 libxcb1 libxcomposite1 libxcursor1 libxdamage1 \
+            libxext6 libxfixes3 libxi6 libxrandr2 libxrender1 \
+            libxtst6 libxkbcommon0
+
+      - name: Set up JDK 17 and Gradle
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.4
+
+      - name: Host TAP and namespace preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/e2-dual-host-preflight.txt"
+          {
+            echo "utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            uname -a
+            id
+            grep '^CapEff:' /proc/self/status || true
+            ls -l /dev/net/tun
+            test -c /dev/net/tun
+            test -r /dev/kvm && test -w /dev/kvm
+            sudo ip netns add df-e2-preflight
+            sudo ip tuntap add dev tapdfp0 mode tap user "$USER"
+            sudo ip link set tapdfp0 netns df-e2-preflight
+            sudo ip -n df-e2-preflight link set tapdfp0 up
+            sudo ip netns del df-e2-preflight
+            echo "HOST_PREFLIGHT=PASS"
+          } 2>&1 | tee "$OUT"
+
+      - name: Install Emulator 36.5+ and API 30 image
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platform-tools" "platforms;android-30" "emulator" \
+            "system-images;android-30;google_apis;x86_64"
+          version="$("$ANDROID_HOME/emulator/emulator" -version | head -n 1 | grep -oE '[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+' | head -n 1)"
+          python3 - "$version" <<'PY'
+          import sys
+          from packaging.version import Version
+          version = Version(sys.argv[1])
+          if version < Version("36.5"):
+              raise SystemExit(f"Android Emulator >=36.5 required; got {version}")
+          print(f"Android Emulator version accepted: {version}")
+          PY
+          "$ANDROID_HOME/emulator/emulator" -help-net-tap | tee "$RUNNER_TEMP/e2-dual-net-tap-help.txt"
+
+      - name: Build Debug and instrumentation APKs
+        shell: bash
+        run: gradle assembleDebug assembleDebugAndroidTest --stacktrace
+
+      - name: Create isolated TAP bridge and DHCP namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          NS="df-e2-router"
+          BR="brdfe2"
+          sudo ip netns add "$NS"
+          sudo ip link add "$BR" type bridge
+          sudo ip link set "$BR" up
+          for tap in tapdfe20 tapdfe21; do
+            sudo ip tuntap add dev "$tap" mode tap user "$USER"
+            sudo ip link set "$tap" master "$BR"
+            sudo ip link set "$tap" up
+          done
+          sudo ip link add vethdfe2h type veth peer name vethdfe2n
+          sudo ip link set vethdfe2h master "$BR"
+          sudo ip link set vethdfe2h up
+          sudo ip link set vethdfe2n netns "$NS"
+          sudo ip -n "$NS" addr add 192.168.77.1/24 dev vethdfe2n
+          sudo ip -n "$NS" link set lo up
+          sudo ip -n "$NS" link set vethdfe2n up
+          sudo ip netns exec "$NS" dnsmasq --no-daemon --port=0 --no-resolv --no-hosts \
+            --interface=vethdfe2n --bind-interfaces \
+            --dhcp-range=192.168.77.100,192.168.77.150,255.255.255.0,1h \
+            --log-dhcp > "$RUNNER_TEMP/e2-dual-dnsmasq.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/e2-dual-dnsmasq.pid"
+          sleep 1
+          sudo kill -0 "$(cat "$RUNNER_TEMP/e2-dual-dnsmasq.pid")"
+          sudo ip -d link show "$BR"
+          sudo ip -n "$NS" addr show
+          echo "TAP_BRIDGE_READY"
+
+      - name: Create two isolated API 30 AVDs
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/e2-dual-avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          for name in e2_tap_sender e2_tap_receiver; do
+            printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
+              --name "$name" --package "system-images;android-30;google_apis;x86_64" \
+              --device pixel_2 --force
+            test -f "$ANDROID_AVD_HOME/$name.avd/config.ini"
+          done
+
+      - name: Boot two AVDs and verify TAP-bound UDP unicast plus broadcast
+        shell: bash
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/e2-dual-avds"
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          EMULATOR="$ANDROID_HOME/emulator/emulator"
+          SENDER_PID=""
+          RECEIVER_PID=""
+          RECEIVER_TEST_PID=""
+          TCPDUMP_PID=""
+          cleanup_avds() {
+            local rc=$?
+            set +e
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5554 emu kill >/dev/null 2>&1 || true
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 emu kill >/dev/null 2>&1 || true
+            for pid in "$RECEIVER_TEST_PID" "$SENDER_PID" "$RECEIVER_PID" "$TCPDUMP_PID"; do
+              if [[ -n "$pid" ]]; then kill -TERM "$pid" 2>/dev/null || true; fi
+            done
+            for pid in "$SENDER_PID" "$RECEIVER_PID"; do
+              if [[ -n "$pid" ]]; then wait "$pid" 2>/dev/null || true; fi
+            done
+            return "$rc"
+          }
+          trap cleanup_avds EXIT
+
+          sudo tcpdump -i brdfe2 -nn -s 0 -U -w "$RUNNER_TEMP/e2-tap-udp.pcap" \
+            'udp port 18887' > "$RUNNER_TEMP/e2-tap-tcpdump.log" 2>&1 &
+          TCPDUMP_PID=$!
+
+          setsid "$EMULATOR" -avd e2_tap_sender -port 5554 -no-window -no-audio -no-boot-anim \
+            -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect \
+            -cores 2 -memory 1536 -net-tap tapdfe20 \
+            > "$RUNNER_TEMP/e2-tap-sender-emulator.log" 2>&1 &
+          SENDER_PID=$!
+          setsid "$EMULATOR" -avd e2_tap_receiver -port 5556 -no-window -no-audio -no-boot-anim \
+            -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect \
+            -cores 2 -memory 1536 -net-tap tapdfe21 \
+            > "$RUNNER_TEMP/e2-tap-receiver-emulator.log" 2>&1 &
+          RECEIVER_PID=$!
+
+          timeout --signal=TERM --kill-after=5s 300 "$ADB" -s emulator-5554 wait-for-device
+          timeout --signal=TERM --kill-after=5s 300 "$ADB" -s emulator-5556 wait-for-device
+          wait_boot() {
+            local serial="$1" deadline=$((SECONDS + 300))
+            until [[ "$("$ADB" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; do
+              if (( SECONDS >= deadline )); then echo "AVD boot timeout: $serial"; return 1; fi
+              sleep 2
+            done
+            "$ADB" -s "$serial" shell svc wifi enable
+          }
+          wait_boot emulator-5554
+          wait_boot emulator-5556
+
+          wait_guest_addresses() {
+            local serial="$1" deadline=$((SECONDS + 180)) tap_ip="" wifi_ip=""
+            local label="guest"
+            if [[ "$serial" == "emulator-5554" ]]; then label="sender"; else label="receiver"; fi
+            while (( SECONDS < deadline )); do
+              "$ADB" -s "$serial" shell ip -o -4 addr show > "$RUNNER_TEMP/e2-$label-ip.txt" 2>&1 || true
+              tap_ip="$(awk '$2 == "eth0" {split($4,a,"/"); if (a[1] ~ /^192[.]168[.]77[.]/) print a[1]}' "$RUNNER_TEMP/e2-$label-ip.txt" | tr -d '\r')"
+              wifi_ip="$(awk '$2 == "wlan0" {split($4,a,"/"); print a[1]; exit}' "$RUNNER_TEMP/e2-$label-ip.txt" | tr -d '\r')"
+              if [[ -n "$tap_ip" && -n "$wifi_ip" ]]; then
+                printf '%s %s\n' "$tap_ip" "$wifi_ip"
+                return 0
+              fi
+              sleep 3
+            done
+            cat "$RUNNER_TEMP/e2-$label-ip.txt" || true
+            echo "Guest did not receive both TAP and Wi-Fi IPv4 addresses: $serial" >&2
+            return 1
+          }
+          read -r SENDER_TAP_IP SENDER_WIFI_IP < <(wait_guest_addresses emulator-5554)
+          read -r RECEIVER_TAP_IP RECEIVER_WIFI_IP < <(wait_guest_addresses emulator-5556)
+
+          SENDER_TAP_MAC="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5554 shell ip -o link show dev eth0 | sed -nE 's/.*link\/ether ([0-9a-f:]+).*/\1/p' | tr -d '\r')"
+          RECEIVER_TAP_MAC="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell ip -o link show dev eth0 | sed -nE 's/.*link\/ether ([0-9a-f:]+).*/\1/p' | tr -d '\r')"
+          echo "Sender: tap=$SENDER_TAP_IP mac=$SENDER_TAP_MAC wifi=$SENDER_WIFI_IP"
+          echo "Receiver: tap=$RECEIVER_TAP_IP mac=$RECEIVER_TAP_MAC wifi=$RECEIVER_WIFI_IP"
+          test "$SENDER_TAP_IP" != "$RECEIVER_TAP_IP"
+          test "$SENDER_TAP_MAC" != "$RECEIVER_TAP_MAC"
+          test "$SENDER_WIFI_IP" != "$RECEIVER_WIFI_IP"
+
+          for serial in emulator-5554 emulator-5556; do
+            "$ADB" -s "$serial" shell ip -o -4 addr show
+            "$ADB" -s "$serial" shell ip route show table all
+            "$ADB" -s "$serial" shell dumpsys connectivity > "$RUNNER_TEMP/e2-$serial-connectivity.txt"
+            grep -q "Transports: WIFI" "$RUNNER_TEMP/e2-$serial-connectivity.txt"
+            grep -q "Transports: CELLULAR" "$RUNNER_TEMP/e2-$serial-connectivity.txt"
+            test "$(grep -c "NetworkAgentInfo{" "$RUNNER_TEMP/e2-$serial-connectivity.txt")" -ge 2
+          done
+
+          "$ADB" -s emulator-5554 install -r app/build/outputs/apk/debug/app-debug.apk
+          "$ADB" -s emulator-5554 install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          "$ADB" -s emulator-5556 install -r app/build/outputs/apk/debug/app-debug.apk
+          "$ADB" -s emulator-5556 install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+
+          setsid timeout --signal=TERM --kill-after=5s 60 "$ADB" -s emulator-5556 shell am instrument -w \
+            -e e2Role receiver -e e2OwnIp "$RECEIVER_TAP_IP" -e e2PeerIp "$SENDER_TAP_IP" \
+            com.example.devicefinder.test/androidx.test.runner.AndroidJUnitRunner \
+            > "$RUNNER_TEMP/e2-tap-receiver-instrumentation.txt" 2>&1 &
+          RECEIVER_TEST_PID=$!
+          receiver_ready=false
+          for _ in $(seq 1 40); do
+            if timeout --signal=TERM --kill-after=2s 6 "$ADB" -s emulator-5556 logcat -d -s E2TapPath:I \
+                | grep -q "RECEIVER_READY"; then
+              receiver_ready=true
+              break
+            fi
+            if ! kill -0 "$RECEIVER_TEST_PID" 2>/dev/null; then
+              echo "Receiver instrumentation exited before readiness"
+              cat "$RUNNER_TEMP/e2-tap-receiver-instrumentation.txt"
+              exit 1
+            fi
+            sleep 1
+          done
+          test "$receiver_ready" = true
+
+          timeout --signal=TERM --kill-after=5s 45 "$ADB" -s emulator-5554 shell am instrument -w \
+            -e e2Role sender -e e2OwnIp "$SENDER_TAP_IP" -e e2PeerIp "$RECEIVER_TAP_IP" \
+            com.example.devicefinder.test/androidx.test.runner.AndroidJUnitRunner \
+            > "$RUNNER_TEMP/e2-tap-sender-instrumentation.txt" 2>&1
+          wait "$RECEIVER_TEST_PID"
+          RECEIVER_TEST_PID=""
+          grep -q "OK (1 test)" "$RUNNER_TEMP/e2-tap-sender-instrumentation.txt"
+          grep -q "OK (1 test)" "$RUNNER_TEMP/e2-tap-receiver-instrumentation.txt"
+          grep -q "RECEIVED payload=DF-E2-UNICAST" < <(timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5556 logcat -d -s E2TapPath:I)
+          grep -q "RECEIVED payload=DF-E2-BROADCAST" < <(timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5556 logcat -d -s E2TapPath:I)
+
+          sudo kill -INT "$TCPDUMP_PID" 2>/dev/null || true
+          wait "$TCPDUMP_PID" 2>/dev/null || true
+          TCPDUMP_PID=""
+          tcpdump -nn -A -r "$RUNNER_TEMP/e2-tap-udp.pcap" > "$RUNNER_TEMP/e2-tap-udp-decoded.txt" 2>&1
+          grep -Fq "$SENDER_TAP_IP" "$RUNNER_TEMP/e2-tap-udp-decoded.txt"
+          grep -Fq "$RECEIVER_TAP_IP.18887" "$RUNNER_TEMP/e2-tap-udp-decoded.txt"
+          grep -Fq "192.168.77.255.18887" "$RUNNER_TEMP/e2-tap-udp-decoded.txt"
+          grep -Fq "DF-E2-UNICAST" "$RUNNER_TEMP/e2-tap-udp-decoded.txt"
+          grep -Fq "DF-E2-BROADCAST" "$RUNNER_TEMP/e2-tap-udp-decoded.txt"
+          {
+            echo "SENDER_TAP_IP=$SENDER_TAP_IP"
+            echo "SENDER_TAP_MAC=$SENDER_TAP_MAC"
+            echo "SENDER_WIFI_IP=$SENDER_WIFI_IP"
+            echo "RECEIVER_TAP_IP=$RECEIVER_TAP_IP"
+            echo "RECEIVER_TAP_MAC=$RECEIVER_TAP_MAC"
+            echo "RECEIVER_WIFI_IP=$RECEIVER_WIFI_IP"
+            echo "E2_TAP_UNICAST=PASS"
+            echo "E2_TAP_BROADCAST=PASS"
+            cat "$RUNNER_TEMP/e2-tap-udp-decoded.txt"
+          } | tee "$RUNNER_TEMP/e2-tap-dual-avd-result.txt"
+
+      - name: Capture diagnostics and cleanup Host TAP namespace
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          {
+            echo "=== Host links ==="
+            ip -d link show
+            echo "=== namespace ==="
+            sudo ip netns list
+            sudo ip -n df-e2-router addr show
+            echo "=== DHCP log ==="
+            cat "$RUNNER_TEMP/e2-dual-dnsmasq.log"
+            echo "=== tcpdump ==="
+            cat "$RUNNER_TEMP/e2-tap-tcpdump.log"
+            echo "=== decoded packets ==="
+            cat "$RUNNER_TEMP/e2-tap-udp-decoded.txt"
+            echo "=== sender emulator ==="
+            tail -n 250 "$RUNNER_TEMP/e2-tap-sender-emulator.log"
+            echo "=== receiver emulator ==="
+            tail -n 250 "$RUNNER_TEMP/e2-tap-receiver-emulator.log"
+            echo "=== sender instrumentation ==="
+            cat "$RUNNER_TEMP/e2-tap-sender-instrumentation.txt"
+            echo "=== receiver instrumentation ==="
+            cat "$RUNNER_TEMP/e2-tap-receiver-instrumentation.txt"
+            echo "=== guest connectivity ==="
+            cat "$RUNNER_TEMP/e2-emulator-5554-connectivity.txt"
+            cat "$RUNNER_TEMP/e2-emulator-5556-connectivity.txt"
+          } > "$RUNNER_TEMP/e2-tap-cleanup-diagnostics.txt" 2>&1
+          if [[ -f "$RUNNER_TEMP/e2-dual-dnsmasq.pid" ]]; then sudo kill "$(cat "$RUNNER_TEMP/e2-dual-dnsmasq.pid")" 2>/dev/null || true; fi
+          sudo ip netns del df-e2-router 2>/dev/null || true
+          sudo ip link del brdfe2 2>/dev/null || true
+          sudo ip link del tapdfe20 2>/dev/null || true
+          sudo ip link del tapdfe21 2>/dev/null || true
+
+      - name: Upload E2 dual-AVD TAP evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2-tap-dual-avd-udp-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/e2-dual-host-preflight.txt
+            ${{ runner.temp }}/e2-dual-net-tap-help.txt
+            ${{ runner.temp }}/e2-dual-dnsmasq.log
+            ${{ runner.temp }}/e2-sender-ip.txt
+            ${{ runner.temp }}/e2-receiver-ip.txt
+            ${{ runner.temp }}/e2-emulator-5554-connectivity.txt
+            ${{ runner.temp }}/e2-emulator-5556-connectivity.txt
+            ${{ runner.temp }}/e2-tap-sender-emulator.log
+            ${{ runner.temp }}/e2-tap-receiver-emulator.log
+            ${{ runner.temp }}/e2-tap-sender-instrumentation.txt
+            ${{ runner.temp }}/e2-tap-receiver-instrumentation.txt
+            ${{ runner.temp }}/e2-tap-udp.pcap
+            ${{ runner.temp }}/e2-tap-udp-decoded.txt
+            ${{ runner.temp }}/e2-tap-dual-avd-result.txt
+            ${{ runner.temp }}/e2-tap-tcpdump.log
+            ${{ runner.temp }}/e2-tap-cleanup-diagnostics.txt
+          if-no-files-found: warn
+          retention-days: 14
