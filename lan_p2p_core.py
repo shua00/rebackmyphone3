@@ -236,19 +236,20 @@ def _validate_peer_route_schema_layout(conn, identity_columns):
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lan_outbox_targets'"
     ).fetchone() is not None
     if target_exists:
-        validate_columns("lan_outbox_targets", _sqlite_table_columns(conn, "lan_outbox_targets"), {
+        target_info = {
+            row[1]: row for row in conn.execute("PRAGMA table_info(lan_outbox_targets)")
+        }
+        required_tokens = {
             "last_attempt_path_fingerprint": "''",
             "last_attempt_route_version": "0",
             "last_sent_path_fingerprint": "''",
             "last_sent_route_version": "0",
-        })
-        target_columns = set(_sqlite_table_columns(conn, "lan_outbox_targets"))
-        required_tokens = {
-            "last_attempt_path_fingerprint", "last_attempt_route_version",
-            "last_sent_path_fingerprint", "last_sent_route_version",
         }
-        if not required_tokens.issubset(target_columns):
-            raise LanP2PStorageError("lan_outbox_targets lacks fixed-target Path provenance columns")
+        for column, default_value in required_tokens.items():
+            row = target_info.get(column)
+            if row is None or int(row[3]) != 1 or row[4] != default_value:
+                raise LanP2PStorageError(
+                    "lan_outbox_targets has invalid fixed-target Path token: " + column)
 
 
 def _ensure_peer_route_schema(db_path):
