@@ -31,7 +31,7 @@ class Rescue2UdpReceiverProcessRestartTests(unittest.TestCase):
 
         repo_root = Path(__file__).resolve().parents[1]
         env = os.environ.copy()
-        env["PYTHONPATH"] = str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
+        env["PYTHONPATH"]=str(repo_root/"tests")+os.pathsep+str(repo_root)+os.pathsep+env.get("PYTHONPATH","")
 
         # Reserve a local UDP port for the production listener.
         probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -43,6 +43,8 @@ class Rescue2UdpReceiverProcessRestartTests(unittest.TestCase):
         child_code = r"""
 import sys
 import rescue2
+from lan_p2p_test_support import install_test_loopback_enumerator
+install_test_loopback_enumerator()
 rescue2.UDP_PORT = int(sys.argv[1])
 rescue2.PEER_NODE_ID = sys.argv[2]
 rescue2.RESCUE_SECRET = sys.argv[3]

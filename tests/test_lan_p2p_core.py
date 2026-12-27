@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-from lan_p2p_core import (LanP2PStorageError, load_stable_peer_id, record_peer as _record_peer,
+from lan_p2p_core import (DispatchedPacket, LanP2PStorageError, load_stable_peer_id, record_peer as _record_peer,
                           load_pending_outgoing_for_peer, add_discovery_targets_for_peer,
                           load_active_pending_targets, mark_outgoing_attempt,
                           remember_peer_challenge as _remember_peer_challenge,
@@ -25,6 +25,7 @@ _TEST_INTERFACE_PATH = IPv4InterfacePath(
     "test0", "192.0.2.10", 24, "192.0.2.255", 7)
 _TEST_INGRESS_PATH = IngressPath.from_interface(
     _TEST_INTERFACE_PATH, "192.0.2.255")
+_TEST_INTERFACE_PATH_B = IPv4InterfacePath("test1","198.51.100.10",24,"198.51.100.255",8)
 
 
 def record_peer(*args, **kwargs):
@@ -702,8 +703,9 @@ class LanP2PCoreTests(unittest.TestCase):
         conn = sqlite3.connect(self.db_path)
         try:
             same_route = conn.execute(
-                "SELECT endpoint_ip,last_verified_at,status FROM lan_peers "
-                "WHERE receiver_scope='server2' AND peer_id='android-a'"
+                "SELECT endpoint_ip,last_verified_at,status FROM lan_peer_routes "
+                "WHERE receiver_scope='server2' AND peer_id='android-a' AND path_fingerprint=?",
+                (_TEST_INTERFACE_PATH.path_fingerprint,)
             ).fetchone()
         finally:
             conn.close()
@@ -736,8 +738,9 @@ class LanP2PCoreTests(unittest.TestCase):
                                         "android", "android-main", "192.168.1.10", 8888, "suspect"))
         with _sqlite_connection(self.db_path) as conn:
             row = conn.execute(
-                "SELECT last_seen_at,last_verified_at,lease_expires_at,status FROM lan_peers "
-                "WHERE receiver_scope='server2' AND peer_id='android-a'"
+                "SELECT last_seen_at,last_verified_at,lease_expires_at,status FROM lan_peer_routes "
+                "WHERE receiver_scope='server2' AND peer_id='android-a' AND path_fingerprint=?",
+                (_TEST_INTERFACE_PATH.path_fingerprint,)
             ).fetchone()
         self.assertEqual(row[0], 1110.0)
         self.assertEqual(row[1], 1000.0)
@@ -885,8 +888,7 @@ class LanP2PCoreTests(unittest.TestCase):
 
     def test_unknown_recipient_ack_window_collects_multiple_peers(self):
         from lan_p2p_core import (
-            persist_outgoing_message, acknowledge_outgoing_message, record_peer,
-            load_pending_outgoing_for_peer, begin_outgoing_discovery_window,
+            persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, begin_outgoing_discovery_window,
         )
         self.assertTrue(persist_outgoing_message(self.db_path, "server2", "server2-id",
                                                  "m-discovery", "hello", []))
@@ -996,7 +998,7 @@ class LanP2PCoreTests(unittest.TestCase):
 
     def test_retry_only_returns_unacked_fixed_targets(self):
         from lan_p2p_core import (
-            persist_outgoing_message, record_peer, load_pending_outgoing_for_peer,
+            persist_outgoing_message, load_pending_outgoing_for_peer,
             acknowledge_outgoing_message, mark_outgoing_attempt,
         )
         self.assertTrue(persist_outgoing_message(
@@ -1023,8 +1025,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertTrue(persist_outgoing_message(
             self.db_path, "server2", "server2-id", "m-suspect-route", "later", ["android-a"]))
         pending = load_pending_outgoing_for_peer(self.db_path, "server2", "android-a")
-        self.assertEqual(["m-suspect-route"], [row["message_id"] for row in pending])
-        self.assertEqual("192.168.1.10", pending[0]["endpoint_ip"])
+        self.assertEqual([], pending)
         remaining = load_pending_outgoing_for_peer(
             self.db_path, "server2", "android-b")
         self.assertEqual([x["message_id"] for x in remaining], ["m-retry"])
@@ -1063,7 +1064,7 @@ class LanP2PCoreTests(unittest.TestCase):
 
     def test_first_discovery_target_set_freezes_after_deadline(self):
         from lan_p2p_core import (
-            persist_outgoing_message, record_peer, add_discovery_targets_for_peer,
+            persist_outgoing_message, add_discovery_targets_for_peer,
             load_pending_outgoing_for_peer, begin_outgoing_discovery_window,
         )
         self.assertTrue(persist_outgoing_message(
@@ -1398,7 +1399,7 @@ class LanP2PCoreTests(unittest.TestCase):
 
     def test_active_target_sender_retries_only_until_ack(self):
         from lan_p2p_core import (
-            record_peer, persist_outgoing_message,
+            persist_outgoing_message,
             send_outbox_to_active_peers, acknowledge_outgoing_message,
         )
 
@@ -1480,7 +1481,7 @@ class LanP2PCoreTests(unittest.TestCase):
 
     def test_partial_ack_retries_only_the_remaining_fixed_peer(self):
         from lan_p2p_core import (
-            record_peer, persist_outgoing_message,
+            persist_outgoing_message,
             send_outbox_to_active_peers, acknowledge_outgoing_message,
         )
 
@@ -1888,8 +1889,10 @@ class LanP2PCoreTests(unittest.TestCase):
         conn = sqlite3.connect(self.db_path)
         try:
             conn.execute(
-                "UPDATE lan_peers SET lease_expires_at=1,status='suspect' "
-                "WHERE receiver_scope='rescue2' AND peer_id='android-offline'")
+                "UPDATE lan_peer_routes SET lease_expires_at=1,status='suspect' "
+                "WHERE receiver_scope='rescue2' AND peer_id='android-offline' "
+                "AND path_fingerprint=?",
+                (_TEST_INTERFACE_PATH.path_fingerprint,))
             conn.commit()
         finally:
             conn.close()
@@ -1973,26 +1976,26 @@ class LanP2PCoreTests(unittest.TestCase):
 
     def test_startup_peer_beacon_sends_authenticated_one_shot_hello(self):
         from lan_p2p_core import send_startup_peer_beacon, decode_packet
-
         class FakeSocket:
-            def __init__(self):
-                self.sent = []
-            def sendto(self, data, target):
-                self.sent.append((data, target))
-
-        sock = FakeSocket()
-        sent = send_startup_peer_beacon(
-            sock, "server2-stable", "server2", "server2-stable",
-            "test-secret", 8887, [8888, 8889],
-            ["255.255.255.255", "192.168.1.255"],
-        )
-        self.assertEqual(sent, 4)
-        self.assertEqual(len(sock.sent), 4)
-        decoded = [decode_packet(data, "test-secret") for data, _ in sock.sent]
-        self.assertTrue(all(packet["type"] == "peer.hello" for packet in decoded))
-        self.assertTrue(all(packet["sender_peer_id"] == "server2-stable" for packet in decoded))
-        self.assertTrue(all(packet["listen_port"] == 8887 for packet in decoded))
-        self.assertTrue(all(packet["nonce"] == decoded[0]["nonce"] for packet in decoded))
+            def __init__(self): self.sent=[]
+            def sendto(self,data,target): self.sent.append((data,target))
+        sock=FakeSocket()
+        paths=[_TEST_INTERFACE_PATH,_TEST_INTERFACE_PATH_B]
+        with patch("lan_p2p_core.send_datagram_on_path",
+                   side_effect=lambda s,raw,target,path:s.sendto(raw,target)):
+            sent=send_startup_peer_beacon(
+                sock,"server2-stable","server2","server2-stable","test-secret",
+                8887,[8888,8889],paths,db_path=self.db_path,receiver_scope="server2")
+        self.assertEqual(4,sent)
+        decoded=[decode_packet(data,"test-secret") for data,_ in sock.sent]
+        self.assertTrue(all(p["type"]=="peer.hello" for p in decoded))
+        self.assertEqual(2,len({p["nonce"] for p in decoded}))
+        self.assertTrue(all(sum(p["nonce"]==nonce for p in decoded)==2
+                            for nonce in {p["nonce"] for p in decoded}))
+        with _sqlite_connection(self.db_path) as conn:
+            stored={r[0] for r in conn.execute(
+                "SELECT expected_path_fingerprint FROM lan_peer_challenges WHERE receiver_scope='server2'")}
+        self.assertEqual({p.path_fingerprint for p in paths},stored)
 
 
     def test_startup_peer_beacon_is_withheld_when_challenge_nonce_cannot_be_persisted(self):
@@ -2008,7 +2011,7 @@ class LanP2PCoreTests(unittest.TestCase):
         with patch("lan_p2p_core.remember_peer_challenge", return_value=False) as persist:
             sent = send_startup_peer_beacon(
                 sock, "server2-stable", "server2", "server2-stable",
-                "test-secret", 8887, [8888, 8889], ["255.255.255.255"],
+                "test-secret", 8887, [8888, 8889], [_TEST_INTERFACE_PATH],
                 db_path=self.db_path, receiver_scope="server2",
             )
         self.assertEqual(sent, 0)
@@ -3563,7 +3566,7 @@ class LanP2PCoreTests(unittest.TestCase):
 
     def test_python_peer_endpoint_change_bypasses_stale_retry_backoff(self):
         from lan_p2p_core import (
-            persist_outgoing_message, record_peer, mark_outgoing_attempt,
+            persist_outgoing_message, mark_outgoing_attempt,
             load_pending_outgoing_for_peer, list_due_outgoing_peers,
         )
         record_peer(self.db_path, "server2", "android-route-change", "android",
@@ -4032,7 +4035,7 @@ class LanP2PCoreTests(unittest.TestCase):
 
     def test_recovery_query_cannot_starve_new_due_messages_behind_old_backoff_rows(self):
         from lan_p2p_core import (
-            persist_outgoing_message, record_peer, mark_outgoing_attempt,
+            persist_outgoing_message, mark_outgoing_attempt,
             load_pending_outgoing_for_peer,
         )
         self.assertTrue(record_peer(
@@ -4055,7 +4058,7 @@ class LanP2PCoreTests(unittest.TestCase):
 
     def test_python_outbox_retries_use_persisted_backoff_and_active_peer_scan(self):
         from lan_p2p_core import (
-            persist_outgoing_message, record_peer, load_pending_outgoing_for_peer,
+            persist_outgoing_message, load_pending_outgoing_for_peer,
             mark_outgoing_attempt, list_due_outgoing_peers,
         )
         with patch("lan_p2p_core.time.time", return_value=1000.0):
@@ -4085,8 +4088,7 @@ class LanP2PCoreTests(unittest.TestCase):
 
     def test_python_outbox_retry_attempt_cap_and_verified_recovery_cooldown(self):
         from lan_p2p_core import (
-            MAX_OUTBOX_TARGET_ATTEMPTS, persist_outgoing_message, record_peer,
-            mark_outgoing_attempt, prepare_outgoing_peer_recovery,
+            MAX_OUTBOX_TARGET_ATTEMPTS, persist_outgoing_message, mark_outgoing_attempt, prepare_outgoing_peer_recovery,
         )
         self.assertTrue(persist_outgoing_message(
             self.db_path, "server2", "server2-id", "m-budget", "hello", ["android-a"]))
@@ -4150,7 +4152,7 @@ class LanP2PCoreTests(unittest.TestCase):
     def test_active_outbox_target_query_excludes_terminal_and_exhausted_targets(self):
         from lan_p2p_core import (
             MAX_OUTBOX_TARGET_ATTEMPTS, persist_outgoing_message,
-            record_peer, load_active_pending_targets,
+            load_active_pending_targets,
         )
         self.assertTrue(persist_outgoing_message(
             self.db_path, "server2", "server2-id", "m-active-filter", "hello", ["android-a"]))
@@ -4177,8 +4179,7 @@ class LanP2PCoreTests(unittest.TestCase):
 
     def test_python_due_retry_scan_is_per_target_and_excludes_acked_or_exhausted(self):
         from lan_p2p_core import (
-            MAX_OUTBOX_TARGET_ATTEMPTS, persist_outgoing_message, record_peer,
-            acknowledge_outgoing_message, mark_outgoing_attempt, list_due_outgoing_peers,
+            MAX_OUTBOX_TARGET_ATTEMPTS, persist_outgoing_message, acknowledge_outgoing_message, mark_outgoing_attempt, list_due_outgoing_peers,
         )
         self.assertTrue(persist_outgoing_message(
             self.db_path, "server2", "server2-id", "m-target-budget", "hello",
@@ -4464,31 +4465,21 @@ class PythonFixedTargetImmediateDispatchTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    def test_suspect_peer_endpoint_can_be_attempted_and_ack_is_endpoint_bound(self):
+    def test_suspect_peer_endpoint_cannot_be_attempted_or_ack_bound(self):
         from lan_p2p_core import (
-            persist_outgoing_message, record_peer, load_pending_fixed_targets,
-            mark_outgoing_attempt, record_successful_send_endpoint,
-            outgoing_ack_endpoint_matches, list_known_peers,
+            persist_outgoing_message, load_pending_fixed_targets,
+            mark_outgoing_attempt, outgoing_ack_endpoint_matches, list_known_peers,
         )
         self.assertTrue(persist_outgoing_message(
-            self.db_path, "server2", "server2-id", "m-fixed-fast", "hello", ["android-a"]))
-        record_peer(self.db_path, "server2", "android-a", "android", "android-main",
-                    "192.168.1.10", 8888, "suspect")
-        self.assertEqual([], list_known_peers(self.db_path, "server2"))
-        targets = load_pending_fixed_targets(self.db_path, "server2", "m-fixed-fast")
-        self.assertEqual([("android-a", "192.168.1.10", 8888)],
-                         [(x["peer_id"], x["endpoint_ip"], x["endpoint_port"]) for x in targets])
-        self.assertTrue(mark_outgoing_attempt(
-            self.db_path, "m-fixed-fast", "android-a", "192.168.1.10", 8888))
-        # A pre-send attempt is not proof that the UDP datagram left this process.
+            self.db_path,"server2","server2-id","m-fixed-fast","hello",["android-a"]))
+        record_peer(self.db_path,"server2","android-a","android","android-main",
+                    "192.168.1.10",8888,"suspect")
+        self.assertEqual([],list_known_peers(self.db_path,"server2"))
+        self.assertEqual([],load_pending_fixed_targets(self.db_path,"server2","m-fixed-fast"))
+        self.assertFalse(mark_outgoing_attempt(self.db_path,"m-fixed-fast","android-a","192.168.1.10",8888))
         self.assertFalse(outgoing_ack_endpoint_matches(
-            self.db_path, "server2", "m-fixed-fast", "android-a", "192.168.1.10", 8888))
-        self.assertTrue(record_successful_send_endpoint(
-            self.db_path, "server2", "m-fixed-fast", "android-a", "192.168.1.10", 8888))
-        self.assertTrue(outgoing_ack_endpoint_matches(
-            self.db_path, "server2", "m-fixed-fast", "android-a", "192.168.1.10", 8888))
-        self.assertFalse(outgoing_ack_endpoint_matches(
-            self.db_path, "server2", "m-fixed-fast", "android-a", "192.168.1.11", 8888))
+            self.db_path,"server2","m-fixed-fast","android-a","192.168.1.10",8888))
+
 
     def test_python_ack_endpoint_is_recorded_only_after_successful_udp_send(self):
         from lan_p2p_core import (
@@ -5908,7 +5899,7 @@ class LanP2POutboxProcessRestartTests(unittest.TestCase):
 
     def _run_python(self, code):
         env = os.environ.copy()
-        env["PYTHONPATH"] = str(self.repo_root) + os.pathsep + env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = str(self.repo_root / "tests") + os.pathsep + str(self.repo_root) + os.pathsep + env.get("PYTHONPATH", "")
         result = subprocess.run(
             [sys.executable, "-c", code, self.db_path],
             cwd=str(self.repo_root), env=env, check=False,
@@ -5981,10 +5972,10 @@ with patch('lan_p2p_core.time.time', return_value=1000.0):
 import contextlib, sqlite3, sys
 from unittest.mock import patch
 from lan_p2p_core import add_discovery_targets_for_peer, load_pending_outgoing_for_peer
+from lan_p2p_test_support import record_verified_peer
 db = sys.argv[1]
 with patch('lan_p2p_core.time.time', return_value=1010.0):
-    assert record_peer(db, 'server2', 'android-late', 'android', 'android-main',
-                       '192.0.2.11', 8888, 'active')
+    assert record_verified_peer(db,'server2','android-late','android','android-main','192.0.2.11',8888)
     assert add_discovery_targets_for_peer(db, 'server2', 'android-late') == 0
     assert load_pending_outgoing_for_peer(db, 'server2', 'android-late') == []
 with contextlib.closing(sqlite3.connect(db)) as conn:
@@ -6038,11 +6029,10 @@ from unittest.mock import patch
 from lan_p2p_core import (persist_outgoing_message,
     mark_outgoing_attempt, prepare_outgoing_peer_recovery,
     acknowledge_outgoing_message)
+from lan_p2p_test_support import record_verified_peer
 db = sys.argv[1]
-assert record_peer(db, 'server2', 'android-a', 'android', 'android-main',
-                   '192.0.2.10', 8888, 'active')
-assert record_peer(db, 'server2', 'android-b', 'android', 'android-main',
-                   '192.0.2.11', 8888, 'active')
+assert record_verified_peer(db,'server2','android-a','android','android-main','192.0.2.10',8888)
+assert record_verified_peer(db,'server2','android-b','android','android-main','192.0.2.11',8888)
 assert persist_outgoing_message(db, 'server2', 'server2-id', 'restart-peer-scope',
                                 'durable body', ['android-a', 'android-b'])
 with patch('lan_p2p_core.time.time', return_value=1000.0):
@@ -6205,8 +6195,7 @@ class LongChatFragmentProtocolTests(unittest.TestCase):
             persist_outgoing_message, begin_outgoing_discovery_window,
             record_outgoing_fragment_ack, list_due_outgoing_peers,
             load_outgoing_fragment_targets_for_peer, fragment_chat_message,
-            record_peer,
-        )
+            )
         fd, db_path = tempfile.mkstemp(prefix="lan-fragment-pinned-route-")
         os.close(fd)
         self.addCleanup(lambda: os.path.exists(db_path) and os.unlink(db_path))
@@ -6221,13 +6210,11 @@ class LongChatFragmentProtocolTests(unittest.TestCase):
             db_path, "rescue2", "tx-pinned-route", "peer-unknown", 0,
             "192.0.2.77", 8888, now_ms=2000))
         due = list_due_outgoing_peers(db_path, "rescue2", now_ms=3501)
-        self.assertIn("peer-unknown", due)
+        self.assertNotIn("peer-unknown", due)
         rows = load_outgoing_fragment_targets_for_peer(
             db_path, "rescue2", "peer-unknown")
-        self.assertEqual(1, len(rows))
-        self.assertEqual(("192.0.2.77", 8888),
-                         (rows[0]["endpoint_ip"], rows[0]["endpoint_port"]))
-        self.assertEqual(len(fragments), rows[0]["fragment_count"])
+        self.assertEqual([], rows)
+        # Discovery ACK admission does not grant a sendable route.
         record_peer(db_path, "rescue2", "peer-unknown", "test", "", "192.0.2.99", 8889, "active")
         verified_rows = load_outgoing_fragment_targets_for_peer(
             db_path, "rescue2", "peer-unknown")
@@ -6557,13 +6544,13 @@ class LongChatReceiveAndRescueDiagnosticsTests(unittest.TestCase):
                 handler = source[start:end if end >= 0 else len(source)]
                 receive = handler[handler.index('if packet_type == "chat.fragment":'):]
                 self.assertLess(receive.index("store_incoming_chat_fragment("),
-                                receive.index("sock.sendto(encode_packet(fragment_ack"))
+                                receive.index("send_datagram_on_path(sock, encode_packet(fragment_ack"))
                 self.assertLess(receive.index("sock.sendto(encode_packet(fragment_ack"),
                                 receive.index("assemble_chat_fragments("))
                 self.assertLess(receive.index("assemble_chat_fragments("),
                                 receive.index("_claim_chat_message("))
                 self.assertLess(receive.index("_claim_chat_message("),
-                                receive.index("sock.sendto(encode_packet(final_ack"))
+                                receive.index("send_datagram_on_path(sock, encode_packet(final_ack"))
                 ack = handler[handler.index('if packet_type == "chat.fragment.ack":'):
                               handler.index('if packet_type == "chat.ack":')]
                 self.assertIn("record_outgoing_fragment_ack(", ack)
@@ -6878,7 +6865,7 @@ assert store_incoming_chat_fragment(
 """
             env = os.environ.copy()
             repo_root = Path(__file__).resolve().parents[1]
-            env["PYTHONPATH"] = str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
+            env["PYTHONPATH"] = str(repo_root / "tests") + os.pathsep + str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
             created = subprocess.run(
                 [sys.executable, "-c", first_process, db_path, message_id],
                 cwd=str(repo_root), env=env, capture_output=True, text=True, timeout=20)
@@ -6942,7 +6929,7 @@ for index in (0, 2):
 """
             repo_root = Path(__file__).resolve().parents[1]
             env = os.environ.copy()
-            env["PYTHONPATH"] = str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
+            env["PYTHONPATH"] = str(repo_root / "tests") + os.pathsep + str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
             created = subprocess.run(
                 [sys.executable, "-c", first_process, db_path, message_id],
                 cwd=str(repo_root), env=env, capture_output=True, text=True, timeout=20)
@@ -6991,7 +6978,7 @@ class PythonLongChatSenderRealUdpProcessRestartTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             repo_root = Path(__file__).resolve().parents[1]
             env = os.environ.copy()
-            env["PYTHONPATH"] = str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
+            env["PYTHONPATH"] = str(repo_root / "tests") + os.pathsep + str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
             db = os.path.join(temp_dir, "sender.sqlite3")
             receiver_db = os.path.join(temp_dir, "receiver.sqlite3")
             sender_id, receiver_id = "sender-crash-process", "receiver-udp-harness"
@@ -7329,7 +7316,7 @@ class PythonLongChatThreeServiceProcessUdpTests(unittest.TestCase):
         )
         repo_root = Path(__file__).resolve().parents[1]
         env = os.environ.copy()
-        env["PYTHONPATH"] = str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = str(repo_root / "tests") + os.pathsep + str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
 
         receiver_code = """
 import os, socket, sys, time
@@ -7510,7 +7497,7 @@ class PythonRealProductionSenderRestartTests(unittest.TestCase):
 
         repo_root = Path(__file__).resolve().parents[1]
         env = os.environ.copy()
-        env["PYTHONPATH"] = str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = str(repo_root / "tests") + os.pathsep + str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
         env["PYTHONUNBUFFERED"] = "1"
         with tempfile.TemporaryDirectory() as temp_dir:
             sender_copy = os.path.join(temp_dir, "chat.py")
@@ -7572,9 +7559,8 @@ module.PEER_NODE_ID = sender_id
 module.RESCUE_SECRET = secret
 module.UDP_PORT = int(sender_port)
 module.UDP_DEVICE_PORT = int(receiver_port)
-from lan_p2p_core import record_peer as _record_peer
-assert record_peer(db, "chat.py", receiver_id, "python", receiver_id,
-                   "127.0.0.1", int(receiver_port), status="active")
+from lan_p2p_test_support import record_verified_peer
+assert record_verified_peer(db,"chat.py",receiver_id,"python",receiver_id,"127.0.0.1",int(receiver_port))
 module.list_known_peer_snapshot = lambda *args, **kwargs: [{
     "peer_id": receiver_id, "endpoint_ip": "127.0.0.1",
     "endpoint_port": int(receiver_port),
@@ -7697,7 +7683,7 @@ else:
 
         repo_root = Path(__file__).resolve().parents[1]
         env = os.environ.copy()
-        env["PYTHONPATH"] = str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = str(repo_root / "tests") + os.pathsep + str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
         env["PYTHONUNBUFFERED"] = "1"
         with tempfile.TemporaryDirectory() as temp_dir:
             sender_copy = os.path.join(temp_dir, "rescue2_sender.py")
@@ -7760,9 +7746,8 @@ module.PEER_NODE_ID = sender_id
 module.RESCUE_SECRET = secret
 module.UDP_PORT = int(sender_port)
 module.UDP_DEVICE_PORT = int(receiver_port)
-from lan_p2p_core import record_peer as _record_peer
-assert record_peer(db, "rescue2", receiver_id, "python", receiver_id,
-                   "127.0.0.1", int(receiver_port), status="active")
+from lan_p2p_test_support import record_verified_peer
+assert record_verified_peer(db,"rescue2",receiver_id,"python",receiver_id,"127.0.0.1",int(receiver_port))
 module.list_known_peer_snapshot = lambda *args, **kwargs: [{
     "peer_id": receiver_id, "endpoint_ip": "127.0.0.1",
     "endpoint_port": int(receiver_port),
@@ -7935,6 +7920,7 @@ class PythonProductionFragmentHandlerTests(unittest.TestCase):
                     "load_incoming_chat_fragments": load,
                     "assemble_chat_fragments": lambda cached: "assembled body",
                     "encode_packet": lambda packet, secret: packet,
+                    "send_datagram_on_path": lambda sock,raw,addr,path:sock.sendto(raw,addr),
                     "record_peer": lambda *args: events.append(("peer",) + args[1:]),
                     "_claim_chat_message": claim,
                     "print": lambda *args, **kwargs: None,
@@ -7966,7 +7952,7 @@ class PythonProductionFragmentHandlerTests(unittest.TestCase):
                     "fragment_count": 1,
                     "body": "fragment",
                 }
-                handler(packet, FakeSocket(), ("127.0.0.1", 8888))
+                handler(DispatchedPacket(packet,_TEST_INGRESS_PATH),FakeSocket(),("127.0.0.1",8888))
 
                 self.assertEqual(
                     [("persist", service, "remote-peer"),
@@ -7995,7 +7981,7 @@ class PythonProductionFragmentHandlerTests(unittest.TestCase):
                 events.clear()
                 sent.clear()
                 wrong_target = dict(packet, target_peer_id="not-this-service")
-                handler(wrong_target, FakeSocket(), ("127.0.0.1", 8888))
+                handler(DispatchedPacket(wrong_target,_TEST_INGRESS_PATH),FakeSocket(),("127.0.0.1",8888))
                 self.assertEqual([], events)
                 self.assertEqual([], sent)
 
@@ -8428,7 +8414,7 @@ class PythonRealServiceUdpListenerProcessTests(unittest.TestCase):
         )
         repo_root = Path(__file__).resolve().parents[1]
         env = os.environ.copy()
-        env["PYTHONPATH"] = str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = str(repo_root / "tests") + os.pathsep + str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
         env["PYTHONUNBUFFERED"] = "1"
         receiver_code = r"""
 import importlib.util, os, sys, threading, time
@@ -8436,6 +8422,8 @@ module_path, service_type, receiver_id, secret, port, ready = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("isolated_service", module_path)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+from lan_p2p_test_support import install_test_loopback_enumerator
+install_test_loopback_enumerator()
 if service_type == "rescue2":
     module._CHAT_DEDUP_DB = os.path.join(os.path.dirname(module_path), "receiver.sqlite3")
 elif service_type == "chat.py":
@@ -8636,7 +8624,7 @@ class PythonRealServiceListenerRestartTests(unittest.TestCase):
         )
         repo_root = Path(__file__).resolve().parents[1]
         env = os.environ.copy()
-        env["PYTHONPATH"] = str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = str(repo_root / "tests") + os.pathsep + str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
         env["PYTHONUNBUFFERED"] = "1"
         receiver_code = r"""
 import importlib.util, os, sys, threading, time

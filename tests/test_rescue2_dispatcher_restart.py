@@ -7,6 +7,7 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
+from lan_p2p_test_support import make_test_loopback_ingress
 
 
 class Rescue2DispatcherBackpressureTests(unittest.TestCase):
@@ -151,6 +152,7 @@ class Rescue2FragmentRestartTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             db_path = os.path.join(tmp, "restart.sqlite3")
+            ingress_path=make_test_loopback_ingress()
             events = []
             ack_attempts = []
             delivered_acks = []
@@ -172,6 +174,7 @@ class Rescue2FragmentRestartTests(unittest.TestCase):
                 patch.object(rescue2, "PEER_NODE_ID", receiver_id),
                 patch.object(rescue2, "RESCUE_SECRET", secret),
                 patch.object(rescue2, "_CHAT_DEDUP_DB", db_path),
+                patch.object(rescue2,"send_datagram_on_path",side_effect=lambda sock,raw,addr,path:sock.sendto(raw,addr)),
                 patch.object(rescue2, "_diag_event",
                              side_effect=lambda name, *args, **kwargs:
                              events.append((name, kwargs))),
@@ -196,7 +199,7 @@ class Rescue2FragmentRestartTests(unittest.TestCase):
 
             def submit_and_drain(dispatcher, indices):
                 for index in indices:
-                    self.assertTrue(dispatcher.submit(packet(index), sock, addr))
+                    self.assertTrue(dispatcher.submit(packet(index),sock,addr,ingress_path=ingress_path))
                 dispatcher._message_queue.join()
 
             try:

@@ -10,6 +10,8 @@ import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
+from lan_p2p_core import DispatchedPacket
+from lan_p2p_test_support import make_test_loopback_ingress
 
 
 class Rescue2FragmentFaultInjectionTests(unittest.TestCase):
@@ -21,6 +23,7 @@ class Rescue2FragmentFaultInjectionTests(unittest.TestCase):
         self.peer_id = "rescue2-fault-injection"
         self.sender_id = "android-fault-injection"
         self.secret = "rescue2-fragment-fault-injection-secret"
+        self.ingress_path=make_test_loopback_ingress()
         self.events = []
         self.sent = []
         self.delivered = []
@@ -55,6 +58,7 @@ class Rescue2FragmentFaultInjectionTests(unittest.TestCase):
             patch.object(self.module, "PEER_NODE_ID", self.peer_id),
             patch.object(self.module, "RESCUE_SECRET", self.secret),
             patch.object(self.module, "_CHAT_DEDUP_DB", self.db_path),
+            patch.object(self.module,"send_datagram_on_path",side_effect=lambda sock,raw,addr,path:sock.sendto(raw,addr)),
             patch.object(self.module, "_diag_event",
                          side_effect=lambda name, *args, **kwargs:
                          self.events.append((name, kwargs))),
@@ -69,7 +73,7 @@ class Rescue2FragmentFaultInjectionTests(unittest.TestCase):
 
     def _dispatch(self, packet):
         self.module._handle_authenticated_v2_packet(
-            packet, self.sock, ("127.0.0.1", 8887))
+            DispatchedPacket(packet,self.ingress_path),self.sock,("127.0.0.1",8887))
 
     def test_378_fragment_out_of_order_missing_duplicate_and_ack_loss(self):
         from lan_p2p_core import (

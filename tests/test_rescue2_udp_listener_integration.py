@@ -7,6 +7,7 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import patch
+from lan_p2p_test_support import patch_test_loopback_enumerator
 
 
 class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
@@ -80,7 +81,9 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
                 "udp-listener-integration",
                 on_error=rescue2._on_v2_dispatch_error,
             )
+            loopback_patch,_loopback_path=patch_test_loopback_enumerator()
             patches = [
+                loopback_patch,
                 patch.object(rescue2, "PEER_NODE_ID", receiver_id),
                 patch.object(rescue2, "RESCUE_SECRET", secret),
                 patch.object(rescue2, "_CHAT_DEDUP_DB", db_path),

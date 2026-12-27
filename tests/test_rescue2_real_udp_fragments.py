@@ -7,6 +7,8 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import patch
+from lan_p2p_core import DispatchedPacket
+from lan_p2p_test_support import make_test_loopback_ingress
 
 
 class Rescue2RealUdpFragmentTests(unittest.TestCase):
@@ -17,6 +19,7 @@ class Rescue2RealUdpFragmentTests(unittest.TestCase):
             fragment_chat_message, load_incoming_chat_fragments,
         )
 
+        ingress_path=make_test_loopback_ingress()
         receiver_id = "rescue2-real-udp"
         sender_id = "android-real-udp"
         secret = "real-udp-fragment-test-secret"
@@ -60,7 +63,7 @@ class Rescue2RealUdpFragmentTests(unittest.TestCase):
                         return
                     try:
                         envelope = decode_packet(raw, secret)
-                        rescue2._handle_authenticated_v2_packet(envelope, receiver, addr)
+                        rescue2._handle_authenticated_v2_packet(DispatchedPacket(envelope,ingress_path),receiver,addr)
                     except Exception as exc:
                         errors.append(exc)
                         return
