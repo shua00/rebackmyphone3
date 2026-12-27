@@ -422,10 +422,30 @@ jobs:
           export ANDROID_TMP="$RUNNER_TEMP/android-tmp"
           mkdir -p "$ANDROID_TMP"
           EMULATOR="$ANDROID_HOME/emulator/emulator"
-          ADB="$ANDROID_HOME/platform-tools/adb"
+          ADB_REAL="$ANDROID_HOME/platform-tools/adb"
+          # Bound every adb client call in this smoke. A completed guest-side
+          # instrumentation test must not leave the host-side adb client hanging.
+          ADB="$RUNNER_TEMP/adb-bounded"
+          cat > "$ADB" <<'ADB_WRAPPER'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          command_line=" $* "
+          limit=45
+          case "$command_line" in
+            *" wait-for-device "*) limit=300 ;;
+            *" am instrument "*) limit=100 ;;
+            *" install "*) limit=120 ;;
+            *" emu kill "*) limit=8 ;;
+            *" logcat -d "*|*" dumpsys "*) limit=12 ;;
+          esac
+          exec timeout --signal=TERM --kill-after=5s "$limit" "$ADB_REAL" "$@"
+          ADB_WRAPPER
+          chmod +x "$ADB"
+          export ADB_REAL
           RECEIVER_PID=""
           SENDER_PID=""
           RECEIVER_TEST_PID=""
+          echo "ADB_BOUNDED_WRAPPER_READY default=45s instrumentation=100s diagnostics=12s"
           cleanup() {
             set +e
             if [[ -n "$RECEIVER_TEST_PID" ]]; then kill "$RECEIVER_TEST_PID" 2>/dev/null; fi
