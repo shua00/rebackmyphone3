@@ -1560,3 +1560,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **结论：** API32/API35 Automotive = UNVERIFIED / NO-GO FOR BOOT-ONLY CI。当前没有同时证明 EthernetService 启动、feature gate 满足、eth1 被跟踪且 eth0 被隔离的具体包级证据；不启动新 CI，不做 Guest system injection/remount，不恢复完整 AOSP build。
 - **恢复门槛：** 取得具体镜像 revision 对应的 feature XML/PackageManager feature、最终资源 regex 和对应 SystemServer 启动分支证据后，再评估一次只读 boot-only probe。
 - **边界/能耗：** 只读静态研究，无设备运行、无 runtime/workflow/Production/真机/Armbian/部署改动，无手机常驻任务或能耗测量。
+
+
+## 1345. AVD 专题阶段性收口：暂缓 3 AVD，保存自动化 ROI 与重启门槛（2026-12-27）
+
+- **主记录：** AVD 平台文档 §15.25。
+- **决策：** AVD 专题暂时收口，不立即启动 3 AVD。Phase E 不标记整体完成：E1 完成；E2 仅完成 Host TAP/namespace 与双 AVD 创建等基础设施验证，Guest 独立 Ethernet Network 和 Guest-to-Guest UDP 仍未证明。
+- **原因：** 双 AVD 尚未解决 Android Guest 对第二 TAP 接口的管理问题；增加第三台 Guest 不会补足 EthernetService/eth1 Network 前置条件，只会扩大 ADB、拓扑、DHCP、路由和 CI 成本。API30 system-injection 路线停止，API32/API35 Automotive 仍 NO-GO FOR BOOT-ONLY CI。
+- **已保存 ROI 建议：** 失败按 PRODUCT/TEST/HARNESS/ENVIRONMENT/UNKNOWN 分类；记录是否进入目标测试、是否触达生产路径、是否复现；快速测试优先，单 AVD 用于 ART/Framework，双 AVD 仅用于必要的双节点端到端；前置环境失败立即停止；不提前建设通用框架；统计真实生产缺陷捕获/根因/修复/回归数量并与工具及 CI 成本比较。
+- **3 AVD 重新立项条件：** 必须有双 AVD 无法覆盖的明确生产场景及独有证据价值，例如三节点发现/广播、一个发送者双接收者扇出、多发送者并发与重复 ingress/ACK 去重。启动前先证明双 Guest 独立 Android Network、Network.bindSocket、双向 UDP，再证明三 Guest 网络、地址/MAC、ADB 与逐节点诊断稳定；限时 disposable PoC，前置失败即停。
+- **范围/能耗：** 文档更新决策，无 runtime/workflow/Production/真机/Armbian/部署改动，无 CI 触发，无能耗测量。自动化不替代 OEM 无线电、STA/AP/VPN/热点、漫游/RF、后台保活与真实功耗测试。
+- **状态：** AVD_TOPIC_PAUSED / E1_COMPLETE / E2_HOST_INFRA_PARTIAL / GUEST_ETHERNET_AND_UDP_UNPROVEN / THREE_AVD_DEFERRED。
