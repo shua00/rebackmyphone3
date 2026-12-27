@@ -1518,3 +1518,15 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - Attempt accounting: a pre-send `markAttempt()` may remain charged if a later Path-Gate check rejects the send. Keep SQLite outside Path Gate; any rollback is separate scope.
 - Required route-replacement barriers, wrong-target/endpoint, expiry/suppression, read purity, no-binding no-send, real Path-A→Path-B and fragment/ACK continuation tests are recorded in Integration architecture §16.7.
 - Audit only; no Integration or Production runtime, schema, wire, PR, APK, deployment or device changes. BC-06E runtime requires separate explicit authorization; BC-06F remains open.
+
+
+## 1319. BC-06E Android final RouteBinding Gate — Integration implementation cross-map — 2026-12-27
+
+- **Status:** COMPLETE on Integration only; Production runtime remains untouched/unpromoted. Historical §1318 records the source-audit state at its earlier baseline and is superseded by this closeout.
+- **Tested Integration code/test SHA:** `b3657f7985cd400f86cf42558e3f63f43cc8514f`; exact-head Build Run #52079858428 completed with 14/14 jobs success.
+- **Evidence:** Android 718/718 tests, 104 suites, 0 failures/errors/skips; Python 686 passed / 1 skipped; Debug/slim Release APK builds; Windows socket binding; Windows/Linux three-node, Rescue2 and RS/CH jobs; Windows/Linux BC-06D contention; Android E4 process/SQLite isolation and dual-AVD direct UDP topology passed.
+- **Gate 1:** Run #52066769081 success on parent SHA `2fb65ff9ca12694bc24237a64ea8b87485c1a8fd`. Final SHA adds only a test file under `app/src/test/**`, excluded from Gate 1 trigger; production Android sources are identical. Record as runtime-source-equivalent, not exact full-SHA Gate 1.
+- **Runtime contract:** exact Peer×Path RouteBinding, peer and endpoint validated immediately before fixed-target send inside Path Read Gate; route publication/suppression under Path Write Gate; side-effect-free Registry reads; no-binding endpoint challenge-only. Existing ACK gate/receipt and real Path-A→Path-B production fallback preserved.
+- **Resource boundary:** no new production idle-work primitive; no near-zero-energy claim. Attempt reservation can remain charged if final Path-Gate admission rejects a stale binding; SQLite stays outside the gate.
+- **Production:** no runtime blob changed; PR #17/#19 remain Draft/Open/Unmerged; no merge, deployment, APK/device/Armbian operation. OEM field evidence remains outstanding.
+- **Next:** BC-06F cross-platform race/closeout and audit/field cross-map; U28 remains OPEN.

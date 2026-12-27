@@ -406,3 +406,16 @@ Canonical source audit and test matrix: Integration `docs/repair-reviews/DEVICE_
 - Current `markAttempt()` is before final Path Gate; stale-route rejection after reservation may consume an attempt without a datagram. Keep SQLite outside Path Gate; compensation is a separate design decision.
 - Existing tests cover listener replacement, route identity, ACK receipt retirement and real Path-A→Path-B fallback, but not same-listener Route A→B vs final-send barriers, exact peer/endpoint mismatch at the sender, expiry/suppression at the final gate, or read purity.
 - No runtime/test/schema/wire/Production/PR/APK/device change in this audit. BC-06E implementation awaits separate explicit authorization; BC-06F/U28 remain open.
+
+
+## 16. BC-06E Integration runtime implementation cross-map (2026-12-27)
+
+The source audit in §15 was completed against an earlier Integration baseline. The subsequent user-approved implementation and verification are recorded canonically in Integration Peer×Path recovery architecture §16.8 and Integration Workstream Register §1319.
+
+- Integration tested SHA: `b3657f7985cd400f86cf42558e3f63f43cc8514f`; exact-head Build Run #52079858428 completed 14/14 jobs success.
+- Android report: 104 suites / 718 tests / 0 failures / 0 errors / 0 skipped. Python 686 passed / 1 skipped. Debug/slim Release builds, Windows socket binding, Windows/Linux three-node + Rescue2 + RS/CH, BC-06D contention, E4 process/SQLite isolation and dual-AVD direct UDP topology passed.
+- E4 Gate 1 Run #52066769081 passed on parent SHA `2fb65ff9ca12694bc24237a64ea8b87485c1a8fd`; the only final-commit delta is a test-only file excluded by the Gate 1 trigger, so production Android sources are identical. This is runtime-source-equivalent evidence, not exact full-commit Gate 1.
+- Implemented: exact captured RouteBinding/peer/endpoint final validation inside existing Path Read Gate; authenticated route publication and dispatch suppression under Path Write Gate; side-effect-free Registry candidate reads; endpoint-only cache is challenge-only; existing ACK gate/receipt semantics preserved. Tests cover both Path Gate race orderings, exact metadata mismatch, expiry/suppression, read purity, no-binding no-send, production Path-A→Path-B, fragment continuation/completion and ACK retirement.
+- No new production thread/timer/polling/scan/socket/Listener/multicast/wake lock; no idle-energy measurement or near-zero-energy claim. Pre-gate attempt reservation may remain charged after stale-route rejection.
+- Production runtime blobs remain unchanged and distinct from Integration. PR #17/#19 remain Draft/Open/Unmerged. No merge, deployment, APK installation, physical-device action or Armbian smoke. OEM RF/multi-interface/power-management evidence remains outstanding.
+- **Disposition:** BC-06E is COMPLETE on Integration only. BC-06F remains OPEN; U28 remains OPEN pending cross-platform race/closeout and audit/field cross-map.
