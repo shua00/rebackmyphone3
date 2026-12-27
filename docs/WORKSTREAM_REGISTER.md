@@ -1170,20 +1170,20 @@ This is a test-only Integration closeout; it does not change production runtime 
 - Next batch: BC-06 — Cross-Platform U28 atomic Recovery Snapshot. Do not begin BC-06 until this closeout is committed and verified.
 
 
-## BC-06 — U28 Peer×Path Recovery Authorization — IN_PROGRESS
+## BC-06 — U28 Peer×Path Recovery Authorization — COMPLETE ON INTEGRATION
 
 - **User decision (2026-12-27):** Approved careful design and implementation under project principles, maintainability and maximum benefit. Old internal recovery/database compatibility and downgrade support are not requirements. Keep LAN P2P v2 wire semantics unchanged unless evidence proves a protocol change necessary.
 - **Architecture authority:** `docs/repair-reviews/DEVICE_FINDER_PEER_PATH_RECOVERY_ARCHITECTURE_20261227.md`.
 - **BC-06A design baseline:** CLOSED. Identity-only `lan_peers`; sole Peer×Path route authority `lan_peer_routes`; monotonic route_version; immutable target×route RecoverySnapshot; snapshot is candidate only; final write-serialized route/target authorization and path-bound send; endpoint strings are provenance only.
 - **BC-06B Path metadata:** CLOSED. Implemented Linux IP_PKTINFO recvmsg/sendmsg and Windows IP_PKTINFO WSARecvMsg/WSASendMsg behind `lan_p2p_network_paths.py`; server2/rescue2/chat listeners propagate ingress metadata through the existing bounded dispatcher using a non-wire internal attribute. Exact SHA `e31c0a6423422168d6803ca9d4433a7a388f0852`, Actions Run #4731 / ID `52028335664`, all applicable jobs terminal SUCCESS. Ubuntu Python 669 pass/1 skipped; Windows Path suite 10/10 with real WSA loopback; E4 process/SQLite and dual-AVD UDP pass; Android build skipped by change detection.
-- **BC-06C next:** versioned atomic DB migration, identity-only Peer table, Peer×Path route lifecycle, tombstones and route_version monotonicity, path-bound challenge activation/renewal. No recovery dispatch change until route lifecycle and migration tests pass.
-- **BC-06D next:** one immutable recovery snapshot + final route/target CAS and path-bound send; audit all unicast and fragment call sites.
-- **BC-06E next:** Android exact target RouteBinding guard inside Path Gate; real Path-A failure → freshly verified Path-B.
-- **BC-06F next:** cross-platform race suite, exact-SHA CI and audit/field cross-map.
+- **BC-06C:** COMPLETE on Integration; see §1316. Versioned migration, identity-only Peer table, Peer×Path route lifecycle, tombstones and route_version invariants are implemented and exact-SHA CI verified.
+- **BC-06D:** COMPLETE on Integration; see §1317. Immutable RecoverySnapshot, final Route/target CAS, bounded max-eight Path-bound flight and atomic ingress-Path ACK persistence are implemented and cross-platform contention-tested.
+- **BC-06E:** COMPLETE on Integration; see §1319. Exact target RouteBinding is validated inside Path Read Gate; route mutation uses Path Write Gate; real Path-A→fresh Path-B fallback is covered.
+- **BC-06F:** COMPLETE on Integration; see §1320. Exact-SHA cross-platform race, shared protocol vectors, full CI and audit/field cross-map are recorded.
 - **Resource/energy:** BC-06B added no sockets/threads/timers/polling/scans/locks; ancillary metadata uses existing sockets. Path resolution currently enumerates local interfaces on ingress events (active traffic only); measure fragment-burst CPU before considering a demand-driven cache. No battery or near-zero-energy claim.
 - **Scope exclusions:** BC-07A U39, BC-07B worker lifecycle, U08 ACK Peer-type handling and BC-08 E2E/shutdown remain separate. No U/AUDIT/PHONE/LT finding auto-closes.
 - **Authorization:** Integration only. Production remains unchanged; PR #17/#19 remain Open/Draft/Unmerged. No merge/close, deployment, install, service restart or physical-device action.
-- **Current stage:** BC-06A and BC-06B closed; BC-06C is the sole next batch. U28 remains OPEN until BC-06F and audit/field cross-map closeout.
+- **Current stage:** BC-06A through BC-06F COMPLETE on Integration. U28 is CLOSED on Integration at the code/CI authorization layer. U01 remains PARTIALLY_FIXED / ART_VALIDATION_OPEN; ZTE→Rescue2 field evidence remains separately UNVERIFIED.
 
 
 ## BC-06C — Peer×Path schema integrity implementation (2026-12-27)
@@ -1194,7 +1194,7 @@ This is a test-only Integration closeout; it does not change production runtime 
 - Required route indexes are restored if absent and validated before schema version use. Existing index names with incorrect definitions fail closed.
 - Added focused regression tests for wrong identity PK, wrong route PK, missing route-version constraint, and wrong challenge PK.
 - Scope is migration/schema only: no wire protocol, dispatch, worker, socket, timer, polling, scan, listener or lock behavior changed. No device-energy claim.
-- Pending: execute the new schema contract tests and complete Integration Actions on the exact resulting SHA. BC-06C remains OPEN until all route lifecycle/tombstone invariants and tests are closed.
+- **Superseded by §1316:** BC-06C is COMPLETE on Integration; exact-SHA Run #4756 and the route/schema lifecycle regression matrix passed. This earlier pending line is retained only as the state before that closeout.
 
 
 ## 1313. BC-06 G0/G1 architecture alignment — 2026-12-27
