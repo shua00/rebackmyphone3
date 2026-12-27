@@ -215,3 +215,10 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 
 - Run #52119190746 FAILED (Job #161159870866); artifact #17979304272, 18,792 bytes, SHA256 `b0b3eba6ca85fade12eb6cecae0319ea7381879a190323662927bb5346881055`. eth1 exists in Guest kernel but counters 0/no IPv4; only WIFI wlan0 + CELLULAR eth0; no Ethernet service; no DHCP packets; pcap empty. No Network.bindSocket/UDP/broadcast reached.
 - Cause not isolated because artifact lacks PackageManager feature list and effective Ethernet tracker regex. Workflow diagnostics expanded in commit `404960da9222df354fdae8987f53cb71f4feb419`; Run10 #52120060472 queued. See main record §15.9 / Workstream §1330.
+
+
+#### Phase E E2 Run 10 root-cause narrowing (2026-12-27)
+
+- Run #52120060472 FAILED; artifact #17979939112. Guest feature list lacks both `android.hardware.ethernet` and `android.hardware.usb.host`; `ro.kernel.qemu=1`; effective regex is default `eth\\d`; no overlays; Ethernet service absent. API30 SystemServer feature gate explains the missing service. Default regex matches eth0 and eth1, so test shim must narrow to eth1 before adding feature.
+- Next: disposable AVD only, probe adb root/remount + standard Ethernet feature XML + fabricated eth1-only resource overlay, reboot and verify service/Network coexistence. Stop if any prerequisite fails. No complete AOSP build or Production changes. See main record §15.10 / Workstream §1331.
+- Current E2: `E2_KERNEL_ETH1_PRESENT / API30_ETHERNET_AND_USB_HOST_FEATURES_ABSENT / DEFAULT_REGEX_ETH_DIGIT_MATCHES_ETH0_AND_ETH1 / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED`.
