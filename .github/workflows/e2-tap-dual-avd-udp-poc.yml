@@ -320,8 +320,7 @@ jobs:
             "$ADB" -s "$serial" shell id | tee "$RUNNER_TEMP/e2-$serial-root-id.txt"
             grep -q 'uid=0(root)' "$RUNNER_TEMP/e2-$serial-root-id.txt"
 
-            "$ADB" -s "$serial" disable-verity
-            "$ADB" -s "$serial" reboot
+            "$ADB" -s "$serial" remount -R
             timeout --signal=TERM --kill-after=5s 300 "$ADB" -s "$serial" wait-for-device
             "$ADB" -s "$serial" root
             timeout --signal=TERM --kill-after=5s 30 "$ADB" -s "$serial" wait-for-device
