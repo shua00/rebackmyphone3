@@ -142,9 +142,13 @@ jobs:
 
           wait_boot() {
             local serial="$1"
-            timeout 360 "$ADB" -s "$serial" wait-for-device
+            local adb_port="$2"
             local deadline=$((SECONDS + 420))
             while (( SECONDS < deadline )); do
+              # Explicitly attach to the emulator's ADB TCP port. This avoids
+              # relying on simultaneous auto-discovery while two emulator
+              # processes are starting on one hosted runner.
+              "$ADB" connect "127.0.0.1:$adb_port" >/dev/null 2>&1 || true
               local state boot
               state="$("$ADB" -s "$serial" get-state 2>/dev/null || true)"
               if [[ "$state" == "device" ]]; then
@@ -156,7 +160,8 @@ jobs:
               fi
               sleep 3
             done
-            "$ADB" devices -l >&2 || true
+            "$ADB" devices -l > "$RUNNER_TEMP/android-tv-adb-devices-$serial.txt" 2>&1 || true
+            cat "$RUNNER_TEMP/android-tv-adb-devices-$serial.txt" >&2 || true
             echo "$serial did not become an authorized, boot-complete ADB device" >&2
             return 1
           }
@@ -168,7 +173,7 @@ jobs:
             -device virtio-net-pci,netdev=tvTap0,mac=52:54:00:12:34:57 \
             > "$RUNNER_TEMP/android-tv-sender-emulator.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/android-tv-sender-emulator.pid"
-          wait_boot emulator-5554
+          wait_boot emulator-5554 5555
 
           setsid "$EMULATOR" -avd df_android_tv_receiver -port 5556 \
             -no-window -no-audio -no-boot-anim -no-snapshot-load -no-snapshot-save \
@@ -177,7 +182,7 @@ jobs:
             -device virtio-net-pci,netdev=tvTap1,mac=52:54:00:12:34:58 \
             > "$RUNNER_TEMP/android-tv-receiver-emulator.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/android-tv-receiver-emulator.pid"
-          wait_boot emulator-5556
+          wait_boot emulator-5556 5557
 
           for serial in emulator-5554 emulator-5556; do
             "$ADB" -s "$serial" shell pm list features > "$RUNNER_TEMP/$serial-features.txt"
@@ -363,6 +368,8 @@ jobs:
             ${{ runner.temp }}/emulator-5556-ethernet.txt
             ${{ runner.temp }}/emulator-5554-links.txt
             ${{ runner.temp }}/emulator-5556-links.txt
+            ${{ runner.temp }}/android-tv-adb-devices-emulator-5554.txt
+            ${{ runner.temp }}/android-tv-adb-devices-emulator-5556.txt
             ${{ runner.temp }}/sender-ip.txt
             ${{ runner.temp }}/receiver-ip.txt
             ${{ runner.temp }}/sender-connectivity.txt
