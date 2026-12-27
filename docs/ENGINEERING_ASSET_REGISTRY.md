@@ -250,3 +250,9 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 #### Phase E E2 Run15 remount reboot sequencing fix
 
 - Commit 3f19b5da16ac527bac726885613e0eace67b5e55 reboots after successful adb remount, then re-roots and writes RRO/feature XML, then reboots to load them. Run15 #52123008187 queued. Main record §15.15 / Workstream §1336.
+
+
+#### Phase E E2 Run15 ADB reconnect failure after remount
+
+- Run15 #52123008187 timed out waiting for emulator-5554 after reboot (300s); adb remount itself had successfully configured OverlayFS. No system files were pushed.
+- Next use AOSP sequence: adb root → adb disable-verity → reboot/wait → adb root → adb remount → push files. Main record §15.16 / Workstream §1337.
