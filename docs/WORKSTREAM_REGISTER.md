@@ -1370,3 +1370,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **收益/代码成本：** 静态定位出一条可能复用现有双 AVD 的独立网络接入方式；本轮只有文档与源码审计，代码成本 0。未来 Host bridge/netns/DHCP 编排有额外维护成本，PoC 必须独立可选并有有界 cleanup。
 - **能耗/资源：** 不改 Android runtime/生产 APK；未来虚拟网络只在 CI Host 活跃测试期间运行，不增加手机端 idle wakeup、polling、scan、socket/listener。无手机能耗实测，不作近零能耗声明。
 - **非动作：** 仅 Integration 文档；无 workflow/runtime/Instrumentation 改动、无 Production 同步、PR merge、部署、APK 安装、服务重启、Armbian 或真机操作。
+
+## 1327. AVD Phase E E2 双 TAP NIC PoC 定位 Android 11 Emulator Ethernet Service 限制（2026-12-27）
+
+- **工作线/资产：** WS-AVD / AVD-PLATFORM-001；主记录 §15.6。
+- **测试 SHA / CI：** PoC Run #52117792364 FAILED（Job #161155346332，artifact #17979900752），tested SHA `99b4ab20516577e3bf4e84b7a5f72572b23184bb`。Host TAP/namespace、双 AVD 启动、第二块 QEMU virtio NIC 编译/启动均通过；Guest 已出现 `eth1`，但没有 IPv4，DHCP 未见 Guest Discover/Request。
+- **根因定位：** Guest `dumpsys ethernet` 返回 `Can't find service: ethernet`；AOSP Android 11 SystemServer 在 Emulator 环境明确跳过 Ethernet Service 启动，因其会干扰 QEMU SLIRP 的 eth0。故 eth1 未被 EthernetTracker 管理；并非 QEMU PCI 未枚举，也没有证据表明应用 Network.bindSocket 本身失败。
+- **证据边界：** 当前只有 Guest Kernel NIC 存在；无 Android ETHERNET Network、无应用 Network.bindSocket、无双向 UDP/broadcast 证据。不能把本轮标记为第二 Network 通过。
+- **决策：** 停止在当前 API30 Emulator 上反复调整 MAC/DHCP/接口名或手工拉起 eth1。下一步只读评估具备 FEATURE_ETHERNET 且启动 EthernetService 的 API30 Automotive/AOSP 镜像；必须另行验证 Wi-Fi/Netsim 同时可用。若没有可维护方案，E2 继续阻塞，保留 E1 + E4 + Robolectric真实 Service dispatch + 硬件多网络证据组合。
+- **实现收益/成本：** 查明 QEMU 第二 NIC 到 Guest Kernel 的链路已通，定位到 Emulator 系统服务边界；增加 PoC Guest 诊断和文档。没有生产 Android runtime 改动；workflow 诊断增强需下一次 CI 才能验证。
+- **能耗/资源：** TAP/bridge/netns/DHCP 仅在 CI Host；不增加 APK 手机端常驻任务、轮询、扫描、Socket 或 Listener。无手机能耗测量，不声称近零能耗已测。
+- **非动作：** 无 E4 修改、无 Production 同步、PR merge、部署、APK安装、服务重启、Armbian或真机操作。
