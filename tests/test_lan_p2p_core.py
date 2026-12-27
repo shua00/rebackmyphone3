@@ -21,10 +21,11 @@ from lan_p2p_core import (DispatchedPacket, LanP2PStorageError, load_stable_peer
                           peer_endpoint_matches as _peer_endpoint_matches)
 from lan_p2p_network_paths import IPv4InterfacePath, IngressPath
 
+# Linux subprocess integration tests inject the real loopback Path explicitly.
 _TEST_INTERFACE_PATH = IPv4InterfacePath(
-    "test0", "192.0.2.10", 24, "192.0.2.255", 7)
+    "lo", "127.0.0.1", 8, "127.255.255.255", 1)
 _TEST_INGRESS_PATH = IngressPath.from_interface(
-    _TEST_INTERFACE_PATH, "192.0.2.255")
+    _TEST_INTERFACE_PATH, "127.255.255.255")
 _TEST_INTERFACE_PATH_B = IPv4InterfacePath("test1","198.51.100.10",24,"198.51.100.255",8)
 
 
