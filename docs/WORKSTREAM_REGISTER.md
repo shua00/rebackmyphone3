@@ -1220,3 +1220,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - Keep the BC-06A bounded max-eight-fragment BEGIN IMMEDIATE transaction baseline; measure lock/ACK latency. Do not silently switch to per-datagram transactions.
 - BC-06C validator/tests need NOT NULL, index uniqueness/partial flags, target token schema, migration rollback/cache and business-row preservation coverage. No migration framework or inferred retirement polling.
 - Run #4749 failure evidence unchanged; no tests/CI/AVD/device run in this calibration. BC-06C remains OPEN.
+
+
+## 1315. Run #4749 failure baseline triage（2026-12-27）
+
+- Decision/Audit: DEC-20261227-001 / ARCH-G0G1-20261227-01; Production governance event GOV-2026-12-27-03.
+- Run #4749 / 52035518822; code SHA 2489db78f2279d075d5f8b7f24f8a0b2198b774c; Python job 160891892121.
+- 12 jobs terminal: 10 success, Python failure, APK build skipped. Python 673 tests: 23 failures, 15 errors, 1 skipped.
+- Full failure classification and proposed repair batch are in BC-06 design §14. Do not bulk-label the run test-only.
+- Key fixture repairs: old schema assertions → lan_peer_routes; create active routes via ingress Path + persisted challenge + complete_peer_challenge; invert suspect/no-lease send expectations; inject send_datagram_on_path in AST namespace; use test-only loopback Path for UDP ACK tests; fix subprocess helper imports and stale sendto anchors.
+- Real retry provenance defect: due-query compares last_endpoint, but ACK processing overwrites it. Use last_attempt_endpoint; keep ACK ingress separate from local successful-send evidence.
+- BC-06C remains OPEN; no runtime changes or CI run in this triage.

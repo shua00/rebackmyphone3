@@ -318,7 +318,7 @@ Contract:
 - ACK processing writes separate ACK-ingress provenance (endpoint and local ingress Path metadata) and the ACK bitmap/time. It never mutates successful-send provenance or retry-attempt provenance.
 - For a known fixed target, ACK validation matches the sender endpoint and ingress Path to the recorded successful egress evidence. The stored route version identifies which local route token authorized that send; an ACK for an already-sent datagram is historical evidence and must not require the current route to remain active.
 - Preserve the bounded first-discovery exception: an authenticated ACK may admit an unknown recipient only while that message's initial discovery window is open and only for the first eight fragments. Store that admission/ingress evidence distinctly from a local unicast send. It must not authorize later fixed-target sends.
-- last_attempt_endpoint / attempt Path token remain attempt facts; ACK source must not rewrite them.
+- last_attempt_endpoint / attempt Path token remain attempt facts; ACK source must not rewrite them. Retry eligibility SQL must compare the current route endpoint against last_attempt_endpoint, not the overloaded last_endpoint field.
 
 The exact minimal ACK-ingress columns or reuse of an existing non-authoritative field is to be chosen during BC-06D call-site implementation, after the handler's discovery-vs-fixed-target branches are traced. Do not create a second Peer/Route registry.
 
@@ -360,3 +360,36 @@ No new polling, interface scan, worker, timer, socket, lock or multicast/wake lo
 ### 13.7 Current verification boundary
 
 The code baseline 2489db78f2279d075d5f8b7f24f8a0b2198b774c remains associated with Run #4749 / 52035518822: Python 673 tests with 23 failures, 15 errors and 1 skipped; the failure set matched Run #4748. Other applicable jobs completed successfully. This calibration ran no tests or CI and does not alter that evidence. BC-06C remains OPEN; BC-06D/E/F remain not implemented/closed.
+
+
+## 14. Run #4749 Python failure baseline — test-fixture and contract triage
+
+**Run:** #4749 / 52035518822  
+**Code SHA:** 2489db78f2279d075d5f8b7f24f8a0b2198b774c  
+**Python job:** 160891892121  
+**Terminal result:** 12 jobs total; 10 SUCCESS, Python job FAILURE, Android APK build SKIPPED by change detection. Python: 673 tests, 23 failures, 15 errors, 1 skipped.
+
+The full Python job log was re-read for this triage. The failure groups are not all equivalent and must not be bulk-labelled “test-only”:
+
+1. **Old-schema test queries (3 errors):** historical tests still query endpoint/lease columns on lan_peers. The current contract intentionally moved them to lan_peer_routes. Update those assertions to the new tables; do not restore duplicated route columns.
+2. **Source-anchor tests (3 errors):** one source-contract test still searches for sock.sendto() inside handlers after the implementation moved ingress replies to send_datagram_on_path(). Update the test to assert Path-bound send and the persist-before-ACK ordering, not the old spelling.
+3. **Dynamic handler test harness (3 errors):** AST-executed handlers run in a synthetic namespace that omits the imported send_datagram_on_path symbol. All three production modules import the adapter at module scope. Inject a deterministic fake adapter into the test namespace and assert the supplied ingress Path is forwarded.
+4. **Legacy route fixtures and obsolete expectations (multiple failures):** a number of tests call record_peer(..., status="active") without ingress_path. The current function intentionally records identity/suspect observation only; status text cannot activate a route. Tests that need an active route must create a concrete local Path, persist the matching challenge and call complete_peer_challenge() with the same ingress Path. The tests expecting suspect endpoints to be returned/sent, or expecting fragment retry without an active Peer×Path lease, contradict the approved fail-closed contract and must be rewritten to assert no unicast.
+5. **Subprocess helper-name drift (4 failure sites):** process-restart scripts import _record_peer but call record_peer. Correct the test subprocess imports; do not add a production compatibility alias solely for stale test scripts.
+6. **Loopback Path fail-closed (multiple ACK timeouts):** real listener logs show fragment packets are durably stored, but no ACK is emitted when ingress metadata resolves to no local Path. The tests use 127.0.0.1; production enumerate_ipv4_paths() intentionally excludes loopback, so this is the expected fail-closed result. Add a test-only injected loopback IPv4InterfacePath/IngressPath at the adapter seam; do not allow loopback in production enumeration.
+7. **Startup beacon fixture:** send_startup_peer_beacon() now requires explicit interface_paths and persists a nonce challenge per Path. Tests that omit Path metadata or expect the old mock call must supply a deterministic test Path and assert challenge/Path binding.
+8. **Retry endpoint provenance:** mark_outgoing_attempt() writes last_attempt_endpoint, while ACK processing currently also writes last_endpoint. The due-query currently uses last_endpoint for endpoint-change/backoff selection. BC-06D must move that predicate to last_attempt_endpoint and keep ACK ingress in its own fields; this is a real state-fact separation defect, not merely a test rename.
+
+**Important boundary:** the listener ACK timeouts do not prove a production LAN ACK regression; the observed packets were stored and the missing Path was deliberately rejected. Conversely, this baseline does not prove the new final-send authorization is complete: fixed-target egress still has endpoint-only paths identified in §13.2. After fixture repairs, rerun the exact-SHA Python suite and inspect any residual failure from fresh logs before deciding whether it is runtime or test behavior.
+
+### 14.1 BC-06C recovery batch proposal
+
+One consolidated Integration-only batch should:
+- repair the stale schema queries and active-route test fixture helper;
+- invert tests that currently expect suspect/expired endpoint sends;
+- inject send_datagram_on_path and test-only loopback Path in synthetic/real UDP harnesses;
+- fix subprocess helper imports and source-contract anchors;
+- extend schema validation/tests for NOT NULL/defaults, index uniqueness/partial flags, target Path-token columns, migration rollback/cache and business-row preservation;
+- add explicit route-version lifecycle tests and keep the current challenge-only activation rule.
+
+Do not modify Production runtime, wire protocol, worker lifecycle, discovery policy or device deployment in this batch. Run the Python suite first, then the full applicable Actions matrix on the exact tested SHA. All jobs must reach terminal state; any remaining failures require a fresh classification and repair.
