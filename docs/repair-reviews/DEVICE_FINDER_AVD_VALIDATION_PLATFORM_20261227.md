@@ -485,7 +485,7 @@ AVD 本身不是手机 idle 功耗测量工具。对生产代码的验收仍需�
 #### 源码与拓扑证据
 
 - 当前 QEMU2 主启动路径 android-qemu2-glue/main.cpp 为默认网络设备创建 mynet backend：若提供 opts->net_tap，backend 使用 tap,id=mynet,...,ifname=<tap>；否则回退 user-mode backend。随后将该 backend 连接到目标架构的默认 virtio-net 设备。
-- 同一启动路径在 kFeature_VirtioWifi 启用时，另外创建 virtio-wifi 网络设备和独立 backend；该设备有自己的 Wi-Fi backend 配置分支。结合 E1 已实测的 wlan0 + eth0，可提出一个具体实验：只把默认 NIC（当前快照中的 eth0 对应路径）改接 TAP，保留 Wi-Fi/Netsim 不变，以此消除当前 Cellular/默认 NIC 与 Wi-Fi 共用 10.0.2.0/24 的地址/路由重叠。
+- 同一启动路径在 kFeature_VirtioWifi 启用时，另外创建 virtio-wifi 网络设备和独立 backend；该设备有自己的 Wi-Fi backend 配置分支。结合 E1 已实测的 wlan0 + eth0，可提出一个具体实验：只把默认 NIC 改接 TAP；Guest 侧是否对应 eth0、以及实际 Transport，均由 PoC 运行时确认；保留现有 Wi-Fi/Netsim 路径，以此消除当前 Cellular/默认 NIC 与 Wi-Fi 共用 10.0.2.0/24 的地址/路由重叠。
 - Android Emulator QEMU2 参数组装代码会把 opts->net_tap 传入 QEMU2；QEMU2 网络初始化代码明确实现 TAP backend。这里的证据是上游源码静态实现，不等于本项目下载的 Emulator 36.5 二进制已运行验证；PoC 必须先记录精确 Emulator 版本并实测。
 - -shared-net-id 不作为当前首选：QEMU2 源码只设置 net.shared_net_ip boot property，实际 inter-emulator NIC/socket 配置仍在 #if 0 的 TODO 块中；经典 QEMU1 分支虽然保留共享 NIC/multicast 实现，但 -engine classic 已被官方标为 deprecated，不应为 API30 E2E 建立在弃用引擎上。
 - TAP 运行前提：QEMU TAP 文档要求 Host 存在 /dev/net/tun；非特权 Emulator 进程必须能打开指定 TAP。当前 E4 workflow 使用 runs-on: ubuntu-22.04 标准 GitHub-hosted runner，并已有 sudo 的 KVM/软件包操作；但 workflow 没有检查 /dev/net/tun、CAP_NET_ADMIN、ip netns 或 Emulator 用户对 TAP 的访问权限。GitHub 文档说明标准 hosted job 在独立 VM 上运行，但不能据此推断本仓库当前 Runner 的 TUN/TAP 设备和内核能力必然可用。以上 Host 前提全部标记为待 PoC 探测。
