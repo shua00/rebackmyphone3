@@ -606,3 +606,41 @@ No Production runtime modification, PR merge/closure, deployment, APK installati
 No new runtime primitive is required: reuse the existing Path Read/Write Gate, Registry monitor, target ACK gate, sender and RouteBinding. No SQLite/network/encoding work is added inside the Path Gate; no polling, timer, scan, socket, listener, worker, multicast lock or wake lock is added. Existing read-side pruning must be replaced by explicit gate-protected mutation without adding background cleanup. No idle-energy measurement is available; no near-zero-energy claim is made.
 
 **Exit:** audit and implementation contract are ready. Runtime implementation remains NOT STARTED and requires separate explicit authorization. BC-06F remains open; U28 remains open until BC-06F plus audit/field cross-map closeout.
+
+
+## 16.8 BC-06E Integration runtime implementation and verification — 2026-12-27
+
+**Status: COMPLETE on Integration only.** BC-06E closes the Android final Peer×Path RouteBinding Gate implementation slice; it does not close BC-06F or U28.
+
+### Implementation and final code baseline
+
+- Source audit baseline: `3f9ca7dc75e7fdcb297ae166c846c77eaf22207b` (§16.7). Runtime implementation was then committed on Integration, principally by `dcd94265d522ead4e0608642b01ade1c4a1895e5`; follow-up contract/test corrections include `2de0f7b0b70d03aafc8637bef134538b655f281a`, `3d6a87ac083f15d87c5ba76fbf5263374bdb6372`, and `68a09333b5676765f63942c6a99b7220cf73e5ce`.
+- Final test-only race coverage commit: `b3657f7985cd400f86cf42558e3f63f43cc8514f`. It changes only `app/src/test/java/com/example/devicefinder/LanChatTargetDatagramDispatcherTest.java`.
+- Tested Integration HEAD: **`b3657f7985cd400f86cf42558e3f63f43cc8514f`**.
+- Key final source blobs: `TrackingService.java` `90f8873471c2f6b346833111a5b85e66d85ffa10`; `LanChatPathDatagramSender.java` `74670b7cd81396638dfd40b4f593ea1422587803`; `LanChatPathRegistry.java` `fd84c28001df1b27d29d96b39a0eb85ee9cd8967`.
+
+### Implemented authorization contract
+
+1. Fixed-target sends carry the exact captured `RouteBinding`, intended peer ID and packet destination through `dispatchLanChatTargetPacket()` into `LanChatPathDatagramSender.sendTarget()`.
+2. Immediately before `socket.send()`, inside the existing `LanChatDispatchContext.dispatch()` Path Read Gate, `isCurrentDispatchBinding()` checks current Registry object identity, intended peer, exact address/port, Path fingerprint, Listener object, socket, generation, PathVersion, ResourceOwner, active owner, Listener usability, outbound suppression and elapsed Lease expiry.
+3. Authenticated `recordVerifiedPeer()` publication and `recordDispatchFailure()` suppression are serialized under the matching Path Write Gate. Candidate Registry reads no longer prune or mutate route membership.
+4. A persisted endpoint without a current captured RouteBinding is challenge-only; the fixed-target dispatch boundary rejects a null binding. Existing target ACK serialization and narrow ACK-ingress receipt semantics remain intact.
+5. Lock order is target ACK gate → Path Read Gate → ListenerRuntime/Registry synchronization; route publication is Path Write Gate → current-Lease validation → Registry mutation, and suppression is Path Write Gate → Registry mutation. No code acquires a Path Gate while holding the Registry monitor. SQLite, packet encoding, waits and network work remain outside the Path Gate.
+6. The conservative reservation boundary remains intentional: `markAttempt()` may be charged before final Path-Gate admission. If a Route update wins after reservation, the stale datagram is rejected but the attempt can remain charged. No SQLite rollback or database work was moved into the Path Gate.
+
+### Regression and integration evidence
+
+- `LanChatTargetDatagramDispatcherTest`: 10/10 pass, including same-Listener Route A→B replacement, wrong peer/endpoint, expired/suppressed binding, Listener/socket/PathVersion/Owner/generation/fingerprint mismatch, dispatch-wins barrier and update-wins barrier. The update-wins test proves that after Route B is published under Path Write Gate, stale Route A emits zero datagrams.
+- `LanChatPathRegistryTest`: 31/31 pass, including side-effect-free expired lookups and exact route/suppression identity behavior.
+- `TrackingServiceLanFallbackIntegrationTest`: 16/16 pass. Real `TrackingService.sendLocalUdpMessage()` exercises Path-A failure → fresh verified Path-B through the production fallback chain; long-fragment initial window, ACK-driven continuation, completion probe, final ACK and Inbox commit are covered.
+- `TrackingServiceAuthenticatedAckUdpIntegrationTest`: 8/8 pass, preserving ACK ingress receipt behavior and preventing retired Listener receipts from authorizing continuation.
+- Discovery-window fragment ACK regression proves the durable ACK bitmap may be committed without a reusable RouteBinding, but cannot submit fixed-target continuation.
+- Exact-head Build APK Run **#52079858428** / ID `52079858428`: **14/14 jobs success**. Android report artifact `17964381986`: 104 suites, **718 tests, 0 failures, 0 errors, 0 skipped**. Debug and slim Release builds succeeded. Python: 686 tests, 1 existing skip. Windows socket binding; Windows/Ubuntu three-node simulators, Rescue2 reference models and RS/CH minimal packages; Windows/Ubuntu BC-06D contention tests; Android E4 process/SQLite isolation; and dual-AVD direct UDP topology smoke all passed.
+- Independent E4 Gate 1 Run **#52066769081** / Job `160992079869` passed on parent SHA `2fb65ff9ca12694bc24237a64ea8b87485c1a8fd`. The only difference between that SHA and final tested SHA `b3657f7` is the test-only file above; the Gate 1 workflow excludes `app/src/test/**`, so the production Android source tree is identical. Gate 1 logs confirm natural discovery started with zero recipients and admitted one recipient only after authenticated `chat.ack`; two 2700-character messages reached bitmap `111111111` and ACKed state; fragment-restart recovery completed; Inbox rows committed with zero partial fragments; Wi-Fi loss/recovery and callback-burst phases passed. This is runtime-source-equivalent Gate 1 evidence, not a claim that the workflow ran on the exact full commit SHA.
+
+### Resource, energy and promotion boundary
+
+- No new production thread, timer, polling loop, interface scan, socket, Listener, multicast lock, wake lock or background cleanup was added. Final authorization is synchronous and demand-driven; Registry lookups are now read-only. No idle/battery energy measurement exists, so no near-zero-energy claim is made.
+- Production runtime remains unchanged. Production file blobs remain distinct from Integration: `TrackingService.java` `b344abf59ad1f6529a3a9cb7ab04fe23dc4a1a03`; `LanChatPathDatagramSender.java` `8ad34ea00bd2816c2b483f417d0aed2d3b88c125`; `LanChatPathRegistry.java` `8b39a146f8e716daf65d0489be332a3a5fa27b99`.
+- PR #17 and #19 remain Draft/Open/Unmerged. No Production runtime promotion, PR merge/closure, deployment, APK installation, physical-device action or Armbian smoke occurred. OEM RF, multi-interface STA/AP/VPN, OEM power-management and field evidence remain outstanding.
+- **Next dependency:** BC-06F cross-platform race/closeout and audit/field cross-map. U28 remains OPEN until BC-06F and the required closeout evidence are complete.
