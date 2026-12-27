@@ -4651,6 +4651,49 @@ class PythonFixedTargetImmediateDispatchTests(unittest.TestCase):
             self.db_path,"server2","m-fixed-fast","android-a","192.168.1.10",8888))
 
 
+    def test_same_endpoint_new_path_bypasses_retry_cooldown(self):
+        from lan_p2p_core import (
+            persist_outgoing_message, load_pending_fixed_targets,
+            load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet,
+        )
+        endpoint = ("192.0.2.10", 8888)
+        self.assertTrue(persist_outgoing_message(
+            self.db_path, "server2", "server2-id", "bc06d-same-endpoint",
+            "same endpoint on a new local Path", ["peer-a"]))
+        record_peer(self.db_path, "server2", "peer-a", "test", "test-service",
+                    endpoint[0], endpoint[1], "active", ingress_path=_TEST_SEND_INGRESS)
+        first = load_pending_fixed_targets(self.db_path, "server2", "bc06d-same-endpoint")
+        self.assertEqual(1, len(first))
+        self.assertTrue(mark_outgoing_attempt(
+            self.db_path, "bc06d-same-endpoint", "peer-a",
+            endpoint[0], endpoint[1], path_token=first[0]))
+        self.assertEqual([], load_pending_outgoing_for_peer(
+            self.db_path, "server2", "peer-a"))
+
+        time.sleep(0.02)
+        record_peer(self.db_path, "server2", "peer-a", "test", "test-service",
+                    endpoint[0], endpoint[1], "active", ingress_path=_TEST_INGRESS_PATH_B)
+        pending = load_pending_outgoing_for_peer(self.db_path, "server2", "peer-a")
+        self.assertEqual(1, len(pending))
+        self.assertEqual(_TEST_INTERFACE_PATH_B.path_fingerprint,
+                         pending[0]["path_fingerprint"])
+
+        class FakeSocket:
+            def sendto(self, payload, destination):
+                return len(payload)
+
+        self.assertTrue(send_outgoing_packet(
+            FakeSocket(), b"new-Path retry", endpoint, self.db_path,
+            "server2", "bc06d-same-endpoint", "peer-a",
+            path_token=pending[0], mark_attempt=True, allow_fast_retry=False))
+        with _sqlite_connection(self.db_path) as conn:
+            attempts, path_fingerprint = conn.execute(
+                "SELECT attempt_count,last_attempt_path_fingerprint FROM lan_outbox_targets "
+                "WHERE message_id='bc06d-same-endpoint' AND peer_id='peer-a'").fetchone()
+        self.assertEqual(2, attempts)
+        self.assertEqual(_TEST_INTERFACE_PATH_B.path_fingerprint, path_fingerprint)
+
+
     def test_recovery_snapshot_is_immutable_and_final_cas_rejects_route_change(self):
         from dataclasses import FrozenInstanceError
         from lan_p2p_core import (

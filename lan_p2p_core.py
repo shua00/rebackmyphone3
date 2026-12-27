@@ -46,6 +46,8 @@ class RecoverySnapshot:
     attempt_count: int
     last_attempt_at: int
     last_attempt_endpoint: str
+    last_attempt_path_fingerprint: str
+    last_attempt_route_version: int
     fragment_count: int
     fragment_ack_bitmap: str
     endpoint_ip: str
@@ -1164,6 +1166,7 @@ def list_due_outgoing_peers(db_path, sender_scope, limit=500, now_ms=None):
               AND r.status='active' AND r.last_verified_at>0 AND r.lease_expires_at>?
               AND (t.attempt_count=0
                    OR t.last_attempt_endpoint != (r.endpoint_ip || ':' || r.endpoint_port)
+                   OR (t.last_attempt_path_fingerprint != '' AND t.last_attempt_path_fingerprint != r.path_fingerprint)
                    OR t.last_attempt_at +
                       CASE t.attempt_count WHEN 1 THEN 1500 WHEN 2 THEN 4000
                         WHEN 3 THEN 10000 WHEN 4 THEN 20000 WHEN 5 THEN 40000
@@ -1353,6 +1356,7 @@ def load_pending_outgoing_for_peer(db_path, sender_scope, peer_id, limit=10):
               AND t.attempt_count<?
               AND (t.attempt_count=0
                    OR t.last_attempt_endpoint != (r.endpoint_ip || ':' || r.endpoint_port)
+                   OR (t.last_attempt_path_fingerprint != '' AND t.last_attempt_path_fingerprint != r.path_fingerprint)
                    OR t.last_attempt_at +
                       CASE t.attempt_count WHEN 1 THEN 1500 WHEN 2 THEN 4000
                         WHEN 3 THEN 10000 WHEN 4 THEN 20000 WHEN 5 THEN 40000
@@ -1592,6 +1596,7 @@ def load_recovery_snapshot(db_path, sender_scope, message_id, peer_id, candidate
         now = time.time()
         row = conn.execute("""SELECT o.sender_peer_id,o.body,o.created_at_ms,o.state,
                 t.status,t.attempt_count,t.last_attempt_at,t.last_attempt_endpoint,
+                t.last_attempt_path_fingerprint,t.last_attempt_route_version,
                 t.fragment_count,t.fragment_ack_bitmap,
                 r.endpoint_ip,r.endpoint_port,r.path_fingerprint,r.route_version,
                 r.interface_name,r.interface_index,r.local_address,r.prefix_length,
@@ -1613,9 +1618,10 @@ def load_recovery_snapshot(db_path, sender_scope, message_id, peer_id, candidate
         snapshot = RecoverySnapshot(
             str(sender_scope), str(message_id), str(peer_id), str(row[0]), str(row[1]),
             int(row[2]), str(row[3]), str(row[4]), int(row[5]), int(row[6]),
-            str(row[7] or ""), int(row[8] or 0), str(row[9] or ""),
-            str(row[10]), int(row[11]), str(row[12]), int(row[13]), str(row[14]),
-            int(row[15]), str(row[16]), int(row[17]), float(row[18]), float(row[19]))
+            str(row[7] or ""), str(row[8] or ""), int(row[9] or 0),
+            int(row[10] or 0), str(row[11] or ""),
+            str(row[12]), int(row[13]), str(row[14]), int(row[15]), str(row[16]),
+            int(row[17]), str(row[18]), int(row[19]), float(row[20]), float(row[21]))
         if candidate is not None:
             expected = {
                 "endpoint_ip": snapshot.endpoint_ip, "endpoint_port": snapshot.endpoint_port,
@@ -1675,24 +1681,31 @@ def _dispatch_recovery_packets(sock, db_path, snapshot, packets, send_lock=None,
                 or float(route[9]) != snapshot.lease_expires_at):
                 _safe_rollback(conn)
                 return 0
-            row = conn.execute("""SELECT o.body,o.created_at_ms,o.state,
+            row = conn.execute("""SELECT o.sender_peer_id,o.body,o.created_at_ms,o.state,
                     t.status,t.attempt_count,t.last_attempt_at,t.last_attempt_endpoint,
+                    t.last_attempt_path_fingerprint,t.last_attempt_route_version,
                     t.fragment_count,t.fragment_ack_bitmap
                 FROM lan_outbox o JOIN lan_outbox_targets t ON t.message_id=o.message_id
                 WHERE o.sender_scope=? AND o.message_id=? AND t.peer_id=?""",
                 (snapshot.sender_scope, snapshot.message_id, snapshot.peer_id)).fetchone()
-            if row is None or str(row[0]) != snapshot.body or int(row[1]) != snapshot.created_at_ms:
+            if (row is None or str(row[0]) != snapshot.sender_peer_id
+                    or str(row[1]) != snapshot.body or int(row[2]) != snapshot.created_at_ms):
                 _safe_rollback(conn)
                 return 0
-            if row[2] in ("delivered", "expired", "waiting_peers") or row[3] == "acked":
+            if row[3] in ("delivered", "expired", "waiting_peers") or row[4] == "acked":
                 _safe_rollback(conn)
                 return 0
-            attempt_count, last_attempt_at, last_attempt_endpoint = int(row[4]), int(row[5]), str(row[6] or "")
+            attempt_count, last_attempt_at = int(row[5]), int(row[6])
+            last_attempt_endpoint = str(row[7] or "")
+            last_attempt_path_fingerprint = str(row[8] or "")
             endpoint = snapshot.endpoint_ip + ":" + str(snapshot.endpoint_port)
             if mark_attempt and attempt_count >= MAX_OUTBOX_TARGET_ATTEMPTS:
                 _safe_rollback(conn)
                 return 0
-            if mark_attempt and not allow_fast_retry and attempt_count > 0 and last_attempt_endpoint == endpoint:
+            if (mark_attempt and not allow_fast_retry and attempt_count > 0
+                    and last_attempt_endpoint == endpoint
+                    and (not last_attempt_path_fingerprint
+                         or last_attempt_path_fingerprint == snapshot.path_fingerprint)):
                 cooldown = {1:1500,2:4000,3:10000,4:20000,5:40000}.get(attempt_count,60000)
                 if last_attempt_at + cooldown > int(time.time() * 1000):
                     _safe_rollback(conn)
@@ -1700,8 +1713,8 @@ def _dispatch_recovery_packets(sock, db_path, snapshot, packets, send_lock=None,
             indices = list(range(len(packets)))
             if fragment_flight:
                 fragment_count = len(packets)
-                existing_count = int(row[7] or 0)
-                bitmap = str(row[8] or "")
+                existing_count = int(row[10] or 0)
+                bitmap = str(row[11] or "")
                 if existing_count not in (0, fragment_count):
                     _safe_rollback(conn)
                     return 0
@@ -1892,13 +1905,14 @@ def mark_outgoing_attempt(db_path, message_id, peer_id, endpoint_ip, endpoint_po
         endpoint = str(endpoint_ip) + ":" + str(endpoint_port)
         path = _route_path_fields(path_token)
         path_fingerprint = path["path_fingerprint"] if path else ""
-        route_version = int(path_token.get("route_version") or 0) if path else 0
+        route_version = int(path_token.get("route_version") or 0) if path and isinstance(path_token, dict) else 0
         cur = conn.execute("""UPDATE lan_outbox_targets SET status='sent',
             attempt_count=attempt_count+1,last_attempt_at=?,
             last_attempt_endpoint=?,last_attempt_path_fingerprint=?,
             last_attempt_route_version=?,last_error=''
             WHERE message_id=? AND peer_id=? AND status!='acked' AND attempt_count<?
-              AND (?=1 OR attempt_count=0 OR last_attempt_endpoint<>? OR last_attempt_at +
+              AND (?=1 OR attempt_count=0 OR last_attempt_endpoint<>?
+                   OR (?<>'' AND last_attempt_path_fingerprint<>'' AND last_attempt_path_fingerprint<>?) OR last_attempt_at +
                    CASE attempt_count WHEN 1 THEN 1500 WHEN 2 THEN 4000
                      WHEN 3 THEN 10000 WHEN 4 THEN 20000 WHEN 5 THEN 40000
                      ELSE 60000 END <= ?)
@@ -1906,7 +1920,8 @@ def mark_outgoing_attempt(db_path, message_id, peer_id, endpoint_ip, endpoint_po
                           WHERE o.message_id=lan_outbox_targets.message_id
                             AND o.state NOT IN ('delivered','expired','waiting_peers'))""",
             (now_ms, endpoint, path_fingerprint, route_version, message_id, peer_id,
-             MAX_OUTBOX_TARGET_ATTEMPTS, 1 if allow_fast_retry else 0, endpoint, now_ms))
+             MAX_OUTBOX_TARGET_ATTEMPTS, 1 if allow_fast_retry else 0, endpoint,
+             path_fingerprint, path_fingerprint, now_ms))
         conn.commit()
         return cur.rowcount > 0
     except Exception as exc:
