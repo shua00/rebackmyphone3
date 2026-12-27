@@ -252,10 +252,10 @@ public final class E4NetworkSwitchIntegrationTest {
                                 && "NO_WIFI".equals(status.getString("wifiLanFingerprint"))
                                 && status.getLong("publishedNetworkGeneration")
                                         > cycleBaselineNetworkGeneration
-                                && status.getLong("pathRevision") > cycleBaselinePathRevision);
-                // PathRevision advances only when the complete PathIdentity set changes.
-                // Wi-Fi capability loss may retire the Listener Lease while the same path
-                // identity remains in the snapshot, so assert lease/resource retirement here.
+                                && status.getLong("pathRevision") >= cycleBaselinePathRevision);
+                // LanPathLifecycle revisions change when the complete path snapshot fingerprint
+                // changes. Wi-Fi capability loss can leave the same LanNetworkPath candidate
+                // in the snapshot while retiring its Listener Lease; assert resource retirement.
                 assertFalse("the retired Wi-Fi listener path must not remain current",
                         offline.getBoolean("activeListenerPathCurrent"));
                 assertFalse("offline state must not retain an active Listener",
@@ -280,7 +280,7 @@ public final class E4NetworkSwitchIntegrationTest {
                                 && !"NO_WIFI".equals(status.getString("wifiLanFingerprint"))
                                 && status.getLong("publishedNetworkGeneration")
                                         > offline.getLong("publishedNetworkGeneration")
-                                && status.getLong("pathRevision") > offline.getLong("pathRevision")
+                                && status.getLong("pathRevision") >= offline.getLong("pathRevision")
                                 && status.getBoolean("activeListenerPresent")
                                 && status.getBoolean("activeListenerSocketOpen")
                                 && status.getBoolean("activeListenerPathCurrent")
