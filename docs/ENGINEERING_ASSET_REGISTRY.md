@@ -272,3 +272,11 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 
 - Run17 #52125388692 FAILED after adb remount -R successfully configured OverlayFS and printed rebooting device, then returned 255; script exited before wait-for-device. No files pushed.
 - Commit 40dcb7f2d9291570ef51c6e40b15656912e317a3 tolerates nonzero only when rebooting device is explicitly logged, then requires reconnection and wait_boot. Run18 #52127650712 queued. Main record §15.18 / Workstream §1339.
+
+
+#### Phase E E2 Run18：remount reboot 后 Guest ADB 仍未恢复（2026-12-27）
+
+- Run18 #52127650712 / SHA 40dcb7f2d9291570ef51c6e40b15656912e317a3 FAILED；artifact #17983696906（19,413 bytes，SHA256 287da839c8e1602768af3df55cd3e2be2fca7f985de6d2958a1d524442d7f0e5）。
+- adb remount -R 已配置 OverlayFS 并输出 rebooting device；脚本正确容忍 exit 255，但 wait-for-device 300 秒超时（exit 124）。Guest reboot 后状态未被证明；无文件 push、无 EthernetService/Network/bindSocket/UDP 测试；PCAP 0 packets。
+- 最后一次低成本诊断 commit 6748fc3355ff2d4d194c0e475fa68c94ee254cdb 增加 adb reconnect 与一次 host ADB server restart。Run19 #52129050637 正在运行；若仍失败，停止当前 API30 AVD system injection 路线。主记录 §15.21 / Workstream §1341。
+- Disposable CI only；无 app/runtime/Production/E4/真机/Armbian/部署改动，无常驻任务或能耗测量。
