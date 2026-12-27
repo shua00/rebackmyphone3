@@ -308,7 +308,8 @@ jobs:
           timeout --signal=TERM --kill-after=5s 40 "$ADB" -s 127.0.0.1:5555 shell am instrument -w -r \
             -e role sender \
             -e class com.example.devicefinder.AndroidTvDualGuestUdpTest#exchangeUdpInBothDirectionsOverEthernetNetwork \
-            com.example.devicefinder.test/android-tv-dual-sender-instrumentation.txt 2>&1
+            com.example.devicefinder.test/androidx.test.runner.AndroidJUnitRunner \
+            > "$RUNNER_TEMP/android-tv-dual-sender-instrumentation.txt" 2>&1
           SENDER_RC=$?
           wait "$RECEIVER_PID"
           RECEIVER_RC=$?
