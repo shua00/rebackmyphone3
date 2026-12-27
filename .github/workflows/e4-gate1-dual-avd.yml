@@ -376,11 +376,11 @@ jobs:
                 "Wi-Fi state|shell dumpsys wifi" \
                 "mobile data state|shell svc data state" \
                 "mobile_data setting|shell settings get global mobile_data"; do
-                label="\${spec%%|*}"
-                command="\${spec#*|}"
+                label="${spec%%|*}"
+                command="${spec#*|}"
                 read -r -a argv <<< "$command"
                 echo "--- $label ---"
-                timeout --signal=TERM --kill-after=2s 8 "$ADB" -s "$serial" "\${argv[@]}" \
+                timeout --signal=TERM --kill-after=2s 8 "$ADB" -s "$serial" "${argv[@]}" \
                   || echo "DIAGNOSTIC_INCOMPLETE label=$label"
               done
             } > "$inventory" 2>&1
