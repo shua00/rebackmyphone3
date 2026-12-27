@@ -790,7 +790,7 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 
 
 
-### 15.19 Run 17：使用 adb remount -R 的最后一次低成本验证（2026-12-27）
+### 15.19 Run 17：使用 adb remount -R 的执行计划（2026-12-27）
 
 - **提交：** ddf36ffc0bbf94779148301d2d8e34f4c7ed416a，仅修改 E2 workflow。
 - **顺序：** adb root → adb remount -R → wait-for-device → adb root/wait_boot → adb remount → 写入 system overlay/feature XML → reboot/wait → 验证 overlay/feature/service/eth1 Network。
@@ -800,7 +800,7 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - **范围/能耗：** disposable API30 AVD/CI only；无 app/runtime/Production/E4/真机/Armbian/部署改动；无 Guest/手机常驻 timer/polling/scan/listener 或能耗测量。
 
 
-### 15.18 Run 17：remount -R 已完成 OverlayFS 配置并触发 reboot，但 ADB 断连返回码使脚本提前退出（2026-12-27）
+### 15.20 Run 17：remount -R 已完成 OverlayFS 配置并触发 reboot，但 ADB 断连返回码使脚本提前退出（2026-12-27）
 
 - **Run：** #52125388692，run_number 17，tested SHA ddf36ffc0bbf94779148301d2d8e34f4c7ed416a，最终 completed/failure；Job #161179634340；artifact #17982795838（19,373 bytes，SHA256 78128013ec8e51d5fead5e0a66648baff6cf15ac325e714f3f0871b9c784f4ef）。
 - Host TAP/namespace、API30 system image、Debug/instrumentation APK、双 AVD 启动均成功。static RRO build/sign 已完成。
@@ -810,3 +810,16 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - **Run18：** #52127650712，tested SHA 40dcb7f2d9291570ef51c6e40b15656912e317a3，记录时 queued。等待终态与 artifact。
 - **状态：** E2_KERNEL_ETH1_PRESENT / STATIC_RRO_BUILD_VERIFIED / REMOUNT_R_CONFIGURED_OVERLAYFS / REBOOT_RECONNECT_NOT_YET_VERIFIED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
 - **范围/能耗：** 仅 disposable CI AVD；无 app/runtime/Production/E4 改动，无 APK 常驻任务、polling、scan、listener 或能耗测量；无真机/Armbian/部署。
+
+
+### 15.21 Run 18：容忍 remount -R 断连后，Guest 仍未恢复 ADB（2026-12-27）
+
+- **Run：** #52127650712，run_number 18，tested SHA 40dcb7f2d9291570ef51c6e40b15656912e317a3，最终 completed/failure；Job #161186831725；artifact #17983696906（19,413 bytes，SHA256 287da839c8e1602768af3df55cd3e2be2fca7f985de6d2958a1d524442d7f0e5）。
+- Host TAP/namespace、API30 system image、Debug/instrumentation APK、双 AVD 启动、static RRO build/sign 均成功。Guest adb root 成功；adb remount -R 再次成功配置 system/vendor/product/system_ext OverlayFS，并明确输出 rebooting device。
+- 本轮修复已生效：脚本捕获 remount -R exit 255，仅在输出明确包含 rebooting device 时容忍，然后继续 wait-for-device；不再因 255 提前退出。但 Guest 在 300 秒窗口内仍未恢复 ADB，等待以 exit 124 结束。
+- Artifact 的 Host Emulator log 记录初始 Boot completed；随后出现 emulator-5554 not found/offline 的 adb 警告；清理阶段 Host emulator 进程仍可被 adb emu kill 关闭。不能据此确认 Guest reboot 完成或卡在哪个 boot 阶段。当前 artifact 未包含 reboot 后的 Guest boot log / ADB server diagnostics；该缺口需要下一轮定点补齐。
+- e2-tap-udp.pcap 只有 24-byte 空文件，tcpdump 报 TAP bridge interface disappeared，0 packets captured。此证据只说明 UDP 阶段没有执行，不能判定 UDP 数据路径失败。
+- 没有 push RRO/feature XML，没有第二阶段 reboot/overlay/PackageManager feature/EthernetService/eth1 Network 验证，也没有 Network.bindSocket()、unicast/broadcast 测试。
+- **下一步（最后一次低成本诊断）：** commit 6748fc3355ff2d4d194c0e475fa68c94ee254cdb 在 Guest reboot 等待阶段增加 adb reconnect device、一次 host ADB server restart 和 transport/process diagnostics。Run19 #52129050637 正在执行。若 ADB server restart 后仍不能恢复 Guest，按既定停止条件终止当前 Google APIs API30 AVD system-injection 路线，不再循环尝试 reboot 命令或转向完整 AOSP build。
+- **状态：** E2_KERNEL_ETH1_PRESENT / STATIC_RRO_BUILD_VERIFIED / REMOUNT_R_CONFIGURED_OVERLAYFS / GUEST_REBOOT_ADB_RECONNECT_FAILED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
+- **范围/能耗：** disposable CI AVD only；无 Guest 文件注入、无 app/runtime/Production/E4 改动，无手机常驻任务/轮询/扫描/监听或能耗测量；无真机/Armbian/部署操作。
