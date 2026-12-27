@@ -1527,3 +1527,16 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **最后一次低成本诊断：** commit 6748fc3355ff2d4d194c0e475fa68c94ee254cdb 增加 adb reconnect device、一次 host ADB server restart 与进程/transport诊断；Run19 #52129050637 in_progress。若仍无法恢复，停止当前 Google APIs API30 AVD system-injection 路线，不做完整 AOSP build。
 - **状态：** E2_KERNEL_ETH1_PRESENT / STATIC_RRO_BUILD_VERIFIED / REMOUNT_R_CONFIGURED_OVERLAYFS / GUEST_REBOOT_ADB_RECONNECT_FAILED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
 - **范围/能耗：** disposable CI only；无 app/runtime/Production/E4、真机、Armbian、部署操作；无 APK 常驻任务或能耗测量。
+
+
+## 1342. AVD E2 Run19：最后一次 ADB 恢复诊断失败，停止 API30 system-injection 路线（2026-12-27）
+
+- **主记录：** AVD 平台文档 §15.22。
+- **Run19：** #52129050637 / SHA 6748fc3355ff2d4d194c0e475fa68c94ee254cdb FAILED；Job #161191326327；artifact #17983919598（19,521 bytes，ZIP SHA256 6314bb46f05f1f8f5165b84fd9c3abac8d305399e07d89e215528c5571a1eb3a）。
+- **阶段通过：** Host TAP/namespace、API30 image、APK build、isolated TAP bridge/DHCP、dual AVD create、static RRO build/sign。
+- **失败证据：** Sender adb remount -R 成功配置 system/vendor/product/system_ext OverlayFS 并触发 reboot；容忍 exit 255 后等待 Guest，adb reconnect device 无效；一次 host ADB server restart 后 emulator-5554 和 emulator-5556 均 offline；180 秒 wait-for-device exit 124。cleanup 记录 tapdfe21 NO-CARRIER/state DOWN；tcpdump 0 packets，PCAP 空。
+- **未执行：** reboot 后 boot 验证、RRO/feature XML 注入、EthernetService/eth1 Network、Network.bindSocket、UDP unicast/broadcast。
+- **停止决策：** 已用完约定的最后一次低成本诊断，停止当前 Google APIs API30 writable-system/remount/system-injection 路线；不再试其他 reboot/remount 变体，不进行完整 AOSP build。失败归类为 Guest/ADB lifecycle 与测试平台阻塞，不是 LAN UDP 数据路径失败。
+- **后续候选：** 仅先评估无需 Guest reboot/system injection 的预置 Ethernet-capable image/平台；须先确认 EthernetService + eth1 Android Network，才进入 UDP 数据面。Host relay 不得充当 LAN E2E 证据。
+- **状态：** E2_HOST_TAP_NAMESPACE_PREFLIGHT_PASS / E2_DUAL_AVD_CREATED / E2_TAP_SECOND_GUEST_NO_CARRIER / API30_SYSTEM_INJECTION_STOPPED / GUEST_ADB_RECONNECT_FAILED / ETHERNET_SERVICE_NOT_VERIFIED / NETWORK_BINDING_NOT_TESTED / UDP_NOT_TESTED。
+- **范围/能耗：** disposable CI only；无 app/runtime/Production/E4/真机/Armbian/部署改动，无常驻任务或能耗测量。
