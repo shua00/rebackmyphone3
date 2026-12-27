@@ -1505,3 +1505,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **最后低成本尝试：** adb remount -R 代替显式 disable-verity + reboot；若仍无法恢复 ADB，则停止当前 Google APIs API30 AVD 系统注入路线，不做完整 AOSP build。
 - **状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / DISABLE_VERITY_SUCCEEDED / GUEST_REBOOT_ADB_RECONNECT_FAILED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
 - **范围/能耗：** disposable AVD only；无 Guest 文件写入、无 app/runtime/Production/E4/真机/Armbian/部署改动，无能耗实测。
+
+
+## 1339. AVD E2 Run17：remount -R 配置 OverlayFS 并触发 reboot，ADB 255 被误判（2026-12-27）
+
+- **主记录：** AVD 平台文档 §15.18。
+- **Run17：** #52125388692 / SHA ddf36ffc0bbf94779148301d2d8e34f4c7ed416a FAILED；artifact #17982795838。
+- **证据：** remount -R 输出 Successfully setup overlayfs、rebooting device，随后 adb exit 255，set -e 提前退出；尚未 wait-for-device / wait_boot，也没有写入文件或验证服务。
+- **修正：** commit 40dcb7f2d9291570ef51c6e40b15656912e317a3 捕获输出；仅在明确打印 rebooting device 时容忍非零返回，仍要求重连与 wait_boot 成功，否则失败关闭。
+- **Run18：** #52127650712 queued。
+- **状态：** E2_KERNEL_ETH1_PRESENT / STATIC_RRO_BUILD_VERIFIED / REMOUNT_R_CONFIGURED_OVERLAYFS / REBOOT_RECONNECT_NOT_YET_VERIFIED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
+- **范围/能耗：** disposable AVD only；无 app/runtime/Production/E4/真机/Armbian/部署操作；无 APK 常驻任务或能耗测量。
