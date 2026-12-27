@@ -228,3 +228,9 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 
 - E2 workflow commit 3399412a235f83fdda2180a7848d3224f2886a41 adds disposable Guest-only adb root/remount, fabricated config_ethernet_iface_regex=eth1, standard Ethernet feature XML injection, reboot and preflight. Run11 #52121090811 queued; no result yet. See main record §15.11 / Workstream §1332.
 - No app/runtime/Production/E4 changes; no full AOSP build, real-device, Armbian or deployment action.
+
+
+#### Phase E E2 Run 11 overlay fabrication limitation (2026-12-27)
+
+- Run #52121090811 FAILED; artifact #17980743894. adb root succeeds (uid=0), but API30 guest reports Unknown command: fabricate; no remount, feature injection or reboot was attempted.
+- Next disposable-Guest-only route: prebuilt static RRO under /product/overlay plus standard Ethernet feature XML under /product/etc/permissions, subject to adb remount and overlay-load proof. Stop on failure; no full AOSP build. Main record §15.12 / Workstream §1333.
