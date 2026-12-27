@@ -233,13 +233,18 @@ AVD 本身不是手机 idle 功耗测量工具。对生产代码的验收仍需�
 **退出：** 已明确每类资产的复用状态、调用者、不可抽象边界、触发策略风险和下一阶段实现顺序。无需为了完成审计而先改代码。
 
 ### Phase C — Selectable Scenario Execution
-- 引入 allowlist 场景目录和 profile/dependency 定义；
-- 通过受控 workflow_dispatch inputs 或 job matrix 选择场景；
-- 保留原有默认 E4 Gate 行为和 required checks，不静默改变门禁；
-- 输出统一场景清单、参数、结果和 artifact summary。
 
-**退出：** 至少 smoke/protocol/delivery/network 四类场景可选择执行；依赖自动展开；不复制启动/诊断/清理代码。
+**状态：** IMPLEMENTED / CI_PENDING（2026-12-27；workflow 实施已提交，Actions 尚待终态验收）。
 
+- E4 双 AVD workflow_dispatch.profile 提供 smoke、delivery、network、full 四个固定 allowlist 选项；Push/PR 不读取手动输入，始终解析为 full。
+- E4 依赖展开固定为：smoke = G0；delivery = G0 + G1；network = G0 + N1 + N2；full = G0 + G1 + N1 + N2。G0 是全部双 AVD profile 的强制拓扑前置；N1/N2 不强制依赖 G1。
+- U01 保持独立单 AVD workflow；workflow_dispatch.api_target 提供 api30、api35、both，Push/PR 始终运行 API 30 + 35。
+- E4 与 U01 分别输出场景/profile 或 API matrix 元数据；E4 记录每个场景的 passed/skipped 状态及原因，Step Summary 显示依赖和结果。
+- E4 Push/PR path filter 从宽泛 app/** 收窄为 LAN/TrackingService/Path/Listener/协议实现、E4 场景/Debug harness、构建配置文件；U01 从整个 app/src/androidTest/** 收窄为协议实现、共享 vectors、U01 测试入口和构建配置。协议实现变化仍触发相关验证；仅 golden-vector fixture/U01 测试变更不再无条件启动双 AVD。
+- process-isolation 保持独立单 Guest 测试资产，本阶段不伪装成双 AVD profile；待有明确 Host workflow 消费者时再单独接入。
+- 未抽取 composite action、shell framework 或通用插件加载器；继续复用现有 AVD 生命周期、bounded ADB、诊断、超时和清理。
+
+**退出：** smoke/protocol/delivery/network 均有受控选择入口；依赖自动展开；Push/PR 默认完整 gate；无任意 shell/class 输入；CI 完成后再将状态更新为 PHASE_C_COMPLETE.
 ### Phase D — Shared Harness Extraction
 - 只抽取经 Phase B 证明重复的 ADB bounded execution、Guest snapshot、diagnostic collection、phase timing、cleanup；
 - 保持 helper 可直接运行、可单测、超时明确；
@@ -350,3 +355,39 @@ AVD 本身不是手机 idle 功耗测量工具。对生产代码的验收仍需�
 - **暂缓：** 动态插件加载器、通用双 AVD action、全面拆分 1,075 行 E4 harness、统一所有 ServiceConnection lifecycle。
 - **能耗/资源原则：** AVD Host orchestration 不改变手机运行时能耗；场景执行本身是 CI active workload。生产代码的近零能耗仍需另做事件驱动/资源生命周期审计及真机测量，不能由 AVD 通过替代。
 
+
+## 13. Phase C：受控场景选择与触发映射实施（2026-12-27）
+
+### 13.1 场景与依赖 allowlist
+
+| Entry point | Selection | Expanded scenarios / API | Dependency rule |
+|---|---|---|---|
+| E4 workflow_dispatch | smoke | g0-topology | 双 Guest 网络拓扑与 UDP Echo |
+| E4 workflow_dispatch | delivery | g0-topology → g1-production-delivery | G1 必须先通过 G0 |
+| E4 workflow_dispatch | network | g0-topology → n1-wifi-recovery → n2-callback-burst | N1/N2 各自建立生产 Service/Listener；不要求 G1 长消息投递 |
+| E4 workflow_dispatch | full（默认） | G0 → G1 → N1 → N2 | 原有完整 E4 顺序 |
+| U01 workflow_dispatch | api30 / api35 / both（默认） | U01 ART vectors on selected API(s) | 独立单 AVD matrix；Push/PR 固定 both |
+
+- 所有 E4 场景入口仍使用固定 Instrumentation class/method 和固定 Host 命令；用户只能选择枚举值，不能输入类名、shell 或任意参数。
+- Push/PR 不接受 profile/API 缩减：E4 始终 full，U01 始终 API 30 + 35。
+- process-isolation 仍是单 Guest、多进程/SQLite 证据，不纳入双 AVD E4 profile，也不由此宣称完成可选执行入口。
+
+### 13.2 Path → Scenario 映射
+
+| Changed paths | Workflow | Rationale |
+|---|---|---|
+| TrackingService.java、LanChat*.java、LanPath*.java、LanPeer*.java、LanNetwork*.java、LanDispatchGate.java、NetworkSnapshotProvider.java、LanP2pProtocol.java | E4 full + U01 both（协议实现） | 生产网络/路径/投递/协议行为改变 |
+| E4 G0/G1/N1/N2 Instrumentation 测试、E4 Debug session harness/services | E4 full | 场景契约或测试基础设施改变 |
+| LanP2pProtocol.java、U01ArtProtocolVectorTest.java、lan_p2p_chat_vectors.json | U01 both | ART 编码/解码/共享 golden-vector 契约 |
+| 仅 U01ArtProtocolVectorTest.java 或 vectors fixture | 不触发 E4 | 避免测试向量/ART-only 修改无条件启动双 AVD |
+| Gradle/Android manifest/Emulator workflow 编排配置 | 对应 E4/U01 workflow | 构建或验收执行环境改变 |
+
+当前过滤器不把普通文档、与 LAN/TrackingService 无关的 Android UI 资源或其他 androidTest 类作为 E4/U01 的默认触发条件。若未来新增场景依赖，必须先把其源文件路径加入映射并同步本节。
+
+### 13.3 状态与证据边界
+
+- 当前实现状态：IMPLEMENTED / CI_PENDING。代码和 YAML 结构已形成候选；在本批 Actions 所有相关 jobs 终态之前，不登记为 Phase C 完成。
+- E4 的 G1 skipRouteBinding=true 证据限制不变；profile 选择不改变测试语义，也不把 G1 升格为完整 Peer×Path 授权链证明。
+- network profile 仍只验证 AVD 可模拟的 Wi-Fi Network/Listener 生命周期；不证明 OEM STA+AP、VPN、多接口、漫游或真实射频行为。
+- AVD profile 是 CI active workload，不改变生产 Android idle 能耗；近零能耗仍须通过生产源码资源生命周期审计与真机 idle/active 测量验证。
+- Phase C 没有抽取共享 harness，也没有改动 runtime、Instrumentation test source、Gradle build 或 APK 内容；本批只改 workflow 编排/触发和治理文档。

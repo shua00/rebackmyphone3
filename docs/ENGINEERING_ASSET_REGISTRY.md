@@ -179,8 +179,10 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 
 - **主记录：** `docs/repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md`。
 - **类别：** Android AVD / Instrumentation / 双设备网络 / 生产调用链 / 网络切换 / 协议 ART / CI orchestration。
-- **状态：** `DESIGN_BASELINED / PHASE_B_AUDIT_COMPLETE / PHASE_C_PENDING`；本批仅静态审计和文档更新。
+- **状态：** `DESIGN_BASELINED / PHASE_B_AUDIT_COMPLETE / PHASE_C_IMPLEMENTED_CI_PENDING`；E4/U01 场景选择和 path-trigger 映射已实施，等待 Actions 终态验收。
 - **现有代码资产：** `e4-gate1-dual-avd.yml`、`E4DualAvdUdpTopologySmokeTest`、`E4DualAvdProductionDeliveryTest`、`E4NetworkSwitchIntegrationTest`、`E4IndependentProcessIsolationTest`、`U01ArtProtocolVectorTest`、`E4CrossProcessSessionHarness` 与 E4 Debug process services。
 - **复用原则：** 场景模块可选组合；Host AVD lifecycle、bounded ADB、Guest snapshot、diagnostic/artifact、phase timing 和 cleanup 只维护一份；先证明重复再抽取共享 helper；不做重量级动态插件系统。
 - **证据边界：** G1 的 `skipRouteBinding` 限制、U01 ART FAILED/OPEN、OEM/真实无线/功耗未覆盖，详见主记录。
 - **维护触发：** workflow/AVD image/API/runner变化、场景新增/废弃、U01状态变化、测试逃逸或cleanup策略变化时复核。
+
+- **Phase C 实施：** E4 profile smoke/delivery/network/full；U01 API target api30/api35/both；Push/PR 固定完整 gate；详情见专题主记录 §13。CI 未终态前不登记 Phase C 完成。
