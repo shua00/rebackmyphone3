@@ -474,7 +474,7 @@ This decision keeps schema and cleanup complexity lower. It does not authorize e
 
 Test snapshot immutability/coherent read; every route/path/version/endpoint/lease mismatch; ACK/terminal/backoff races; same-snapshot concurrent dispatch; Path A failure then fresh verified Path B only; short/long initial/recovery/continuation/completion across all three services; one max-eight transaction/one retry charge; partial send failure; ACK arriving during flight; discovery admission separation; Path-bound explicit broadcast; Linux/Windows socket path; SQLite lock/ACK/Route wait distributions and commit failure after send.
 
-No new polling, timer, worker, listener, socket, multicast/wake lock or scan. Work remains demand-driven; measure bounded transaction latency. No battery/near-zero-energy claim. BC-06D implementation is NOT STARTED pending the evidence decision and separate implementation-start confirmation.
+No new polling, timer, worker, listener, socket, multicast/wake lock or scan. Work remains demand-driven; measure bounded transaction latency. No battery/near-zero-energy claim. At the time of this first readiness audit, BC-06D implementation had not started; the subsequent Integration implementation and verification are recorded in §16.6.
 
 
 ### 16.5 Approved ACK evidence policy and BC-06D frozen contract — 2026-12-27
