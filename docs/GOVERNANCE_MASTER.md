@@ -2782,3 +2782,15 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - Python 686 passed / 1 skipped; Windows + Ubuntu BC-06D SQLite contention tests passed. Android E4 process/SQLite isolation and dual-AVD direct UDP smoke passed; APK build skipped by change detection.
 - Lock-test measurements (writer-hold proxy / ACK wait / Route-update wait, ms): Linux 163.49 / 344.65 / 254.67; Windows 176.30 / 252.81 / 292.56. Synthetic bounded-flight contention only; no idle/battery energy measurement or near-zero-energy claim.
 - Next dependent slice: BC-06E Android final RouteBinding Gate, requiring separate audit/authorization; BC-06F remains open.
+
+
+## 4.18 BC-06E Android final RouteBinding Gate source audit（2026-12-27）
+
+- Canonical audit: Integration Peer×Path recovery architecture §16.7; baseline Integration HEAD `3f9ca7dc75e7fdcb297ae166c846c77eaf22207b`.
+- Confirmed: Android final sender currently checks Path/Listener Lease but does not carry/validate the exact target RouteBinding inside Path Gate. The pre-send target check is outside that gate and does not compare intended peer/endpoint or suppression; final binding validation omits lease expiry.
+- Route publication (`recordVerifiedPeer`) and dispatch suppression (`recordDispatchFailure`) are outside Path Write Gate. Registry read lookups also prune stale routes during reads. A cached endpoint-only candidate can reach fixed-target send without the exact captured binding.
+- Required correction: exact binding + peer + packet destination + listener/socket/generation/PathVersion/Owner + outbound eligibility + unexpired Lease immediately before send under existing Path Read Gate; publish/suppress under corresponding Path Write Gate; ordinary reads side-effect-free; no-binding endpoint challenge-only.
+- Preserve target ACK gate and ACK ingress receipt. Lock order: target ACK gate → Path Gate → Registry monitor; route mutation: Path Gate → Registry monitor. No SQLite/network/encoding/logging-heavy work inside Path Gate.
+- Attempt reservation note: current Android `markAttempt()` occurs before final Path-Gate admission. A route update can win after reservation and leave an attempt charged without a datagram. Do not put SQLite under Path Gate; any compensation is a separate design decision.
+- Resource boundary: reuse existing gates and Registry; no new worker, timer, polling, scan, socket, listener, multicast/wake lock. No idle-energy measurement or near-zero-energy claim.
+- **Status:** audit only; BC-06E runtime implementation requires separate explicit authorization. Production runtime remains unchanged; PR #17/#19 remain Draft/Open/Unmerged; BC-06F remains open.

@@ -1508,3 +1508,13 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - Evidence: Python 686 passed / 1 skipped; Windows/Linux SQLite concurrency and socket binding tests passed; three-node, Rescue2 reference model and RS/CH minimal packages passed on Windows/Linux; Android E4 process isolation and dual-AVD UDP smoke passed; APK build skipped by change detection.
 - Measured synthetic lock metrics (writer-hold proxy / ACK wait / Route-update wait, ms): Linux 163.49 / 344.65 / 254.67; Windows 176.30 / 252.81 / 292.56. Not production latency or idle-energy evidence.
 - No Production runtime, PR merge, deployment, APK/device/Armbian operation. BC-06E requires separate audit and authorization; BC-06F remains open.
+
+## 1318. BC-06E Android final RouteBinding Gate source audit — 2026-12-27
+
+- Status: audit complete; runtime implementation NOT STARTED. Integration baseline HEAD `3f9ca7dc75e7fdcb297ae166c846c77eaf22207b`; canonical details in Integration architecture §16.7.
+- Confirmed gaps: final sender has no RouteBinding input; target check is outside Path Gate; non-null helper ignores intended peer/endpoint and outbound suppression; expiry is not checked by current-binding helpers; authenticated route publication and dispatch suppression bypass Path Write Gate; Registry reads mutate by pruning; cached endpoint branch can dispatch without exact binding.
+- Implementation contract: exact binding/peer/packet destination + exact Listener/socket/generation/PathVersion/Owner + not suppressed + unexpired inside existing Path Read Gate immediately before send; route publication/suppression under Path Write Gate; side-effect-free reads; no-binding endpoint challenge-only.
+- Preserve target ACK gate and narrow ACK receipt semantics. No SQLite/network/encoding/waits/log-heavy work in Path Gate; no new runtime resources.
+- Attempt accounting: a pre-send `markAttempt()` may remain charged if a later Path-Gate check rejects the send. Keep SQLite outside Path Gate; any rollback is separate scope.
+- Required route-replacement barriers, wrong-target/endpoint, expiry/suppression, read purity, no-binding no-send, real Path-A→Path-B and fragment/ACK continuation tests are recorded in Integration architecture §16.7.
+- Audit only; no Integration or Production runtime, schema, wire, PR, APK, deployment or device changes. BC-06E runtime requires separate explicit authorization; BC-06F remains open.
