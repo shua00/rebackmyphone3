@@ -1195,3 +1195,16 @@ This is a test-only Integration closeout; it does not change production runtime 
 - Added focused regression tests for wrong identity PK, wrong route PK, missing route-version constraint, and wrong challenge PK.
 - Scope is migration/schema only: no wire protocol, dispatch, worker, socket, timer, polling, scan, listener or lock behavior changed. No device-energy claim.
 - Pending: execute the new schema contract tests and complete Integration Actions on the exact resulting SHA. BC-06C remains OPEN until all route lifecycle/tombstone invariants and tests are closed.
+
+
+## 1313. BC-06 G0/G1 architecture alignment — 2026-12-27
+
+- **Decision/Audit:** DEC-20261227-001 / ARCH-G0G1-20261227-01; Production governance event GOV-2026-12-27-01.
+- **Canonical audit record:** Production branch feature/lan-p2p-v2-only, docs/repair-reviews/DEVICE_FINDER_LAN_P2P_G0_G1_ARCHITECTURE_AUDIT_20261227.md.
+- **Audited Integration baseline:** 2489db78f2279d075d5f8b7f24f8a0b2198b774c; Production authority baseline at audit time: 22ca1da4d741045a8cc9ce944edd8d7fc655ecda.
+- **G0/G1:** static architecture map and TrackingService future refactor boundary are complete. Existing UNIFIED_NETWORK_AWARENESS_AND_ADAPTIVE_ROUTING and TRACKING_SERVICE_OWNERSHIP_AND_LIFECYCLE remain the design authorities; the G0/G1 report is a current implementation supplement, not a replacement.
+- **BC-06 constraints:** preserve current Path/Listener/Peer×Path/Outbox/ACK separation and v2 wire semantics; Android route publish/suppression/revoke and final exact RouteBinding validation must share Path Write Gate; Python fixed-target send must consume the route token and OS Path metadata; ACK ingress cannot overwrite successful-send provenance.
+- **Transaction decision still open:** BC-06A permits one datagram or one bounded maximum-8-fragment flight under a write transaction. Do not silently replace this with per-datagram semantics; resolve lock duration, ACK blocking, route-update latency and partial-send behavior before BC-06D implementation.
+- **Resource boundaries:** Python per-packet interface enumeration is active-burst cost; 1-second recovery worker waits remain BC-07B. No new runtime resources or energy claim.
+- **BC-06C:** schema implementation slice at current HEAD remains OPEN; do not call it complete. The G0/G1 audit did not run tests/CI and does not change the Run #4749 failure evidence. Resume only after the BC-06 contract reconciliation is recorded.
+- **No side effects:** no runtime/test/workflow/schema changes, CI trigger, PR action, Production promotion, APK installation, service restart or physical-device operation in this audit.
