@@ -2758,3 +2758,13 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - Run #4749 all jobs terminal but overall failed: 10 SUCCESS, Python FAILURE, APK build SKIPPED; Python 673 tests / 23 failures / 15 errors / 1 skipped.
 - Triage distinguishes stale tests/fixtures from a real retry-provenance defect: due-query must use last_attempt_endpoint, not ACK-overwritten last_endpoint. Loopback ACK tests must inject a test-only Path; production loopback remains excluded.
 - Next action is one consolidated Integration-only schema/test-fixture repair and exact-SHA rerun. No Production runtime or device action.
+
+
+## 4.15 BC-06C Integration closeout and promotion boundary（2026-12-27）
+
+- Governance event: GOV-2026-12-27-04; canonical technical evidence is in the G0/G1 audit §13 and Integration Peer×Path recovery architecture §15.
+- Integration code SHA 605b678505c031409d24fd06636c66c278ad7f26; Actions Run #4756 / ID 52054207601 completed successfully with all 12 jobs terminal (11 SUCCESS, APK build SKIPPED by change detection). Python 680 tests / 1 skipped / passed; Windows/Ubuntu simulators, Windows socket binding, Rescue2 reference models, RS/CH packages, Android E4 process/SQLite isolation, and dual-AVD direct UDP smoke passed.
+- BC-06C closes on Integration only. Runtime corrections cover interface-snapshot Path metadata and active outbox dispatch eligibility; schema rollback and route-version lifecycle have regression evidence.
+- Energy/resource review: no new thread, timer, poll, scan, socket, multicast lock or background worker; extra SQLite eligibility work is limited to dispatch calls and was not benchmarked. No near-zero-energy measurement claim.
+- Production runtime remains at efc1d93ea0cb409276efcf5757c15ccf315dd304; PR #17/#19 remain Draft/Open/Unmerged. No merge, deployment, device operation, or Production runtime change is authorized by this event.
+- Next dependent work is BC-06D RecoverySnapshot/CAS/final path-bound dispatch and requires separate explicit authorization.

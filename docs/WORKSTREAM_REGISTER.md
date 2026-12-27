@@ -1482,3 +1482,13 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - Main stale test categories: old lan_peers route-column assertions; sendto source anchors after path-bound ingress; missing send_datagram_on_path in AST test namespace; active-route fixtures that omit ingress Path/challenge; suspect/no-lease expectations; subprocess _record_peer/record_peer mismatch; loopback tests without test-only Path injection.
 - Real defect to fix: retry endpoint-change query reads last_endpoint, which ACK processing overwrites; use last_attempt_endpoint and separate ACK ingress provenance.
 - Next: one consolidated Integration-only BC-06C schema/test-fixture batch; exact-SHA Python and full Actions rerun. No Production runtime/device action.
+
+
+## 1316. BC-06C Integration closeout and promotion boundary — 2026-12-27
+
+- Integration code SHA 605b678505c031409d24fd06636c66c278ad7f26; Actions Run #4756 / ID 52054207601 completed success: 12 jobs terminal, 11 SUCCESS, APK build SKIPPED by change detection; Python 680 tests / 1 skipped / passed.
+- Windows socket binding, Ubuntu/Windows three-node simulators, Rescue2 reference models, RS/CH minimal packages, Android E4 process/SQLite isolation, and dual-AVD direct UDP topology smoke passed.
+- BC-06C status: complete on Integration only. Runtime fixes: interface snapshot address accepted by Path/challenge validation; active fixed-target loads exclude exhausted attempts and nondispatchable outbox states. Regression coverage includes schema rollback/business-row/cache preservation, future schema refusal, route-version A→B→A monotonicity, same-binding no-renewal and endpoint-change retry provenance.
+- No new production threads/timers/polling/scans/sockets/multicast locks/workers. Dispatch query work is not idle work; query cost is unmeasured. No wire protocol/schema version change.
+- Production runtime remains at efc1d93ea0cb409276efcf5757c15ccf315dd304; PR #17/#19 Draft/Open/Unmerged. No merge/deployment/device operation. OEM field and Armbian evidence remain outstanding.
+- Next: BC-06D RecoverySnapshot/CAS/final path-bound dispatch, subject to separate authorization. This section supersedes the BC-06C OPEN next-action in §1315; prior CI failures remain historical evidence.

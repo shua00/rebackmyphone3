@@ -358,3 +358,24 @@ This section supplements G0/G1 with exact implementation contracts, based on Int
 - Real UDP ACK timeouts used 127.0.0.1. The receiver logs show fragments durably stored but no ACK. Production Path enumeration intentionally excludes loopback, so the missing ingress Path is correctly rejected. Use a test-only loopback Path injection; do not weaken production.
 - A real code-contract defect remains: retry query uses overloaded last_endpoint even though mark_outgoing_attempt writes last_attempt_endpoint and ACK processing also writes last_endpoint. BC-06D must use attempt provenance for cooldown and keep ACK ingress separate from last_sent provenance.
 - These findings do not close the run. Re-run after one consolidated Integration-only fixture/schema batch and classify every residual failure from fresh logs. No Production runtime or device action.
+
+
+## 13. BC-06C Integration implementation closeout (2026-12-27)
+
+This section supersedes the earlier §12 triage's BC-06C remains open next-action status. Earlier failures remain historical evidence; final accepted code/test evidence is the exact-SHA Integration run below.
+
+- Integration tested code SHA: 605b678505c031409d24fd06636c66c278ad7f26; implementation/test commits: 270d8f30, 7e7d7659, 01070388, 605b6785.
+- Actions Run #4756 / ID 52054207601: completed success, 12 jobs terminal (11 success, APK build skipped by Android change detection). Python 680 tests / 1 skipped / all passed. Windows socket binding, cross-platform three-node simulation, Rescue2 reference models, RS/CH minimal packages, Android E4 process/SQLite isolation, and dual-AVD direct bidirectional UDP topology smoke passed.
+- Runtime corrections on Integration: _route_path_fields() accepts the actual interface snapshot's address as well as ingress receipt local_address; load_active_pending_targets() filters exhausted attempts and outbox states that are not dispatchable. The pre-existing last_attempt_endpoint due-query correction is now covered by endpoint-change retry tests.
+- Schema/lifecycle evidence: strict challenge/index checks, future schema-version refusal, atomic migration rollback and business-row/cache preservation, A→B→A route-version monotonicity, and no lease renewal from unauthenticated same-binding observation.
+- UDP listener tests inject loopback Path metadata only at the test seam and forward sendmsg; production loopback enumeration remains fail-closed. No wire protocol or schema-version change.
+
+### Resource and energy review
+
+No new production thread, timer, polling loop, scan, socket, multicast lock, or background worker was added. Path conversion is pure validation. The additional outbox join/filters run only on existing dispatch queries and create no idle wakeups or network traffic; query cost was not benchmarked. No measured near-zero-energy claim is made.
+
+### Production boundary
+
+- Production runtime remains at code baseline efc1d93ea0cb409276efcf5757c15ccf315dd304; BC-06C code is not promoted or merged. PR #17/#19 remain Draft/Open/Unmerged.
+- No deployment, server restart, APK installation, physical-device action, or Armbian smoke occurred. CI AVD evidence does not replace OEM field evidence.
+- BC-06C is complete on Integration. BC-06D (immutable RecoverySnapshot, CAS/revalidation, final path-bound dispatch) is the next dependent slice and requires separate authorization.
