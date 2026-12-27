@@ -659,7 +659,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             return
         message_id = str(envelope.get("message_id") or "")
         target = str(envelope.get("target_peer_id") or "")
-        active_route = peer_endpoint_matches(CHAT_DB, "chat.py", sender, addr[0], addr[1])
+        active_route = peer_endpoint_matches(CHAT_DB, "chat.py", sender, addr[0], addr[1], ingress_path=ingress_path)
         sent_endpoint_route = outgoing_ack_endpoint_matches(
             CHAT_DB, "chat.py", message_id, sender, addr[0], addr[1])
         if (target == PEER_NODE_ID and envelope.get("status") == "stored"
