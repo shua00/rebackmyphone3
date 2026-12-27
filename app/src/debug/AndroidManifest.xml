@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Debug-only permission for the dual-Guest instrumentation NetworkRequest. -->
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <application>
         <service
             android:name=".E4LocalProcessService"
