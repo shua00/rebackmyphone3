@@ -11,6 +11,7 @@ import android.util.Log;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
+import org.junit.Assume;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
@@ -42,7 +43,7 @@ public final class E2TapNetworkPathTest {
         String role = args.getString("e2Role", "");
         String ownIp = args.getString("e2OwnIp", "");
         String peerIp = args.getString("e2PeerIp", "");
-        assertTrue("e2Role must be sender or receiver",
+        Assume.assumeTrue("E2 TAP probe is invoked only by its dedicated workflow",
                 "sender".equals(role) || "receiver".equals(role));
         assertTrue("e2OwnIp is required", !ownIp.isEmpty());
         assertTrue("e2PeerIp is required", !peerIp.isEmpty());
