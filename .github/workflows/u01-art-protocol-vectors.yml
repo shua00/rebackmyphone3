@@ -105,10 +105,19 @@ jobs:
           emulator-boot-timeout: 240
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -cores 2 -memory 2048
           disable-animations: true
-          script: >-
-            gradle connectedDebugAndroidTest
-            -Pandroid.testInstrumentationRunnerArguments.class=com.example.devicefinder.U01ArtProtocolVectorTest
-            --stacktrace
+          script: |
+            set +e
+            gradle connectedDebugAndroidTest \
+              -Pandroid.testInstrumentationRunnerArguments.class=com.example.devicefinder.U01ArtProtocolVectorTest \
+              --stacktrace
+            test_status=$?
+            # Capture device-side diagnostics before android-emulator-runner tears
+            # down the guest; an instrumentation abort otherwise leaves no cause.
+            adb logcat -b all -d -v threadtime > "$RUNNER_TEMP/u01-api-${{ matrix.api-level }}-logcat.txt" 2>&1 || true
+            adb shell dumpsys package com.example.devicefinder > "$RUNNER_TEMP/u01-api-${{ matrix.api-level }}-app-package.txt" 2>&1 || true
+            adb shell dumpsys package com.example.devicefinder.test > "$RUNNER_TEMP/u01-api-${{ matrix.api-level }}-test-package.txt" 2>&1 || true
+            adb shell getprop > "$RUNNER_TEMP/u01-api-${{ matrix.api-level }}-getprop.txt" 2>&1 || true
+            exit "$test_status"
 
       - name: Require all U01 ART test cases in XML reports
         if: always() && steps.u01-art-tests.outcome == 'success'
@@ -156,3 +165,4 @@ jobs:
           path: |
             app/build/outputs/androidTest-results/connected/**
             app/build/reports/androidTests/connected/**
+            ${{ runner.temp }}/u01-api-${{ matrix.api-level }}-*.txt
