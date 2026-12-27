@@ -266,3 +266,9 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 #### Phase E E2 Run16 Guest reboot/ADB reconnect failure
 
 - Run16 #52124231836 FAILED; adb disable-verity succeeded, but after reboot emulator-5554 did not return within 300s; no second remount or file injection. Last bounded attempt is adb remount -R; stop current API30 AVD injection route if ADB still fails. Main record §15.18 / Workstream §1339.
+
+
+#### Phase E E2 Run17 remount -R reboot disconnect handling
+
+- Run17 #52125388692 FAILED after adb remount -R successfully configured OverlayFS and printed rebooting device, then returned 255; script exited before wait-for-device. No files pushed.
+- Commit 40dcb7f2d9291570ef51c6e40b15656912e317a3 tolerates nonzero only when rebooting device is explicitly logged, then requires reconnection and wait_boot. Run18 #52127650712 queued. Main record §15.18 / Workstream §1339.
