@@ -407,7 +407,9 @@ public final class LanP2pProtocol {
         List<String> keys = new ArrayList<>();
         Iterator<String> it = object.keys();
         while (it.hasNext()) keys.add(it.next());
-        Collections.sort(keys);
+        // Python json.dumps(sort_keys=True) orders Unicode code points; Java String.compareTo
+        // orders UTF-16 code units. Match Python explicitly for supplementary-plane keys.
+        Collections.sort(keys, LanP2pProtocol::compareUnicodeCodePoints);
         StringBuilder out = new StringBuilder("{");
         boolean first = true;
         for (String key : keys) {
@@ -416,6 +418,22 @@ public final class LanP2pProtocol {
             out.append(JSONObject.quote(key)).append(':').append(canonicalValue(object.get(key)));
         }
         return out.append('}').toString();
+    }
+
+    private static int compareUnicodeCodePoints(String left, String right) {
+        int leftOffset = 0;
+        int rightOffset = 0;
+        while (leftOffset < left.length() && rightOffset < right.length()) {
+            int leftCodePoint = left.codePointAt(leftOffset);
+            int rightCodePoint = right.codePointAt(rightOffset);
+            if (leftCodePoint != rightCodePoint) {
+                return Integer.compare(leftCodePoint, rightCodePoint);
+            }
+            leftOffset += Character.charCount(leftCodePoint);
+            rightOffset += Character.charCount(rightCodePoint);
+        }
+        if (leftOffset == left.length() && rightOffset == right.length()) return 0;
+        return leftOffset == left.length() ? -1 : 1;
     }
 
     private static String canonicalValue(Object value) throws Exception {
