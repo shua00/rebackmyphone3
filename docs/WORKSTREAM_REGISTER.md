@@ -1381,3 +1381,15 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **实现收益/成本：** 查明 QEMU 第二 NIC 到 Guest Kernel 的链路已通，定位到 Emulator 系统服务边界；增加 PoC Guest 诊断和文档。没有生产 Android runtime 改动；workflow 诊断增强需下一次 CI 才能验证。
 - **能耗/资源：** TAP/bridge/netns/DHCP 仅在 CI Host；不增加 APK 手机端常驻任务、轮询、扫描、Socket 或 Listener。无手机能耗测量，不声称近零能耗已测。
 - **非动作：** 无 E4 修改、无 Production 同步、PR merge、部署、APK安装、服务重启、Armbian或真机操作。
+
+
+## 1328. AVD Phase E E2 API 30 Automotive / AOSP 镜像可行性审计（2026-12-27）
+
+- **工作线/资产：** WS-AVD / AVD-PLATFORM-001；主记录 §15.7。
+- **审计结论：** AOSP Android 11.0.0_r5 SystemServer 以 `ro.kernel.qemu` 判断 Emulator，并在 Emulator 分支跳过 EthernetService，原因是避免干扰 QEMU SLIRP eth0。EthernetServiceImpl.start() 才会启动 EthernetTracker；当前 Guest 的 `dumpsys ethernet: Can't find service: ethernet` 与该源码行为一致。
+- **Automotive 镜像边界：** 官方文档确认存在 API30 Automotive x86_64 镜像，但没有证明其修改 emulator guard、启动 EthernetService，或支持 Wi-Fi/Netsim 与 Ethernet Network 并存。不能因 Automotive 名称/FEATURE_ETHERNET 推断 E2 可用。
+- **决策：** 不为原版 Automotive image 新建专门 CI 下载/双 Guest 试验；若未来已有镜像可用，只做一次只读 preflight（ro.kernel.qemu、dumpsys ethernet、features、connectivity），Ethernet Binder service 不存在即停止。自建 AOSP 镜像需改 SystemServer 启动条件并将 Ethernet iface regex 限定第二接口，理论可行但引入完整平台构建、framework patch、版本维护及非 stock 语义，成本暂不接受。真实 API30 硬件测试需另行授权，本轮未执行。
+- **证据状态：** E2 继续为 `E2_TAP_KERNEL_NIC_PRESENT / ANDROID11_EMULATOR_ETHERNET_SERVICE_ABSENT / NETWORK_BINDING_NOT_TESTED`；未触达 Network.bindSocket、双 Guest UDP 或 broadcast。Host relay、手工 IP、手动接口配置不算 LAN E2E。
+- **CI：** 诊断增强 SHA `7f026f44f8a6adc4525a0fbd7cd3822f9f62af94` 无可核验 Actions run；本轮未触发 CI，不能标记通过。
+- **成本/能耗：** 本轮只读审计，代码成本 0；无 AVD/手机常驻任务、polling、scan、timer、socket/listener 或能耗测量。未改 Production/E4/runtime，未下载镜像、构建 AOSP、安装 APK、部署、重启服务或操作真机/Armbian。
+- **依据：** AOSP Android 11 SystemServer https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-11.0.0_r5/services/java/com/android/server/SystemServer.java ; Android Automotive API30 image matrix https://developer.android.com/training/cars/testing/emulator
