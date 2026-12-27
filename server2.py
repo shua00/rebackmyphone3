@@ -1843,7 +1843,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
     if claim_result is None:
         return
     record_peer(CHAT_DEDUP_DB, "server2", sender, envelope.get("sender_peer_type", "unknown"),
-                envelope.get("service_id", ""), addr[0], addr[1], "suspect")
+                envelope.get("service_id", ""), addr[0], addr[1], "suspect", ingress_path=ingress_path)
     ack_packet = {"type": "chat.ack", "sender_peer_id": PEER_NODE_ID,
                   "sender_peer_type": "server2", "service_id": PEER_NODE_ID,
                   "target_peer_id": sender, "message_id": message_id, "status": "stored"}
