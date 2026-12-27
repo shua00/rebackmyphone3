@@ -1678,30 +1678,30 @@ def add_discovery_targets_for_peer(db_path, sender_scope, peer_id):
             _safe_close(conn)
 
 def remember_peer_challenge(db_path, receiver_scope, nonce, expected_peer_id="",
-                            expected_ip="", expected_port=0, ttl_seconds=5):
-    """Persist a short-lived nonce bound to an optional peer identity and UDP endpoint."""
+                            expected_ip="", expected_port=0, expected_path=None,
+                            ttl_seconds=5):
+    """Persist a nonce bound to the exact local Path used for the challenge."""
     if not db_path or not receiver_scope or not nonce:
         return False
+    path = _route_path_fields(expected_path)
+    if path is None:
+        return False
     try:
+        _ensure_peer_route_schema(db_path)
         now = time.time()
         conn = sqlite3.connect(db_path, timeout=10)
         try:
             conn.execute("PRAGMA busy_timeout=10000")
-            conn.execute("""CREATE TABLE IF NOT EXISTS lan_peer_challenges (
-                receiver_scope TEXT NOT NULL,
-                nonce TEXT NOT NULL,
-                expected_peer_id TEXT NOT NULL DEFAULT '',
-                expected_ip TEXT NOT NULL DEFAULT '',
-                expected_port INTEGER NOT NULL DEFAULT 0,
-                expires_at REAL NOT NULL,
-                PRIMARY KEY(receiver_scope, nonce)
-            )""")
             conn.execute("DELETE FROM lan_peer_challenges WHERE expires_at<=?", (now,))
             conn.execute("""INSERT OR REPLACE INTO lan_peer_challenges
-                (receiver_scope,nonce,expected_peer_id,expected_ip,expected_port,expires_at)
-                VALUES(?,?,?,?,?,?)""",
+                (receiver_scope,nonce,expected_peer_id,expected_ip,expected_port,
+                 expected_path_fingerprint,expected_interface_name,expected_interface_index,
+                 expected_local_address,expected_prefix_length,expires_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
                 (receiver_scope, str(nonce), str(expected_peer_id or ""),
                  str(expected_ip or ""), int(expected_port or 0),
+                 path["path_fingerprint"], path["interface_name"], path["interface_index"],
+                 path["local_address"], path["prefix_length"],
                  now + max(1.0, min(30.0, float(ttl_seconds)))))
             conn.commit()
             return True
@@ -1712,162 +1712,142 @@ def remember_peer_challenge(db_path, receiver_scope, nonce, expected_peer_id="",
 
 
 def complete_peer_challenge(db_path, receiver_scope, nonce, peer_id,
-                            endpoint_ip, endpoint_port, peer_type="unknown",
-                            service_id=""):
-    """Atomically consume a directed nonce and activate only its bound peer route."""
-    if (not db_path or not receiver_scope or not nonce or not peer_id
-            or not endpoint_ip or int(endpoint_port or 0) not in (8887, 8888, 8889, 8890)):
+                            peer_type, service_id, endpoint_ip, endpoint_port,
+                            ingress_path=None, lease_seconds=120):
+    """Activate/renew exactly one Peer×Path route after a matching challenge response."""
+    if not db_path or not receiver_scope or not nonce or not peer_id:
         return False
-    conn = None
+    path = _route_path_fields(ingress_path)
+    if path is None:
+        return False
     try:
+        endpoint_ip = str(ipaddress.IPv4Address(endpoint_ip))
+        endpoint_port = int(endpoint_port)
+        if endpoint_port not in (8887, 8888, 8889, 8890):
+            return False
+        _ensure_peer_route_schema(db_path)
         now = time.time()
         conn = sqlite3.connect(db_path, timeout=10)
-        conn.execute("PRAGMA busy_timeout=10000")
-        conn.execute("BEGIN IMMEDIATE")
-        conn.execute("""CREATE TABLE IF NOT EXISTS lan_peer_challenges (
-            receiver_scope TEXT NOT NULL,
-            nonce TEXT NOT NULL,
-            expected_peer_id TEXT NOT NULL DEFAULT '',
-            expected_ip TEXT NOT NULL DEFAULT '',
-            expected_port INTEGER NOT NULL DEFAULT 0,
-            expires_at REAL NOT NULL,
-            PRIMARY KEY(receiver_scope, nonce)
-        )""")
-        conn.execute("""CREATE TABLE IF NOT EXISTS lan_peers (
-            receiver_scope TEXT NOT NULL,
-            peer_id TEXT NOT NULL,
-            peer_type TEXT NOT NULL DEFAULT 'unknown',
-            service_id TEXT NOT NULL DEFAULT '',
-            protocol_version INTEGER NOT NULL DEFAULT 2,
-            capabilities TEXT NOT NULL DEFAULT '',
-            network_scope TEXT NOT NULL DEFAULT '',
-            endpoint_ip TEXT NOT NULL DEFAULT '',
-            endpoint_port INTEGER NOT NULL DEFAULT 0,
-            last_seen_at REAL NOT NULL DEFAULT 0,
-            last_verified_at REAL NOT NULL DEFAULT 0,
-            lease_expires_at REAL NOT NULL DEFAULT 0,
-            status TEXT NOT NULL DEFAULT 'suspect',
-            PRIMARY KEY(receiver_scope, peer_id)
-        )""")
-        row = conn.execute("""SELECT expected_peer_id,expected_ip,expected_port,expires_at
-            FROM lan_peer_challenges WHERE receiver_scope=? AND nonce=?""",
-            (receiver_scope, str(nonce))).fetchone()
-        if row is None:
-            _safe_rollback(conn)
-            return False
-        expected_peer_id, expected_ip, expected_port, expires_at = row
-        if (float(expires_at) <= now
-                or (expected_peer_id and str(expected_peer_id) != str(peer_id))
-                or (expected_ip and str(expected_ip) != str(endpoint_ip))
-                or (expected_port and int(expected_port) != int(endpoint_port))):
-            _safe_rollback(conn)
-            return False
-        # Validation, route activation, and directed nonce consumption share one
-        # write transaction. Concurrent replay cannot race between SELECT/DELETE.
-        conn.execute("""INSERT INTO lan_peers
-            (receiver_scope,peer_id,peer_type,service_id,protocol_version,
-             endpoint_ip,endpoint_port,last_seen_at,last_verified_at,lease_expires_at,status)
-            VALUES(?,?,?,?,2,?,?,?,?,?,'active')
-            ON CONFLICT(receiver_scope,peer_id) DO UPDATE SET
-                peer_type=excluded.peer_type,
-                service_id=excluded.service_id,
-                endpoint_ip=excluded.endpoint_ip,
-                endpoint_port=excluded.endpoint_port,
-                last_seen_at=excluded.last_seen_at,
-                last_verified_at=excluded.last_verified_at,
-                lease_expires_at=excluded.lease_expires_at,
-                status='active'""",
-            (receiver_scope, str(peer_id), peer_type or "unknown", service_id or "",
-             str(endpoint_ip), int(endpoint_port), now, now, now + 120.0))
-        if expected_peer_id:
-            conn.execute("DELETE FROM lan_peer_challenges WHERE receiver_scope=? AND nonce=?",
-                         (receiver_scope, str(nonce)))
-        conn.commit()
-        return True
-    except Exception:
-        if conn is not None:
-            try:
+        try:
+            conn.execute("PRAGMA busy_timeout=10000")
+            conn.execute("BEGIN IMMEDIATE")
+            challenge = conn.execute("""SELECT expected_peer_id,expected_ip,expected_port,
+                    expected_path_fingerprint,expected_interface_name,expected_interface_index,
+                    expected_local_address,expected_prefix_length,expires_at
+                FROM lan_peer_challenges WHERE receiver_scope=? AND nonce=?""",
+                (receiver_scope, str(nonce))).fetchone()
+            if challenge is None or float(challenge[8]) <= now:
                 _safe_rollback(conn)
-            except Exception:
-                pass
-        return False
-    finally:
-        if conn is not None:
+                return False
+            if (challenge[0] and challenge[0] != str(peer_id)) or (
+                    challenge[1] and challenge[1] != endpoint_ip) or (
+                    challenge[2] and int(challenge[2]) != endpoint_port):
+                _safe_rollback(conn)
+                return False
+            if (challenge[3] != path["path_fingerprint"]
+                    or challenge[4] != path["interface_name"]
+                    or int(challenge[5]) != path["interface_index"]
+                    or challenge[6] != path["local_address"]
+                    or int(challenge[7]) != path["prefix_length"]):
+                _safe_rollback(conn)
+                return False
+            conn.execute("""INSERT INTO lan_peers
+                (receiver_scope,peer_id,peer_type,service_id,protocol_version,
+                 first_seen_at,last_seen_at)
+                VALUES(?,?,?,?,2,?,?)
+                ON CONFLICT(receiver_scope,peer_id) DO UPDATE SET
+                    peer_type=excluded.peer_type,service_id=excluded.service_id,
+                    last_seen_at=excluded.last_seen_at""",
+                (receiver_scope, str(peer_id), peer_type or "unknown",
+                 service_id or "", now, now))
+            current = conn.execute("""SELECT route_version FROM lan_peer_routes
+                WHERE receiver_scope=? AND peer_id=? AND path_fingerprint=?""",
+                (receiver_scope, str(peer_id), path["path_fingerprint"])).fetchone()
+            next_version = int(current[0]) + 1 if current else 1
+            conn.execute("""INSERT INTO lan_peer_routes
+                (receiver_scope,peer_id,path_fingerprint,interface_name,interface_index,
+                 local_address,prefix_length,endpoint_ip,endpoint_port,status,last_seen_at,
+                 last_verified_at,lease_expires_at,route_version)
+                VALUES(?,?,?,?,?,?,?,?,?,'active',?,?,?,?)
+                ON CONFLICT(receiver_scope,peer_id,path_fingerprint) DO UPDATE SET
+                    interface_name=excluded.interface_name,
+                    interface_index=excluded.interface_index,
+                    local_address=excluded.local_address,
+                    prefix_length=excluded.prefix_length,
+                    endpoint_ip=excluded.endpoint_ip,endpoint_port=excluded.endpoint_port,
+                    status='active',last_seen_at=excluded.last_seen_at,
+                    last_verified_at=excluded.last_verified_at,
+                    lease_expires_at=excluded.lease_expires_at,
+                    route_version=excluded.route_version""",
+                (receiver_scope, str(peer_id), path["path_fingerprint"],
+                 path["interface_name"], path["interface_index"], path["local_address"],
+                 path["prefix_length"], endpoint_ip, endpoint_port, now, now,
+                 now + max(5.0, min(600.0, float(lease_seconds))), next_version))
+            # Broadcast challenges can collect several peers on the same Path. Directed
+            # challenges are bound to one identity and are single-use.
+            if challenge[0]:
+                conn.execute("DELETE FROM lan_peer_challenges WHERE receiver_scope=? AND nonce=?",
+                             (receiver_scope, str(nonce)))
+            conn.commit()
+            return True
+        finally:
             _safe_close(conn)
+    except Exception:
+        return False
 
 
 def send_directed_peer_challenge(sock, db_path, receiver_scope, sender_peer_id,
-                                 sender_peer_type, service_id, secret, listen_port,
-                                 target_peer_id, target_ip, target_port, ttl_seconds=5):
-    """Challenge one observed route; only its matching reply can activate it."""
-    import uuid
-    if (sock is None or not target_peer_id or not target_ip
-            or int(target_port or 0) not in (8887, 8888, 8889, 8890)):
+                                 target_peer_id, target_ip, target_port, ingress_path=None,
+                                 ttl_seconds=5):
+    """Send a nonce challenge on the exact Path where the target was observed."""
+    if not ingress_path:
         return False
     nonce = uuid.uuid4().hex
-    if not remember_peer_challenge(db_path, receiver_scope, nonce,
-                                   target_peer_id, target_ip, target_port, ttl_seconds):
+    if not remember_peer_challenge(
+            db_path, receiver_scope, nonce, target_peer_id, target_ip, target_port,
+            expected_path=ingress_path, ttl_seconds=ttl_seconds):
         return False
-    packet = {
-        "type": "peer.hello",
-        "sender_peer_id": str(sender_peer_id),
-        "sender_peer_type": str(sender_peer_type or "unknown"),
-        "service_id": str(service_id),
+    packet = encode_packet({
+        "type": "peer.challenge",
+        "peer_id": str(sender_peer_id),
         "nonce": nonce,
-        "listen_port": int(listen_port),
-        "network_scope": "",
-        "capabilities": ["chat.text", "chat.ack"],
-        "challenge_only": True,
-    }
+    })
     try:
-        sock.sendto(encode_packet(packet, secret), (str(target_ip), int(target_port)))
+        send_datagram_on_path(sock, packet, (str(target_ip), int(target_port)), ingress_path)
         return True
     except Exception:
         return False
 
 
 def send_startup_peer_beacon(sock, peer_id, peer_type, service_id, secret,
-                             listen_port, target_ports, broadcast_addresses=None,
-                             db_path=None, receiver_scope=None):
-    """Send one authenticated HELLO burst after a service listener binds; no background scanner."""
-    import uuid
-    if sock is None or not peer_id or not service_id:
+                             interface_paths=None, db_path=None, receiver_scope=None,
+                             target_ports=(8888, 8889)):
+    """Broadcast one independently challenged HELLO on each exact local IPv4 Path."""
+    paths = tuple(interface_paths or ())
+    ports = tuple(sorted({int(port) for port in target_ports if int(port) > 0}))
+    if not sock or not peer_id or not secret or not paths or not ports:
         return 0
-    ports = sorted(set(int(port) for port in (target_ports or [])
-                       if 1 <= int(port) <= 65535))
-    addresses = list(dict.fromkeys(
-        str(address) for address in (broadcast_addresses or ["255.255.255.255"]) if address
-    ))
-    if not ports or not addresses:
-        return 0
-    nonce = uuid.uuid4().hex
-    packet = {
-        "type": "peer.hello",
-        "sender_peer_id": str(peer_id),
-        "sender_peer_type": str(peer_type or "unknown"),
-        "service_id": str(service_id),
-        "nonce": nonce,
-        "listen_port": int(listen_port),
-        "network_scope": "",
-        "capabilities": ["chat.text", "chat.ack"],
-        "challenge_only": False,
-    }
-    try:
-        raw = encode_packet(packet, secret)
-    except Exception:
-        return 0
-    # A peer.ack can activate a route only if its nonce was durably recorded.
-    # Never emit a challenge that this process cannot later authenticate.
-    if db_path and receiver_scope:
-        if not remember_peer_challenge(db_path, receiver_scope, nonce, ttl_seconds=5):
-            return 0
     sent = 0
-    for address in addresses:
+    for path in paths:
+        broadcast = getattr(path, "broadcast_address", None)
+        if not broadcast or not _route_path_fields(path):
+            continue
+        nonce = uuid.uuid4().hex
+        if db_path and receiver_scope and not remember_peer_challenge(
+                db_path, receiver_scope, nonce, expected_path=path, ttl_seconds=5):
+            continue
+        packet = encode_packet({
+            "type": "peer.hello",
+            "peer_id": str(peer_id),
+            "peer_type": str(peer_type or "unknown"),
+            "service_id": str(service_id or ""),
+            "nonce": nonce,
+        }, secret)
         for port in ports:
             try:
-                sock.sendto(raw, (address, port))
+                send_datagram_on_path(sock, packet, (str(broadcast), int(port)), path)
                 sent += 1
-            except OSError:
+            except Exception:
                 continue
     return sent
 
