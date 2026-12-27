@@ -1243,3 +1243,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - Energy review: no new threads/timers/polling/scans/sockets/multicast locks; SQL eligibility work occurs only on existing dispatch calls. Query cost not benchmarked; no battery claim. Production loopback enumeration remains unchanged.
 - Production code baseline remains efc1d93ea0cb409276efcf5757c15ccf315dd304; PR #17/#19 remain Draft/Open/Unmerged. No deployment or OEM/Armbian field test in this batch.
 - Next: BC-06D RecoverySnapshot/CAS/final path-bound dispatch, subject to separate authorization. Historical Run #4749/#4753–#4755 failure entries remain as evidence; this section supersedes their BC-06C OPEN next-action status.
+
+
+## 1317. BC-06D design audit and implementation-readiness — 2026-12-27
+
+- Status: DESIGN AUDIT / PREPARATION ONLY; runtime implementation NOT STARTED.
+- Audited runtime SHA 605b678505c031409d24fd06636c66c278ad7f26; Integration docs head e51b108a7b442f9d33dcdd732f36ec23a3910dec.
+- Confirmed: mutable/incoherent loaders; Path token dropped by service wrappers; fallback_addr remains; no final Route/target CAS; send_outgoing_packet() uses sendto(); Path-token columns have no runtime readers/writers; fragments lack one max-eight BEGIN IMMEDIATE flight; ACK prevalidation/persistence are split and not ingress-Path-bound; explicit-interface discovery egress uses sendto().
+- Provenance correction: record_outgoing_fragment_ack() writes last_ack_at/last_endpoint, not last_sent_endpoint. record_successful_send_endpoint() writes endpoint-only last_sent_endpoint.
+- Recommended frozen one-target RecoverySnapshot from a side-effect-free coherent read; final BEGIN IMMEDIATE exact Route/Path/lease/Outbox/target/backoff/latest-bitmap revalidation; one retry charge per max-eight flight; Path-bound send_datagram_on_path() for unicast and explicit-interface broadcast; no endpoint/sendto fallback.
+- Blocking: single-slot last_sent_* cannot prove late ACKs for multiple outstanding fragments across Paths. Recommend a narrow per-fragment egress-evidence ledger with bounded retention; otherwise explicitly accept latest-binding-only ACK semantics and benign retransmission. Full matrix in architecture §16.
+- No code/schema/wire/Production/device change. Implementation requires evidence decision and separate start confirmation.

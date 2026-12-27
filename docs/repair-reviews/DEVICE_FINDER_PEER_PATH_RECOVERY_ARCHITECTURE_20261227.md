@@ -424,3 +424,48 @@ Do not modify Production runtime, wire protocol, worker lifecycle, discovery pol
 - Production runtime remains at code baseline efc1d93ea0cb409276efcf5757c15ccf315dd304; no BC-06C code was promoted, no deployment or physical-device operation occurred, and PR #17/#19 remain Draft/Open/Unmerged.
 - CI AVD evidence does not replace OEM field evidence. ZTE/Note8/Redmi field verification and Armbian final smoke remain separate and were not performed in this batch.
 - BC-06C is closed on Integration. The next dependent slice is BC-06D: immutable RecoverySnapshot, CAS/revalidation, and final path-bound dispatch. It requires its own implementation authorization; do not infer authorization from this closeout.
+
+
+## 16. BC-06D first implementation-readiness audit (2026-12-27)
+
+**Design audit / preparation only. No runtime implementation or schema change has been made.**
+
+Audited Integration runtime SHA: 605b678505c031409d24fd06636c66c278ad7f26. Integration docs head: e51b108a7b442f9d33dcdd732f36ec23a3910dec.
+
+### Confirmed gaps
+
+1. No immutable RecoverySnapshot exists. Route-aware loaders return mutable dictionaries from separate reads. load_pending_outgoing_for_peer() also mutates/finalizes expired discovery windows while acting as a loader.
+2. All three service wrappers discard the route token and pass endpoint tuples to send_outgoing_packet()/send_outgoing_fragment_window(). _advance_v2_fragment_windows() may substitute fallback_addr.
+3. mark_outgoing_attempt() commits separately and validates attempt/backoff plus Outbox state, but not exact Peer×Path token, endpoint, Path metadata or lease. There is no final Route/target CAS.
+4. send_outgoing_packet() still calls sock.sendto(); record_successful_send_endpoint() writes only last_sent_endpoint after that call. Existing send_datagram_on_path() is available and validates interface index/name and Path fingerprint for Linux sendmsg / Windows WSASendMsg, but fixed-target sends do not use it. Four Path-token columns are schema-only; runtime has no readers/writers for them.
+5. send_outgoing_fragment_window() sends each fragment through a separate send_outgoing_packet() call. There is no single BEGIN IMMEDIATE transaction for one maximum-eight flight, no one-attempt-per-flight atomicity, and no latest ACK bitmap re-read under final authorization.
+6. ACK prevalidation and persistence are separate. Service handlers accept active_route OR endpoint-only sent_endpoint_route before a separate ACK mutation. The sent-evidence check has no ingress_path argument; active route alone can currently satisfy the check without proving this message/fragment was sent on that Path.
+7. send_discovery_fragment_window() and send_broadcast_packet_with_retries() still use ordinary sendto() over endpoint tuples. Discovery is not fixed-target Route authorization, but explicit interface broadcasts still need Path-bound egress.
+
+### Corrected provenance description
+
+The earlier §13.3 statement that record_outgoing_fragment_ack() writes last_sent_endpoint is stale. Current code writes last_ack_at/last_endpoint; first-discovery admission also writes last_endpoint, not last_sent_endpoint. record_successful_send_endpoint() writes endpoint-only last_sent_endpoint after sendto(). The four last_attempt/last_sent Path token columns are declared/migrated/validated by schema code but are not consumed by runtime.
+
+### Recommended RecoverySnapshot / final dispatcher
+
+Use one frozen, bounded snapshot per (sender_scope, message_id, peer_id), containing immutable message identity/body/timestamp; exact Route token (scope, peer, fingerprint, version, endpoint, interface name/index, local address, prefix and lease expiry); an IPv4InterfacePath reconstructed from those exact fields; Outbox/target status; attempt/backoff facts; fragment count/ACK bitmap; and a diagnostic snapshot timestamp. The timestamp itself never grants send authorization.
+
+Candidate loading must read Outbox + target + exact Route in one side-effect-free read transaction. Discovery-window settlement remains a separate lifecycle mutation.
+
+The final dispatcher receives that immutable snapshot plus already encoded short bytes or prebuilt fragments. It acquires the existing socket send lock before BEGIN IMMEDIATE, then re-reads and validates exact Route token/all Path fields/endpoint, active+verified+unexpired lease, Outbox and target eligibility, latest attempt/backoff, and latest fragment bitmap. Changed ACK bitmap is re-evaluated from durable state; an ACKed/terminal target is not sent. A competing retry dispatcher must lose the atomic attempt admission. Consume at most one retry attempt per maximum-eight flight; ACK-driven continuation consumes none but still requires exact Route authorization. Send at most the current missing portion of one eight-fragment window using send_datagram_on_path() on the exact snapshot Path. Persist successful-send evidence only after OS send success. On Path-bound failure, stop the flight, retain attempt and earlier successes, do not record failed send, and never fall back to sendto(). Commit before releasing authorization.
+
+Encoding, interface enumeration, sleeps and retry delay remain outside the transaction. No new locks/workers are required. Measure maximum/p95 SQLite writer hold, ACK wait and Route-update wait on Windows/Linux.
+
+### Blocking design clarification: multi-Path historical ACK evidence
+
+The four existing last_sent_* fields are single-slot. They cannot represent multiple outstanding fragments successfully sent over different local Paths/endpoints. complete_peer_challenge() increments route_version on each successful verification, including same-Path renewal, so retention/aggregation must be explicit.
+
+The prior contract requires late ACKs to remain valid after the original Route is no longer active. A single last_sent_endpoint plus current-route check cannot prove this for multiple outstanding Paths; accepting any active route is too permissive.
+
+**Recommendation:** a narrowly scoped durable Outbox send-evidence ledger, not a Peer/Route registry, keyed by message + recipient + fragment identity + successful local Path/endpoint binding, storing the authorizing route version and local Path metadata. Fragment ACK matches its index, remote endpoint and OS-derived ingress Path to evidence for that fragment; final ACK matches successful evidence for that message/recipient. Discovery ACK admission is stored separately and never counts as unicast egress. Evidence retention/removal must be bounded and tied to ACK/terminal message lifecycle. The exact table and retention rule require approval before implementation. If rejected, explicitly accept latest-binding-only ACK authorization and possible benign late-ACK retransmission; do not claim a single slot satisfies multi-Path history.
+
+### Required tests and resource boundary
+
+Test snapshot immutability/coherent read; every route/path/version/endpoint/lease mismatch; ACK/terminal/backoff races; same-snapshot concurrent dispatch; Path A failure then fresh verified Path B only; short/long initial/recovery/continuation/completion across all three services; one max-eight transaction/one retry charge; partial send failure; ACK arriving during flight; discovery admission separation; Path-bound explicit broadcast; Linux/Windows socket path; SQLite lock/ACK/Route wait distributions and commit failure after send.
+
+No new polling, timer, worker, listener, socket, multicast/wake lock or scan. Work remains demand-driven; measure bounded transaction latency. No battery/near-zero-energy claim. BC-06D implementation is NOT STARTED pending the evidence decision and separate implementation-start confirmation.
