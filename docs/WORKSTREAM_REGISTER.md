@@ -1461,3 +1461,14 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - **Blocking findings:** Android exact RouteBinding final check and route mutation must share Path Write Gate; Python fixed-target unicast must use current route token + path-bound send; ACK source must not write last-sent provenance.
 - **Resource observations:** Python per-datagram interface enumeration is active traffic cost; 1-second worker Event waits are idle-wakeup cost tracked by BC-07B. No physical energy measurement.
 - **Next:** reconcile BC-06C/D/E contracts against the report, then resume BC-06C. No Stage-0 exit, protocol change, Production runtime change, PR merge, deployment or device action is implied.
+
+## 1314. BC-06 cross-module contract calibration（2026-12-27）
+
+- Decision/Audit: DEC-20261227-001 / ARCH-G0G1-20261227-01; governance event GOV-2026-12-27-02.
+- Canonical detailed contract: Integration docs/repair-reviews/DEVICE_FINDER_PEER_PATH_RECOVERY_ARCHITECTURE_20261227.md §13; Production G0/G1 audit §11.
+- Android: exact RouteBinding + expiry check inside existing Path Gate; route publish/suppression under Path Write Gate; pure Registry reads.
+- Python: reuse existing target Path-token columns; cover all initial/recovery/continuation fixed-target send paths in server2/rescue2/chat; remove endpoint-only and fallback_addr authorization; use path-bound UDP send. Broadcast egress also binds explicit local Path but remains separate from unicast Route authorization.
+- ACK: split ACK ingress provenance from local successful-send evidence; preserve first-window broadcast ACK admission.
+- Transaction: retain max-eight-fragment bounded BEGIN IMMEDIATE flight as current baseline; measure lock/ACK latency before a separate revision.
+- BC-06C remains OPEN. Schema validator/test gaps and exact-SHA Run #4749 failures are documented; no tests/CI run in this calibration.
+- WS-ARCH remains PAUSED under the full Stage-0 → Design Freeze → Implementation gate. No runtime code or Production promotion.

@@ -2740,3 +2740,13 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - **BC-06 note:** the schema slice remains open. Reconcile Gate/route-token contracts and the bounded 8-fragment transaction/ACK-blocking tradeoff before continuing BC-06C/D implementation.
 - **No execution side effects:** this review changed no runtime code, tests, workflow, schema, PR status, Production promotion, deployment, APK, service or device state. No tests or CI were run as part of the audit.
 - **Authorization boundary:** this documentation record does not authorize Production runtime promotion, PR merge/closure, deployment, APK installation, service restart or physical-device operation.
+
+## 4.13 BC-06 cross-module contract calibration（2026-12-27）
+
+- Decision: DEC-20261227-001；Governance event: GOV-2026-12-27-02；Audit: ARCH-G0G1-20261227-01。
+- Android exact Peer×Path RouteBinding validation and route authorization mutations must share the existing Path Gate; Registry reads become side-effect-free.
+- Python fixed-target sends in all three services must consume the existing route token and local Path metadata; no endpoint-only or fallback_addr authorization. Existing target token columns are reused.
+- ACK ingress provenance is distinct from successful local send provenance. Initial broadcast ACK admission remains bounded and cannot authorize unicast.
+- Keep the approved bounded maximum-eight-fragment SQLite authorization flight; measure lock/ACK latency before any transaction-boundary revision.
+- BC-06C schema tests still need NOT NULL/index/migration rollback/cache/business-data preservation coverage. BC-06C remains OPEN; Run #4749 failure evidence unchanged.
+- No runtime implementation, CI, device action or Production promotion is authorized by this documentation event.
