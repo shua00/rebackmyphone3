@@ -392,3 +392,17 @@ Correction to older §13.3: record_outgoing_fragment_ack() writes last_ack_at/la
 Recommended: frozen one-target RecoverySnapshot from a side-effect-free coherent read; final BEGIN IMMEDIATE exact Route/Path/lease/Outbox/target/backoff/bitmap CAS; one retry charge per max-eight flight; all fixed-target and explicit-interface discovery egress through send_datagram_on_path(); no endpoint or sendto fallback.
 
 **Decision resolved by user approval (GOV-2026-12-27-06):** retain the latest-successful-egress single slot; do not add a historical egress-evidence ledger/table. For a known fixed target, ACK acceptance requires authenticated sender endpoint + OS-derived ingress Path fingerprint to match the latest successful-egress slot. If a later successful send on Path B overwrites Path A, a late A ACK is rejected and remaining fragments may be benignly retransmitted through a fresh current route. A failed datagram does not overwrite the slot; earlier successful datagrams in a partially failed flight remain the latest slot. ACK-ingress, attempt and successful-egress provenance remain separate. BC-06D runtime was subsequently implemented and verified on Integration tested head `ee304613713c42d6e55be67a2cb1104f21b3dde9`, Run #4765 / ID `52060577896`; see Integration architecture §16.6. Production runtime remains unmodified.
+
+
+## 15. BC-06E Android final RouteBinding Gate source audit (2026-12-27)
+
+Canonical source audit and test matrix: Integration `docs/repair-reviews/DEVICE_FINDER_PEER_PATH_RECOVERY_ARCHITECTURE_20261227.md` §16.7; Integration HEAD `3f9ca7dc75e7fdcb297ae166c846c77eaf22207b`.
+
+- Current `LanChatPathDatagramSender` carries only `LanChatDispatchContext` + packet. Path/Listener checks are inside Path Gate, but exact Peer×Path RouteBinding is absent from the final send.
+- `isCurrentLanChatTargetBinding()` is a pre-gate check; its non-null branch does not compare intended peer or endpoint and does not reject dispatch suppression. Route expiry is not checked by `isCurrentBinding()` / `isDispatchEligible()`.
+- `recordVerifiedPeer()` route publication and `recordDispatchFailure()` suppression are outside Path Write Gate. Registry lookup methods prune stale/expired routes while reading. A cached endpoint path can reach unicast without carrying the exact captured RouteBinding.
+- Required design reuses the existing Path Read/Write Gate and Registry monitor; no second gate or route registry. Exact binding, intended peer, packet endpoint, listener/socket/generation/PathVersion/Owner, suppression and lease deadline are validated immediately before send. Mutations use Path Write Gate; reads are side-effect-free; missing binding is challenge-only.
+- Preserve target ACK gate and ACK ingress receipt semantics. Lock order: target ACK gate → Path Gate → Registry monitor; mutation: Path Gate → Registry monitor.
+- Current `markAttempt()` is before final Path Gate; stale-route rejection after reservation may consume an attempt without a datagram. Keep SQLite outside Path Gate; compensation is a separate design decision.
+- Existing tests cover listener replacement, route identity, ACK receipt retirement and real Path-A→Path-B fallback, but not same-listener Route A→B vs final-send barriers, exact peer/endpoint mismatch at the sender, expiry/suppression at the final gate, or read purity.
+- No runtime/test/schema/wire/Production/PR/APK/device change in this audit. BC-06E implementation awaits separate explicit authorization; BC-06F/U28 remain open.
