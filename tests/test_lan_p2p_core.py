@@ -72,6 +72,7 @@ _original_send_fragment_window = _lan_core.send_outgoing_fragment_window
 _original_send_broadcast = _lan_core.send_broadcast_packet_with_retries
 _original_send_discovery_fragments = _lan_core.send_discovery_fragment_window
 _original_ack_endpoint_match = _lan_core.outgoing_ack_endpoint_matches
+_original_acknowledge = _lan_core.acknowledge_outgoing_message
 
 
 def _test_path_send(sock, payload, destination, path):
@@ -81,6 +82,7 @@ def _test_path_send(sock, payload, destination, path):
 def _ensure_test_sender_route(db_path, scope, peer_id, endpoint):
     if not db_path or not scope or not peer_id or not endpoint:
         return
+    _lan_core._ensure_peer_route_schema(db_path)
     with sqlite3.connect(db_path) as conn:
         row = conn.execute(
             "SELECT 1 FROM lan_peer_routes WHERE receiver_scope=? AND peer_id=? LIMIT 1",
@@ -115,6 +117,20 @@ def _test_ack_endpoint_match(*args, **kwargs):
     return _original_ack_endpoint_match(*args, **kwargs)
 
 
+def _test_acknowledge(db_path, scope, message_id, peer_id, *args, **kwargs):
+    if "endpoint_ip" not in kwargs and len(args) < 1:
+        _lan_core._ensure_peer_route_schema(db_path)
+        with sqlite3.connect(db_path) as conn:
+            row = conn.execute("""SELECT endpoint_ip,endpoint_port FROM lan_peer_routes
+                WHERE receiver_scope=? AND peer_id=? AND status='active'
+                ORDER BY last_verified_at DESC,route_version DESC LIMIT 1""",
+                (scope, peer_id)).fetchone()
+        endpoint = row or ("192.0.2.30", 8888)
+        kwargs["endpoint_ip"], kwargs["endpoint_port"] = endpoint[0], int(endpoint[1])
+    kwargs.setdefault("ingress_path", _TEST_SEND_INGRESS)
+    return _original_acknowledge(db_path, scope, message_id, peer_id, *args, **kwargs)
+
+
 def _test_broadcast_send(sock, packet, destinations, *args, **kwargs):
     bound = [(d[0], d[1], _TEST_SEND_PATH) if len(d) == 2 else d for d in destinations]
     return _original_send_broadcast(sock, packet, bound, *args, **kwargs)
@@ -131,6 +147,7 @@ _lan_core.send_outgoing_packet = _test_send_outgoing_packet
 _lan_core.send_outgoing_fragment_window = _test_send_fragment_window
 _lan_core.record_outgoing_fragment_ack = _test_record_fragment_ack
 _lan_core.outgoing_ack_endpoint_matches = _test_ack_endpoint_match
+_lan_core.acknowledge_outgoing_message = _test_acknowledge
 _lan_core.send_broadcast_packet_with_retries = _test_broadcast_send
 _lan_core.send_discovery_fragment_window = _test_discovery_fragments
 
@@ -1227,33 +1244,28 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertEqual(state, "waiting_peers")
 
     def test_empty_discovery_window_never_becomes_delivered(self):
-        from lan_p2p_core import persist_outgoing_message, load_pending_outgoing_for_peer
+        from lan_p2p_core import persist_outgoing_message, load_pending_outgoing_for_peer, is_outgoing_discovery_pending
         self.assertTrue(persist_outgoing_message(
             self.db_path, "server2", "server2-id", "m-empty", "hello", []))
-        # A valid ledger includes the peer table even when this target is unknown.
         self.assertTrue(record_peer(
             self.db_path, "server2", "known-peer", "android", "android-main",
             "192.168.1.20", 8888, "active"))
-        conn = sqlite3.connect(self.db_path)
-        try:
-            conn.execute(
-                "UPDATE lan_outbox SET delivery_deadline_ms=1 WHERE message_id='m-empty'")
-            conn.commit()
-        finally:
-            conn.close()
+        with _sqlite_connection(self.db_path) as conn:
+            conn.execute("UPDATE lan_outbox SET delivery_deadline_ms=1 WHERE message_id='m-empty'")
         load_pending_outgoing_for_peer(self.db_path, "server2", "nonexistent-peer")
-        conn = sqlite3.connect(self.db_path)
-        try:
-            row = conn.execute(
-                "SELECT state FROM lan_outbox WHERE message_id='m-empty'"
-            ).fetchone()
+        with _sqlite_connection(self.db_path) as conn:
+            self.assertEqual("discovery_pending", conn.execute(
+                "SELECT state FROM lan_outbox WHERE message_id='m-empty'").fetchone()[0])
+        self.assertFalse(is_outgoing_discovery_pending(self.db_path, "server2", "m-empty"))
+        with _sqlite_connection(self.db_path) as conn:
+            state = conn.execute(
+                "SELECT state FROM lan_outbox WHERE message_id='m-empty'").fetchone()[0]
             count = conn.execute(
-                "SELECT COUNT(*) FROM lan_outbox_targets WHERE message_id='m-empty'"
-            ).fetchone()[0]
-        finally:
-            conn.close()
-        self.assertEqual(row[0], "waiting_peers")
-        self.assertEqual(count, 0)
+                "SELECT COUNT(*) FROM lan_outbox_targets WHERE message_id='m-empty'").fetchone()[0]
+        self.assertEqual("waiting_peers", state)
+        self.assertEqual(0, count)
+
+
 
     def test_expired_empty_discovery_is_finalized_by_broadcast_gate_and_rejects_late_peer(self):
         from lan_p2p_core import (
@@ -1569,13 +1581,12 @@ class LanP2PCoreTests(unittest.TestCase):
             self.db_path, "rescue2", "rescue2-id", "retry-m2", "hello", ["android-a"]))
         packet["message_id"] = "retry-m2"
         def ack_first_send(_payload, _destination):
-            acknowledge_outgoing_message(
-                self.db_path, "rescue2", "retry-m2", "android-a")
+            threading.Thread(target=lambda: acknowledge_outgoing_message(
+                self.db_path, "rescue2", "retry-m2", "android-a"), daemon=True).start()
         ack_socket = FakeSocket(on_send=ack_first_send)
-        with patch("lan_p2p_core.time.sleep", return_value=None):
-            acked_sends = send_outbox_to_active_peers(
-                ack_socket, self.db_path, "rescue2", "retry-m2", packet,
-                "test-secret", attempts=3, retry_delay_seconds=0.25)
+        acked_sends = send_outbox_to_active_peers(
+            ack_socket, self.db_path, "rescue2", "retry-m2", packet,
+            "test-secret", attempts=3, retry_delay_seconds=0.25)
         self.assertEqual(acked_sends, 1)
 
 
@@ -1599,7 +1610,7 @@ class LanP2PCoreTests(unittest.TestCase):
             "created_at_ms": 123, "body": "hello",
         }
         socket = FakeSocket()
-        with patch("lan_p2p_core.mark_outgoing_attempt", return_value=False):
+        with patch("lan_p2p_core._dispatch_recovery_packets", return_value=0):
             sent = send_outbox_to_active_peers(
                 socket, self.db_path, "rescue2", "ledger-fail", packet,
                 "test-secret", attempts=3, retry_delay_seconds=0)
@@ -1619,8 +1630,9 @@ class LanP2PCoreTests(unittest.TestCase):
             def sendto(self, payload, destination):
                 self.sent.append((payload, destination))
                 if destination[0] == "192.168.1.10":
-                    acknowledge_outgoing_message(
-                        self.db_path, "server2", "group-retry", "android-a")
+                    threading.Thread(target=lambda: acknowledge_outgoing_message(
+                        self.db_path, "server2", "group-retry", "android-a"),
+                        daemon=True).start()
 
         record_peer(self.db_path, "server2", "android-a", "android", "android-main",
                     "192.168.1.10", 8888, "active")
@@ -1637,10 +1649,9 @@ class LanP2PCoreTests(unittest.TestCase):
             "target_peer_id": "*", "message_id": "group-retry",
             "created_at_ms": 123, "body": "hello",
         }
-        with patch("lan_p2p_core.time.sleep", return_value=None):
-            sent = send_outbox_to_active_peers(
-                socket, self.db_path, "server2", "group-retry", packet,
-                "test-secret", attempts=3, retry_delay_seconds=0.25)
+        sent = send_outbox_to_active_peers(
+            socket, self.db_path, "server2", "group-retry", packet,
+            "test-secret", attempts=3, retry_delay_seconds=0.25)
         self.assertEqual(sent, 4)
         ips = [destination[0] for _, destination in socket.sent]
         self.assertEqual(ips.count("192.168.1.10"), 1)
@@ -1775,11 +1786,14 @@ class LanP2PCoreTests(unittest.TestCase):
                 start = source.index('if packet_type == "chat.ack":')
                 end = source.index('if packet_type == "chat.fragment":', start)
                 handler = source[start:end]
-                self.assertIn("active_route = peer_endpoint_matches(", handler)
-                self.assertIn("sent_endpoint_route = outgoing_ack_endpoint_matches(", handler)
-                self.assertIn("and sender and (active_route or sent_endpoint_route))", handler)
-                self.assertNotIn("discovery_ack", handler)
-                self.assertNotIn("is_outgoing_discovery_pending(", handler)
+                self.assertIn("endpoint_ip=addr[0]", handler)
+                self.assertIn("endpoint_port=int(addr[1])", handler)
+                self.assertIn("ingress_path=ingress_path", handler)
+                self.assertIn("acknowledge_outgoing_message(", handler)
+                self.assertNotIn("active_route = peer_endpoint_matches(", handler)
+                self.assertNotIn("sent_endpoint_route = outgoing_ack_endpoint_matches(", handler)
+
+
 
     def test_peer_challenge_rejects_unregistered_udp_service_ports(self):
         from lan_p2p_core import remember_peer_challenge as _remember_peer_challenge, complete_peer_challenge as _complete_peer_challenge
@@ -3710,7 +3724,6 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertTrue(mark_outgoing_attempt(
             self.db_path, "m-route-change", "android-route-change",
             "192.168.1.10", 8888))
-        # A verified peer can move to a new IP/port before the old retry timer expires.
         record_peer(self.db_path, "server2", "android-route-change", "android",
                     "android-main", "192.168.1.44", 8889, "active")
         pending = load_pending_outgoing_for_peer(
@@ -3720,17 +3733,16 @@ class LanP2PCoreTests(unittest.TestCase):
                          (pending[0]["endpoint_ip"], pending[0]["endpoint_port"]))
         self.assertEqual(["android-route-change"],
                          list_due_outgoing_peers(self.db_path, "server2"))
-        # The send-time SQL guard must independently admit the new endpoint even if
-        # another worker's due-scan snapshot was taken before the route update.
         self.assertTrue(mark_outgoing_attempt(
             self.db_path, "m-route-change", "android-route-change",
             "192.168.1.44", 8889, allow_fast_retry=False))
         with _sqlite_connection(self.db_path) as conn:
             row = conn.execute(
-                "SELECT attempt_count,last_endpoint FROM lan_outbox_targets "
+                "SELECT attempt_count,last_attempt_endpoint FROM lan_outbox_targets "
                 "WHERE message_id='m-route-change' AND peer_id='android-route-change'"
             ).fetchone()
         self.assertEqual((2, "192.168.1.44:8889"), row)
+
 
 
     def test_mark_outgoing_attempt_storage_failure_is_not_reported_as_a_normal_skip(self):
@@ -3853,18 +3865,13 @@ class LanP2PCoreTests(unittest.TestCase):
             start = source.index("def _resume_pending_v2_for_peer(")
             end = source.index("\ndef _handle_authenticated_v2_packet", start)
             recovery = source[start:end]
-            admission = recovery.index("attempt_admitted = mark_outgoing_attempt(")
-            storage_catch = recovery.index("except LanP2PStorageError as e:", admission)
-            send_catch = recovery.index("except LanP2PStorageError as e:", storage_catch + 1)
-            generic_catch = recovery.index("except Exception as e:", send_catch)
-            admission_handler = recovery[storage_catch:recovery.index("if not attempt_admitted:", storage_catch)]
-            send_handler = recovery[send_catch:generic_catch]
-            self.assertIn("recovery retained", admission_handler, filename)
-            self.assertIn("_V2_RECOVERY_RETRY_PEERS.add(peer_id)", admission_handler, filename)
-            self.assertIn("backoff retained", send_handler, filename)
-            self.assertNotIn("_V2_RECOVERY_RETRY_PEERS.add(peer_id)", send_handler, filename)
-            self.assertIn("return", admission_handler, filename)
-            self.assertIn("return", send_handler, filename)
+            self.assertNotIn("attempt_admitted = mark_outgoing_attempt(", recovery, filename)
+            self.assertIn("path_token=pending", recovery, filename)
+            self.assertIn("mark_attempt=True", recovery, filename)
+            self.assertIn("send_outgoing_packet(", recovery, filename)
+            self.assertIn("except LanP2PStorageError as e:", recovery, filename)
+            self.assertIn("backoff retained", recovery, filename)
+
 
 
     def test_outbox_storage_error_is_not_masked_by_rollback_or_close_failure(self):
@@ -4613,6 +4620,151 @@ class PythonFixedTargetImmediateDispatchTests(unittest.TestCase):
             self.db_path,"server2","m-fixed-fast","android-a","192.168.1.10",8888))
 
 
+    def test_recovery_snapshot_is_immutable_and_final_cas_rejects_route_change(self):
+        from dataclasses import FrozenInstanceError
+        from lan_p2p_core import (
+            persist_outgoing_message, load_recovery_snapshot, _dispatch_recovery_packets,
+        )
+        self.assertTrue(persist_outgoing_message(
+            self.db_path, "server2", "server2-id", "bc06d-snapshot",
+            "snapshot body", ["peer-a"]))
+        record_peer(self.db_path, "server2", "peer-a", "test", "test-service",
+                    "192.0.2.10", 8888, "active", ingress_path=_TEST_SEND_INGRESS)
+        snapshot = load_recovery_snapshot(
+            self.db_path, "server2", "bc06d-snapshot", "peer-a")
+        self.assertIsNotNone(snapshot)
+        with self.assertRaises(FrozenInstanceError):
+            snapshot.route_version = snapshot.route_version + 1
+        time.sleep(0.02)
+        record_peer(self.db_path, "server2", "peer-a", "test", "test-service",
+                    "192.0.2.10", 8888, "active", ingress_path=_TEST_SEND_INGRESS)
+
+        class FakeSocket:
+            def __init__(self):
+                self.sent = []
+            def sendto(self, payload, destination):
+                self.sent.append((payload, destination))
+                return len(payload)
+
+        sock = FakeSocket()
+        sent = _dispatch_recovery_packets(
+            sock, self.db_path, snapshot, [b"stale-snapshot"],
+            mark_attempt=True, allow_fast_retry=False)
+        self.assertEqual(0, sent)
+        self.assertEqual([], sock.sent)
+        with _sqlite_connection(self.db_path) as conn:
+            attempt_count, last_sent = conn.execute(
+                "SELECT attempt_count,last_sent_endpoint FROM lan_outbox_targets "
+                "WHERE message_id='bc06d-snapshot' AND peer_id='peer-a'").fetchone()
+        self.assertEqual(0, attempt_count)
+        self.assertEqual("", last_sent)
+
+    def test_same_recovery_snapshot_allows_at_most_one_concurrent_retry(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from lan_p2p_core import (
+            persist_outgoing_message, load_recovery_snapshot, _dispatch_recovery_packets,
+        )
+        self.assertTrue(persist_outgoing_message(
+            self.db_path, "server2", "server2-id", "bc06d-concurrent",
+            "concurrent body", ["peer-a"]))
+        record_peer(self.db_path, "server2", "peer-a", "test", "test-service",
+                    "192.0.2.10", 8888, "active", ingress_path=_TEST_SEND_INGRESS)
+        snapshot = load_recovery_snapshot(
+            self.db_path, "server2", "bc06d-concurrent", "peer-a")
+
+        class FakeSocket:
+            def __init__(self):
+                self.lock = threading.Lock()
+                self.sent = 0
+            def sendto(self, payload, destination):
+                with self.lock:
+                    self.sent += 1
+                return len(payload)
+
+        sock = FakeSocket()
+        def dispatch():
+            return _dispatch_recovery_packets(
+                sock, self.db_path, snapshot, [b"retry"],
+                mark_attempt=True, allow_fast_retry=False)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _index: dispatch(), range(2)))
+        self.assertEqual(1, sum(results))
+        self.assertEqual(1, sock.sent)
+        with _sqlite_connection(self.db_path) as conn:
+            attempts = conn.execute(
+                "SELECT attempt_count FROM lan_outbox_targets "
+                "WHERE message_id='bc06d-concurrent' AND peer_id='peer-a'").fetchone()[0]
+        self.assertEqual(1, attempts)
+
+    def test_latest_egress_slot_rejects_late_path_ack_and_failed_path_preserves_slot(self):
+        from unittest.mock import patch
+        from lan_p2p_core import (
+            persist_outgoing_message, send_outgoing_fragment_window,
+            record_outgoing_fragment_ack,
+        )
+        body = "path binding flight " * 500
+        created = 123456
+        endpoint = ("192.0.2.10", 8888)
+        self.assertTrue(persist_outgoing_message(
+            self.db_path, "server2", "server2-id", "bc06d-path-slot",
+            body, ["peer-a"], created))
+        record_peer(self.db_path, "server2", "peer-a", "test", "test-service",
+                    endpoint[0], endpoint[1], "active", ingress_path=_TEST_SEND_INGRESS)
+
+        class FakeSocket:
+            def sendto(self, payload, destination):
+                return len(payload)
+
+        sock = FakeSocket()
+        first = send_outgoing_fragment_window(
+            sock, self.db_path, "server2", "bc06d-path-slot", "peer-a", body, created,
+            endpoint, "server2-id", "test", "server2-id", "secret",
+            mark_attempt=True, allow_fast_retry=True)
+        self.assertEqual(8, first)
+        self.assertIsNotNone(record_outgoing_fragment_ack(
+            self.db_path, "server2", "bc06d-path-slot", "peer-a", 0,
+            endpoint[0], endpoint[1], ingress_path=_TEST_INGRESS_PATH))
+
+        time.sleep(0.02)
+        record_peer(self.db_path, "server2", "peer-a", "test", "test-service",
+                    endpoint[0], endpoint[1], "active", ingress_path=_TEST_INGRESS_PATH_B)
+        def fail_path_b(_sock, _payload, _destination, path):
+            if path.path_fingerprint == _TEST_INTERFACE_PATH_B.path_fingerprint:
+                raise OSError("Path B failed")
+            return len(_payload)
+        with patch("lan_p2p_core.send_datagram_on_path", side_effect=fail_path_b):
+            with self.assertRaises(OSError):
+                send_outgoing_fragment_window(
+                    sock, self.db_path, "server2", "bc06d-path-slot", "peer-a",
+                    body, created, endpoint, "server2-id", "test", "server2-id",
+                    "secret", mark_attempt=True, allow_fast_retry=True)
+        with _sqlite_connection(self.db_path) as conn:
+            failed_path_slot = conn.execute(
+                "SELECT last_sent_path_fingerprint FROM lan_outbox_targets "
+                "WHERE message_id='bc06d-path-slot' AND peer_id='peer-a'").fetchone()[0]
+        self.assertEqual(_TEST_INTERFACE_PATH.path_fingerprint, failed_path_slot)
+        self.assertIsNotNone(record_outgoing_fragment_ack(
+            self.db_path, "server2", "bc06d-path-slot", "peer-a", 1,
+            endpoint[0], endpoint[1], ingress_path=_TEST_INGRESS_PATH))
+
+        second = send_outgoing_fragment_window(
+            sock, self.db_path, "server2", "bc06d-path-slot", "peer-a", body, created,
+            endpoint, "server2-id", "test", "server2-id", "secret",
+            mark_attempt=True, allow_fast_retry=True)
+        self.assertGreater(second, 0)
+        with _sqlite_connection(self.db_path) as conn:
+            latest_path_slot = conn.execute(
+                "SELECT last_sent_path_fingerprint FROM lan_outbox_targets "
+                "WHERE message_id='bc06d-path-slot' AND peer_id='peer-a'").fetchone()[0]
+        self.assertEqual(_TEST_INTERFACE_PATH_B.path_fingerprint, latest_path_slot)
+        self.assertIsNone(record_outgoing_fragment_ack(
+            self.db_path, "server2", "bc06d-path-slot", "peer-a", 2,
+            endpoint[0], endpoint[1], ingress_path=_TEST_INGRESS_PATH))
+        self.assertIsNotNone(record_outgoing_fragment_ack(
+            self.db_path, "server2", "bc06d-path-slot", "peer-a", 2,
+            endpoint[0], endpoint[1], ingress_path=_TEST_INGRESS_PATH_B))
+
+
     def test_python_ack_endpoint_is_recorded_only_after_successful_udp_send(self):
         from lan_p2p_core import (
             persist_outgoing_message, mark_outgoing_attempt,
@@ -4652,7 +4804,7 @@ class PythonFixedTargetImmediateDispatchTests(unittest.TestCase):
         from concurrent.futures import ThreadPoolExecutor
         from lan_p2p_core import (
             persist_outgoing_message, mark_outgoing_attempt,
-            send_outgoing_packet, outgoing_ack_endpoint_matches,
+            send_outgoing_packet, acknowledge_outgoing_message,
         )
         send_started = threading.Event()
         release_send = threading.Event()
@@ -4663,28 +4815,33 @@ class PythonFixedTargetImmediateDispatchTests(unittest.TestCase):
                 send_started.set()
                 if not release_send.wait(2):
                     raise TimeoutError("test send release timed out")
+                return len(payload)
 
         self.assertTrue(persist_outgoing_message(
             self.db_path, "server2", "server2-id", "m-ack-race", "hello", ["android-a"]))
         self.assertTrue(mark_outgoing_attempt(
             self.db_path, "m-ack-race", "android-a", "192.168.1.10", 8888))
 
-        def check_ack_route():
+        def persist_ack():
             ack_check_started.set()
-            return outgoing_ack_endpoint_matches(
-                self.db_path, "server2", "m-ack-race", "android-a", "192.168.1.10", 8888)
+            return acknowledge_outgoing_message(
+                self.db_path, "server2", "m-ack-race", "android-a",
+                endpoint_ip="192.168.1.10", endpoint_port=8888,
+                ingress_path=_TEST_SEND_INGRESS)
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             send_future = pool.submit(
                 send_outgoing_packet, BlockingSocket(), b"frame",
                 ("192.168.1.10", 8888), self.db_path, "server2", "m-ack-race", "android-a")
             self.assertTrue(send_started.wait(1))
-            ack_future = pool.submit(check_ack_route)
+            ack_future = pool.submit(persist_ack)
             self.assertTrue(ack_check_started.wait(1))
             self.assertFalse(ack_future.done())
             release_send.set()
             self.assertTrue(send_future.result(timeout=2))
             self.assertTrue(ack_future.result(timeout=2))
+
+
 
     def test_all_python_retry_services_use_successful_send_endpoint_wrapper(self):
         repo_root = Path(__file__).resolve().parents[1]
@@ -6055,15 +6212,18 @@ with patch('lan_p2p_core.time.time', return_value=1000.0):
         fail = """
 import contextlib, sqlite3, sys
 from unittest.mock import patch
-from lan_p2p_core import send_discovery_broadcast_with_retries
+from lan_p2p_core import send_discovery_broadcast_with_retries, build_chat_discovery_destinations
+from lan_p2p_test_support import install_test_loopback_enumerator
+install_test_loopback_enumerator()
+destinations = build_chat_discovery_destinations(['255.255.255.255'], 8888)
 class FailingSocket:
-    def sendto(self, payload, destination):
+    def sendmsg(self, buffers, ancillary, flags, destination):
         raise OSError('offline')
 db = sys.argv[1]
 with patch('lan_p2p_core.time.time', return_value=1000.0):
     assert send_discovery_broadcast_with_retries(
         FailingSocket(), db, 'server2', 'restart-rearm', b'frame',
-        [('192.0.2.1', 8888)], attempts=1, retry_delay_seconds=0) == 0
+        destinations, attempts=1, retry_delay_seconds=0) == 0
 with contextlib.closing(sqlite3.connect(db)) as conn:
     assert conn.execute('SELECT delivery_deadline_ms FROM lan_outbox '
                         'WHERE message_id=?', ('restart-rearm',)).fetchone()[0] == 0
@@ -6072,15 +6232,18 @@ with contextlib.closing(sqlite3.connect(db)) as conn:
         resume = """
 import contextlib, sqlite3, sys
 from unittest.mock import patch
-from lan_p2p_core import send_discovery_broadcast_with_retries
+from lan_p2p_core import send_discovery_broadcast_with_retries, build_chat_discovery_destinations
+from lan_p2p_test_support import install_test_loopback_enumerator
+install_test_loopback_enumerator()
+destinations = build_chat_discovery_destinations(['255.255.255.255'], 8888)
 class SuccessfulSocket:
-    def sendto(self, payload, destination):
-        return len(payload)
+    def sendmsg(self, buffers, ancillary, flags, destination):
+        return len(buffers[0])
 db = sys.argv[1]
 with patch('lan_p2p_core.time.time', return_value=2000.0):
     assert send_discovery_broadcast_with_retries(
         SuccessfulSocket(), db, 'server2', 'restart-rearm', b'frame',
-        [('192.0.2.1', 8888)], attempts=1, retry_delay_seconds=0) == 1
+        destinations, attempts=1, retry_delay_seconds=0) > 0
 with contextlib.closing(sqlite3.connect(db)) as conn:
     deadline = conn.execute('SELECT delivery_deadline_ms FROM lan_outbox '
                             'WHERE message_id=?', ('restart-rearm',)).fetchone()[0]
@@ -6124,16 +6287,20 @@ assert targets == 0, targets
         create = """
 import sys
 from lan_p2p_core import (persist_outgoing_message, mark_outgoing_attempt,
-    record_successful_send_endpoint, acknowledge_outgoing_message, record_peer)
+    record_successful_send_endpoint, acknowledge_outgoing_message)
+from lan_p2p_test_support import record_verified_peer, make_test_loopback_path, make_test_loopback_ingress
 db = sys.argv[1]
-assert record_peer(db, 'server2', 'android-a', 'android', 'android-main',
-                   '192.0.2.10', 8888, 'active')
+path = make_test_loopback_path()
+ingress = make_test_loopback_ingress()
+assert record_verified_peer(db, 'server2', 'android-a', 'android', 'android-main',
+                            '192.0.2.10', 8888)
 assert persist_outgoing_message(db, 'server2', 'server2-id', 'restart-msg',
                                 'durable body', ['android-a'])
 assert mark_outgoing_attempt(db, 'restart-msg', 'android-a', '192.0.2.10', 8888)
 assert record_successful_send_endpoint(db, 'server2', 'restart-msg',
-                                       'android-a', '192.0.2.10', 8888)
-assert acknowledge_outgoing_message(db, 'server2', 'restart-msg', 'android-a')
+                                       'android-a', '192.0.2.10', 8888, path_token=path)
+assert acknowledge_outgoing_message(db, 'server2', 'restart-msg', 'android-a',
+    endpoint_ip='192.0.2.10', endpoint_port=8888, ingress_path=ingress)
 """
         self._run_python(create)
         verify = """
@@ -6276,30 +6443,47 @@ class LongChatFragmentProtocolTests(unittest.TestCase):
         from lan_p2p_core import (
             persist_outgoing_message, initialize_outgoing_fragment_progress,
             record_outgoing_fragment_ack, load_outgoing_fragment_ack_bitmap,
-            fragment_chat_message, ensure_outbox_retry_schema,
+            fragment_chat_message, ensure_outbox_retry_schema, send_outgoing_fragment_window,
         )
         fd, db_path = tempfile.mkstemp(prefix="lan-fragment-outbox-")
         os.close(fd)
         self.addCleanup(lambda: os.path.exists(db_path) and os.unlink(db_path))
         ensure_outbox_retry_schema(db_path)
         body = "长消息🙂" * 300
+        created = 123456
+        endpoint = ("192.0.2.20", 8888)
         self.assertTrue(persist_outgoing_message(
-            db_path, "rescue2", "peer-a", "tx-long-1", body, ["peer-b"], 123456))
-        fragments = fragment_chat_message("tx-long-1", "peer-b", body, 123456)
+            db_path, "rescue2", "peer-a", "tx-long-1", body, ["peer-b"], created))
+        fragments = fragment_chat_message("tx-long-1", "peer-b", body, created)
         self.assertTrue(initialize_outgoing_fragment_progress(
             db_path, "tx-long-1", "peer-b", len(fragments)))
         self.assertIsNone(load_outgoing_fragment_ack_bitmap(db_path, "tx-long-1", "peer-c"))
+        record_peer(db_path, "rescue2", "peer-b", "test", "test-service",
+                    endpoint[0], endpoint[1], "active", ingress_path=_TEST_SEND_INGRESS)
+
+        class FakeSocket:
+            def sendto(self, payload, destination):
+                return len(payload)
+
+        sent = send_outgoing_fragment_window(
+            FakeSocket(), db_path, "rescue2", "tx-long-1", "peer-b", body, created,
+            endpoint, "peer-a", "rescue2", "peer-a", "fragment-secret",
+            mark_attempt=True, allow_fast_retry=True)
+        self.assertGreater(sent, 0)
         bitmap = record_outgoing_fragment_ack(
-            db_path, "rescue2", "tx-long-1", "peer-b", 1, "192.0.2.20", 8888, now_ms=2000)
+            db_path, "rescue2", "tx-long-1", "peer-b", 1, endpoint[0], endpoint[1],
+            now_ms=2000, ingress_path=_TEST_SEND_INGRESS)
         self.assertEqual("0" + "1" + "0" * (len(fragments) - 2), bitmap)
         self.assertEqual(bitmap, record_outgoing_fragment_ack(
             db_path, "rescue2", "tx-long-1", "peer-b", 1,
-            "192.0.2.20", 8888, now_ms=2001))
+            endpoint[0], endpoint[1], now_ms=2001, ingress_path=_TEST_SEND_INGRESS))
         self.assertIsNone(record_outgoing_fragment_ack(
             db_path, "rescue2", "tx-long-1", "peer-b", len(fragments),
-            "192.0.2.20", 8888, now_ms=2002))
+            endpoint[0], endpoint[1], now_ms=2002, ingress_path=_TEST_SEND_INGRESS))
         self.assertEqual(bitmap, load_outgoing_fragment_ack_bitmap(
             db_path, "tx-long-1", "peer-b"))
+
+
 
     def test_python_fragment_discovery_target_admission_is_bounded(self):
         from lan_p2p_core import (
@@ -6907,17 +7091,15 @@ class PythonLongChatRecoveryAdmissionTests(unittest.TestCase):
                 start = source.index("def _resume_pending_v2_for_peer(")
                 end = source.index("\ndef _advance_v2_fragment_windows(", start)
                 recovery = source[start:end]
-                # The outer retry admission is exclusively for the short-packet path.
-                short_guard = recovery.index("if not long_message:")
-                admission = recovery.index("mark_outgoing_attempt(")
-                self.assertLess(short_guard, admission)
-                long_branch = recovery[recovery.index("if long_message:"):]
-                self.assertIn("send_outgoing_fragment_window(", long_branch)
-                self.assertIn("mark_attempt=True", long_branch)
-                self.assertIn("allow_fast_retry=False", long_branch)
+                self.assertNotIn("mark_outgoing_attempt(", recovery)
+                self.assertIn("path_token=pending", recovery)
+                self.assertIn("send_outgoing_packet(", recovery)
+                self.assertIn("send_outgoing_fragment_window(", recovery)
+                self.assertIn("mark_attempt=True", recovery)
+                self.assertIn("allow_fast_retry=False", recovery)
 
 
-class PythonLongChatRecoveryProbeAndReceiverRestartTests(unittest.TestCase):
+
     def test_completion_probe_requires_durable_recovery_admission(self):
         from unittest.mock import patch
         from lan_p2p_core import (
@@ -7044,20 +7226,29 @@ class PythonLongChatSenderProcessRestartTests(unittest.TestCase):
 import sys
 from lan_p2p_core import (
     persist_outgoing_message, initialize_outgoing_fragment_progress,
-    record_outgoing_fragment_ack, fragment_chat_message, mark_outgoing_attempt,
+    record_outgoing_fragment_ack, fragment_chat_message, send_outgoing_fragment_window,
 )
+from lan_p2p_test_support import record_verified_peer, make_test_loopback_ingress
 db, message_id = sys.argv[1], sys.argv[2]
 body = 'sender-restart-selective-ACK🙂' * 500
 fragments = fragment_chat_message(message_id, 'peer-target', body, 123456)
+ingress = make_test_loopback_ingress()
+assert record_verified_peer(db, 'server2', 'peer-target', 'test', 'test-service',
+                            '192.0.2.60', 8888)
 assert persist_outgoing_message(
     db, 'server2', 'peer-sender', message_id, body, ['peer-target'], 123456)
 assert initialize_outgoing_fragment_progress(db, message_id, 'peer-target', len(fragments))
-assert mark_outgoing_attempt(db, message_id, 'peer-target', '192.0.2.60', 8888,
-                              allow_fast_retry=True)
+class FakeSocket:
+    def sendmsg(self, buffers, ancillary, flags, destination):
+        return len(buffers[0])
+assert send_outgoing_fragment_window(
+    FakeSocket(), db, 'server2', message_id, 'peer-target', body, 123456,
+    ('192.0.2.60', 8888), 'peer-sender', 'server2', 'peer-sender', 'secret',
+    mark_attempt=True, allow_fast_retry=True) == 8
 for index in (0, 2):
     assert record_outgoing_fragment_ack(
         db, 'server2', message_id, 'peer-target', index,
-        '192.0.2.60', 8888, now_ms=200000)
+        '192.0.2.60', 8888, now_ms=200000, ingress_path=ingress)
 """
             repo_root = Path(__file__).resolve().parents[1]
             env = os.environ.copy()
@@ -7073,13 +7264,14 @@ from lan_p2p_core import (
     send_outgoing_fragment_window, decode_packet,
     load_outgoing_fragment_ack_bitmap,
 )
-db, message_id = sys.argv[1], sys.argv[2]
-body = 'sender-restart-selective-ACK🙂' * 500
 class FakeSocket:
     def __init__(self):
         self.sent = []
-    def sendto(self, raw, endpoint):
-        self.sent.append((raw, endpoint))
+    def sendmsg(self, buffers, ancillary, flags, endpoint):
+        self.sent.append((buffers[0], endpoint))
+        return len(buffers[0])
+db, message_id = sys.argv[1], sys.argv[2]
+body = 'sender-restart-selective-ACK🙂' * 500
 sock = FakeSocket()
 assert load_outgoing_fragment_ack_bitmap(db, message_id, 'peer-target').startswith('101')
 sent = send_outgoing_fragment_window(
@@ -7126,9 +7318,12 @@ class PythonLongChatSenderRealUdpProcessRestartTests(unittest.TestCase):
             first = r"""
 import socket, sys
 from lan_p2p_core import persist_outgoing_message, send_outgoing_fragment_window, decode_packet, record_outgoing_fragment_ack
+from lan_p2p_test_support import record_verified_peer, make_test_loopback_ingress
 db, host, port, sender, peer, message, secret = sys.argv[1:]
 body = "独立发送进程真实UDP恢复🙂 " * 180
 created = 123456789
+ingress = make_test_loopback_ingress()
+assert record_verified_peer(db, "server2", peer, "python", sender, host, int(port))
 assert persist_outgoing_message(db, "server2", sender, message, body, [peer], created)
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 sock.bind(("127.0.0.1", 0))
@@ -7142,7 +7337,7 @@ while True:
     packet = decode_packet(raw, secret)
     if packet.get("type") == "chat.fragment.ack":
         assert record_outgoing_fragment_ack(db, "server2", message, peer,
-            packet["fragment_index"], addr[0], addr[1])
+            packet["fragment_index"], addr[0], addr[1], ingress_path=ingress)
         print("SENDER_CRASH_AFTER_ACK:" + str(packet["fragment_index"]), flush=True)
         break
 sock.close()
@@ -7152,7 +7347,9 @@ import socket, sys, time
 from lan_p2p_core import (send_outgoing_fragment_window, decode_packet,
     record_outgoing_fragment_ack, acknowledge_outgoing_message,
     packet_service_identity_matches, load_outgoing_fragment_ack_bitmap)
+from lan_p2p_test_support import make_test_loopback_ingress
 db, host, port, sender, peer, message, secret = sys.argv[1:]
+ingress = make_test_loopback_ingress()
 body = "独立发送进程真实UDP恢复🙂 " * 180
 created = 123456789
 bitmap = load_outgoing_fragment_ack_bitmap(db, message, peer)
@@ -7183,13 +7380,15 @@ while time.time() < deadline and not final:
         continue
     if packet.get("type") == "chat.fragment.ack":
         record_outgoing_fragment_ack(db, "server2", message, peer,
-            packet["fragment_index"], addr[0], addr[1])
+            packet["fragment_index"], addr[0], addr[1], ingress_path=ingress)
         more = send_outgoing_fragment_window(sock, db, "server2", message, peer,
             body, created, endpoint, sender, "server2", sender, secret,
             mark_attempt=False, allow_fast_retry=True)
         sent += more
     elif packet.get("type") == "chat.ack":
-        final = acknowledge_outgoing_message(db, "server2", message, peer)
+        final = acknowledge_outgoing_message(
+            db, "server2", message, peer,
+            endpoint_ip=addr[0], endpoint_port=int(addr[1]), ingress_path=ingress)
 assert final, "restarted sender did not persist final ACK"
 print("SENDER_RESTART_FINAL_ACK", flush=True)
 sock.close()
@@ -7279,17 +7478,22 @@ class PythonLongChatCrossServiceDiscoveryTests(unittest.TestCase):
         for own_port, expected in expected_ports.items():
             with self.subTest(own_port=own_port):
                 destinations = build_chat_discovery_destinations(
-                    ["192.0.2.10", "192.0.2.10", "255.255.255.255"], own_port)
+                    ["192.0.2.10", "192.0.2.10", "255.255.255.255"], own_port,
+                    paths=[_TEST_SEND_PATH])
                 self.assertEqual(2 * len(expected), len(destinations))
-                self.assertEqual(expected, {port for _, port in destinations})
-                self.assertEqual(2, len({ip for ip, _ in destinations}))
-                self.assertNotIn(own_port, {port for _, port in destinations})
+                self.assertEqual(expected, {port for _, port, _ in destinations})
+                self.assertEqual(2, len({ip for ip, _, _ in destinations}))
+                self.assertTrue(all(path.path_fingerprint == _TEST_SEND_PATH.path_fingerprint
+                                    for _, _, path in destinations))
+                self.assertNotIn(own_port, {port for _, port, _ in destinations})
+
+
 
     def test_all_python_services_use_the_shared_cross_service_discovery_policy(self):
         repo_root = Path(__file__).resolve().parents[1]
         expected_calls = {
             "rescue2.py": "build_chat_discovery_destinations(",
-            "chat.py": "build_chat_discovery_destinations(targets, UDP_PORT)",
+            "chat.py": 'build_chat_discovery_destinations(["255.255.255.255"], UDP_PORT)',
             "server2.py": "build_chat_discovery_destinations(",
         }
         for filename, expected in expected_calls.items():
@@ -7299,7 +7503,7 @@ class PythonLongChatCrossServiceDiscoveryTests(unittest.TestCase):
                 self.assertIn(expected, source)
 
 
-class PythonChatAckServiceIdentityTests(unittest.TestCase):
+
     def test_ack_identity_must_bind_sender_and_service_id(self):
         from lan_p2p_core import packet_service_identity_matches
         valid = {
@@ -7531,9 +7735,13 @@ from lan_p2p_core import (
     record_outgoing_fragment_ack, acknowledge_outgoing_message,
     packet_service_identity_matches,
 )
+from lan_p2p_test_support import record_verified_peer, make_test_loopback_ingress
 db, scope, sender_id, sender_type, receiver_id, receiver_type, secret, port, message_id = sys.argv[1:]
 body = 'process-level cross-service 长消息🙂 ' * 48
 created = 123456
+ingress = make_test_loopback_ingress()
+assert record_verified_peer(db, scope, receiver_id, receiver_type, receiver_id,
+                            '127.0.0.1', int(port))
 assert persist_outgoing_message(db, scope, sender_id, message_id,
                                 body, [receiver_id], created)
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -7557,7 +7765,7 @@ while len(acked) < sent:
     assert packet['message_id'] == message_id, packet
     assert record_outgoing_fragment_ack(
         db, scope, message_id, receiver_id, packet['fragment_index'],
-        source[0], source[1]) is not None
+        source[0], source[1], ingress_path=ingress) is not None
     acked.add(packet['fragment_index'])
 raw, source = sock.recvfrom(1200)
 final = decode_packet(raw, secret)
@@ -7566,7 +7774,9 @@ while (final['type'] != 'chat.ack'
     raw, source = sock.recvfrom(1200)
     final = decode_packet(raw, secret)
 assert final['target_peer_id'] == sender_id and final['message_id'] == message_id
-assert acknowledge_outgoing_message(db, scope, message_id, receiver_id)
+assert acknowledge_outgoing_message(
+    db, scope, message_id, receiver_id,
+    endpoint_ip=source[0], endpoint_port=int(source[1]), ingress_path=ingress)
 print('SENDER_OK:' + ','.join(str(i) for i in sorted(acked)), flush=True)
 sock.close()
 """

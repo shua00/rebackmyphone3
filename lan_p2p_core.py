@@ -2488,7 +2488,7 @@ def load_pending_fixed_targets(db_path, sender_scope, message_id, limit=500):
 
 def record_successful_send_endpoint(db_path, sender_scope, message_id, peer_id,
                                      endpoint_ip, endpoint_port, path_token=None):
-    """Persist ACK provenance only after the UDP socket accepted the datagram."""
+    """Persist latest successful local egress provenance after the UDP socket accepted the datagram."""
     path = _route_path_fields(path_token)
     if (not db_path or not sender_scope or not message_id or not peer_id
             or not endpoint_ip or not 1 <= int(endpoint_port or 0) <= 65535 or path is None):
@@ -2499,6 +2499,15 @@ def record_successful_send_endpoint(db_path, sender_scope, message_id, peer_id,
         with _ACK_ENDPOINT_LOCK:
             conn = sqlite3.connect(db_path, timeout=10)
             conn.execute("PRAGMA busy_timeout=10000")
+            if isinstance(path_token, dict):
+                route_version = int(path_token.get("route_version") or 0)
+            else:
+                route_row = conn.execute("""SELECT route_version FROM lan_peer_routes
+                    WHERE receiver_scope=? AND peer_id=? AND path_fingerprint=?""",
+                    (sender_scope, peer_id, path["path_fingerprint"])).fetchone()
+                if route_row is None:
+                    return False
+                route_version = int(route_row[0])
             cur = conn.execute("""UPDATE lan_outbox_targets
                 SET last_sent_endpoint=?,last_sent_path_fingerprint=?,last_sent_route_version=?
                 WHERE message_id=? AND peer_id=?
@@ -2506,7 +2515,7 @@ def record_successful_send_endpoint(db_path, sender_scope, message_id, peer_id,
                               WHERE o.message_id=lan_outbox_targets.message_id
                                 AND o.sender_scope=?
                                 AND o.state NOT IN ('expired','waiting_peers'))""",
-                (endpoint, path["path_fingerprint"], int(path_token.get("route_version") or 0),
+                (endpoint, path["path_fingerprint"], route_version,
                  message_id, peer_id, sender_scope))
             conn.commit()
             return cur.rowcount == 1
@@ -2545,6 +2554,7 @@ def send_outbox_to_active_peers(sock, db_path, sender_scope, message_id,
         targets = load_pending_fixed_targets(db_path, sender_scope, message_id)
         if not targets:
             break
+        path_failed = False
         for target in targets:
             packet = dict(packet_template or {})
             packet["target_peer_id"] = target["peer_id"]
@@ -2557,8 +2567,14 @@ def send_outbox_to_active_peers(sock, db_path, sender_scope, message_id,
                     mark_attempt=True, allow_fast_retry=True)
             except LanP2PStorageError:
                 raise
+            except OSError:
+                # A failed Path-bound send is not retried on the same stale binding.
+                path_failed = True
+                continue
             except Exception:
                 continue
+        if path_failed:
+            break
         if attempt + 1 < max_attempts and delay > 0:
             # Recheck once per round: do not sleep/retry when every target ACKed.
             if load_pending_fixed_targets(db_path, sender_scope, message_id):
