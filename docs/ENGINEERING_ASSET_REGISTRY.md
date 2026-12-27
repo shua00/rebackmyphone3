@@ -289,3 +289,10 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - cleanup 记录 tapdfe21 NO-CARRIER/state DOWN；tcpdump 0 packets，PCAP 空。无 Guest reboot 后验证、无 RRO/feature 注入、无 EthernetService/eth1 Network、无 Network.bindSocket 或 UDP 测试。
 - **停止决策：** 最后一次低成本诊断已失败，停止当前 Google APIs API30 writable-system/remount/system-injection 路线；不继续 reboot/remount 变体，不进行完整 AOSP build。后续仅评估预置 Ethernet-capable image/platform，先验证 EthernetService + eth1 Network。主记录 §15.22 / Workstream §1342。
 - Disposable CI only；无 app/runtime/Production/E4/真机/Armbian/部署改动，无手机常驻任务或能耗测量。
+
+
+#### Phase E E2 后续候选：预置 Automotive images 的 EthernetService 静态审计（2026-12-27）
+
+- Android 官方文档列出 API30/API32/API35 Automotive emulator images，但没有 EthernetService 或 TRANSPORT_ETHERNET 能力承诺。
+- AOSP Android 11 源码存在 emulator 条件下跳过 EthernetService 的实现；另一个 mainline-extservices 分支按 FEATURE_ETHERNET/FEATURE_USB_HOST 启动。需按镜像对应源码分支核实，不得推断。
+- 下一步仅静态检查预置镜像与 SystemServer/eth regex；若没有可验证的启动条件，不启动 CI。主记录 §15.23 / Workstream §1343。
