@@ -7,14 +7,57 @@ import sqlite3
 import threading
 import time
 import tempfile
+import uuid
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-from lan_p2p_core import (LanP2PStorageError, load_stable_peer_id, record_peer,
+from lan_p2p_core import (LanP2PStorageError, load_stable_peer_id, record_peer as _record_peer,
                           load_pending_outgoing_for_peer, add_discovery_targets_for_peer,
-                          load_active_pending_targets, mark_outgoing_attempt)
+                          load_active_pending_targets, mark_outgoing_attempt,
+                          remember_peer_challenge as _remember_peer_challenge,
+                          complete_peer_challenge as _complete_peer_challenge,
+                          peer_endpoint_matches as _peer_endpoint_matches)
+from lan_p2p_network_paths import IPv4InterfacePath, IngressPath
+
+_TEST_INTERFACE_PATH = IPv4InterfacePath(
+    "test0", "192.0.2.10", 24, "192.0.2.255", 7)
+_TEST_INGRESS_PATH = IngressPath.from_interface(
+    _TEST_INTERFACE_PATH, "192.0.2.255")
+
+
+def record_peer(*args, **kwargs):
+    """Test helper: simulate a verified route only through the nonce challenge API."""
+    path = kwargs.setdefault("ingress_path", _TEST_INGRESS_PATH)
+    status = kwargs.get("status", args[7] if len(args) > 7 else "suspect")
+    result = _record_peer(*args, **kwargs)
+    if not result or status != "active":
+        return result
+    db_path, receiver_scope, peer_id, peer_type, service_id, endpoint_ip, endpoint_port = args[:7]
+    nonce = uuid.uuid4().hex
+    if not _remember_peer_challenge(
+            db_path, receiver_scope, nonce, peer_id, endpoint_ip, endpoint_port,
+            expected_path=path):
+        return False
+    return _complete_peer_challenge(
+        db_path, receiver_scope, nonce, peer_id, endpoint_ip, endpoint_port,
+        peer_type, service_id, ingress_path=path)
+
+
+def remember_peer_challenge(*args, **kwargs):
+    kwargs.setdefault("expected_path", _TEST_INGRESS_PATH)
+    return _remember_peer_challenge(*args, **kwargs)
+
+
+def complete_peer_challenge(*args, **kwargs):
+    kwargs.setdefault("ingress_path", _TEST_INGRESS_PATH)
+    return _complete_peer_challenge(*args, **kwargs)
+
+
+def peer_endpoint_matches(*args, **kwargs):
+    kwargs.setdefault("ingress_path", _TEST_INGRESS_PATH)
+    return _peer_endpoint_matches(*args, **kwargs)
 
 
 import re
@@ -872,7 +915,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertEqual(state, "delivered")
 
     def test_ack_endpoint_must_match_recorded_peer_route(self):
-        from lan_p2p_core import peer_endpoint_matches
+        from lan_p2p_core import peer_endpoint_matches as _peer_endpoint_matches
         record_peer(self.db_path, "server2", "android-a", "android", "android-main",
                     "192.168.1.10", 8888, "active")
         self.assertTrue(peer_endpoint_matches(self.db_path, "server2", "android-a",
@@ -886,7 +929,7 @@ class LanP2PCoreTests(unittest.TestCase):
 
 
     def test_ack_route_database_read_failure_fails_closed(self):
-        from lan_p2p_core import peer_endpoint_matches
+        from lan_p2p_core import peer_endpoint_matches as _peer_endpoint_matches
         with tempfile.TemporaryDirectory() as invalid_db_path:
             self.assertFalse(peer_endpoint_matches(
                 invalid_db_path, "server2", "android-a", "192.168.1.10", 8888))
@@ -918,7 +961,7 @@ class LanP2PCoreTests(unittest.TestCase):
             self.db_path, "server2", "m-fixed-ack"))
 
     def test_ack_route_requires_active_peer_and_rejects_changed_suspect_endpoint(self):
-        from lan_p2p_core import record_peer, peer_endpoint_matches
+        from lan_p2p_core import record_peer as _record_peer as _record_peer, peer_endpoint_matches as _peer_endpoint_matches
         self.assertTrue(record_peer(
             self.db_path, "server2", "android-a", "android", "android-main",
             "192.168.1.10", 8888, "suspect"))
@@ -938,7 +981,7 @@ class LanP2PCoreTests(unittest.TestCase):
             self.db_path, "server2", "android-a", "192.168.1.10", 8888))
 
     def test_peer_endpoint_match_fails_closed_on_database_open_error(self):
-        from lan_p2p_core import peer_endpoint_matches
+        from lan_p2p_core import peer_endpoint_matches as _peer_endpoint_matches
         directory_path = os.path.join(self.temp_dir.name, "not-a-database")
         os.mkdir(directory_path)
         self.assertFalse(peer_endpoint_matches(
@@ -1297,7 +1340,7 @@ class LanP2PCoreTests(unittest.TestCase):
 
 
     def test_directed_peer_challenge_requires_matching_nonce_identity_and_endpoint(self):
-        from lan_p2p_core import remember_peer_challenge, complete_peer_challenge, list_known_peers
+        from lan_p2p_core import list_known_peers
         self.assertTrue(remember_peer_challenge(
             self.db_path, "server2", "nonce-1", "android-a", "192.168.1.10", 8888))
         self.assertFalse(complete_peer_challenge(
@@ -1323,7 +1366,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertEqual(peers[0]["status"], "active")
 
     def test_one_broadcast_challenge_can_collect_multiple_distinct_peers(self):
-        from lan_p2p_core import remember_peer_challenge, complete_peer_challenge, list_known_peers
+        from lan_p2p_core import list_known_peers
         self.assertTrue(remember_peer_challenge(self.db_path, "server2", "broadcast-nonce"))
         self.assertTrue(complete_peer_challenge(
             self.db_path, "server2", "broadcast-nonce", "android-a",
@@ -1343,7 +1386,7 @@ class LanP2PCoreTests(unittest.TestCase):
             "192.168.1.10", 8888, "android", "android-main"))
 
     def test_expired_peer_challenge_cannot_activate_route(self):
-        from lan_p2p_core import remember_peer_challenge, complete_peer_challenge
+        from lan_p2p_core import remember_peer_challenge as _remember_peer_challenge, complete_peer_challenge as _complete_peer_challenge
         with patch("lan_p2p_core.time.time", return_value=1000.0):
             self.assertTrue(remember_peer_challenge(
                 self.db_path, "server2", "nonce-expired", "android-a",
@@ -1408,7 +1451,7 @@ class LanP2PCoreTests(unittest.TestCase):
 
 
     def test_active_target_sender_fails_closed_when_attempt_ledger_fails(self):
-        from lan_p2p_core import record_peer, persist_outgoing_message, send_outbox_to_active_peers
+        from lan_p2p_core import persist_outgoing_message, send_outbox_to_active_peers
 
         class FakeSocket:
             def __init__(self):
@@ -1582,7 +1625,7 @@ class LanP2PCoreTests(unittest.TestCase):
 
     def test_directed_peer_challenge_nonce_is_consumed_atomically_under_replay(self):
         from concurrent.futures import ThreadPoolExecutor
-        from lan_p2p_core import remember_peer_challenge, complete_peer_challenge
+        from lan_p2p_core import remember_peer_challenge as _remember_peer_challenge, complete_peer_challenge as _complete_peer_challenge
 
         self.assertTrue(remember_peer_challenge(
             self.db_path, "server2", "nonce-race", "android-a",
@@ -1610,7 +1653,7 @@ class LanP2PCoreTests(unittest.TestCase):
                 self.assertNotIn("is_outgoing_discovery_pending(", handler)
 
     def test_peer_challenge_rejects_unregistered_udp_service_ports(self):
-        from lan_p2p_core import remember_peer_challenge, complete_peer_challenge
+        from lan_p2p_core import remember_peer_challenge as _remember_peer_challenge, complete_peer_challenge as _complete_peer_challenge
         self.assertTrue(remember_peer_challenge(
             self.db_path, "server2", "nonce-bad-port", "android-a",
             "192.168.1.10", 9999))
@@ -1619,7 +1662,7 @@ class LanP2PCoreTests(unittest.TestCase):
             "192.168.1.10", 9999, "android", "android-main"))
 
     def test_suspect_peer_is_not_an_active_unicast_route(self):
-        from lan_p2p_core import record_peer, list_known_peers, persist_outgoing_message, load_pending_outgoing_for_peer
+        from lan_p2p_core import list_known_peers, persist_outgoing_message, load_pending_outgoing_for_peer
         self.assertTrue(record_peer(self.db_path, "server2", "android-a",
                                     "android", "android-main", "192.168.1.10", 8888, "suspect"))
         self.assertEqual(list_known_peers(self.db_path, "server2"), [])
@@ -1831,7 +1874,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn('if (discoveryOpen || total == 0) return false;', method)
 
     def test_record_peer_fails_closed_when_database_cannot_be_opened(self):
-        from lan_p2p_core import record_peer
+        from lan_p2p_core import record_peer as _record_peer
         directory_path = os.path.join(self.temp_dir.name, "not-a-database-file")
         os.mkdir(directory_path)
         self.assertFalse(record_peer(directory_path, "server2", "android-a",
@@ -1839,7 +1882,7 @@ class LanP2PCoreTests(unittest.TestCase):
 
 
     def test_historical_peer_snapshot_includes_expired_offline_members(self):
-        from lan_p2p_core import record_peer, list_known_peers, list_known_peer_snapshot
+        from lan_p2p_core import record_peer as _record_peer, list_known_peers, list_known_peer_snapshot
         self.assertTrue(record_peer(self.db_path, "rescue2", "android-offline",
                                     "android", "android-main", "192.168.1.20", 8888, "active"))
         conn = sqlite3.connect(self.db_path)
@@ -5937,7 +5980,7 @@ with patch('lan_p2p_core.time.time', return_value=1000.0):
         verify = """
 import contextlib, sqlite3, sys
 from unittest.mock import patch
-from lan_p2p_core import record_peer, add_discovery_targets_for_peer, load_pending_outgoing_for_peer
+from lan_p2p_core import add_discovery_targets_for_peer, load_pending_outgoing_for_peer
 db = sys.argv[1]
 with patch('lan_p2p_core.time.time', return_value=1010.0):
     assert record_peer(db, 'server2', 'android-late', 'android', 'android-main',
@@ -5992,7 +6035,7 @@ assert pending == [], pending
         create = """
 import sys
 from unittest.mock import patch
-from lan_p2p_core import (record_peer, persist_outgoing_message,
+from lan_p2p_core import (persist_outgoing_message,
     mark_outgoing_attempt, prepare_outgoing_peer_recovery,
     acknowledge_outgoing_message)
 db = sys.argv[1]
@@ -7529,7 +7572,7 @@ module.PEER_NODE_ID = sender_id
 module.RESCUE_SECRET = secret
 module.UDP_PORT = int(sender_port)
 module.UDP_DEVICE_PORT = int(receiver_port)
-from lan_p2p_core import record_peer
+from lan_p2p_core import record_peer as _record_peer
 assert record_peer(db, "chat.py", receiver_id, "python", receiver_id,
                    "127.0.0.1", int(receiver_port), status="active")
 module.list_known_peer_snapshot = lambda *args, **kwargs: [{
@@ -7717,7 +7760,7 @@ module.PEER_NODE_ID = sender_id
 module.RESCUE_SECRET = secret
 module.UDP_PORT = int(sender_port)
 module.UDP_DEVICE_PORT = int(receiver_port)
-from lan_p2p_core import record_peer
+from lan_p2p_core import record_peer as _record_peer
 assert record_peer(db, "rescue2", receiver_id, "python", receiver_id,
                    "127.0.0.1", int(receiver_port), status="active")
 module.list_known_peer_snapshot = lambda *args, **kwargs: [{
