@@ -704,9 +704,8 @@ final class E4CrossProcessSessionHarness {
             targetProgress.close();
         }
         Object routeSnapshot = invoke("resolveLanChatTargetRoutes",
-                new Class<?>[]{String.class, List.class, LanChatStore.class,
-                        DatagramSocket.class, long.class},
-                messageId, targets, store, sessionSocket, generation);
+                new Class<?>[]{String.class, List.class, LanChatStore.class},
+                messageId, targets, store);
         java.lang.reflect.Field endpoints = routeSnapshot.getClass().getDeclaredField("dispatchEndpoints");
         endpoints.setAccessible(true);
         java.util.Map<?, ?> endpointMap = (java.util.Map<?, ?>) endpoints.get(routeSnapshot);
