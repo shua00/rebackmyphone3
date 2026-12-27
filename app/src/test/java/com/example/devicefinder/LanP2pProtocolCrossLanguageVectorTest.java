@@ -63,7 +63,14 @@ public class LanP2pProtocolCrossLanguageVectorTest {
             Iterator<String> keys = fields.keys();
             while (keys.hasNext()) {
                 String key = keys.next();
-                assertEquals(name + " decoded field " + key, fields.get(key), decoded.get(key));
+                Object expectedValue = fields.get(key);
+                Object actualValue = decoded.get(key);
+                if (expectedValue instanceof JSONArray || expectedValue instanceof JSONObject) {
+                    assertEquals(name + " decoded field " + key,
+                            expectedValue.toString(), actualValue.toString());
+                } else {
+                    assertEquals(name + " decoded field " + key, expectedValue, actualValue);
+                }
             }
         }
     }
