@@ -1393,3 +1393,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **CI：** 诊断增强 SHA `7f026f44f8a6adc4525a0fbd7cd3822f9f62af94` 无可核验 Actions run；本轮未触发 CI，不能标记通过。
 - **成本/能耗：** 本轮只读审计，代码成本 0；无 AVD/手机常驻任务、polling、scan、timer、socket/listener 或能耗测量。未改 Production/E4/runtime，未下载镜像、构建 AOSP、安装 APK、部署、重启服务或操作真机/Armbian。
 - **依据：** AOSP Android 11 SystemServer https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-11.0.0_r5/services/java/com/android/server/SystemServer.java ; Android Automotive API30 image matrix https://developer.android.com/training/cars/testing/emulator
+
+
+## 1329. AVD E2 API30 Ethernet 根因源码分支校准（2026-12-27）
+
+- **主记录：** AVD 平台文档 §15.8；本节更正 §1328 中将 API30 问题直接归因于 `ro.kernel.qemu` emulator guard 的表述。
+- **源码纠错：** 精确 AOSP tag `android-11.0.0_r5` 的 SystemServer 按 `FEATURE_ETHERNET || FEATURE_USB_HOST` 启动 EthernetService，没有该 tag 下的 `!isEmulator` 跳过分支。另一 AOSP 快照确实有 emulator guard，但未证明它对应当前 Google APIs API30 image。当前缺服务的原因仍可能是 feature 未声明、产品源码分支/guard 差异或 tracker regex 配置，不能提前定性。
+- **AAOS 线索：** 一个 2021-07-30 的 `device/generic/car` overlay 把 `config_ethernet_iface_regex` 设为 `do_not_match`，防止 EthernetTracker 抢占 Wi-Fi 默认网络；尚未证明官方 API30 Automotive image 使用该 overlay。故 Automotive 镜像只保留“已缓存时一次只读 preflight”选项，不认定可用或不可用。
+- **Preflight 必须项：** PackageManager features（ETHERNET/USB_HOST）、`dumpsys ethernet` service、Tracker regex 对 eth1 的匹配、Connectivity 中 eth1 ETHERNET Network 与 Wi-Fi/Netsim 并存。任何一项不满足即停止完整 PoC。
+- **Run 9：** #52119190746 对应 SHA `7f026f44f8a6adc4525a0fbd7cd3822f9f62af94`；记录时仍为 in_progress。其现有诊断不显式输出 `pm list features` 或 regex；最终 artifact 需要按实际覆盖范围解释，不可从 no service 直接推断 feature 根因。
+- **状态：** `E2_TAP_KERNEL_NIC_PRESENT / ANDROID11_ETHERNET_SERVICE_OR_TRACKER_NOT_ADOPTING_ETH1 / NETWORK_BINDING_NOT_TESTED`。无 bindSocket/UDP/broadcast 证据。
+- **成本/能耗/非动作：** 本轮只读源码纠错，代码成本 0；未下载镜像、构建 AOSP、改 workflow/runtime/Production；无手机常驻任务/轮询/扫描/能耗测量；无 APK 安装、部署、服务重启、真机或 Armbian 操作。
