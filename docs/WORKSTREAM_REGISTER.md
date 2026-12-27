@@ -1563,3 +1563,12 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - **已有证据资产：** G0双AVD UDP拓扑、G1 TrackingService投递、N1/N2网络切换与callback burst、进程/SQLite隔离、U01 ART vectors及Debug E4 harness。
 - **未关闭边界：** G1 `skipRouteBinding` 不能证明Peer×Path授权全链路；U01 ART #52090413360 FAILED/OPEN；OEM/真实无线/功耗未验证。
 - **下一步：** Phase B 复用边界审计；其后按 Phase C–F 建设选择执行、共享harness、G1/G2故障恢复与API矩阵。Production runtime保持未同步。
+
+
+## 78. Integration AVD Phase B 复用边界审计索引（2026-12-27）
+
+- **主记录：** Integration `DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md §12`，资产 `AVD-PLATFORM-001`。
+- **状态：** Phase B 静态审计完成；Phase C 选择执行实现待开始。Production 测试代码/workflow 未同步。
+- **结论：** E4 场景入口已分离，但 Host workflow 仍是单 job、无 profile；U01 是独立 API30/35 单 AVD matrix；两个 workflow 的 androidTest path filters 有重叠触发。E4 Debug harness 保持领域专用，不泛化。
+- **下一步：** Integration Phase C 受控 Scenario ID/Profile、依赖展开、dispatch选择和 path-trigger 映射；required Push/PR gate 不降低。
+- **边界：** 仅治理文档索引；无 Production runtime/test/workflow/build/schema 修改或 CI/设备操作。

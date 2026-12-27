@@ -2841,3 +2841,12 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - **关键证据边界：** G1 当前配置含 `skipRouteBinding`，不能证明完整 Peer discovery/authentication/Peer×Path route authorization；U01 ART Run #52090413360 FAILED/OPEN；OEM/真实无线/功耗仍未验证。
 - **演进：** Phase A 资产基线已完成；Phase B 复用边界审计 → Phase C 可选择场景 → Phase D 共享 harness 抽取 → Phase E G1/G2链路/恢复覆盖 → Phase F ART/API矩阵。
 - **授权边界：** 仅 Integration/Production 文档同步；未改 Production runtime、测试代码、workflow、build/schema；无CI运行、PR merge、部署、APK安装、服务重启或真机操作。
+
+
+### 3.70 Integration AVD Phase B 复用边界审计索引（2026-12-27）
+
+- **Integration 主记录：** [DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md §12](https://github.com/shua00/rebackmyphone3/blob/integration/device-finder-mainline/docs/repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md#12-phase-b-%E7%8E%B0%E6%9C%89%E8%B5%84%E4%BA%A7%E5%A4%8D%E7%94%A8%E8%BE%B9%E7%95%8C%E5%AE%A1%E8%AE%A1-2026-12-27)。
+- **状态：** Integration 已完成 E4/U01 workflow、Instrumentation、Debug harness/services 的静态复用边界审计；Phase C 可选择场景实现尚未开始。Production 未同步测试代码或 workflow。
+- **关键判断：** 场景入口已有 G0/G1/N1/N2/U01/process isolation；Host orchestration 尚未模块化。E4 单 job 无 profile；U01 独立 API30/35 单 AVD matrix，不应合并拓扑。E4/U01 path filters 存在 androidTest 重叠触发风险。
+- **演进：** Phase C 先做受控 Scenario ID/Profile、依赖展开、手动选择和 path-trigger 映射；Push/PR 默认完整 required gate 不变。只有出现第二个真实双 AVD workflow 消费者后才抽通用 action。
+- **授权边界：** 仅文档审计和治理索引；无 runtime/test/workflow/build/schema 修改、无CI运行、无PR merge、无部署/安装/服务重启/真机操作。
