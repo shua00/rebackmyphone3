@@ -702,3 +702,18 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - **Run 11：** #52121090811，run_number 11；记录时状态 queued，尚无结论。必须跟踪至 terminal state 并检查 artifacts；若 root/remount/fabricate 任一步失败，视为 test-shim 前置条件失败，不跳过检查继续网络测试。
 - **证据边界：** 即使通过，也只证明带 test-only feature XML 与 eth1-only resource overlay 的修改版 API30 Emulator 能创建第二 Network，不代表 stock Google APIs/AAOS/OEM 行为。失败则停止，不扩大为完整 AOSP 构建。
 - **近零能耗/范围：** 只在 CI 启动期的一次性 Guest 中执行；不引入 APK timer/polling/scan/listener；无设备能耗测量。没有 Production/真机/Armbian 操作。
+
+
+### 15.12 Run 11：API30 root 可用，但不支持 cmd overlay fabricate（2026-12-27）
+
+- **Run：** #52121090811，run_number 11，tested SHA 3399412a235f83fdda2180a7848d3224f2886a41，最终 completed/failure；Job #161165898154 failure；artifact #17980743894（22,079 bytes，SHA256 36cb5b4e45461d904ae52261e3ca37b74542f13b65554e7467f6ad4fd6769a9a）。
+- Host TAP/API30 image/APK build/双 AVD 启动均成功；Guest disposable shim 开始执行。
+- adb root 成功，Guest id 明确返回 uid=0(root)。
+- 随后执行 cmd overlay fabricate 返回 Unknown command: fabricate，shell step exit code 255。脚本因此按设计立即停止；adb remount、feature XML 注入、Guest reboot、EthernetService/Tracker 启动均未执行。
+- **结论：** 当前 Google APIs API30 镜像具备 root adb，但其 OverlayManagerShellCommand 没有 fabricate 子命令。AOSP 某些后续/不同分支包含该命令，不能把它外推到此镜像；本轮失败是 test-shim 工具能力边界，不是 Android Ethernet feature gate 或网络数据面的新证据。
+- **下一方案：** 只在 disposable AVD 中构建一个极小 static RRO APK（targetPackage=android，resource config_ethernet_iface_regex=eth1），将其预置到 /product/overlay，同时把标准 Ethernet feature XML 放入 /product/etc/permissions。先验证 adb remount 是否可用；随后 reboot 检查 RRO 生效、PackageManager feature、Ethernet service 和 eth1 Network。Android RRO 文档说明：若目标包没有定义 overlayable 集合，overlay 必须预装在系统镜像或使用目标签名；因此测试包应预置在产品分区，不能当普通 data APK 安装。静态 RRO 是否能被当前镜像接受仍需实测。
+- 若 adb remount 失败、RRO 无法构建/加载、或 eth0 仍被接管，停止该路线；不转向完整 AOSP build，不改变真实设备或 Production。
+- **状态：** E2_KERNEL_ETH1_PRESENT / API30_ETHERNET_AND_USB_HOST_FEATURES_ABSENT / CMD_OVERLAY_FABRICATE_UNAVAILABLE / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
+- **能耗/范围：** 仅 CI disposable Guest 启动期执行；无 APK 常驻 timer/polling/scan/listener、无能耗测量。无 app/runtime/Production/E4 修改，无部署、真机或 Armbian 操作。
+
+外部依据：Android RRO preinstall/signature policy https://source.android.com/docs/core/runtime/rros
