@@ -731,3 +731,15 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - **能耗/范围：** 只在 CI disposable AVD 执行；不引入 APK 常驻任务/轮询/扫描/监听，无能耗测量；无 app/runtime/Production/E4 修改，无部署、真机或 Armbian 操作。
 
 外部依据：Android Emulator -writable-system 指引 https://developer.android.com/studio/run/emulator-commandline ; AOSP adb remount OverlayFS sequence https://android.googlesource.com/platform/system/core/+/refs/heads/main/fs_mgr/README.overlayfs.md
+
+
+### 15.14 Run 14：-writable-system + adb remount 成功，需先 reboot 才能写入（2026-12-27）
+
+- **Run：** #52122484791，run_number 14，tested SHA 34382e9b2a0da2413c41047121fed081edb192ff，最终 completed/failure；Job #... failure；artifact #17981680741（19,336 bytes，SHA256 f94d5e9ebcc5bd892469c10926db77211681b0d921176e550adf0a8a59f50068）。
+- Host TAP/API30/APK build/双 AVD 启动、static RRO build/sign 均成功；adb root 成功。
+- **关键进展：** 带 -writable-system 启动后，adb remount 返回 remount succeeded，并报告 Using overlayfs for /system、/vendor、/product、/system_ext；同时提示 Now reboot your device for settings to take effect。
+- **失败原因：** 脚本在 remount 返回后立即 mkdir /system/overlay，未先 reboot；Guest 因 overlayfs 尚未挂载而返回 Read-only file system。故 feature XML/RRO 尚未 push，未重启加载 overlay，也未触发 EthernetService。
+- **下一步：** 调整顺序为 adb remount → adb reboot → wait-for-device → adb root → wait_boot → 写入 /system/overlay 与 /system/etc/permissions → reboot → 检查 feature、静态 RRO、有效 regex=eth1、Ethernet service、eth1 Network 和 eth0/wlan0 保持。任何一步失败都保留 artifact 并停止后续 UDP。
+- **状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / ADB_REMOUNT_CONFIGURED_REBOOT_REQUIRED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
+- **能耗/范围：** 一次性 CI Guest；无 APK 常驻任务、timer/polling/scan/listener 或能耗测量；无 Production/app runtime/E4/真机/Armbian/部署改动。
+
