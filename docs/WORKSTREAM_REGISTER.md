@@ -1466,3 +1466,13 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **下一步：** remount → reboot → adb root/wait_boot → push RRO + feature XML → reboot → 验证 feature/regex/service/eth1 Network；失败即停止。
 - **状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / ADB_REMOUNT_CONFIGURED_REBOOT_REQUIRED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
 - **范围/能耗：** disposable CI Guest only；无 app/runtime/Production/E4 改动、无设备常驻任务或能耗测量，无真机/Armbian/部署。
+
+
+## 1336. AVD E2 Run15：remount 后先 reboot 再写 system files（2026-12-27）
+
+- **主记录：** AVD 平台文档 §15.15。
+- **提交：** 3f19b5da16ac527bac726885613e0eace67b5e55。
+- **调整：** adb remount → reboot/wait → adb root/wait_boot → 写入 static RRO 与 Ethernet feature XML → reboot/wait → 验证 feature/overlay/service/eth1。
+- **Run15：** #52123008187 queued，等待终态与 artifact。
+- **边界：** disposable API30 Guest only；失败即停止；成功也仅 modified emulator evidence。无 app/runtime/Production/E4/真机/Armbian/部署动作。
+- **能耗：** CI 启动期一次性操作，无 APK 常驻轮询/扫描/监听，无能耗实测。
