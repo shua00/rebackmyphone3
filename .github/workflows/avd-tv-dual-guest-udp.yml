@@ -325,6 +325,9 @@ jobs:
           RECEIVER_RC=$?
           set -e
 
+          # Let the AF_PACKET socket drain queued frames before SIGINT. The prior
+          # runs showed kernel filter hits but zero userspace packets at shutdown.
+          sleep 2
           CAPTURE_PID="$(cat "$RUNNER_TEMP/android-tv-dual-tcpdump.pid" 2>/dev/null || true)"
           if [[ -n "$CAPTURE_PID" ]]; then
             sudo kill -INT "$CAPTURE_PID" 2>/dev/null || true
