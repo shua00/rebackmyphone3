@@ -2,7 +2,7 @@
 
 - **记录日期：** 2026-12-27
 - **资产 ID：** `AVD-PLATFORM-001`
-- **状态：** `DESIGN_BASELINED / PHASE_C_CI_VERIFIED / PHASE_E_E1_COMPLETE / E2_POC_CANDIDATE_PENDING_RUNNER_AND_GUEST_PROBE`
+- **状态：** `DESIGN_BASELINED / PHASE_C_CI_VERIFIED / PHASE_E_E1_COMPLETE / E2_TAP_HOST_INFRA_VERIFIED / E2_API30_SYSTEM_INJECTION_STOPPED`
 - **权威实现分支：** `integration/device-finder-mainline`
 - **治理映射：** Production `feature/lan-p2p-v2-only` 仅记录 Integration 资产与状态，不表示 Production 已同步。
 - **范围：** Android Virtual Device (AVD) 自动化验收平台、场景模块、执行选择、诊断和证据管理。
@@ -823,3 +823,16 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - **下一步（最后一次低成本诊断）：** commit 6748fc3355ff2d4d194c0e475fa68c94ee254cdb 在 Guest reboot 等待阶段增加 adb reconnect device、一次 host ADB server restart 和 transport/process diagnostics。Run19 #52129050637 正在执行。若 ADB server restart 后仍不能恢复 Guest，按既定停止条件终止当前 Google APIs API30 AVD system-injection 路线，不再循环尝试 reboot 命令或转向完整 AOSP build。
 - **状态：** E2_KERNEL_ETH1_PRESENT / STATIC_RRO_BUILD_VERIFIED / REMOUNT_R_CONFIGURED_OVERLAYFS / GUEST_REBOOT_ADB_RECONNECT_FAILED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
 - **范围/能耗：** disposable CI AVD only；无 Guest 文件注入、无 app/runtime/Production/E4 改动，无手机常驻任务/轮询/扫描/监听或能耗测量；无真机/Armbian/部署操作。
+
+
+### 15.22 Run 19：最后一次 ADB transport 恢复诊断失败，停止当前 API30 system-injection 路线（2026-12-27）
+
+- **Run：** #52129050637，run_number 19，tested SHA 6748fc3355ff2d4d194c0e475fa68c94ee254cdb，最终 completed/failure；Job #161191326327；artifact #17983919598（19,521 bytes，ZIP SHA256 6314bb46f05f1f8f5165b84fd9c3abac8d305399e07d89e215528c5571a1eb3a）。
+- **阶段通过：** Host TAP/namespace preflight、Emulator/API30 image install、Debug/instrumentation APK build、isolated TAP bridge/DHCP namespace、两台 API30 AVD 创建均成功；两个 Guest 初始启动并完成前置准备，Sender adb root 成功，static RRO build/sign 成功。
+- **失败点：** Sender 执行 adb remount -R，输出 Disabling verity、system/vendor/product/system_ext 使用 OverlayFS、Successfully setup overlayfs、rebooting device。脚本正确容忍 reboot 期间 adb exit 255；45 秒初次 wait 后仍 offline，adb reconnect device 未恢复。随后唯一一次 host ADB server restart 后，emulator-5554 与 emulator-5556 都显示 offline；最终 180 秒 wait-for-device exit 124。
+- **Host TAP 证据：** cleanup snapshot 中 tapdfe20 为 UP；tapdfe21 为 NO-CARRIER/state DOWN。tcpdump 报 bridge interface disappeared、0 packets captured；PCAP 为空。由于 Sender reboot/ADB 断连且 Receiver TAP 也无 carrier，不能声称双 Guest TAP 数据面建立完成。
+- **未触达：** 没有完成 Guest reboot 后 boot/wait 验证；RRO/feature XML 未 push；没有验证 feature flags、effective eth regex、EthernetService、eth1 Android Network；没有执行 Network.bindSocket、UDP unicast/broadcast。日志中的后续测试命令只是脚本定义，不代表执行。
+- **结论/停止决策：** Run19 是此前约定的最后一次低成本诊断；adb reconnect 与一次 host ADB server restart 均未恢复 transport，触发停止条件。停止当前 Google APIs API30 AVD writable-system/remount/system-injection 路线；不再重复 reboot/remount 变体，不升级为完整 AOSP build。Run19 的失败属于 Guest/ADB 生命周期与当前仿真平台可用性阻塞，不是 LAN UDP/Device Finder 数据路径失败证据。
+- **可保留资产：** Host TAP/namespace 能力预检、双 AVD 创建、唯一 MAC、静态 DHCP 分配、Instrumentation 编译和静态 RRO 构建/签名均有独立价值；但本轮没有端到端 Guest TAP 网络证明。后续若继续 E2，先评估无需 Guest reboot/system injection 的预置 Ethernet-capable system image 或其他明确支持第二 Android Ethernet Network 的平台；必须先证明 EthernetService 与 eth1 Network 可用，再投入 UDP 数据面。不得把 Host relay 当作 Guest-to-Guest LAN 证据。
+- **最终状态：** E2_HOST_TAP_NAMESPACE_PREFLIGHT_PASS / E2_DUAL_AVD_CREATED / E2_TAP_SECOND_GUEST_NO_CARRIER / API30_SYSTEM_INJECTION_STOPPED / GUEST_ADB_RECONNECT_FAILED / ETHERNET_SERVICE_NOT_VERIFIED / NETWORK_BINDING_NOT_TESTED / UDP_NOT_TESTED。
+- **范围/能耗：** disposable CI only；无成功的 Guest system file injection，无 app/runtime/Production/E4/真实设备/Armbian/部署操作；无手机常驻 timer/polling/scan/listener 或能耗测量。
