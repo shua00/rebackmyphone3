@@ -24,7 +24,7 @@
 | WS-AUDIT | 第三方审计成果复核与 PAUSE-007 收尾 | P1 | PAUSED | 保留 U-01..U-38 成果；核实材料完整性并逐项映射当前生产代码 | PAUSED_WORK_RESUME_REGISTER.md §6/§8 |
 | WS-STAGE0 | 三服务异构独立进程 E2E | P1 | IN_PROGRESS / PARTIALLY_VERIFIED / NOT EXIT | 已有三服务独立 OS process harness；不再从零搭建。因WS-FIELD P0日志增长专项优先，Stage-0 M1暂缓 | GOVERNANCE_MASTER.md §3.64–§3.66；本文件 §17–§19；PR #14/#15/#16 |
 | WS-VALIDATION | 仿真、故障注入与测试逃逸改进 | P1 | PLANNED | 设计网络、ACK/fragment、进程编排、Android lifecycle harness | ENGINEERING_VALIDATION_STANDARD.md |
-| WS-AVD | AVD 验收平台资产化与演进 | P1 | IN_PROGRESS / PHASE_C_CI_VERIFIED / PHASE_E_E1_COMPLETE / E2_POC_CANDIDATE_PENDING_RUNNER_AND_GUEST_PROBE | Phase E：独立审计 QEMU2 -net-tap + Host bridge/network namespace 候选；下一步仅在获准后执行隔离 PoC，先验 Host TUN/CAP_NET_ADMIN、再验 Guest 双 Network/Socket 绑定/双向 UDP/广播；保持现有 E4 Wi-Fi-only 基线不变。Phase F ART/API 矩阵与回归策略 | repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md §15 |
+| WS-AVD | AVD 验收平台资产化与演进 | P1 | IN_PROGRESS / PHASE_C_CI_VERIFIED / PHASE_E_E1_COMPLETE / E2_TAP_HOST_INFRA_VERIFIED / E2_API30_SYSTEM_INJECTION_STOPPED / AAOS_PREBUILT_ETHERNET_NOT_PROVEN | API32/API35 Automotive 预置镜像静态审计完成：未取得具体镜像的 EthernetService + eth1 跟踪正向证据；AAOS common overlay 存在 do_not_match 历史配置反证。当前不启动 boot-only CI；仅在取得具体 image revision 的 feature/有效 regex/SystemServer 证据后重评。 | repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md §15.24 |
 | WS-SOURCE-AUDIT | 全源码及跨模块审计方法 | P2 | PLANNED | 固定源码 manifest，建立文件/行为双维覆盖与跨模块复核 | SOURCE_AUDIT_COVERAGE_STANDARD.md |
 | WS-THIRD-PARTY | 第三方审计制度与供应方能力矩阵 | P2 | IN_PROGRESS（制度文档阶段性完成） | 建立审计者筛选、小范围试审和成本收益评估 | THIRD_PARTY_AUDIT_STANDARD.md |
 | WS-SELF-AUDIT | 助手/开发者自我审计与独立复核 | P1 | PLANNED | 将开工前、执行中、交付前自检变成每批验收清单 | ENGINEERING_VALIDATION_STANDARD.md |
@@ -1549,3 +1549,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - AOSP Android 11 SystemServer 一个正式版本在 emulator 情况下无条件跳过 EthernetService（避免 QEMU SLIRP eth0 冲突）；另一 Android 11 mainline-extservices 分支按 FEATURE_ETHERNET 或 FEATURE_USB_HOST 启动服务。不同源码分支不能混为一谈。
 - 下一步只审计预置镜像包元数据、对应 SystemServer 条件与 eth interface regex；必须证明 EthernetService + eth1 Network 后，才建议一次 boot-only CI probe。禁止 system injection/remount 与 UDP 测试提前启动。
 - **状态：** API30_GOOGLE_APIS_SYSTEM_INJECTION_STOPPED / AAOS_PREBUILT_IMAGE_STATIC_AUDIT_CANDIDATE / ETHERNET_SERVICE_NOT_YET_PROVEN / UDP_NOT_TESTED。
+
+
+## 1344. AVD E2 API32/API35 Automotive 预置镜像静态审计：当前不进入 boot-only CI（2026-12-27）
+
+- **主记录：** AVD 平台文档 §15.24。
+- **发现：** AOSP Android 12/较新 SystemServer 依据 FEATURE_ETHERNET 或 FEATURE_USB_HOST 启动 EthernetService；但没有具体 Google Automotive image revision 的 feature 声明证据。
+- **关键反证：** AOSP device/generic/car common overlay 曾将 config_ethernet_iface_regex 设置为 do_not_match，明确为避免 EthernetTracker 接管 Wi-Fi 默认网络。该历史配置不能证明 API32/API35 包必然沿用，但足以否定“Automotive 镜像自然具备 eth1 Ethernet Network”的推断。
+- **接口条件：** 必须读取目标镜像最终合并的有效 regex，证明 eth1 匹配且 eth0 不被错误接管；通用 AOSP 默认值不能代替具体 image resource。
+- **结论：** API32/API35 Automotive = UNVERIFIED / NO-GO FOR BOOT-ONLY CI。当前没有同时证明 EthernetService 启动、feature gate 满足、eth1 被跟踪且 eth0 被隔离的具体包级证据；不启动新 CI，不做 Guest system injection/remount，不恢复完整 AOSP build。
+- **恢复门槛：** 取得具体镜像 revision 对应的 feature XML/PackageManager feature、最终资源 regex 和对应 SystemServer 启动分支证据后，再评估一次只读 boot-only probe。
+- **边界/能耗：** 只读静态研究，无设备运行、无 runtime/workflow/Production/真机/Armbian/部署改动，无手机常驻任务或能耗测量。
