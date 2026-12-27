@@ -2,7 +2,7 @@
 
 - **记录日期：** 2026-12-27
 - **资产 ID：** `AVD-PLATFORM-001`
-- **状态：** `DESIGN_BASELINED / PHASE_C_CI_VERIFIED / PHASE_E_E1_COMPLETE / E2_TAP_HOST_INFRA_VERIFIED / E2_API30_SYSTEM_INJECTION_STOPPED`
+- **状态：** `DESIGN_BASELINED / PHASE_C_CI_VERIFIED / PHASE_E_E1_COMPLETE / E2_TAP_HOST_INFRA_VERIFIED / E2_API30_SYSTEM_INJECTION_STOPPED / AAOS_PREBUILT_ETHERNET_NOT_PROVEN`
 - **权威实现分支：** `integration/device-finder-mainline`
 - **治理映射：** Production `feature/lan-p2p-v2-only` 仅记录 Integration 资产与状态，不表示 Production 已同步。
 - **范围：** Android Virtual Device (AVD) 自动化验收平台、场景模块、执行选择、诊断和证据管理。
@@ -847,3 +847,16 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - **下一步仅做静态可行性审计：** 对可公开获取的 API32/API35 Automotive image 包元数据、AOSP 对应版本 SystemServer 启动条件和资源配置做比对；只有找到明确的 image/source 证据后，才提议一次 disposable CI boot-only probe。不得启动 Guest system injection、不得改写 system 分区、不得开始 UDP 数据面。
 - **来源：** Android Automotive Emulator image availability: https://developer.android.com/training/cars/testing/emulator ; Android 11 emulator EthernetService guard: https://android.googlesource.com/platform/frameworks/base/%2B/f62d690b00c3808496e6a5c35f3942c78fbb15d5/services/java/com/android/server/SystemServer.java ; Android 11 mainline-extservices feature-gated startup: https://android.googlesource.com/platform/frameworks/base/%2B/refs/heads/android11-mainline-extservices-release/services/java/com/android/server/SystemServer.java ; API30 EthernetTracker multi-interface behavior: https://android.googlesource.com/platform/prebuilts/fullsdk/sources/android-30/%2B/refs/heads/androidx-room-release/com/android/server/ethernet/EthernetTracker.java .
 - **状态：** API30_GOOGLE_APIS_SYSTEM_INJECTION_STOPPED / AAOS_PREBUILT_IMAGE_STATIC_AUDIT_CANDIDATE / ETHERNET_SERVICE_NOT_YET_PROVEN / UDP_NOT_TESTED。
+
+
+### 15.24 API32/API35 Automotive 预置镜像静态审计：缺少启动与 eth1 跟踪的正向证据（2026-12-27）
+
+- **审计范围：** 只读公开 SDK/AOSP 文档、源码和产品配置；未下载/启动 Guest、未触发 CI、未改 workflow/App/runtime。
+- **镜像可获得性：** API32 Automotive x86_64 image 有公开索引记录；API35 Automotive Google APIs / Play Store x86_64 包也有公开包索引记录。SDK 平台与 Automotive system-image package 是不同 package；“存在该 package”不代表它具备目标网络服务。官方 Android SDK 文档说明 system image package 按 form factor/ABI 分发，但没有承诺 Ethernet transport。
+- **SystemServer 条件：** Android 12/较新 AOSP 的 SystemServer 在 FEATURE_ETHERNET 或 FEATURE_USB_HOST 存在时启动 EthernetService；这只是服务启动条件，不是某个 Google Automotive image 已声明 feature 的证据。Android 11 emulator 的无条件跳过实现仍是 API30 特定历史风险，不能直接外推到 API32/API35。
+- **AAOS 产品配置反证：** AOSP device/generic/car 的 2021 common overlay 明确把 config_ethernet_iface_regex 设为 do_not_match，注释说明是为了避免内置 EthernetTracker 接管 Wi-Fi 默认网络。该配置足以证明“AAOS 有 EthernetService 代码/feature”与“AAOS 跟踪 eth1”不是同一回事；但目前未取得 API32/API35 Google 预构建镜像的实际 overlay/resource dump，不能断言该历史 overlay 原样存在于这两个具体包。
+- **接口匹配：** AOSP 当前通用配置默认 eth\\d，Connectivity 模块在较新 Android 版本可用默认 regex；但最终行为取决于目标镜像合并后的资源值。只有确认有效 regex 能匹配 eth1 且不错误接管 QEMU SLIRP eth0，才有继续意义。
+- **审计结论：** API32/API35 Automotive 当前为 **UNVERIFIED / NO-GO FOR BOOT-ONLY CI**。目前没有可绑定到具体 Google image revision 的正向证据同时证明：EthernetService 启动、Ethernet/USB feature gate 满足、资源中 eth regex 覆盖 eth1、eth1 出现后能注册独立 TRANSPORT_ETHERNET Network。历史 AAOS overlay 反而提供了明确负向先验。不得启动 boot-only CI，也不得恢复 system injection/remount 路线。
+- **下一步门槛：** 只有拿到具体镜像 revision 对应的 pm list features/feature XML、合并后的 config_ethernet_iface_regex、SystemServer 实际分支/启动条件的可靠证据（可来自已发布镜像的可审计包内容或可信构建源码）后，才重新评估一次只读 boot-only probe。若无法取得这些证据，保留 E1 单 Network 与 E2 Host TAP infra 的已知边界，不继续消耗 CI。
+- **来源：** AOSP AAOS common overlay：https://android.googlesource.com/device/generic/car/%2B/e25acc5fdc73f7c00d003be81c542a4112f71ba6%5E1..e25acc5fdc73f7c00d003be81c542a4112f71ba6/；AOSP SystemServer feature-gated Ethernet startup：https://android.googlesource.com/platform/frameworks/base/%2B/3ede7b493004b9c614f6c5ad21d38d8c39884470/services/java/com/android/server/SystemServer.java；Connectivity regex resource：https://android.googlesource.com/platform/packages/modules/Connectivity/%2B/69b176143f05dd07864b25c9bc6d867a5e1144c2/service/ServiceConnectivityResources/res/values/config.xml；Android SDK system-image package model：https://developer.android.com/studio/run/managing-avds。
+- **能耗/范围：** 纯静态研究；没有设备运行、无新增 timer/polling/scan/listener、无能耗测量；无 Integration runtime/workflow 变更、无 Production/真机/Armbian/部署操作。
