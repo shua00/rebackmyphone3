@@ -141,28 +141,26 @@ jobs:
           test -s "$ADB_VENDOR_KEYS"
 
           wait_boot() {
-            local serial="$1"
-            local adb_port="$2"
+            local label="$1"
+            local serial="$2"
+            local adb_port="$3"
             local deadline=$((SECONDS + 420))
             while (( SECONDS < deadline )); do
-              # Explicitly attach to the emulator's ADB TCP port. This avoids
-              # relying on simultaneous auto-discovery while two emulator
-              # processes are starting on one hosted runner.
               "$ADB" connect "127.0.0.1:$adb_port" >/dev/null 2>&1 || true
               local state boot
               state="$("$ADB" -s "$serial" get-state 2>/dev/null || true)"
               if [[ "$state" == "device" ]]; then
                 boot="$("$ADB" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
                 if [[ "$boot" == "1" ]]; then
-                  "$ADB" devices -l > "$RUNNER_TEMP/android-tv-adb-devices-$serial.txt" 2>&1
+                  "$ADB" devices -l > "$RUNNER_TEMP/android-tv-adb-devices-$label.txt" 2>&1
                   return 0
                 fi
               fi
               sleep 3
             done
-            "$ADB" devices -l > "$RUNNER_TEMP/android-tv-adb-devices-$serial.txt" 2>&1 || true
-            cat "$RUNNER_TEMP/android-tv-adb-devices-$serial.txt" >&2 || true
-            echo "$serial did not become an authorized, boot-complete ADB device" >&2
+            "$ADB" devices -l > "$RUNNER_TEMP/android-tv-adb-devices-$label.txt" 2>&1 || true
+            cat "$RUNNER_TEMP/android-tv-adb-devices-$label.txt" >&2 || true
+            echo "$label did not become an authorized, boot-complete ADB device" >&2
             return 1
           }
 
@@ -173,7 +171,7 @@ jobs:
             -device virtio-net-pci,netdev=tvTap0,mac=52:54:00:12:34:57 \
             > "$RUNNER_TEMP/android-tv-sender-emulator.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/android-tv-sender-emulator.pid"
-          wait_boot emulator-5554 5555
+          wait_boot sender 127.0.0.1:5555 5555
 
           setsid "$EMULATOR" -avd df_android_tv_receiver -port 5556 \
             -no-window -no-audio -no-boot-anim -no-snapshot-load -no-snapshot-save \
@@ -182,19 +180,19 @@ jobs:
             -device virtio-net-pci,netdev=tvTap1,mac=52:54:00:12:34:58 \
             > "$RUNNER_TEMP/android-tv-receiver-emulator.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/android-tv-receiver-emulator.pid"
-          wait_boot emulator-5556 5557
+          wait_boot receiver 127.0.0.1:5557 5557
 
-          for serial in emulator-5554 emulator-5556; do
-            "$ADB" -s "$serial" shell pm list features > "$RUNNER_TEMP/$serial-features.txt"
-            "$ADB" -s "$serial" shell dumpsys ethernet > "$RUNNER_TEMP/$serial-ethernet.txt"
-            "$ADB" -s "$serial" shell dumpsys connectivity > "$RUNNER_TEMP/$serial-connectivity.txt"
-            "$ADB" -s "$serial" shell ip -o link show > "$RUNNER_TEMP/$serial-links.txt"
-          done
+          SENDER="127.0.0.1:5555"
+          RECEIVER="127.0.0.1:5557"
+          "$ADB" devices -l > "$RUNNER_TEMP/android-tv-adb-devices-all.txt" 2>&1
+
+          "$ADB" -s "$SENDER" shell pm list features > "$RUNNER_TEMP/emulator-5554-features.txt" 2>&1 || true
+          "$ADB" -s "$RECEIVER" shell pm list features > "$RUNNER_TEMP/emulator-5556-features.txt" 2>&1 || true
 
           deadline=$((SECONDS + 240))
           while (( SECONDS < deadline )); do
-            "$ADB" -s emulator-5554 shell ip -o -4 addr show > "$RUNNER_TEMP/sender-ip.txt" 2>&1 || true
-            "$ADB" -s emulator-5556 shell ip -o -4 addr show > "$RUNNER_TEMP/receiver-ip.txt" 2>&1 || true
+            "$ADB" -s "$SENDER" shell ip -o -4 addr show > "$RUNNER_TEMP/sender-ip.txt" 2>&1 || true
+            "$ADB" -s "$RECEIVER" shell ip -o -4 addr show > "$RUNNER_TEMP/receiver-ip.txt" 2>&1 || true
             if grep -Eq 'eth1[[:space:]].*inet 192[.]168[.]77[.]111/' "$RUNNER_TEMP/sender-ip.txt" \
               && grep -Eq 'eth1[[:space:]].*inet 192[.]168[.]77[.]112/' "$RUNNER_TEMP/receiver-ip.txt"; then
               break
@@ -204,15 +202,21 @@ jobs:
           grep -Eq 'eth1[[:space:]].*inet 192[.]168[.]77[.]111/' "$RUNNER_TEMP/sender-ip.txt"
           grep -Eq 'eth1[[:space:]].*inet 192[.]168[.]77[.]112/' "$RUNNER_TEMP/receiver-ip.txt"
 
-          for pair in "emulator-5554:$RUNNER_TEMP/sender-connectivity.txt" "emulator-5556:$RUNNER_TEMP/receiver-connectivity.txt"; do
-            serial="${pair%%:*}"
-            file="${pair#*:}"
-            "$ADB" -s "$serial" shell dumpsys connectivity > "$file"
-            grep -q 'Transports: ETHERNET' "$file"
-            grep -q 'NOT_RESTRICTED' "$file"
-          done
+          "$ADB" -s "$SENDER" shell dumpsys ethernet > "$RUNNER_TEMP/emulator-5554-ethernet.txt" 2>&1 || true
+          "$ADB" -s "$RECEIVER" shell dumpsys ethernet > "$RUNNER_TEMP/emulator-5556-ethernet.txt" 2>&1 || true
+          "$ADB" -s "$SENDER" shell dumpsys connectivity > "$RUNNER_TEMP/sender-connectivity.txt" 2>&1 || true
+          "$ADB" -s "$RECEIVER" shell dumpsys connectivity > "$RUNNER_TEMP/receiver-connectivity.txt" 2>&1 || true
+          "$ADB" -s "$SENDER" shell ip -o link show > "$RUNNER_TEMP/emulator-5554-links.txt" 2>&1 || true
+          "$ADB" -s "$RECEIVER" shell ip -o link show > "$RUNNER_TEMP/emulator-5556-links.txt" 2>&1 || true
+
+          grep -q 'Transports: ETHERNET' "$RUNNER_TEMP/sender-connectivity.txt"
+          grep -q 'NOT_RESTRICTED' "$RUNNER_TEMP/sender-connectivity.txt"
+          grep -q 'Transports: ETHERNET' "$RUNNER_TEMP/receiver-connectivity.txt"
+          grep -q 'NOT_RESTRICTED' "$RUNNER_TEMP/receiver-connectivity.txt"
 
           {
+            echo "=== ADB devices ==="
+            cat "$RUNNER_TEMP/android-tv-adb-devices-all.txt"
             echo "=== Sender interfaces ==="
             cat "$RUNNER_TEMP/sender-ip.txt"
             echo "=== Receiver interfaces ==="
@@ -232,7 +236,7 @@ jobs:
         run: |
           set -euo pipefail
           ADB="$ANDROID_HOME/platform-tools/adb"
-          for serial in emulator-5554 emulator-5556; do
+          for serial in 127.0.0.1:5555 127.0.0.1:5557; do
             "$ADB" -s "$serial" install -r app/build/outputs/apk/debug/app-debug.apk
             "$ADB" -s "$serial" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           done
@@ -251,7 +255,7 @@ jobs:
           echo "$!" > "$RUNNER_TEMP/android-tv-dual-tcpdump.pid"
           sleep 2
 
-          timeout --signal=TERM --kill-after=5s 50 "$ADB" -s emulator-5556 shell am instrument -w -r \
+          timeout --signal=TERM --kill-after=5s 50 "$ADB" -s 127.0.0.1:5557 shell am instrument -w -r \
             -e role receiver \
             -e class com.example.devicefinder.AndroidTvDualGuestUdpTest#exchangeUdpInBothDirectionsOverEthernetNetwork \
             com.example.devicefinder.test/androidx.test.runner.AndroidJUnitRunner \
@@ -260,7 +264,7 @@ jobs:
           sleep 8
 
           set +e
-          timeout --signal=TERM --kill-after=5s 40 "$ADB" -s emulator-5554 shell am instrument -w -r \
+          timeout --signal=TERM --kill-after=5s 40 "$ADB" -s 127.0.0.1:5555 shell am instrument -w -r \
             -e role sender \
             -e class com.example.devicefinder.AndroidTvDualGuestUdpTest#exchangeUdpInBothDirectionsOverEthernetNetwork \
             com.example.devicefinder.test/android-tv-dual-sender-instrumentation.txt 2>&1
@@ -368,8 +372,9 @@ jobs:
             ${{ runner.temp }}/emulator-5556-ethernet.txt
             ${{ runner.temp }}/emulator-5554-links.txt
             ${{ runner.temp }}/emulator-5556-links.txt
-            ${{ runner.temp }}/android-tv-adb-devices-emulator-5554.txt
-            ${{ runner.temp }}/android-tv-adb-devices-emulator-5556.txt
+            ${{ runner.temp }}/android-tv-adb-devices-sender.txt
+            ${{ runner.temp }}/android-tv-adb-devices-receiver.txt
+            ${{ runner.temp }}/android-tv-adb-devices-all.txt
             ${{ runner.temp }}/sender-ip.txt
             ${{ runner.temp }}/receiver-ip.txt
             ${{ runner.temp }}/sender-connectivity.txt
