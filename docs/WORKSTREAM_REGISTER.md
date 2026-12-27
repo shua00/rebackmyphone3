@@ -1476,3 +1476,13 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **Run15：** #52123008187 queued，等待终态与 artifact。
 - **边界：** disposable API30 Guest only；失败即停止；成功也仅 modified emulator evidence。无 app/runtime/Production/E4/真机/Armbian/部署动作。
 - **能耗：** CI 启动期一次性操作，无 APK 常驻轮询/扫描/监听，无能耗实测。
+
+
+## 1337. AVD E2 Run15：remount reboot 后 ADB 未恢复，改用标准 disable-verity 顺序（2026-12-27）
+
+- **主记录：** AVD 平台文档 §15.16。
+- **Run15：** #52123008187 / SHA 3f19b5da16ac527bac726885613e0eace67b5e55 FAILED；artifact #17982211318。
+- **证据：** -writable-system + adb root 成功；adb remount 自动 disable verity 并成功配置 OverlayFS；随后 reboot 后 emulator-5554 300s 内未重新连上，exit 124。没有 push 文件或执行第二阶段验证。
+- **下一步：** 改用 AOSP 标准顺序 adb root → adb disable-verity → reboot/wait → adb root/wait_boot → adb remount → 写 RRO/feature XML → reboot/wait。若失败则停止。
+- **状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / WRITABLE_SYSTEM_ENABLED / DISABLE_VERITY_REBOOT_ADB_RECONNECT_UNVERIFIED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
+- **范围/能耗：** disposable AVD only；无 app/runtime/Production/E4 改动，无设备常驻任务/能耗测量，无真机/Armbian/部署。
