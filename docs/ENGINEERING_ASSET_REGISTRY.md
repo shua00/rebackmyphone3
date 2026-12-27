@@ -256,3 +256,8 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 
 - Run15 #52123008187 timed out waiting for emulator-5554 after reboot (300s); adb remount itself had successfully configured OverlayFS. No system files were pushed.
 - Next use AOSP sequence: adb root → adb disable-verity → reboot/wait → adb root → adb remount → push files. Main record §15.16 / Workstream §1337.
+
+
+#### Phase E E2 Run16 standard remount sequence
+
+- Commit 2011bb5f6776efff16298bb4fd006c90077a54d3 changes to adb root → adb disable-verity → reboot/wait → adb root → adb remount → write RRO/feature XML. Run16 #52124231836 queued. Main record §15.17 / Workstream §1338.
