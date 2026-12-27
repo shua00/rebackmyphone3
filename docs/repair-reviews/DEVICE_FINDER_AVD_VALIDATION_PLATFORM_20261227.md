@@ -860,3 +860,14 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - **下一步门槛：** 只有拿到具体镜像 revision 对应的 pm list features/feature XML、合并后的 config_ethernet_iface_regex、SystemServer 实际分支/启动条件的可靠证据（可来自已发布镜像的可审计包内容或可信构建源码）后，才重新评估一次只读 boot-only probe。若无法取得这些证据，保留 E1 单 Network 与 E2 Host TAP infra 的已知边界，不继续消耗 CI。
 - **来源：** AOSP AAOS common overlay：https://android.googlesource.com/device/generic/car/%2B/e25acc5fdc73f7c00d003be81c542a4112f71ba6%5E1..e25acc5fdc73f7c00d003be81c542a4112f71ba6/；AOSP SystemServer feature-gated Ethernet startup：https://android.googlesource.com/platform/frameworks/base/%2B/3ede7b493004b9c614f6c5ad21d38d8c39884470/services/java/com/android/server/SystemServer.java；Connectivity regex resource：https://android.googlesource.com/platform/packages/modules/Connectivity/%2B/69b176143f05dd07864b25c9bc6d867a5e1144c2/service/ServiceConnectivityResources/res/values/config.xml；Android SDK system-image package model：https://developer.android.com/studio/run/managing-avds。
 - **能耗/范围：** 纯静态研究；没有设备运行、无新增 timer/polling/scan/listener、无能耗测量；无 Integration runtime/workflow 变更、无 Production/真机/Armbian/部署操作。
+
+
+### 15.25 AVD 专题阶段性收口与三 AVD 重新立项门槛（2026-12-27）
+
+- **当前决策：** AVD 专题暂时收口；保存自动化测试 ROI 与后续验证建议，不立即尝试 3 AVD。该决定不是宣告 Phase E/E2 完成：E1 已完成；E2 只证明 Host TAP/namespace 与双 AVD 创建等基础设施，尚未证明两台 Guest 拥有独立 Android Ethernet Network，也未执行 Guest-to-Guest UDP。
+- **停止原因：** 当前双 AVD 的核心证据缺口仍是 Android Guest 网络栈未管理第二 TAP 接口（EthernetService/eth1 Network 未成立）。增加第三台 Guest 不会修复该底层前置条件，只会增加 ADB、拓扑、DHCP、路由、日志和 CI 成本。API30 Google APIs remount/system-injection 路线已停止；API32/API35 Automotive 无具体镜像正向证据，仍为 NO-GO FOR BOOT-ONLY CI。
+- **已保存的自动化 ROI 建议：** (1) 对失败统一标记 PRODUCT / TEST / HARNESS / ENVIRONMENT / UNKNOWN；(2) 每项失败注明是否进入目标测试、是否触达真实生产路径、是否可复现；(3) 默认优先快速单测/Robolectric/协议向量/Python 测试，单 AVD 验证 ART/Framework，双 AVD 仅用于确有必要的端到端双节点路径；(4) ADB/镜像/网络前置条件失败时尽早停止，不继续烧长时 CI；(5) 不为抽象复用而建设通用框架；(6) 逐批统计真实生产缺陷的捕获、根因定位、修复和回归验证数量，并与测试代码、工具代码及 CI 时间成本对照。
+- **三 AVD 不作为默认扩容：** 只有出现明确且当前双节点无法覆盖的生产风险，才重新立项。候选场景包括：三节点广播/发现与成员状态传播；一个发送者向两个接收者的组播/扇出；多发送者并发、重复 ingress/ACK 去重；节点间路径选择或故障切换。但每个场景必须先写清生产代码路径、预期不变量、双 AVD 为什么不足、三 AVD 的独有观测证据和通过标准。
+- **三 AVD 启动门槛：** 先解决 Guest 网络平台前置条件，并用两台 Guest 证明独立 Android Network、Network.bindSocket 与双向 UDP；再证明三台 Guest 的网络可达、唯一地址/MAC、稳定 ADB 生命周期及可收集的逐节点日志/pcap。先做一次限时 disposable CI PoC，若前置检查失败立即停止；不为此恢复 system injection/remount 或完整 AOSP build。
+- **范围与能耗：** 本次仅文档决策，无 workflow/runtime/Production/真实设备/Armbian/部署改动，无 CI 触发；无手机常驻行为或能耗测量。自动化平台不能替代 OEM 无线电、STA/AP/热点/VPN 组合、漫游/RF 干扰、后台保活和真实功耗验证。
+- **阶段状态：** AVD_TOPIC_PAUSED / PHASE_E1_COMPLETE / E2_HOST_INFRA_PARTIAL / E2_GUEST_ETHERNET_AND_UDP_UNPROVEN / THREE_AVD_DEFERRED_PENDING_SCENARIO_AND_PLATFORM_GATE。
