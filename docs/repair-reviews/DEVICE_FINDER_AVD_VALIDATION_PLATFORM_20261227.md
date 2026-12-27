@@ -766,3 +766,13 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - **状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / WRITABLE_SYSTEM_ENABLED / DISABLE_VERITY_REBOOT_ADB_RECONNECT_UNVERIFIED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
 - **范围/能耗：** disposable CI Guest only；无 app/runtime/Production/E4 改动；无手机常驻任务/能耗测量；无真机/Armbian/部署。
 
+
+
+### 15.17 Run 16：切换为 AOSP disable-verity → reboot → remount 标准顺序（2026-12-27）
+
+- **提交：** 2011bb5f6776efff16298bb4fd006c90077a54d3，仅修改 E2 workflow。
+- **新顺序：** adb root → adb disable-verity → adb reboot/wait → adb root/wait_boot → adb remount → 写入 /system/overlay 与 /system/etc/permissions → reboot/wait → 验证静态 RRO、feature、Ethernet service 与 eth1 Network。
+- **Run 16：** #52124231836，run_number 16，记录时 queued；必须跟踪 terminal state 和 artifact。
+- **停止条件：** disable-verity/reboot 后 ADB 不恢复、remount 失败、写入失败、RRO/feature 未加载或 eth0/wlan0 受影响，均停止后续 UDP。
+- **状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / DISABLE_VERITY_REBOOT_REMOUNT_SEQUENCE_PENDING / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
+- **范围/能耗：** disposable AVD/CI only；无 app/runtime/Production/E4 改动，无设备常驻任务或能耗测量，无真机/Armbian/部署。
