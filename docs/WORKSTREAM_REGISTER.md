@@ -1507,7 +1507,7 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **范围/能耗：** disposable AVD only；无 Guest 文件写入、无 app/runtime/Production/E4/真机/Armbian/部署改动，无能耗实测。
 
 
-## 1339. AVD E2 Run17：remount -R 配置 OverlayFS 并触发 reboot，ADB 255 被误判（2026-12-27）
+## 1340. AVD E2 Run17：remount -R 配置 OverlayFS 并触发 reboot，ADB 255 被误判（2026-12-27）
 
 - **主记录：** AVD 平台文档 §15.18。
 - **Run17：** #52125388692 / SHA ddf36ffc0bbf94779148301d2d8e34f4c7ed416a FAILED；artifact #17982795838。
@@ -1516,3 +1516,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **Run18：** #52127650712 queued。
 - **状态：** E2_KERNEL_ETH1_PRESENT / STATIC_RRO_BUILD_VERIFIED / REMOUNT_R_CONFIGURED_OVERLAYFS / REBOOT_RECONNECT_NOT_YET_VERIFIED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
 - **范围/能耗：** disposable AVD only；无 app/runtime/Production/E4/真机/Armbian/部署操作；无 APK 常驻任务或能耗测量。
+
+
+## 1341. AVD E2 Run18：remount -R 已触发 reboot，但 Guest ADB 300 秒未恢复（2026-12-27）
+
+- **主记录：** AVD 平台文档 §15.21。
+- **Run18：** #52127650712 / SHA 40dcb7f2d9291570ef51c6e40b15656912e317a3 FAILED；Job #161186831725；artifact #17983696906（19,413 bytes，SHA256 287da839c8e1602768af3df55cd3e2be2fca7f985de6d2958a1d524442d7f0e5）。
+- **证据：** remount -R 已配置 system/vendor/product/system_ext OverlayFS 并输出 rebooting device；容错逻辑正确忽略断连 exit 255，随后 wait-for-device 300 秒仍 exit 124。Host Emulator log 仅确认初始 boot completed，存在 device not found/offline；不能确认 Guest reboot 后 boot 状态。PCAP 为空，0 packets；UDP 阶段未执行。
+- **未触达：** RRO/feature XML push、第二阶段 reboot、overlay/feature/EthernetService/eth1 Network、Network.bindSocket、unicast/broadcast。
+- **最后一次低成本诊断：** commit 6748fc3355ff2d4d194c0e475fa68c94ee254cdb 增加 adb reconnect device、一次 host ADB server restart 与进程/transport诊断；Run19 #52129050637 in_progress。若仍无法恢复，停止当前 Google APIs API30 AVD system-injection 路线，不做完整 AOSP build。
+- **状态：** E2_KERNEL_ETH1_PRESENT / STATIC_RRO_BUILD_VERIFIED / REMOUNT_R_CONFIGURED_OVERLAYFS / GUEST_REBOOT_ADB_RECONNECT_FAILED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
+- **范围/能耗：** disposable CI only；无 app/runtime/Production/E4、真机、Armbian、部署操作；无 APK 常驻任务或能耗测量。
