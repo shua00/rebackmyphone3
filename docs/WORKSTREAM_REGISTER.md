@@ -1496,13 +1496,13 @@ This register is a governance/status entry, not a runtime absorption authorizati
 
 ## 1317. BC-06D design audit and implementation boundary — 2026-12-27
 
-- Status: DESIGN AUDIT / PREPARATION ONLY; implementation NOT STARTED.
+- Status: BC-06D Integration runtime complete and CI verified; Production runtime remains untouched/unpromoted.
 - Audited Integration runtime SHA 605b678505c031409d24fd06636c66c278ad7f26; docs head e51b108a7b442f9d33dcdd732f36ec23a3910dec.
-- Confirmed gaps: mutable/incoherent loaders; Path token discarded; fallback_addr remains; no final Route/target CAS; sendto() fixed-target egress; Path-token columns unused; no single max-eight BEGIN IMMEDIATE flight; split ACK prevalidation/persistence without ingress Path evidence; endpoint-only discovery broadcast.
+- Pre-implementation audit baseline findings: mutable/incoherent loaders; Path token discarded; fallback_addr remained; no final Route/target CAS; sendto() fixed-target egress; Path-token columns unused; no single max-eight BEGIN IMMEDIATE flight; split ACK prevalidation/persistence without ingress Path evidence; endpoint-only discovery broadcast. These were addressed by the Integration implementation closeout below.
 - Corrected fact: fragment ACK writes last_ack_at/last_endpoint, not last_sent_endpoint; successful send writes endpoint-only last_sent_endpoint.
 - Recommended frozen one-target RecoverySnapshot + coherent read; final exact Route/Path/lease/Outbox/target/backoff/latest-bitmap CAS; one retry charge per max-eight flight; Path-bound send_datagram_on_path() for unicast and explicit-interface broadcast; no fallback.
 - **User decision: APPROVED latest-successful-egress single-slot policy.** No historical egress ledger/table. Known-target ACK must match authenticated remote endpoint + OS-derived ingress Path fingerprint against the latest successful-egress slot. A later successful Path B send overwrites Path A; a late A ACK is rejected and may cause benign retransmission over a fresh current route. A failed datagram does not overwrite the slot; earlier successful datagrams in a partially failed flight remain the latest slot. ACK ingress, attempt and successful-egress facts remain separate. Details: Integration architecture §§13.3, 16.5–16.6.
-- No code/schema/wire/Production/device changes. Implementation requires resolution and separate start confirmation.
+- At the time of the audit, no code/schema/wire/Production/device change had been made and runtime implementation had not started; the subsequent Integration-only implementation and CI closeout are recorded below and in GOV-2026-12-27-07.
 
 - **Integration implementation closeout (2026-12-27):** BC-06D runtime is complete on Integration tested head `ee304613713c42d6e55be67a2cb1104f21b3dde9`; Run #4765 / ID `52060577896` overall success. Production runtime remains untouched/unpromoted.
 - Evidence: Python 686 passed / 1 skipped; Windows/Linux SQLite concurrency and socket binding tests passed; three-node, Rescue2 reference model and RS/CH minimal packages passed on Windows/Linux; Android E4 process isolation and dual-AVD UDP smoke passed; APK build skipped by change detection.
