@@ -245,3 +245,8 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 #### Phase E E2 Run14 writable-system remount sequencing
 
 - Run14 #52122484791 FAILED because script wrote before reboot after adb remount. Important: remount itself succeeded and OverlayFS was configured for system/vendor/product/system_ext; output explicitly requested reboot. No files were pushed. Next sequence: remount → reboot → adb root/wait → push RRO+feature XML → reboot. Main record §15.14 / Workstream §1335.
+
+
+#### Phase E E2 Run15 remount reboot sequencing fix
+
+- Commit 3f19b5da16ac527bac726885613e0eace67b5e55 reboots after successful adb remount, then re-roots and writes RRO/feature XML, then reboots to load them. Run15 #52123008187 queued. Main record §15.15 / Workstream §1336.
