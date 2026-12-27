@@ -1113,7 +1113,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                     result="inserted" if claim_result else "duplicate")
         record_peer(_CHAT_DEDUP_DB, "rescue2", sender,
                     envelope.get("sender_peer_type", "unknown"),
-                    envelope.get("service_id", ""), addr[0], addr[1], "suspect")
+                    envelope.get("service_id", ""), addr[0], addr[1], "suspect", ingress_path=ingress_path)
         final_ack = {"type": "chat.ack", "sender_peer_id": PEER_NODE_ID,
                      "sender_peer_type": "rescue2", "service_id": PEER_NODE_ID,
                      "target_peer_id": sender, "message_id": message_id, "status": "stored"}
@@ -1156,7 +1156,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
     _diag_event("chat_message_persisted", peer_id=sender, message_id=message_id,
                 is_new=bool(claim_result), source_ip=addr[0], source_port=addr[1])
     record_peer(_CHAT_DEDUP_DB, "rescue2", sender, envelope.get("sender_peer_type", "unknown"),
-                envelope.get("service_id", ""), addr[0], addr[1], "suspect")
+                envelope.get("service_id", ""), addr[0], addr[1], "suspect", ingress_path=ingress_path)
     ack_packet = {"type": "chat.ack", "sender_peer_id": PEER_NODE_ID,
                   "sender_peer_type": "rescue2", "service_id": PEER_NODE_ID,
                   "target_peer_id": sender, "message_id": message_id, "status": "stored"}
