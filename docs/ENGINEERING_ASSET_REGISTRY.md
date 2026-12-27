@@ -261,3 +261,8 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 #### Phase E E2 Run16 standard remount sequence
 
 - Commit 2011bb5f6776efff16298bb4fd006c90077a54d3 changes to adb root → adb disable-verity → reboot/wait → adb root → adb remount → write RRO/feature XML. Run16 #52124231836 queued. Main record §15.17 / Workstream §1338.
+
+
+#### Phase E E2 Run16 Guest reboot/ADB reconnect failure
+
+- Run16 #52124231836 FAILED; adb disable-verity succeeded, but after reboot emulator-5554 did not return within 300s; no second remount or file injection. Last bounded attempt is adb remount -R; stop current API30 AVD injection route if ADB still fails. Main record §15.18 / Workstream §1339.
