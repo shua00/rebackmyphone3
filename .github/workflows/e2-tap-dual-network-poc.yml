@@ -113,16 +113,15 @@ jobs:
           sudo ip -n "$E2_NS" link set lo up
           sudo ip -n "$E2_NS" link set "$E2_VETH_NS" up
           sudo ip netns exec "$E2_NS" dnsmasq --no-daemon \
-            --interface="$E2_VETH_NS" --bind-interfaces \
+            --interface="$E2_VETH_NS" --bind-interfaces --port=0 --no-resolv --no-hosts \
             --dhcp-range=192.168.77.100,192.168.77.150,255.255.255.0,1h \
-            --dhcp-option=option:dns-server,192.168.77.1 \
-            --pid-file="$E2_DHCP_PID" --log-dhcp > "$E2_DHCP_LOG" 2>&1 &
-          echo "$!" > "$RUNNER_TEMP/e2-dnsmasq-wrapper.pid"
-          for _ in $(seq 1 20); do
-            if [[ -s "$E2_DHCP_PID" ]] && sudo kill -0 "$(cat "$E2_DHCP_PID")" 2>/dev/null; then break; fi
+            --log-dhcp > "$E2_DHCP_LOG" 2>&1 &
+          echo "$!" > "$E2_DHCP_PID"
+          for _ in $(seq 1 10); do
+            if sudo kill -0 "$(cat "$E2_DHCP_PID")" 2>/dev/null; then break; fi
             sleep 1
           done
-          test -s "$E2_DHCP_PID"
+          sudo kill -0 "$(cat "$E2_DHCP_PID")"
           sudo ip -d link show "$E2_BR"
           sudo ip -n "$E2_NS" addr show
           echo "E2_TAP_NETWORK=READY"
@@ -227,7 +226,6 @@ jobs:
             cat "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt"
           } > "$RUNNER_TEMP/e2-tap-cleanup-diagnostics.txt" 2>&1
           if [[ -f "$RUNNER_TEMP/e2-dnsmasq.pid" ]]; then sudo kill "$(cat "$RUNNER_TEMP/e2-dnsmasq.pid")" 2>/dev/null || true; fi
-          if [[ -f "$RUNNER_TEMP/e2-dnsmasq-wrapper.pid" ]]; then kill "$(cat "$RUNNER_TEMP/e2-dnsmasq-wrapper.pid")" 2>/dev/null || true; fi
           sudo ip netns del df-e2-router 2>/dev/null || true
           sudo ip link del brdfe2 2>/dev/null || true
           sudo ip link del tapdfe20 2>/dev/null || true
