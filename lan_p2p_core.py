@@ -1678,8 +1678,8 @@ def add_discovery_targets_for_peer(db_path, sender_scope, peer_id):
             _safe_close(conn)
 
 def remember_peer_challenge(db_path, receiver_scope, nonce, expected_peer_id="",
-                            expected_ip="", expected_port=0, expected_path=None,
-                            ttl_seconds=5):
+                            expected_ip="", expected_port=0, ttl_seconds=5,
+                            expected_path=None):
     """Persist a nonce bound to the exact local Path used for the challenge."""
     if not db_path or not receiver_scope or not nonce:
         return False
@@ -1712,8 +1712,8 @@ def remember_peer_challenge(db_path, receiver_scope, nonce, expected_peer_id="",
 
 
 def complete_peer_challenge(db_path, receiver_scope, nonce, peer_id,
-                            peer_type, service_id, endpoint_ip, endpoint_port,
-                            ingress_path=None, lease_seconds=120):
+                            endpoint_ip, endpoint_port, peer_type="unknown",
+                            service_id="", ingress_path=None, lease_seconds=120):
     """Activate/renew exactly one Peer×Path route after a matching challenge response."""
     if not db_path or not receiver_scope or not nonce or not peer_id:
         return False
@@ -1783,7 +1783,7 @@ def complete_peer_challenge(db_path, receiver_scope, nonce, peer_id,
                  path["interface_name"], path["interface_index"], path["local_address"],
                  path["prefix_length"], endpoint_ip, endpoint_port, now, now,
                  now + max(5.0, min(600.0, float(lease_seconds))), next_version))
-            # Broadcast challenges can collect several peers on the same Path. Directed
+            # A broadcast nonce can collect multiple peers on the same Path. Directed
             # challenges are bound to one identity and are single-use.
             if challenge[0]:
                 conn.execute("DELETE FROM lan_peer_challenges WHERE receiver_scope=? AND nonce=?",
@@ -1797,35 +1797,45 @@ def complete_peer_challenge(db_path, receiver_scope, nonce, peer_id,
 
 
 def send_directed_peer_challenge(sock, db_path, receiver_scope, sender_peer_id,
-                                 target_peer_id, target_ip, target_port, ingress_path=None,
-                                 ttl_seconds=5):
-    """Send a nonce challenge on the exact Path where the target was observed."""
-    if not ingress_path:
+                                 sender_peer_type, service_id, secret, listen_port,
+                                 target_peer_id, target_ip, target_port,
+                                 ingress_path=None, ttl_seconds=5):
+    """Challenge one observed route; send and bind the nonce to the exact ingress Path."""
+    if (sock is None or not ingress_path or not target_peer_id or not target_ip
+            or int(target_port or 0) not in (8887, 8888, 8889, 8890)):
         return False
     nonce = uuid.uuid4().hex
     if not remember_peer_challenge(
             db_path, receiver_scope, nonce, target_peer_id, target_ip, target_port,
-            expected_path=ingress_path, ttl_seconds=ttl_seconds):
+            ttl_seconds=ttl_seconds, expected_path=ingress_path):
         return False
-    packet = encode_packet({
-        "type": "peer.challenge",
-        "peer_id": str(sender_peer_id),
+    packet = {
+        "type": "peer.hello",
+        "sender_peer_id": str(sender_peer_id),
+        "sender_peer_type": str(sender_peer_type or "unknown"),
+        "service_id": str(service_id),
         "nonce": nonce,
-    })
+        "listen_port": int(listen_port),
+        "network_scope": "",
+        "capabilities": ["chat.text", "chat.ack"],
+        "challenge_only": True,
+    }
     try:
-        send_datagram_on_path(sock, packet, (str(target_ip), int(target_port)), ingress_path)
+        send_datagram_on_path(sock, encode_packet(packet, secret),
+                              (str(target_ip), int(target_port)), ingress_path)
         return True
     except Exception:
         return False
 
 
 def send_startup_peer_beacon(sock, peer_id, peer_type, service_id, secret,
-                             interface_paths=None, db_path=None, receiver_scope=None,
-                             target_ports=(8888, 8889)):
-    """Broadcast one independently challenged HELLO on each exact local IPv4 Path."""
+                             listen_port, target_ports, interface_paths=None,
+                             db_path=None, receiver_scope=None):
+    """Send one authenticated, independently challenged HELLO on each local Path."""
     paths = tuple(interface_paths or ())
-    ports = tuple(sorted({int(port) for port in target_ports if int(port) > 0}))
-    if not sock or not peer_id or not secret or not paths or not ports:
+    ports = sorted(set(int(port) for port in (target_ports or [])
+                       if 1 <= int(port) <= 65535))
+    if sock is None or not peer_id or not service_id or not paths or not ports:
         return 0
     sent = 0
     for path in paths:
@@ -1833,19 +1843,28 @@ def send_startup_peer_beacon(sock, peer_id, peer_type, service_id, secret,
         if not broadcast or not _route_path_fields(path):
             continue
         nonce = uuid.uuid4().hex
-        if db_path and receiver_scope and not remember_peer_challenge(
-                db_path, receiver_scope, nonce, expected_path=path, ttl_seconds=5):
-            continue
-        packet = encode_packet({
+        if db_path and receiver_scope:
+            if not remember_peer_challenge(
+                    db_path, receiver_scope, nonce, ttl_seconds=5, expected_path=path):
+                continue
+        packet = {
             "type": "peer.hello",
-            "peer_id": str(peer_id),
-            "peer_type": str(peer_type or "unknown"),
-            "service_id": str(service_id or ""),
+            "sender_peer_id": str(peer_id),
+            "sender_peer_type": str(peer_type or "unknown"),
+            "service_id": str(service_id),
             "nonce": nonce,
-        }, secret)
+            "listen_port": int(listen_port),
+            "network_scope": "",
+            "capabilities": ["chat.text", "chat.ack"],
+            "challenge_only": False,
+        }
+        try:
+            raw = encode_packet(packet, secret)
+        except Exception:
+            continue
         for port in ports:
             try:
-                send_datagram_on_path(sock, packet, (str(broadcast), int(port)), path)
+                send_datagram_on_path(sock, raw, (str(broadcast), int(port)), path)
                 sent += 1
             except Exception:
                 continue
