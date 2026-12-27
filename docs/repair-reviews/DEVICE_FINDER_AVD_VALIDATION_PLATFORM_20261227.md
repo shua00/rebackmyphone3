@@ -871,3 +871,19 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - **三 AVD 启动门槛：** 先解决 Guest 网络平台前置条件，并用两台 Guest 证明独立 Android Network、Network.bindSocket 与双向 UDP；再证明三台 Guest 的网络可达、唯一地址/MAC、稳定 ADB 生命周期及可收集的逐节点日志/pcap。先做一次限时 disposable CI PoC，若前置检查失败立即停止；不为此恢复 system injection/remount 或完整 AOSP build。
 - **范围与能耗：** 本次仅文档决策，无 workflow/runtime/Production/真实设备/Armbian/部署改动，无 CI 触发；无手机常驻行为或能耗测量。自动化平台不能替代 OEM 无线电、STA/AP/热点/VPN 组合、漫游/RF 干扰、后台保活和真实功耗验证。
 - **阶段状态：** AVD_TOPIC_PAUSED / PHASE_E1_COMPLETE / E2_HOST_INFRA_PARTIAL / E2_GUEST_ETHERNET_AND_UDP_UNPROVEN / THREE_AVD_DEFERRED_PENDING_SCENARIO_AND_PLATFORM_GATE。
+
+
+### 15.26 双 Android TV Guest TAP Ethernet 与双向 UDP：端到端网络基座验收通过（2026-12-28）
+
+- **实验分支/精确被测 SHA：** `experiment/avd-tv-single-guest-20261228` / `c0c96408496a28aa8e58e3c32997ebbd26540b2b`。该分支从集成分支基点 `bfe6ecdd4f4de22e7fb926de51797c5e5da3a6f5` 派生；本次结果尚未吸收到集成分支。
+- **GitHub Actions：** Run [#52188141823](https://github.com/shua00/rebackmyphone3/actions/runs/52188141823)，run_number 20，completed/success；唯一 Job “Two Android TV Guests, TAP Ethernet, bidirectional UDP” completed/success。构建、TAP bridge/DHCP/双 AVD、Guest 启动、APK 安装、UDP+TAP capture、gate summary、artifact upload 全部成功。
+- **Artifact：** ID `18008060475`，名称 `android-tv-dual-guest-ethernet-udp-52188141823`，71,368 bytes，SHA-256 digest `1cd045f8b6d28933388441aed652b22f0d5d2278cbec87c9e689dde753358a4f`，截至记录时未过期。
+- **拓扑与 Guest 网络证据：** 两台 Android TV API 36 x86_64 Guest 分别连接独立 TAP NIC（Host `tapdftv0` / `tapdftv1`），DHCP 分别获得 `192.168.77.111/24` 与 `192.168.77.112/24`。两端均通过 Android ConnectivityManager 获得绑定到 `eth1` 的 `TRANSPORT_ETHERNET` + `NET_CAPABILITY_NOT_RESTRICTED` Network；instrumentation 持有 NetworkCallback，并成功对 DatagramSocket 调用 `Network.bindSocket()`。
+- **Guest-to-Guest UDP：** Sender/Receiver instrumentation 均为 `OK (1 test)`。应用测试报文完成双向序列：`DF-TV-PING`（.111→.112）、`DF-TV-PONG`（.112→.111）、`DF-TV-REVERSE`（.112→.111）、`DF-TV-FINAL`（.111→.112）。这证明当前 disposable AVD 网络基座的双向单播可达，不是 Device Finder 生产协议/发现/ACK/组播的端到端证明。
+- **TAP 抓包独立证据：** workflow 使用 Host `any` 抓包接口、UDP 18887 filter；Receiver 完成后给 AF_PACKET socket 2 秒排空，再向实际 tcpdump PID 发送 SIGINT 并等待退出/flush。Artifact 中 PCAP 非空（624 bytes），tcpdump 报告 8 packets captured / 0 dropped；离线解码确认四种应用层标记及两端地址。此前“filter hits > 0 但 captured=0”的证据缺口在本次 Run 中关闭。Gate 汇总 `TV_DUAL_GUEST_UDP_GATE=PASS`。
+- **失败历史的解释边界：** 先前 Run 的空 PCAP 是抓包收尾/读取证据缺口，不能倒推 Guest UDP 不通；本次非空 PCAP 与离线 payload 解码才是本批抓包验收依据。Run #52155660042（中间 workflow 版本）不作为最终证据。
+- **阶段状态修正：** 单 Guest Ethernet gate 已通过；本节 Run 证明双 Guest DHCP、Android Ethernet Network、Network.bindSocket、双向 UDP 与 TAP PCAP。将原 §15.25 的 `E2_HOST_INFRA_PARTIAL / E2_GUEST_ETHERNET_AND_UDP_UNPROVEN` 更新为：`E2_DUAL_GUEST_ETHERNET_AND_BIDIRECTIONAL_UDP_PROVEN_ON_ANDROID_TV_API36`。三 AVD 仍 deferred；没有当前双节点证据要求扩容到三节点。
+- **吸收状态：** `ISOLATED_VERIFIED / INTEGRATION_ABSORPTION_PENDING`。29 个实验分支提交不应整支合并；后续按文件/功能切片选择性吸收单 Guest workflow、双 Guest workflow、两个 instrumentation test 和 Debug-only `CHANGE_NETWORK_STATE` 权限。不要吸收中间失败诊断提交或把实验分支 HEAD 直接 fast-forward 到集成分支。吸收后须在集成分支精确 SHA 重新运行 CI/双 Guest gate。
+- **代码与安全边界：** 本批仅触及实验分支 workflow、`app/src/androidTest/**` 与 `app/src/debug/AndroidManifest.xml`；主 Manifest、Release Manifest、生产 runtime 未修改。Debug-only 权限只服务 instrumentation NetworkRequest，不随 Release 合并权限。未安装到实体设备、未部署/重启服务、未运行 Armbian/真机验收。
+- **感知/能耗审计：** workflow 在 CI 中一次性启动/终止 tcpdump、dnsmasq 与两个 disposable AVD；2 秒等待仅用于一次性抓包队列排空，不是应用运行时 timer/polling。没有新增手机常驻扫描、网络轮询、listener 或 multicast lock；没有设备 idle CPU/wakeup/traffic 或电池测量，因此不宣称 near-zero energy。
+- **剩余边界：** 当前证明仅覆盖该 API36 Android TV AVD image、该 TAP/bridge/DHCP 拓扑、IPv4 双向 UDP 单播。尚未覆盖 Device Finder 生产发送/接收调用链、广播/组播发现、协议认证/ACK/分片/重试、Wi-Fi STA/AP/VPN/移动数据组合、OEM Android、后台保活、真实 RF 和功耗。
