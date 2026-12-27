@@ -175,14 +175,14 @@ jobs:
           TCPDUMP_PID=$!
 
           setsid "$EMULATOR" -avd e2_tap_sender -port 5554 -no-window -no-audio -no-boot-anim \
-            -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect \
+            -no-snapshot-load -no-snapshot-save -writable-system -wipe-data -gpu swiftshader_indirect \
             -cores 2 -memory 1536 -qemu \
             -netdev tap,id=e2tap0,ifname=tapdfe20,script=no,downscript=no \
             -device virtio-net-pci,netdev=e2tap0,mac=52:54:00:12:34:57 \
             > "$RUNNER_TEMP/e2-tap-sender-emulator.log" 2>&1 &
           SENDER_PID=$!
           setsid "$EMULATOR" -avd e2_tap_receiver -port 5556 -no-window -no-audio -no-boot-anim \
-            -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect \
+            -no-snapshot-load -no-snapshot-save -writable-system -wipe-data -gpu swiftshader_indirect \
             -cores 2 -memory 1536 -qemu \
             -netdev tap,id=e2tap1,ifname=tapdfe21,script=no,downscript=no \
             -device virtio-net-pci,netdev=e2tap1,mac=52:54:00:12:34:58 \
@@ -321,19 +321,19 @@ jobs:
             grep -q 'uid=0(root)' "$RUNNER_TEMP/e2-$serial-root-id.txt"
 
             "$ADB" -s "$serial" remount
-            "$ADB" -s "$serial" shell mkdir -p /product/overlay /product/etc/permissions
+            "$ADB" -s "$serial" shell mkdir -p /system/overlay /system/etc/permissions
             "$ADB" -s "$serial" push "$RUNNER_TEMP/e2-ethernet-eth1-overlay.apk" \
-              /product/overlay/DeviceFinderE2Eth1Overlay.apk
+              /system/overlay/DeviceFinderE2Eth1Overlay.apk
             cat > "$feature_xml" <<'XML'
           <?xml version="1.0" encoding="utf-8"?>
           <permissions>
               <feature name="android.hardware.ethernet" />
           </permissions>
           XML
-            "$ADB" -s "$serial" push "$feature_xml" /product/etc/permissions/df-e2-ethernet-feature.xml
+            "$ADB" -s "$serial" push "$feature_xml" /system/etc/permissions/df-e2-ethernet-feature.xml
             "$ADB" -s "$serial" shell chmod 0644 \
-              /product/overlay/DeviceFinderE2Eth1Overlay.apk \
-              /product/etc/permissions/df-e2-ethernet-feature.xml
+              /system/overlay/DeviceFinderE2Eth1Overlay.apk \
+              /system/etc/permissions/df-e2-ethernet-feature.xml
             "$ADB" -s "$serial" reboot
             timeout --signal=TERM --kill-after=5s 300 "$ADB" -s "$serial" wait-for-device
             wait_boot "$serial"
