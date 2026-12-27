@@ -961,7 +961,7 @@ class LanP2PCoreTests(unittest.TestCase):
             self.db_path, "server2", "m-fixed-ack"))
 
     def test_ack_route_requires_active_peer_and_rejects_changed_suspect_endpoint(self):
-        from lan_p2p_core import record_peer as _record_peer as _record_peer, peer_endpoint_matches as _peer_endpoint_matches
+        from lan_p2p_core import record_peer as _record_peer, peer_endpoint_matches as _peer_endpoint_matches
         self.assertTrue(record_peer(
             self.db_path, "server2", "android-a", "android", "android-main",
             "192.168.1.10", 8888, "suspect"))
@@ -1378,7 +1378,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertEqual({peer["peer_id"] for peer in peers}, {"android-a", "android-b"})
 
     def test_challenge_lookup_fails_closed_when_database_cannot_be_opened(self):
-        from lan_p2p_core import complete_peer_challenge
+        from lan_p2p_core import complete_peer_challenge as _complete_peer_challenge
         directory_path = os.path.join(self.temp_dir.name, "not-a-challenge-database")
         os.mkdir(directory_path)
         self.assertFalse(complete_peer_challenge(
