@@ -967,36 +967,29 @@ def next_peer_recovery_eligible_at_ms(db_path, sender_scope, peer_id, now_ms=Non
 
 
 def list_due_outgoing_peers(db_path, sender_scope, limit=500, now_ms=None):
-    """Find active peers with unacked targets whose persisted backoff elapsed."""
+    """Find due recipients only when an active, verified, unexpired Peer×Path route exists."""
     conn = None
     now = int(now_ms if now_ms is not None else time.time() * 1000)
     try:
+        _ensure_peer_route_schema(db_path)
         conn = sqlite3.connect(db_path, timeout=10)
         conn.execute("PRAGMA busy_timeout=10000")
         rows = conn.execute("""SELECT DISTINCT t.peer_id
             FROM lan_outbox o
             JOIN lan_outbox_targets t ON t.message_id=o.message_id
-            LEFT JOIN lan_peers p ON p.receiver_scope=? AND p.peer_id=t.peer_id
+            JOIN lan_peer_routes r ON r.receiver_scope=? AND r.peer_id=t.peer_id
             WHERE o.sender_scope=? AND o.state NOT IN ('delivered','expired','waiting_peers')
               AND t.status!='acked' AND t.attempt_count<?
-              AND (
-                (p.status='active' AND p.lease_expires_at>?
-                 AND (t.attempt_count=0
-                      OR t.last_endpoint != (p.endpoint_ip || ':' || p.endpoint_port)
-                      OR t.last_attempt_at +
-                         CASE t.attempt_count WHEN 1 THEN 1500 WHEN 2 THEN 4000
-                           WHEN 3 THEN 10000 WHEN 4 THEN 20000 WHEN 5 THEN 40000
-                           ELSE 60000 END <= ?))
-                OR
-                (t.fragment_count>1 AND t.last_endpoint!=''
-                 AND (t.attempt_count=0 OR t.last_attempt_at +
+              AND r.status='active' AND r.last_verified_at>0 AND r.lease_expires_at>?
+              AND (t.attempt_count=0
+                   OR t.last_endpoint != (r.endpoint_ip || ':' || r.endpoint_port)
+                   OR t.last_attempt_at +
                       CASE t.attempt_count WHEN 1 THEN 1500 WHEN 2 THEN 4000
                         WHEN 3 THEN 10000 WHEN 4 THEN 20000 WHEN 5 THEN 40000
-                        ELSE 60000 END <= ?))
-              )
+                        ELSE 60000 END <= ?)
             ORDER BY t.peer_id LIMIT ?""",
             (sender_scope, sender_scope, MAX_OUTBOX_TARGET_ATTEMPTS,
-             now / 1000.0, now, now, max(1, min(500, int(limit))))).fetchall()
+             now / 1000.0, now, max(1, min(500, int(limit))))).fetchall()
         return [str(row[0]) for row in rows]
     except Exception as exc:
         if conn is not None:
@@ -1005,7 +998,6 @@ def list_due_outgoing_peers(db_path, sender_scope, limit=500, now_ms=None):
     finally:
         if conn is not None:
             _safe_close(conn)
-
 
 def encode_chat_http_fallback_payload(message_id, sender_peer_id, display_name, body):
     """Serialize the HTTP fallback for a v2 LAN chat using the identical message identity."""
@@ -1149,34 +1141,47 @@ def _finalize_expired_discovery_windows(conn, sender_scope, now_ms):
 
 
 def load_pending_outgoing_for_peer(db_path, sender_scope, peer_id, limit=10):
-    """Load only due unacked targets; recovery resets exhausted budgets before this query."""
+    """Load due targets with one current verified route; historical endpoints are never used."""
     conn = None
     try:
+        _ensure_peer_route_schema(db_path)
         conn = sqlite3.connect(db_path, timeout=10)
         conn.execute("PRAGMA busy_timeout=10000")
         now_ms = int(time.time() * 1000)
         _finalize_expired_discovery_windows(conn, sender_scope, now_ms)
         conn.commit()
         rows = conn.execute("""SELECT o.message_id,o.sender_peer_id,o.body,o.created_at_ms,
-                    p.endpoint_ip,p.endpoint_port
+                    r.endpoint_ip,r.endpoint_port,r.path_fingerprint,r.route_version,
+                    r.interface_name,r.interface_index,r.local_address,r.prefix_length
             FROM lan_outbox o
             JOIN lan_outbox_targets t ON t.message_id=o.message_id
-            JOIN lan_peers p ON p.receiver_scope=? AND p.peer_id=t.peer_id
-            WHERE o.sender_scope=? AND t.peer_id=? AND t.status!='acked'
+            JOIN lan_peer_routes r ON r.receiver_scope=? AND r.peer_id=t.peer_id
+            WHERE r.path_fingerprint=(
+                SELECT r2.path_fingerprint FROM lan_peer_routes r2
+                WHERE r2.receiver_scope=r.receiver_scope AND r2.peer_id=r.peer_id
+                  AND r2.status='active' AND r2.last_verified_at>0 AND r2.lease_expires_at>?
+                ORDER BY r2.last_verified_at DESC,r2.route_version DESC,r2.path_fingerprint LIMIT 1)
+              AND r.status='active' AND r.last_verified_at>0 AND r.lease_expires_at>?
+              AND o.sender_scope=? AND t.peer_id=? AND t.status!='acked'
               AND o.state NOT IN ('delivered','expired','waiting_peers')
               AND t.attempt_count<?
               AND (t.attempt_count=0
-                   OR t.last_endpoint != (p.endpoint_ip || ':' || p.endpoint_port)
+                   OR t.last_endpoint != (r.endpoint_ip || ':' || r.endpoint_port)
                    OR t.last_attempt_at +
                       CASE t.attempt_count WHEN 1 THEN 1500 WHEN 2 THEN 4000
                         WHEN 3 THEN 10000 WHEN 4 THEN 20000 WHEN 5 THEN 40000
                         ELSE 60000 END <= ?)
             ORDER BY o.created_at_ms LIMIT ?""",
-            (sender_scope, sender_scope, peer_id, MAX_OUTBOX_TARGET_ATTEMPTS,
-             now_ms, max(1, min(50, int(limit))))).fetchall()
-        return [{"message_id": r[0], "sender_peer_id": r[1], "body": r[2],
-                 "created_at_ms": r[3], "endpoint_ip": r[4], "endpoint_port": r[5]}
-                for r in rows]
+            (sender_scope, now_ms / 1000.0, now_ms / 1000.0, sender_scope,
+             peer_id, MAX_OUTBOX_TARGET_ATTEMPTS, now_ms,
+             max(1, min(50, int(limit))))).fetchall()
+        return [{
+            "message_id": row[0], "sender_peer_id": row[1], "body": row[2],
+            "created_at_ms": row[3], "endpoint_ip": row[4], "endpoint_port": int(row[5]),
+            "path_fingerprint": row[6], "route_version": int(row[7]),
+            "interface_name": row[8], "interface_index": int(row[9]),
+            "local_address": row[10], "prefix_length": int(row[11]),
+        } for row in rows]
     except Exception as exc:
         if conn is not None:
             _safe_rollback(conn)
@@ -1184,7 +1189,6 @@ def load_pending_outgoing_for_peer(db_path, sender_scope, peer_id, limit=10):
     finally:
         if conn is not None:
             _safe_close(conn)
-
 
 def initialize_outgoing_fragment_progress(db_path, message_id, peer_id, fragment_count):
     """Create a durable zeroed selective-ACK bitmap for one fixed recipient."""
@@ -1452,56 +1456,46 @@ def send_discovery_fragment_window(sock, db_path, sender_scope, message_id,
 
 
 def load_outgoing_fragment_targets_for_peer(db_path, sender_scope, peer_id, limit=50):
-    """Load persisted long-message recipients for ACK-driven window advancement."""
+    """Load fragment recipients only when a current verified Peer×Path lease exists."""
     if not db_path or not sender_scope or not peer_id:
         return []
     conn = None
     try:
+        _ensure_peer_route_schema(db_path)
         conn = sqlite3.connect(db_path, timeout=10)
         conn.execute("PRAGMA busy_timeout=10000")
+        now = time.time()
         rows = conn.execute("""SELECT o.message_id,o.body,o.created_at_ms,
-                    t.fragment_count,t.fragment_ack_bitmap,p.endpoint_ip,p.endpoint_port,t.last_endpoint,
-                    p.status,p.lease_expires_at,p.last_verified_at
+                    t.fragment_count,t.fragment_ack_bitmap,r.endpoint_ip,r.endpoint_port,
+                    r.path_fingerprint,r.route_version,r.interface_name,r.interface_index,
+                    r.local_address,r.prefix_length
             FROM lan_outbox o JOIN lan_outbox_targets t ON t.message_id=o.message_id
-            LEFT JOIN lan_peers p ON p.receiver_scope=? AND p.peer_id=t.peer_id
-            WHERE o.sender_scope=? AND t.peer_id=? AND t.status!='acked'
+            JOIN lan_peer_routes r ON r.receiver_scope=? AND r.peer_id=t.peer_id
+            WHERE r.path_fingerprint=(
+                SELECT r2.path_fingerprint FROM lan_peer_routes r2
+                WHERE r2.receiver_scope=r.receiver_scope AND r2.peer_id=r.peer_id
+                  AND r2.status='active' AND r2.last_verified_at>0 AND r2.lease_expires_at>?
+                ORDER BY r2.last_verified_at DESC,r2.route_version DESC,r2.path_fingerprint LIMIT 1)
+              AND r.status='active' AND r.last_verified_at>0 AND r.lease_expires_at>?
+              AND o.sender_scope=? AND t.peer_id=? AND t.status!='acked'
               AND t.fragment_count>1
               AND o.state NOT IN ('delivered','expired','waiting_peers')
             ORDER BY o.created_at_ms LIMIT ?""",
-            (sender_scope, sender_scope, peer_id, max(1, min(100, int(limit))))).fetchall()
-        endpoint_ip = ""
-        endpoint_port = 0
-        result = []
-        for row in rows:
-            saved_endpoint = row[7] or ""
-            peer_route_verified = (row[8] == "active" and float(row[9] or 0) > time.time()
-                                   and float(row[10] or 0) > 0)
-            # A newly verified lease supersedes stale message-scoped routing evidence.
-            # Otherwise keep the endpoint pinned by this message's successful send/ACK.
-            if peer_route_verified and row[5] and row[6]:
-                endpoint_ip, endpoint_port = row[5], int(row[6])
-            elif ":" in saved_endpoint:
-                endpoint_ip, port_text = saved_endpoint.rsplit(":", 1)
-                try:
-                    endpoint_port = int(port_text)
-                except ValueError:
-                    endpoint_ip, endpoint_port = "", 0
-            elif row[5] and row[6]:
-                endpoint_ip, endpoint_port = row[5], int(row[6])
-            else:
-                endpoint_ip, endpoint_port = "", 0
-            result.append({
-                "message_id": row[0], "body": row[1], "created_at_ms": int(row[2]),
-                "fragment_count": int(row[3]), "fragment_ack_bitmap": row[4] or "",
-                "endpoint_ip": endpoint_ip, "endpoint_port": endpoint_port,
-            })
-        return result
+            (sender_scope, now, now, sender_scope, peer_id,
+             max(1, min(100, int(limit))))).fetchall()
+        return [{
+            "message_id": row[0], "body": row[1], "created_at_ms": int(row[2]),
+            "fragment_count": int(row[3]), "fragment_ack_bitmap": row[4] or "",
+            "endpoint_ip": row[5], "endpoint_port": int(row[6]),
+            "path_fingerprint": row[7], "route_version": int(row[8]),
+            "interface_name": row[9], "interface_index": int(row[10]),
+            "local_address": row[11], "prefix_length": int(row[12]),
+        } for row in rows]
     except Exception as exc:
         raise LanP2PStorageError("failed to load outgoing fragment targets") from exc
     finally:
         if conn is not None:
             _safe_close(conn)
-
 
 def mark_outgoing_attempt(db_path, message_id, peer_id, endpoint_ip, endpoint_port,
                          allow_fast_retry=True):
@@ -1546,42 +1540,81 @@ def mark_outgoing_attempt(db_path, message_id, peer_id, endpoint_ip, endpoint_po
 
 
 def list_known_peers(db_path, receiver_scope, limit=100):
-    """Return currently leased peers; storage failures must not masquerade as no peers."""
+    """Return active verified Peer×Path routes; identity-only rows are not send targets."""
     conn = None
     try:
+        _ensure_peer_route_schema(db_path)
         conn = sqlite3.connect(db_path, timeout=10)
         conn.execute("PRAGMA busy_timeout=10000")
-        rows = conn.execute("""SELECT peer_id,peer_type,service_id,endpoint_ip,endpoint_port,
-                    last_seen_at,lease_expires_at,status
-            FROM lan_peers WHERE receiver_scope=? AND lease_expires_at>?
-              AND status='active'
-            ORDER BY last_seen_at DESC LIMIT ?""",
-            (receiver_scope, time.time(), max(1, min(500, int(limit))))).fetchall()
-        return [{"peer_id": r[0], "peer_type": r[1], "service_id": r[2],
-                 "endpoint_ip": r[3], "endpoint_port": r[4],
-                 "last_seen_at": r[5], "lease_expires_at": r[6], "status": r[7]}
-                for r in rows]
+        now = time.time()
+        rows = conn.execute("""SELECT p.peer_id,p.peer_type,p.service_id,
+                    r.endpoint_ip,r.endpoint_port,r.last_seen_at,r.lease_expires_at,r.status,
+                    r.path_fingerprint,r.route_version,r.interface_name,r.interface_index,
+                    r.local_address,r.prefix_length
+            FROM lan_peer_routes r JOIN lan_peers p
+              ON p.receiver_scope=r.receiver_scope AND p.peer_id=r.peer_id
+            WHERE r.receiver_scope=? AND r.status='active'
+              AND r.last_verified_at>0 AND r.lease_expires_at>?
+            ORDER BY r.last_verified_at DESC,r.route_version DESC,r.peer_id,r.path_fingerprint
+            LIMIT ?""",
+            (receiver_scope, now, max(1, min(500, int(limit))))).fetchall()
+        return [{
+            "peer_id": row[0], "peer_type": row[1], "service_id": row[2],
+            "endpoint_ip": row[3], "endpoint_port": int(row[4]),
+            "last_seen_at": row[5], "lease_expires_at": row[6], "status": row[7],
+            "path_fingerprint": row[8], "route_version": int(row[9]),
+            "interface_name": row[10], "interface_index": int(row[11]),
+            "local_address": row[12], "prefix_length": int(row[13]),
+        } for row in rows]
     except Exception as exc:
         raise LanP2PStorageError("failed to load known LAN peers") from exc
     finally:
         if conn is not None:
             _safe_close(conn)
 
+
 def list_known_peer_snapshot(db_path, receiver_scope, limit=500):
-    """Return historical peer identities for immutable recipient snapshots."""
+    """Return durable Peer identities; endpoint fields exist only for a valid route."""
     conn = None
     try:
+        _ensure_peer_route_schema(db_path)
         conn = sqlite3.connect(db_path, timeout=10)
         conn.execute("PRAGMA busy_timeout=10000")
-        rows = conn.execute("""SELECT peer_id,peer_type,service_id,endpoint_ip,endpoint_port,
-                    last_seen_at,lease_expires_at,status
-            FROM lan_peers WHERE receiver_scope=?
-            ORDER BY last_seen_at DESC LIMIT ?""",
-            (receiver_scope, max(1, min(1000, int(limit))))).fetchall()
-        return [{"peer_id": r[0], "peer_type": r[1], "service_id": r[2],
-                 "endpoint_ip": r[3], "endpoint_port": r[4],
-                 "last_seen_at": r[5], "lease_expires_at": r[6], "status": r[7]}
-                for r in rows]
+        now = time.time()
+        rows = conn.execute("""SELECT p.peer_id,p.peer_type,p.service_id,
+                    CASE WHEN r.status='active' AND r.last_verified_at>0 AND r.lease_expires_at>?
+                         THEN r.endpoint_ip ELSE '' END,
+                    CASE WHEN r.status='active' AND r.last_verified_at>0 AND r.lease_expires_at>?
+                         THEN r.endpoint_port ELSE 0 END,
+                    p.last_seen_at,COALESCE(r.lease_expires_at,0),
+                    CASE WHEN r.status='active' AND r.last_verified_at>0 AND r.lease_expires_at>?
+                         THEN 'active'
+                         WHEN r.status='active' THEN 'expired'
+                         ELSE COALESCE(r.status,'offline') END,
+                    COALESCE(r.path_fingerprint,''),COALESCE(r.route_version,0),
+                    COALESCE(r.interface_name,''),COALESCE(r.interface_index,0),
+                    COALESCE(r.local_address,''),COALESCE(r.prefix_length,0)
+            FROM lan_peers p
+            LEFT JOIN lan_peer_routes r
+              ON r.receiver_scope=p.receiver_scope AND r.peer_id=p.peer_id
+             AND r.path_fingerprint=(
+                SELECT r2.path_fingerprint FROM lan_peer_routes r2
+                WHERE r2.receiver_scope=p.receiver_scope AND r2.peer_id=p.peer_id
+                ORDER BY CASE WHEN r2.status='active' AND r2.last_verified_at>0
+                                   AND r2.lease_expires_at>? THEN 0 ELSE 1 END,
+                         r2.last_seen_at DESC,r2.route_version DESC,r2.path_fingerprint LIMIT 1)
+            WHERE p.receiver_scope=?
+            ORDER BY p.last_seen_at DESC LIMIT ?""",
+            (now, now, now, now, receiver_scope,
+             max(1, min(1000, int(limit))))).fetchall()
+        return [{
+            "peer_id": row[0], "peer_type": row[1], "service_id": row[2],
+            "endpoint_ip": row[3], "endpoint_port": int(row[4]),
+            "last_seen_at": row[5], "lease_expires_at": row[6], "status": row[7],
+            "path_fingerprint": row[8], "route_version": int(row[9]),
+            "interface_name": row[10], "interface_index": int(row[11]),
+            "local_address": row[12], "prefix_length": int(row[13]),
+        } for row in rows]
     except Exception as exc:
         raise LanP2PStorageError("failed to load LAN peer recipient snapshot") from exc
     finally:
@@ -1998,62 +2031,76 @@ def is_outgoing_discovery_pending(db_path, sender_scope, message_id):
 
 
 def load_active_pending_targets(db_path, sender_scope, message_id, limit=500):
-    """Load the active, unacked fixed targets for one durable outbox message in one query."""
-    if not db_path or not sender_scope or not message_id:
-        return []
+    """Return pending fixed targets with one current verified route per Peer."""
     conn = None
     try:
+        _ensure_peer_route_schema(db_path)
         conn = sqlite3.connect(db_path, timeout=10)
         conn.execute("PRAGMA busy_timeout=10000")
-        rows = conn.execute("""SELECT t.peer_id,p.endpoint_ip,p.endpoint_port
-            FROM lan_outbox o
-            JOIN lan_outbox_targets t ON t.message_id=o.message_id
-            JOIN lan_peers p ON p.receiver_scope=? AND p.peer_id=t.peer_id
-            WHERE o.sender_scope=? AND o.message_id=?
-              AND o.state NOT IN ('delivered','expired','waiting_peers')
-              AND t.status!='acked' AND t.attempt_count<?
-              AND p.status='active' AND p.lease_expires_at>?
+        now = time.time()
+        rows = conn.execute("""SELECT t.peer_id,r.endpoint_ip,r.endpoint_port,
+                    r.path_fingerprint,r.route_version,r.interface_name,r.interface_index,
+                    r.local_address,r.prefix_length
+            FROM lan_outbox_targets t JOIN lan_peer_routes r
+              ON r.receiver_scope=? AND r.peer_id=t.peer_id
+            WHERE t.message_id=? AND t.status!='acked'
+              AND r.path_fingerprint=(
+                SELECT r2.path_fingerprint FROM lan_peer_routes r2
+                WHERE r2.receiver_scope=r.receiver_scope AND r2.peer_id=r.peer_id
+                  AND r2.status='active' AND r2.last_verified_at>0 AND r2.lease_expires_at>?
+                ORDER BY r2.last_verified_at DESC,r2.route_version DESC,r2.path_fingerprint LIMIT 1)
+              AND r.status='active' AND r.last_verified_at>0 AND r.lease_expires_at>?
             ORDER BY t.peer_id LIMIT ?""",
-            (sender_scope, sender_scope, message_id, MAX_OUTBOX_TARGET_ATTEMPTS,
-             time.time(), max(1, min(1000, int(limit))))).fetchall()
-        return [{"peer_id": row[0], "endpoint_ip": row[1],
-                 "endpoint_port": row[2]} for row in rows]
+            (sender_scope, message_id, now, now, max(1, min(1000, int(limit))))).fetchall()
+        return [{
+            "peer_id": row[0], "endpoint_ip": row[1], "endpoint_port": int(row[2]),
+            "path_fingerprint": row[3], "route_version": int(row[4]),
+            "interface_name": row[5], "interface_index": int(row[6]),
+            "local_address": row[7], "prefix_length": int(row[8]),
+        } for row in rows]
     except Exception as exc:
-        raise LanP2PStorageError("failed to load active LAN outbox targets") from exc
+        raise LanP2PStorageError("failed to load active pending targets") from exc
     finally:
         if conn is not None:
             _safe_close(conn)
-
-
 
 def load_pending_fixed_targets(db_path, sender_scope, message_id, limit=500):
-    """Load all immutable unacked recipients with persisted endpoints, regardless of lease state."""
-    if not db_path or not sender_scope or not message_id:
-        return []
+    """Return unacked fixed targets only when a current verified route exists.
+
+    Historical last_endpoint/last_sent_endpoint values are provenance only and are
+    deliberately never returned as an endpoint fallback.
+    """
     conn = None
     try:
+        _ensure_peer_route_schema(db_path)
         conn = sqlite3.connect(db_path, timeout=10)
         conn.execute("PRAGMA busy_timeout=10000")
-        rows = conn.execute("""SELECT t.peer_id,COALESCE(p.endpoint_ip,''),COALESCE(p.endpoint_port,0),
-                    COALESCE(p.status,'unknown')
-            FROM lan_outbox o
-            JOIN lan_outbox_targets t ON t.message_id=o.message_id
-            LEFT JOIN lan_peers p ON p.receiver_scope=? AND p.peer_id=t.peer_id
-            WHERE o.sender_scope=? AND o.message_id=?
-              AND o.state NOT IN ('delivered','expired','waiting_peers')
-              AND t.status!='acked' AND t.attempt_count<?
+        now = time.time()
+        rows = conn.execute("""SELECT t.peer_id,r.endpoint_ip,r.endpoint_port,
+                    r.path_fingerprint,r.route_version,r.interface_name,r.interface_index,
+                    r.local_address,r.prefix_length
+            FROM lan_outbox_targets t JOIN lan_peer_routes r
+              ON r.receiver_scope=? AND r.peer_id=t.peer_id
+            WHERE t.message_id=? AND t.status!='acked'
+              AND r.path_fingerprint=(
+                SELECT r2.path_fingerprint FROM lan_peer_routes r2
+                WHERE r2.receiver_scope=r.receiver_scope AND r2.peer_id=r.peer_id
+                  AND r2.status='active' AND r2.last_verified_at>0 AND r2.lease_expires_at>?
+                ORDER BY r2.last_verified_at DESC,r2.route_version DESC,r2.path_fingerprint LIMIT 1)
+              AND r.status='active' AND r.last_verified_at>0 AND r.lease_expires_at>?
             ORDER BY t.peer_id LIMIT ?""",
-            (sender_scope, sender_scope, message_id, MAX_OUTBOX_TARGET_ATTEMPTS,
-             max(1, min(1000, int(limit))))).fetchall()
-        return [{"peer_id": row[0], "endpoint_ip": row[1],
-                 "endpoint_port": row[2], "peer_status": row[3]} for row in rows]
+            (sender_scope, message_id, now, now, max(1, min(1000, int(limit))))).fetchall()
+        return [{
+            "peer_id": row[0], "endpoint_ip": row[1], "endpoint_port": int(row[2]),
+            "path_fingerprint": row[3], "route_version": int(row[4]),
+            "interface_name": row[5], "interface_index": int(row[6]),
+            "local_address": row[7], "prefix_length": int(row[8]),
+        } for row in rows]
     except Exception as exc:
-        raise LanP2PStorageError("failed to load fixed LAN outbox targets") from exc
+        raise LanP2PStorageError("failed to load pending fixed targets") from exc
     finally:
         if conn is not None:
             _safe_close(conn)
-
-
 
 def record_successful_send_endpoint(db_path, sender_scope, message_id, peer_id,
                                      endpoint_ip, endpoint_port):
@@ -2202,27 +2249,33 @@ def packet_service_identity_matches(packet, sender_peer_id):
             and packet.get("service_id") == expected_service_id)
 
 
-def peer_endpoint_matches(db_path, receiver_scope, peer_id, endpoint_ip, endpoint_port):
-    """Return true only when an ACK comes from the currently recorded route for its target peer."""
+def peer_endpoint_matches(db_path, receiver_scope, peer_id, endpoint_ip,
+                         endpoint_port, ingress_path=None):
+    """Match only the exact active, verified Peer×Path route that received the packet."""
     if not receiver_scope or not peer_id or not endpoint_ip or not endpoint_port:
+        return False
+    path = _route_path_fields(ingress_path)
+    if path is None:
         return False
     conn = None
     try:
+        _ensure_peer_route_schema(db_path)
         conn = sqlite3.connect(db_path, timeout=10)
         conn.execute("PRAGMA busy_timeout=10000")
-        row = conn.execute("""SELECT endpoint_ip,endpoint_port,lease_expires_at,status
-            FROM lan_peers WHERE receiver_scope=? AND peer_id=?""",
-            (receiver_scope, peer_id)).fetchone()
-        return bool(row and str(row[0]) == str(endpoint_ip)
-                    and int(row[1]) == int(endpoint_port)
-                    and float(row[2]) > time.time()
-                    and str(row[3]) == "active")
+        row = conn.execute("""SELECT 1 FROM lan_peer_routes
+            WHERE receiver_scope=? AND peer_id=? AND path_fingerprint=?
+              AND interface_name=? AND interface_index=? AND local_address=?
+              AND prefix_length=? AND endpoint_ip=? AND endpoint_port=?
+              AND status='active' AND last_verified_at>0 AND lease_expires_at>?""",
+            (receiver_scope, str(peer_id), path["path_fingerprint"],
+             path["interface_name"], path["interface_index"], path["local_address"],
+             path["prefix_length"], str(endpoint_ip), int(endpoint_port), time.time())).fetchone()
+        return row is not None
     except Exception:
         return False
     finally:
         if conn is not None:
             _safe_close(conn)
-
 
 def outgoing_ack_endpoint_matches(db_path, sender_scope, message_id, peer_id,
                                  endpoint_ip, endpoint_port):
