@@ -536,3 +536,73 @@ Loopback ingress in service-process regression tests uses a test-only injected P
 #### Explicit non-actions and next dependency
 
 No Production runtime modification, PR merge/closure, deployment, APK installation, physical-device action or Armbian smoke was performed. OEM field evidence remains outstanding. BC-06E (Android final RouteBinding Gate) is the next dependent slice and requires its own audit/authorization; BC-06F remains the cross-platform race/closeout gate.
+
+## 16.7 BC-06E Android final RouteBinding Gate — source audit — 2026-12-27
+
+**Audit status: COMPLETE; implementation not started.** Audited Integration HEAD `3f9ca7dc75e7fdcb297ae166c846c77eaf22207b`. This is an Integration-only source audit; it does not authorize runtime edits or Production promotion.
+
+### Audited source baseline
+
+| File | Blob SHA |
+|---|---|
+| `LanChatPathDatagramSender.java` | `8ad34ea00bd2816c2b483f417d0aed2d3b88c125` |
+| `LanChatDispatchContext.java` | `4ab22200e67a15a889d9e231933b9afc363998a3` |
+| `LanChatPathRegistry.java` | `14cb3749d21bf999f08dec7938958d655d4ee77c` |
+| `LanChatListenerRuntime.java` | `0e622ca4365b0b96f082c2dde5ffa5a206b61c6d` |
+| `LanChatAckIngressReceipt.java` | `7113dbec02959888fddc0f117fc1fe1ea1dc5d08` |
+| `LanChatTargetDispatchGate.java` | `55cf934a70c45a3c5f96f9299d47f5e77ae301ab` |
+| `TrackingService.java` | `c4a0044f0e49c2fdb0b45575f871f92dc7747a5f` |
+
+### Confirmed implementation gaps
+
+1. **The final sender has no target binding input.** `LanChatPathDatagramSender.send()` accepts only `LanChatDispatchContext` and `DatagramPacket`. It checks the context through `context.dispatch()` and then calls `socket.send()`. This proves Service Epoch / PathVersion / Owner / Listener Lease currentness, but not the intended Peer×Path RouteBinding.
+2. **The target check is outside the Path Gate.** `dispatchLanChatTargetPacket()` serializes target ACK state with `LanChatTargetDispatchGate`, then calls `sendLanUdpPacket()`. `isCurrentLanChatTargetBinding()` is called before this final Path Gate section. A Route may be replaced or suppressed after that check while the Listener Path remains current.
+3. **The current helper does not compare the intended target.** For a non-null binding, `isCurrentLanChatTargetBinding(binding, ..., peerId, endpoint)` returns only `binding.isCurrentAndUsable() && registry.isCurrentBinding(binding)`; it does not compare `binding.route.peerId` to `peerId`, does not compare `binding.route.endpoint` to the packet destination, and does not check outbound suppression.
+4. **Expiry is not part of current-binding validation.** `RouteBinding.isCurrentAndUsable()`, `isCurrentBinding()` and `isDispatchEligible()` do not independently reject an elapsed `expiresAtMs`. A binding captured while fresh can reach a later send boundary after its lease deadline.
+5. **Two authorization-relevant mutations bypass Path Write Gate.** Authenticated `recordVerifiedPeer()` publication (TrackingService around the current line 9435) and `recordDispatchFailure()` outbound suppression (around line 8682) call the synchronized Registry directly. The Registry monitor serializes its own method bodies but is released before socket I/O; it does not serialize these changes with the Path Gate read-side send.
+6. **Ordinary Registry reads mutate.** `getFreshPeerRouteBindings()`, `getFreshPeerRouteBinding()` and `findCurrentPeerRouteBinding()` prune expired or stale route entries while serving reads. These removals do not acquire the Path Write Gate.
+7. **A cached endpoint-only dispatch candidate remains.** `resolveLanChatTargetRoutes()` can place a durable cached endpoint in `dispatchEndpoints` without a captured `RouteBinding`. The later null-binding helper re-resolves Registry state instead of carrying the exact binding captured for the target. Fixed-target payload egress must fail closed when no exact binding is captured; the persisted endpoint may remain a directed-challenge hint only.
+
+### Existing boundaries to preserve
+
+- `LanChatTargetDispatchGate` already serializes a target's durable ACK state with its datagram decision. Preserve it; do not merge it with Path/Listener ownership.
+- `LanChatDispatchContext` and `LanDispatchGate` correctly protect Service Epoch, PathVersion, ResourceOwner, Listener Lease and the actual socket send.
+- `LanChatAckIngressReceipt` is correctly message/peer/endpoint/socket/generation/lease scoped. A captured receipt may finish only its durable ACK mutation after retirement; it never restores send or fragment-continuation authority.
+- Real Path-A failure already traverses `handleLanChatPrimaryDispatchFailure()` and `tryLanChatFallbackDispatch()`; Path B is selected from a fresh verified binding. Keep this production route rather than adding a test-only fallback path.
+
+### Frozen BC-06E implementation contract
+
+1. Pass the exact captured `RouteBinding`, intended peer ID and exact packet destination through `dispatchLanChatTargetPacket()` into the production sender. A missing binding is not authorized fixed-target unicast.
+2. Inside the existing `LanChatDispatchContext.dispatch()` Path Read Gate, immediately before `socket.send()`, validate:
+   - binding object is still the current Registry Peer×Path route;
+   - `binding.route.peerId` equals the intended peer;
+   - `binding.route.endpoint` equals the packet destination (address and port);
+   - binding path fingerprint, Listener object, socket, listener generation, PathVersion and ResourceOwner match the dispatch context and its exact Runtime Lease;
+   - route is outbound-eligible (not dispatch-suppressed), usable and `elapsedRealtime() < route.expiresAtMs`.
+3. Publish authenticated `recordVerifiedPeer()` and apply `recordDispatchFailure()` suppression under `LanDispatchGate.withPathWrite(s)` for that binding's `pathVersion.pathIdentity`. The Registry monitor remains the short in-memory map lock inside the Path Gate.
+4. Keep lock order **target ACK gate → Path Read Gate → Registry monitor** for target dispatch. Route mutation is **Path Write Gate → Registry monitor** and must never acquire the target ACK gate. Never acquire a Path Gate while holding the Registry monitor.
+5. Make ordinary route lookup side-effect-free. Expired/stale bindings are filtered from returned candidates but are not deleted during a read. Any pruning must be an explicit bounded mutation under the relevant Path Write Gate; do not add a cleanup timer, worker or polling.
+6. Remove the null-binding cached-endpoint unicast path. A durable endpoint without a current in-memory RouteBinding can seed discovery/challenge only.
+7. Keep SQLite, encoding, logging-heavy diagnostics, waits and network work outside the Path Gate. Do not add a second gate, route registry, socket or worker.
+
+**Attempt-accounting note:** current Android `markAttempt()` is persisted before final Path-Gate admission. If a Route update wins after that reservation but before the final gate, the datagram must be rejected while the durable attempt may remain charged. Do not move SQLite into the Path Gate to hide this race. The implementation should expose this bounded conservative reservation in tests; any compensation/rollback would be a separate design change.
+
+### Required BC-06E regression matrix
+
+- Captured Route A replaced by Route B on the **same still-current Listener/PathVersion** before final send → zero datagrams from A.
+- Route update races a blocked socket send: if dispatch acquired Path Read Gate first, update waits until that one send completes; if update acquired Path Write Gate first, stale binding sends zero datagrams.
+- Wrong peer ID, wrong packet address, wrong packet port, wrong Listener object, wrong socket, wrong generation, wrong PathVersion or wrong Owner → zero datagrams.
+- Route lease expires after snapshot but before final send → zero datagrams.
+- `dispatchSuppressed` set before final send → zero datagrams; a stale failure callback cannot suppress a replacement Route.
+- Registry candidate lookups do not mutate route membership; explicit prune/revoke is serialized by Path Write Gate.
+- No-binding persisted endpoint cannot send a fixed-target payload.
+- Existing real Path-A socket failure → freshly captured verified Path-B sends the same payload through the production failure chain.
+- Short message, each fragment, ACK-driven continuation and completion probe all use the same exact-binding sender contract.
+- ACK capture/persistence after Listener retirement retains its existing narrow semantics and cannot authorize a send.
+- Preserve the existing target ACK gate race tests and verify the lock order has no deadlock.
+
+### Resource and implementation boundary
+
+No new runtime primitive is required: reuse the existing Path Read/Write Gate, Registry monitor, target ACK gate, sender and RouteBinding. No SQLite/network/encoding work is added inside the Path Gate; no polling, timer, scan, socket, listener, worker, multicast lock or wake lock is added. Existing read-side pruning must be replaced by explicit gate-protected mutation without adding background cleanup. No idle-energy measurement is available; no near-zero-energy claim is made.
+
+**Exit:** audit and implementation contract are ready. Runtime implementation remains NOT STARTED and requires separate explicit authorization. BC-06F remains open; U28 remains open until BC-06F plus audit/field cross-map closeout.
