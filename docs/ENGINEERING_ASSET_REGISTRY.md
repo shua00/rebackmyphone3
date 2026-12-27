@@ -280,3 +280,12 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - adb remount -R 已配置 OverlayFS 并输出 rebooting device；脚本正确容忍 exit 255，但 wait-for-device 300 秒超时（exit 124）。Guest reboot 后状态未被证明；无文件 push、无 EthernetService/Network/bindSocket/UDP 测试；PCAP 0 packets。
 - 最后一次低成本诊断 commit 6748fc3355ff2d4d194c0e475fa68c94ee254cdb 增加 adb reconnect 与一次 host ADB server restart。Run19 #52129050637 正在运行；若仍失败，停止当前 API30 AVD system injection 路线。主记录 §15.21 / Workstream §1341。
 - Disposable CI only；无 app/runtime/Production/E4/真机/Armbian/部署改动，无常驻任务或能耗测量。
+
+
+#### Phase E E2 Run19：ADB 恢复诊断终止 API30 system-injection 路线（2026-12-27）
+
+- Run19 #52129050637 / SHA 6748fc3355ff2d4d194c0e475fa68c94ee254cdb FAILED；Job #161191326327；artifact #17983919598（19,521 bytes，ZIP SHA256 6314bb46f05f1f8f5165b84fd9c3abac8d305399e07d89e215528c5571a1eb3a）。
+- Host TAP/namespace、API30 image、APK build、dual AVD create、static RRO build/sign 通过。Sender adb remount -R 配置 OverlayFS 并触发 reboot；adb reconnect device 未恢复；一次 host ADB server restart 后两台 Guest 均 offline；180s wait exit 124。
+- cleanup 记录 tapdfe21 NO-CARRIER/state DOWN；tcpdump 0 packets，PCAP 空。无 Guest reboot 后验证、无 RRO/feature 注入、无 EthernetService/eth1 Network、无 Network.bindSocket 或 UDP 测试。
+- **停止决策：** 最后一次低成本诊断已失败，停止当前 Google APIs API30 writable-system/remount/system-injection 路线；不继续 reboot/remount 变体，不进行完整 AOSP build。后续仅评估预置 Ethernet-capable image/platform，先验证 EthernetService + eth1 Network。主记录 §15.22 / Workstream §1342。
+- Disposable CI only；无 app/runtime/Production/E4/真机/Armbian/部署改动，无手机常驻任务或能耗测量。
