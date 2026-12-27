@@ -466,8 +466,16 @@ AVD 本身不是手机 idle 功耗测量工具。对生产代码的验收仍需�
 
 - Android Emulator 文档列出 Wi-Fi（AndroidWifi，API 25+）、Cellular（API 30+）和 Ethernet（API 15+）能力，但“支持这些传输”本身不证明同一 Guest 可同时得到两条独立、可用的 LAN 路径。
 - Emulator Console 的 `network` 命令只管理 Ethernet/Cellular；移动数据可通过 GSM data state 控制。E1 必须以 Guest 运行时 NetworkCapabilities、LinkProperties、接口地址/路由和 Socket 绑定证据为准。
-- 参考：[Android Emulator networking](https://developer.android.com/studio/run/emulator-networking)、[Send emulator console commands](https://developer.android.com/studio/run/emulator-console)、[Advanced emulator networking](https://developer.android.com/studio/run/emulator-networking-advanced)。
+- 参考：[Android Emulator networking](https://developer.android.com/studio/run/emulator-networking)、[Interconnecting Emulator instances](https://developer.android.com/studio/run/emulator-networking-interconnect)、[Send emulator console commands](https://developer.android.com/studio/run/emulator-console)、[Advanced emulator networking](https://developer.android.com/studio/run/emulator-networking-advanced)。
 - **实测证据：** E4 Run `#52108676040` 在 Integration SHA `beaf43c7b7db87b05891f254106b78239eb165ea` 完成 SUCCESS；双 AVD 均成功采集 pre-isolation network inventory，artifact `17976680275`。G0/G1/N1/N2 全部 passed。阶段耗时：Guest ready 84.940 s、网络准备 17.114 s、G0 3.368 s、G1 durable delivery/ACK 21.101 s、N1 5.881 s、N2 29.562 s。以上是 CI wall-clock，不是能耗测量。
 - **E1 判定：** 同一 Guest 有两个独立 Network handle/Transport，但 Wi-Fi/Cellular 的 IPv4 地址空间和路由域重叠，且 Cellular eth0 地址跨 Guest 重复；当前拓扑不通过独立双 Path 验收标准。E2 当前 AVD 实施阻塞。
 - **范围/资源：** 本次只增加 CI Host 侧有界 ADB 快照和治理文档；没有 Android runtime、Instrumentation source、APK、协议、Service、Listener、Socket、WakeLock、MulticastLock 或数据库改动。快照不创建常驻任务、不扫描网络、不改变 Guest 网络状态；无手机能耗结论。
 - **当前决策：** 保持 E4 Wi-Fi-only；Phase E 下一项是评估可控虚拟路由/网络仿真拓扑是否能提供不重叠子网和可验证独立路由。只有该拓扑通过 E1 标准后才设计 E2；否则保留现有 AVD 单路径 + Robolectric Path A→B 证据，并把多路径验证留给真机。
+
+### 15.4 可替代拓扑评估（只读设计结论）
+
+- **Emulator 36.5+ Netsim shared Wi-Fi：** 官方互联模型将同一 Host 上的多个 AVD 放到共享虚拟 Wi-Fi 网络，适合当前 G0/G1 Guest-to-Guest LAN；官方高级参数只记录单个 `--wifi <SSID> [PASSWORD]` AP 配置，没有 documented 的“每 Guest 多个独立 Wi-Fi AP / 多个独立 L2 网络”能力。不能据此构造同一 Guest 的两条 Wi-Fi Path。
+- **Legacy Emulator networking：** 使用 `-feature -WiFiPacketStream` 可回退到旧模型，但官方说明每个 Emulator 位于各自隔离的虚拟路由器后；Guest-to-Guest 需要 Host 端口重定向。它适合验证经 Host redirection 的控制/代理链，不等同于两个 Guest 之间直接可达的 LAN Path，也不能直接作为 E2 的生产路径证据。
+- **Host UDP relay / port redirection：** 可以作为单独的“Network-bound Socket + relay”实验，检查应用是否确实将 Socket 绑定到不同 Android Network，并检查 relay 前后的协议/ACK；但中继改变了数据路径和对端可达性，不能标记为 LAN P2P 的真实 Path A→B 或广播发现验收。
+- **Host TAP / Linux network namespaces：** 理论上可构造不同子网和独立路由域，但目前没有在本项目的 API30/Emulator 36.5 CI 镜像上证明 Guest NIC 能以受支持方式接入两套独立 TAP 网络。若继续研究，先做独立最小 PoC，验证 Android NetworkCapabilities、LinkProperties、接口地址、策略路由和双向 UDP 数据面；不得先改现有 E4 workflow 或生产代码。
+- **方案取舍：** 暂不采用 Host relay 冒充 LAN Path，也不修改现有 E4 的 Wi-Fi-only 稳定拓扑。当前最可靠的证据组合是：Robolectric 真实 Service send-entry Path A→B 覆盖调度/Lease/RouteBinding 逻辑；E4 双 AVD 覆盖单 Wi-Fi 自然发现/认证/消息 ACK；真实多网络端到端仍由具备独立 STA/AP/VPN/蜂窝路径的硬件环境验收。
