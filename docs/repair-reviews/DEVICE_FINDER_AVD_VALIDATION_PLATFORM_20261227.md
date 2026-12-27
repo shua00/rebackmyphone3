@@ -2,7 +2,7 @@
 
 - **记录日期：** 2026-12-27
 - **资产 ID：** `AVD-PLATFORM-001`
-- **状态：** `DESIGN_BASELINED / PHASE_C_CI_VERIFIED / PHASE_E_E1_DIAGNOSTIC_ADDED`
+- **状态：** `DESIGN_BASELINED / PHASE_C_CI_VERIFIED / PHASE_E_E1_COMPLETE / E2_BLOCKED_CURRENT_AVD`
 - **权威实现分支：** `integration/device-finder-mainline`
 - **治理映射：** Production `feature/lan-p2p-v2-only` 仅记录 Integration 资产与状态，不表示 Production 已同步。
 - **范围：** Android Virtual Device (AVD) 自动化验收平台、场景模块、执行选择、诊断和证据管理。
@@ -451,18 +451,23 @@ AVD 本身不是手机 idle 功耗测量工具。对生产代码的验收仍需�
 - Harness 的 `skipRouteBinding=true` 在 `configureSender()` / `configureReceiver()` 中先调用 `clearPeerDiscoveryState()`，并跳过 Harness 为角色配置预置 Peer RouteBinding；它不关闭 TrackingService 的自然发现/认证逻辑。
 - G1 内部 N5 从空 `lan_peers` / RouteBinding 状态开始，发送真实广播 `peer.hello`，接收端经 challenge `peer.ack` 入口完成身份、nonce、端点、Listener Lease/Generation 校验；生产 `TrackingService` 随后在 Path Write Gate 下提交 Peer×Path Registry 路由，再允许精确 `chat.ack` 增加收件人。
 - N4 在真实 ACK ingress receipt 捕获后撤销网络/Listener Lease，再验证延迟持久化权限；N6 覆盖分片 ACK、Inbox 持久化及 Receiver 进程重启恢复。以上场景属于同一 G1 Instrumentation 方法内部，不是独立 workflow profile。
-- G1 的剩余拓扑限制：当前 workflow 为避免模拟蜂窝 `eth0` 与 Wi-Fi `wlan0` 的重复/冲突地址而关闭蜂窝接口；Receiver 使用真实生产 UDP Listener，Sender ACK ingress 使用 Harness 自有 Socket。故现有 G1 证明单 Wi-Fi 路径的自然发现与授权链，不证明双 Android Network 上的 Peer×Path 或双端完整生产 Listener 拓扑。
+- G1 的剩余拓扑限制：当前 workflow 为避免模拟蜂窝 `eth0` 与 Wi-Fi `wlan0` 在同一 `10.0.2.0/24` 上形成重叠路由，并避免两个 Guest 的蜂窝 `eth0` 都使用 `10.0.2.15`，而关闭蜂窝接口；Receiver 使用真实生产 UDP Listener，Sender ACK ingress 使用 Harness 自有 Socket。故现有 G1 证明单 Wi-Fi 路径的自然发现与授权链，不证明双 Android Network 上的 Peer×Path 或双端完整生产 Listener 拓扑。
 
 ### 15.2 E1 双 Network 诊断的判定标准
 
 - 仅当同一 Guest 同时报告至少两个不同 Android `Network` 对象，且对应不同 TRANSPORT/接口、非重叠可用地址与可区分路由，并能分别绑定 UDP Socket 时，才可判为双 Network 候选。
-- 若蜂窝 `eth0` 与 Wi-Fi `wlan0` 使用同一 IPv4 地址/网段、相互覆盖路由，或关闭其中一个接口后另一个才可稳定工作，则判定当前 AVD Guest 拓扑不适合真实双路径 E2E；不得以接口数量、Network handle 数量或逻辑标签单独判通过。
-- E1 仅采集现有 E4 双 AVD在关闭蜂窝接口之前的只读快照（`ip addr`、全路由表、规则、`dumpsys connectivity`、Wi-Fi状态及移动数据状态）；不更改生产网络配置，不启用新的后台行为，不改变 G0/G1 Wi-Fi-only 拓扑。
-- 若 E1 不通过，下一步只评估可控的网络仿真器/虚拟路由方案或真机验收，不在现有 E4 workflow 中强行保留冲突接口。
+- 若不同 Android `Network` 的 LinkProperties 仍落在同一 IPv4 子网、路由重叠，或不同 Guest 在同一传输上拿到重复地址，则判定当前 AVD Guest 拓扑不适合真实双路径 E2E；不得以接口数量或 Network handle 数量单独判通过。
+- E1 已采集现有 E4 双 AVD 在关闭蜂窝接口之前的只读快照。结果：两个 Guest 都同时报告不同的 `Network` 对象（WIFI 与 CELLULAR，均 CONNECTED/VALIDATED）；Sender `wlan0=10.0.2.16/24`、`eth0=10.0.2.15/24`，Receiver `wlan0=10.0.2.17/24`、`eth0=10.0.2.15/24`。两种 Transport 都使用 `10.0.2.0/24` 和 gateway `10.0.2.2`；两个 Guest 的 CELLULAR `eth0` 地址重复为 `10.0.2.15`，策略路由虽分表但地址空间/下一跳重叠。因此“有两个 Network 对象”成立，但“不具备两条独立、可区分的 LAN Path”也成立。
+- `dumpsys connectivity` 明确列出 Wi-Fi 与 Cellular NetworkAgent；`ip addr` / 全路由表证实接口与地址重叠。`svc data state` 不是有效查询语法（只返回 usage），`ip link show` 诊断在该 root shell 下返回 Permission denied；这两项不作为结论依据。`settings global mobile_data=1` 与 Cellular NetworkAgent 足以证明移动数据网络处于启用/连接状态。
+- E1 结论：**当前 API30 Google APIs + Emulator 36.5+ 双 AVD 拓扑不适合真实双 Network Path A→B E2E**。保留 E4 既有 Wi-Fi-only 隔离；不得移除 `eth0` 隔离或把两个 Network handle 直接视为可互通的双路径。
+- 若 E1 不通过，下一步只评估能提供不同子网/独立路由域的可控网络仿真器或虚拟路由拓扑；在此之前 E2 标记 BLOCKED，不向现有 E4 增加伪多路径场景。
 
 ### 15.3 官方 Emulator 能力参考与边界
 
 - Android Emulator 文档列出 Wi-Fi（AndroidWifi，API 25+）、Cellular（API 30+）和 Ethernet（API 15+）能力，但“支持这些传输”本身不证明同一 Guest 可同时得到两条独立、可用的 LAN 路径。
 - Emulator Console 的 `network` 命令只管理 Ethernet/Cellular；移动数据可通过 GSM data state 控制。E1 必须以 Guest 运行时 NetworkCapabilities、LinkProperties、接口地址/路由和 Socket 绑定证据为准。
 - 参考：[Android Emulator networking](https://developer.android.com/studio/run/emulator-networking)、[Send emulator console commands](https://developer.android.com/studio/run/emulator-console)、[Advanced emulator networking](https://developer.android.com/studio/run/emulator-networking-advanced)。
-- 本节当前记录为诊断设计；E1 运行证据与最终判定将在 workflow 终态后追加，不提前宣称双 Network 可行或不可行。
+- **实测证据：** E4 Run `#52108676040` 在 Integration SHA `beaf43c7b7db87b05891f254106b78239eb165ea` 完成 SUCCESS；双 AVD 均成功采集 pre-isolation network inventory，artifact `17976680275`。G0/G1/N1/N2 全部 passed。阶段耗时：Guest ready 84.940 s、网络准备 17.114 s、G0 3.368 s、G1 durable delivery/ACK 21.101 s、N1 5.881 s、N2 29.562 s。以上是 CI wall-clock，不是能耗测量。
+- **E1 判定：** 同一 Guest 有两个独立 Network handle/Transport，但 Wi-Fi/Cellular 的 IPv4 地址空间和路由域重叠，且 Cellular eth0 地址跨 Guest 重复；当前拓扑不通过独立双 Path 验收标准。E2 当前 AVD 实施阻塞。
+- **范围/资源：** 本次只增加 CI Host 侧有界 ADB 快照和治理文档；没有 Android runtime、Instrumentation source、APK、协议、Service、Listener、Socket、WakeLock、MulticastLock 或数据库改动。快照不创建常驻任务、不扫描网络、不改变 Guest 网络状态；无手机能耗结论。
+- **当前决策：** 保持 E4 Wi-Fi-only；Phase E 下一项是评估可控虚拟路由/网络仿真拓扑是否能提供不重叠子网和可验证独立路由。只有该拓扑通过 E1 标准后才设计 E2；否则保留现有 AVD 单路径 + Robolectric Path A→B 证据，并把多路径验证留给真机。
