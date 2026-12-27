@@ -26,7 +26,7 @@ android {
         def buildTimeFormat = new java.text.SimpleDateFormat("yyyyMMdd-HHmm")
         buildTimeFormat.setTimeZone(java.util.TimeZone.getTimeZone("Asia/Shanghai"))
         def buildTime = buildTimeFormat.format(new java.util.Date())
-        buildConfigField "String", "AUTO_BUILD_VERSION", "\\"${buildTime}\\""
+        buildConfigField "String", "AUTO_BUILD_VERSION", "\"${buildTime}\""
     }
 
     buildTypes {
