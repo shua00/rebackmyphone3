@@ -743,3 +743,13 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - **状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / ADB_REMOUNT_CONFIGURED_REBOOT_REQUIRED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
 - **能耗/范围：** 一次性 CI Guest；无 APK 常驻任务、timer/polling/scan/listener 或能耗测量；无 Production/app runtime/E4/真机/Armbian/部署改动。
 
+
+
+### 15.15 Run 15：修正 remount 后首次重启顺序（2026-12-27）
+
+- **提交：** 3f19b5da16ac527bac726885613e0eace67b5e55，仅修改 E2 workflow。
+- **调整：** remount 成功后立即 reboot；wait-for-device；重新 adb root；wait_boot；随后才写入 /system/overlay 与 /system/etc/permissions；写入后再 reboot 加载 RRO 与 feature XML。
+- **Run 15：** #52123008187，run_number 15，记录时 queued；尚无结果。必须等待终态并检查 artifact。若第一次 reboot 后 system 仍只读、RRO 安装/加载失败或 feature 未被 PackageManager 识别，停止后续 UDP。
+- **边界：** 仍只操作 disposable API30 AVD；static RRO 和 feature XML 只为验证 Android Network exposure。即使通过也只是 modified emulator evidence，不代表 stock Android/AAOS/OEM。
+- **当前状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / ADB_REMOUNT_CONFIGURED_REBOOT_REQUIRED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
+- **能耗/范围：** CI 启动期一次性 Guest；无 APK 常驻任务、timer/polling/scan/listener 或能耗测量；无 Production/app runtime/E4/真机/Armbian/部署改动。
