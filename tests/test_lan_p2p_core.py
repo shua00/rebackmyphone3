@@ -8001,11 +8001,13 @@ if mode == "first":
 else:
     import sqlite3
     body = "生产发送入口进程重启恢复🙂 " * 160
-    module._resume_pending_v2_for_peer(
-        module.UDP_LISTENER_SOCKET, receiver_id,
-        ("127.0.0.1", int(receiver_port)), True)
     deadline = time.time() + 30
     while time.time() < deadline:
+        # Re-enter the same due-recovery gate as the production retry worker; the
+        # first post-restart pass may still be inside the persisted cooldown.
+        module._resume_pending_v2_for_peer(
+            module.UDP_LISTENER_SOCKET, receiver_id,
+            ("127.0.0.1", int(receiver_port)), True)
         conn = sqlite3.connect(db)
         try:
             row = conn.execute(
@@ -8165,10 +8167,10 @@ module.UDP_PORT = int(sender_port)
 module.UDP_DEVICE_PORT = int(receiver_port)
 from lan_p2p_test_support import record_verified_peer
 assert record_verified_peer(db,"rescue2",receiver_id,"python",receiver_id,"127.0.0.1",int(receiver_port))
-module.list_known_peer_snapshot = lambda *args, **kwargs: [{
-    "peer_id": receiver_id, "endpoint_ip": "127.0.0.1",
-    "endpoint_port": int(receiver_port),
-}]
+original_list_known_peer_snapshot = module.list_known_peer_snapshot
+module.list_known_peer_snapshot = lambda *args, **kwargs: [
+    row for row in original_list_known_peer_snapshot(*args, **kwargs)
+    if row.get("peer_id") == receiver_id]
 if mode == "first":
     module._start_v2_recovery_retry_worker = lambda: None
 module.send_startup_peer_beacon = lambda *args, **kwargs: False
@@ -8190,11 +8192,13 @@ if mode == "first":
 else:
     import sqlite3
     body = "生产发送入口进程重启恢复🙂 " * 160
-    module._resume_pending_v2_for_peer(
-        module.UDP_LISTENER_SOCKET, receiver_id,
-        ("127.0.0.1", int(receiver_port)), True)
     deadline = time.time() + 30
     while time.time() < deadline:
+        # Re-enter the same due-recovery gate as the production retry worker; the
+        # first post-restart pass may still be inside the persisted cooldown.
+        module._resume_pending_v2_for_peer(
+            module.UDP_LISTENER_SOCKET, receiver_id,
+            ("127.0.0.1", int(receiver_port)), True)
         conn = sqlite3.connect(db)
         try:
             row = conn.execute(
@@ -8817,10 +8821,7 @@ while True:
                     shutil.copyfile(repo_root / filename, service_copy)
                     receiver_id = "real-listener-" + receiver_type
                     secret = "real-service-process-secret"
-                    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                    probe.bind(("127.0.0.1", 0))
-                    receiver_port = probe.getsockname()[1]
-                    probe.close()
+                    receiver_port = 8888
                     ready = os.path.join(temp_dir, "listener.ready")
                     receiver = subprocess.Popen(
                         [sys.executable, "-u", "-c", receiver_code, service_copy,

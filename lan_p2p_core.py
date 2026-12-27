@@ -1903,9 +1903,21 @@ def mark_outgoing_attempt(db_path, message_id, peer_id, endpoint_ip, endpoint_po
         conn = sqlite3.connect(db_path, timeout=10)
         conn.execute("PRAGMA busy_timeout=10000")
         endpoint = str(endpoint_ip) + ":" + str(endpoint_port)
-        path = _route_path_fields(path_token)
-        path_fingerprint = path["path_fingerprint"] if path else ""
-        route_version = int(path_token.get("route_version") or 0) if path and isinstance(path_token, dict) else 0
+        if isinstance(path_token, dict):
+            path_fingerprint = str(path_token.get("path_fingerprint") or "")
+            interface_name = str(path_token.get("interface_name") or "")
+            interface_index = int(path_token.get("interface_index") or 0)
+            local_address = str(path_token.get("local_address") or "")
+            prefix_length = int(path_token.get("prefix_length") or 0)
+            if (len(path_fingerprint) != 64 or not interface_name or interface_index <= 0
+                    or not 1 <= prefix_length <= 32):
+                return False
+            ipaddress.IPv4Address(local_address)
+            route_version = int(path_token.get("route_version") or 0)
+        else:
+            path = _route_path_fields(path_token)
+            path_fingerprint = path["path_fingerprint"] if path else ""
+            route_version = 0
         cur = conn.execute("""UPDATE lan_outbox_targets SET status='sent',
             attempt_count=attempt_count+1,last_attempt_at=?,
             last_attempt_endpoint=?,last_attempt_path_fingerprint=?,
