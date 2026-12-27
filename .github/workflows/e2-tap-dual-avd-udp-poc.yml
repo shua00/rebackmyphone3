@@ -215,8 +215,22 @@ jobs:
               "$ADB" -s "$serial" shell cat /proc/net/dev
               echo "=== /sys/class/net ==="
               "$ADB" -s "$serial" shell ls -la /sys/class/net
+              echo "=== eth1 sysfs state ==="
+              for f in operstate carrier flags address mtu; do
+                echo "--- eth1/$f ---"
+                "$ADB" -s "$serial" shell cat "/sys/class/net/eth1/$f" 2>&1 || true
+              done
+              echo "=== eth1 device and driver ==="
+              "$ADB" -s "$serial" shell ls -la /sys/class/net/eth1/device 2>&1 || true
+              "$ADB" -s "$serial" shell readlink -f /sys/class/net/eth1/device/driver 2>&1 || true
               echo "=== PCI devices ==="
               "$ADB" -s "$serial" shell ls -la /sys/bus/pci/devices
+              echo "=== Ethernet-related properties ==="
+              "$ADB" -s "$serial" shell getprop | grep -iE 'ethernet|net\.' || true
+              echo "=== Ethernet service ==="
+              "$ADB" -s "$serial" shell dumpsys ethernet
+              echo "=== Ethernet / IpClient logs ==="
+              "$ADB" -s "$serial" logcat -b all -d 2>&1 | grep -iE 'EthernetTracker|EthernetNetworkFactory|IpClient|eth1' | tail -n 240 || true
               echo "=== vendor.net.shared_net_ip ==="
               "$ADB" -s "$serial" shell getprop vendor.net.shared_net_ip
               echo "=== routes ==="
