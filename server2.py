@@ -1728,7 +1728,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             return
         active_route = peer_endpoint_matches(CHAT_DEDUP_DB, "server2", sender, addr[0], addr[1], ingress_path=ingress_path)
         sent_endpoint_route = outgoing_ack_endpoint_matches(
-            CHAT_DEDUP_DB, "server2", message_id, sender, addr[0], addr[1], ingress_path=ingress_path)
+            CHAT_DEDUP_DB, "server2", message_id, sender, addr[0], addr[1])
         discovery_flight = fragment_index < 8 and is_outgoing_discovery_pending(
             CHAT_DEDUP_DB, "server2", message_id)
         if not (active_route or sent_endpoint_route or discovery_flight):
