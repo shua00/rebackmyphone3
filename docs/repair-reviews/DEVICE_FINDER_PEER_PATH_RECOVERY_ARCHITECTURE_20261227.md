@@ -128,7 +128,7 @@ A snapshot is never send authority. The final dispatch API receives the snapshot
 1. `BEGIN IMMEDIATE` serializes this decision against route updates and target ACK/state writes in every process sharing the SQLite ledger.
 2. Recheck target identity, ACK/terminal state, retry budget/backoff, route key, exact `route_version`, endpoint, active status, verified timestamp and lease expiry.
 3. If any check differs, rollback/return stale without incrementing attempts and without emitting a datagram.
-4. If checks pass, commit the attempt state and emit the datagram using the snapshot's exact local Path metadata while the write transaction still prevents a route mutation from committing between authorization and `sendto`/platform send.
+4. If checks pass, emit the datagram using the snapshot's exact local Path metadata through `send_datagram_on_path()` while the write transaction still prevents a route mutation from committing between authorization and egress. Never fall back to ordinary `sendto()` for a fixed target.
 5. Record successful endpoint + path/version provenance; on send failure persist the failure/backoff state without claiming successful-send evidence. Storage failure before authorization fails closed.
 
 For bounded fragment recovery, the same operation revalidates the route token and ACK bitmap, then emits at most one existing 8-datagram flight (or the existing completion probe) on that Path. ACK-driven continuation also requires a current route token even when it does not consume a retry attempt. Do not create an unbounded transaction or send loop.
@@ -310,17 +310,19 @@ Discovery broadcast is a separate bounded operation, not fixed-target unicast au
 
 ### 13.3 ACK ingress provenance is distinct from local successful-send evidence
 
-record_outgoing_fragment_ack() currently writes ACK source endpoint into last_endpoint and last_sent_endpoint; the first unknown-recipient discovery ACK also inserts a target row with last_sent_endpoint set to the ACK source. outgoing_ack_endpoint_matches() compares only the endpoint string and does not accept ingress Path metadata.
+The current `last_sent_*` fields are a single latest-successful-egress slot per fixed target, not a per-fragment history.
 
 Contract:
 
-- last_sent_endpoint, last_sent_path_fingerprint and last_sent_route_version are written only by the local successful fixed-target send operation, after the OS accepts the datagram.
-- ACK processing writes separate ACK-ingress provenance (endpoint and local ingress Path metadata) and the ACK bitmap/time. It never mutates successful-send provenance or retry-attempt provenance.
-- For a known fixed target, ACK validation matches the sender endpoint and ingress Path to the recorded successful egress evidence. The stored route version identifies which local route token authorized that send; an ACK for an already-sent datagram is historical evidence and must not require the current route to remain active.
-- Preserve the bounded first-discovery exception: an authenticated ACK may admit an unknown recipient only while that message's initial discovery window is open and only for the first eight fragments. Store that admission/ingress evidence distinctly from a local unicast send. It must not authorize later fixed-target sends.
-- last_attempt_endpoint / attempt Path token remain attempt facts; ACK source must not rewrite them. Retry eligibility SQL must compare the current route endpoint against last_attempt_endpoint, not the overloaded last_endpoint field.
+- `last_sent_endpoint`, `last_sent_path_fingerprint` and `last_sent_route_version` are written only by the local successful fixed-target send operation, after the OS accepts a datagram. They describe the most recent successful egress binding; failed sends never overwrite them.
+- ACK processing writes separate ACK-ingress provenance (remote endpoint and OS-derived local ingress Path metadata) plus ACK bitmap/time. It never mutates successful-send provenance or retry-attempt provenance.
+- For a known fixed target, accept an ACK only when its remote endpoint and OS-derived ingress Path fingerprint match the latest successful-egress slot for that target. The stored route version is retained as local audit provenance for the send that populated the slot; ACK acceptance does not require that route version to remain the current active route.
+- **Latest-binding-only is intentional.** If a fragment was sent on Path A and a later successful send for the same target overwrites the slot with Path B, a late ACK arriving on A is rejected—even if A really carried that earlier fragment. The receiver may retransmit the still-unacknowledged fragment on the currently authorized Path. This permits bounded benign retransmission; it does not permit accepting an ACK based only on an active route or endpoint string.
+- Within a single maximum-eight flight, all datagrams use the same exact Path token. The slot therefore represents that flight's Path until a later successful send overwrites it. A failed Path-B send leaves the prior successful Path-A slot intact.
+- Preserve the bounded first-discovery exception: an authenticated ACK may admit an unknown recipient only while that message's initial discovery window is open and only for the first eight fragments. Store discovery admission/ingress evidence separately; it is not local unicast egress evidence and must not authorize later fixed-target sends.
+- `last_attempt_endpoint` / attempt Path token remain attempt facts; ACK source must not rewrite them. Retry eligibility compares the current route endpoint against `last_attempt_endpoint`, not an ACK-overwritten generic endpoint field.
 
-The exact minimal ACK-ingress columns or reuse of an existing non-authoritative field is to be chosen during BC-06D call-site implementation, after the handler's discovery-vs-fixed-target branches are traced. Do not create a second Peer/Route registry.
+No historical egress ledger/table is added. Do not infer fragment-specific historical proof from this single slot, and do not create a second Peer/Route registry. The exact minimal ACK-ingress persistence fields are to be finalized while tracing the discovery-vs-fixed-target handler branches; they must remain distinct from the existing attempt and successful-egress facts.
 
 ### 13.4 SQLite authorization transaction: retain the approved bounded-flight contract
 
@@ -462,10 +464,30 @@ The four existing last_sent_* fields are single-slot. They cannot represent mult
 
 The prior contract requires late ACKs to remain valid after the original Route is no longer active. A single last_sent_endpoint plus current-route check cannot prove this for multiple outstanding Paths; accepting any active route is too permissive.
 
-**Recommendation:** a narrowly scoped durable Outbox send-evidence ledger, not a Peer/Route registry, keyed by message + recipient + fragment identity + successful local Path/endpoint binding, storing the authorizing route version and local Path metadata. Fragment ACK matches its index, remote endpoint and OS-derived ingress Path to evidence for that fragment; final ACK matches successful evidence for that message/recipient. Discovery ACK admission is stored separately and never counts as unicast egress. Evidence retention/removal must be bounded and tied to ACK/terminal message lifecycle. The exact table and retention rule require approval before implementation. If rejected, explicitly accept latest-binding-only ACK authorization and possible benign late-ACK retransmission; do not claim a single slot satisfies multi-Path history.
+**Decision — APPROVED: latest-successful-egress single-slot binding.** Do not add a historical egress-evidence ledger or table. For each fixed target, the existing `last_sent_endpoint`, `last_sent_path_fingerprint` and `last_sent_route_version` fields describe only the most recent successful local egress. A known-target ACK is accepted only when its remote endpoint and OS-derived ingress Path fingerprint match that slot. The route version is retained as audit provenance; the route need not still be current/active when the ACK arrives.
+
+If a later successful send on Path B overwrites a previous Path-A binding, a late ACK arriving on A is rejected, even if A carried an earlier fragment. The unacknowledged fragment may be retransmitted over the currently authorized Path. This is an explicit reliability/cost trade-off: at-least-once delivery remains, with possible bounded benign retransmission; no false historical proof is inferred from a single slot. A failed Path-B send does not overwrite the prior successful Path-A slot. Discovery admission remains a separate bounded exception and never populates unicast egress evidence.
+
+This decision keeps schema and cleanup complexity lower. It does not authorize endpoint-only ACK acceptance, active-route-only acceptance, or ordinary `sendto()` fallback. ACK ingress provenance remains separate from attempt and successful-egress provenance.
 
 ### Required tests and resource boundary
 
 Test snapshot immutability/coherent read; every route/path/version/endpoint/lease mismatch; ACK/terminal/backoff races; same-snapshot concurrent dispatch; Path A failure then fresh verified Path B only; short/long initial/recovery/continuation/completion across all three services; one max-eight transaction/one retry charge; partial send failure; ACK arriving during flight; discovery admission separation; Path-bound explicit broadcast; Linux/Windows socket path; SQLite lock/ACK/Route wait distributions and commit failure after send.
 
 No new polling, timer, worker, listener, socket, multicast/wake lock or scan. Work remains demand-driven; measure bounded transaction latency. No battery/near-zero-energy claim. BC-06D implementation is NOT STARTED pending the evidence decision and separate implementation-start confirmation.
+
+
+### 16.5 Approved ACK evidence policy and BC-06D frozen contract — 2026-12-27
+
+The user approved the latest-successful-egress single-slot policy. This resolves the previous §16 blocking clarification and supersedes the ledger recommendation in the earlier draft of this section.
+
+1. **No egress history table.** Reuse the existing per-target latest-successful-egress fields; do not add a per-fragment/per-Path evidence ledger or background retention/cleanup mechanism.
+2. **ACK acceptance:** for known fixed targets, require authenticated ACK + exact remote endpoint + OS-derived ingress Path fingerprint to match the latest successful-egress slot. The slot's route version is audit provenance and need not equal the current route version. Missing/ambiguous ingress Path or missing/mismatched egress evidence fails closed.
+3. **Late ACK trade-off:** once a later successful send overwrites the slot, an ACK arriving on the older Path is rejected. The remaining unacknowledged fragment can be retransmitted through a fresh current route. This is accepted bounded benign retransmission, not a reason to add a history table.
+4. **Provenance separation:** ACK ingress writes only dedicated ACK-ingress facts and ACK state; attempt writes only attempt facts; successful send writes only successful-egress facts after OS send success. ACK must never rewrite `last_attempt_endpoint` or `last_sent_*`.
+5. **Snapshot/CAS/send:** one frozen target snapshot from a side-effect-free coherent read; snapshot is candidate only. Final `BEGIN IMMEDIATE` rechecks exact route key/version, endpoint, all Path metadata, verified active lease, Outbox/target state, retry/backoff and latest ACK bitmap. Acquire the existing socket send lock before the DB writer transaction. Every fixed-target datagram uses `send_datagram_on_path()`; no endpoint-only or `sendto()` fallback.
+6. **Fragment flight:** at most one prebuilt eight-datagram window per authorization transaction; one retry charge per retry flight; ACK-driven continuation consumes no retry charge but repeats exact Route authorization. Stop on first Path-bound send failure; preserve the attempt and prior successful-send evidence; do not mark the failed datagram successful.
+7. **Discovery:** explicit-interface broadcasts use the selected local Path-bound send adapter but do not require a Peer Route token. First-discovery ACK admission remains restricted to the open initial window and first eight fragments; it never becomes fixed-target egress evidence.
+8. **No new idle work:** no new worker, timer, polling, interface scan, socket, listener, multicast lock or background cleanup. Record active-traffic interface enumeration cost and benchmark SQLite writer hold/ACK wait/Route-update wait on Windows and Linux. Do not claim near-zero energy without measurement.
+
+Runtime implementation remains NOT STARTED. The prior authorization covers design audit/preparation only; a separate explicit user confirmation is required before BC-06D runtime implementation.
