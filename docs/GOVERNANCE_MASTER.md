@@ -1710,3 +1710,11 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - **审计证据要求：** 提供源码调用链/精确方法锚点、状态矩阵、资源工作量随目标/消息规模变化分析、正反向测试和故障注入；测试断言无效构建/唤醒为零或受明确上限约束，而不只检查最终送达。CPU时间、墙钟时间、唤醒次数、I/O字节、日志字节必须区分。
 - **关闭门槛：** 至少覆盖1个可达目标+多个无路由目标、短/长消息、目标离线后恢复、ACK迟到/重复、预算耗尽、网络切换、Path A真实发送失败后Path B。候选SHA须有完整适用CI终态；设备结论绑定实际安装APK SHA和现场日志。不得以降低日志级别、删除必要诊断、放宽ACK/重试可靠性或取消安全门禁换取性能改善。
 - **状态：** ZL-01_COMPLETE / ZL-02_COMPLETE / ZL-03_DESIGN_BASELINED / IMPLEMENTATION_NOT_STARTED / DEVICE_NOT_VERIFIED。此设计不等于修复完成，不授权生产runtime同步、安装或部署；系统安全服务耗电告警因果关系仍为UNVERIFIED。
+### 3.68 BC-06 Peer×Path 架构契约全局同步（2026-12-27）
+
+- BC-06A–F 将 Peer Identity、Path Identity、Endpoint、Listener/Socket、RouteBinding、RecoverySnapshot、final authorization 与 ACK provenance 的边界具体化；不推翻统一网络感知总体架构，不建立第二套路由管理体系。
+- 唯一专题契约：docs/repair-reviews/DEVICE_FINDER_PEER_PATH_RECOVERY_ARCHITECTURE_20261227.md；统一网络感知主文档负责总体分层，TrackingService ownership 专题负责 Service 职责，专题契约负责 Peer×Path 与恢复授权细节。
+- BC-06A–F COMPLETE on Integration（BC-06F SHA 0eb79f960a584c5a3b7b9048c848d745f92f14e0，Run #52087552403 14/14 SUCCESS）；Production runtime 未同步；PR #17/#19 仍 Draft/Open/Unmerged。CI/AVD 不等于 OEM 真机、现场安装或交付验收。
+- U01 ART API30/API35 Run #52090413360 FAILURE，继续 OPEN；STA/AP/VPN/漫游/OEM 与三设备互通待真机验证；ZTE→Rescue2 final ACK UNVERIFIED；idle CPU/wakeup/battery 和 ingress burst CPU 未测量。
+- TrackingService 是生命周期/编排入口，不得成为第二套 Peer×Path route authority；未来只按已审计 seam 渐进提取，不一次性全类拆分。
+- 本批仅权威 Markdown；不修改 runtime/tests/workflow/schema/build，不合并 PR、不部署、不安装 APK、不操作服务或真机。

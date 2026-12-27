@@ -146,14 +146,14 @@ Rescue2 每次通信按用途选择通道，而不是给设备永久贴一个“
 - [x] LAN 聊天发送端已使用 path-scoped RouteBinding；单 Listener 快路径和 binding 复核已接入。
 - [x] 新增 `LanChatListenerRuntime` path-keyed lease owner，并将当前单 Wi-Fi Listener 的注册/注销接入；该步骤只统一现有单 Listener 的 lease 生命周期。
 - [x] Android STA primary + validated secondary/AP candidate 的 per-path socket/worker/lease/generation 代码已接入；路径变化与 teardown 按实例身份清理，普通单路径不额外创建 Listener（代码/CI 层完成）。
-- [ ] 多 Listener ingress、peer.hello/peer.ack、ACK/fragment ACK、peer×path 认证与 generation 竞争闭环仍需收口；STA/AP 双路径真机双向验证、三设备任意两台互通仍未通过验收。
+- [x] 多 Listener ingress、peer.hello/peer.ack、ACK/fragment ACK、Peer×Path 认证与 generation/Lease 竞争闭环：BC-06A–F 已在 Integration 完成并通过对应 CI/AVD。\n- [ ] STA/AP 双路径 OEM 真机双向验证、VPN/漫游/多网络切换及三设备任意两台互通仍未通过真实设备验收。
 - [ ] 普通路由器多 peer 快路径回归，不引入常驻扫描/探测或冗余 fan-out。
 
 ### P0-B：共享感知/决策接口
 - [ ] 定义跨 Android/Python 可对齐的 path state、route lease、failure reason 和 route decision 语义。
 - [ ] 将网络变化事件、路径认证、可达性和 route lifecycle 从业务发送逻辑中明确分层。
 - [x] selector 单路径 O(1) 快路径、多路径已认证候选选择及异步 binding 复核基础已接入并有组件测试。
-- [ ] 发送失败/ACK 超时后的备用 RouteBinding 回退、真实 RTT/成功率/失败质量事实闭环仍待完成。
+- [x] Path A→Path B 有界 RouteBinding fallback 已在 Integration 的真实发送失败调用链中覆盖。\n- [ ] ACK 超时策略、真实 RTT/成功率/失败质量事实闭环仍待完成。
 - [ ] 统一诊断字段与导出语义，保持 bounded、redacted、可关闭/剥离。
 
 ### P0-C：Rescue2 / Server2 热点发现、跨网指令与文件互传（正式 P0；分阶段实施）
@@ -353,3 +353,12 @@ Network Model Patch 是对知识/规则的版本化增量，不是下载或执�
 本节只建立架构专题之间的索引，不重复维护第二份路线图。本文第 1–9 节继续作为 Network Awareness、Peer×Path、路径选择、跨网络认知及其技术约束的详细设计；新路线图负责产品目标、业务分层和阶段退出条件。若两者出现冲突，以本文件既有路径安全/生命周期约束及 GOVERNANCE_MASTER.md 的治理门槛为准，路线图不得放宽它们。
 
 新增方向的核心边界：共享身份、发现候选、网络事实、已验证路径、会话和传输能力；Chat、File、Command 各自保留协议、授权、可靠性账本、ACK/幂等和资源预算。当前仍优先完成 LAN P2P 真实设备可靠性验证；Phase 1 及以后均不得提前实施。
+## BC-06 Peer×Path 与恢复授权契约当前化（2026-12-27）
+
+本节是总体架构的实现状态补充，不改变网络感知总体分层，也不把 Integration 结果写成 Production 或真机完成。
+
+- **专题契约：** [DEVICE_FINDER_PEER_PATH_RECOVERY_ARCHITECTURE_20261227.md](repair-reviews/DEVICE_FINDER_PEER_PATH_RECOVERY_ARCHITECTURE_20261227.md)。
+- **Integration 已完成：** BC-06A–F。Peer 身份与 Peer×Path route authority 分离；Linux/Windows OS ingress Path metadata 经既有 socket/dispatcher 传递；immutable RecoverySnapshot + final Route/target CAS；Android Path Read/Write Gate 与精确 RouteBinding 检查；跨平台协议 golden vectors、竞态与真实 Path A→B 调用链测试。BC-06F exact SHA 0eb79f960a584c5a3b7b9048c848d745f92f14e0，Run #52087552403 14/14 SUCCESS。
+- **尚未完成：** Production runtime 未同步；STA/AP/VPN/漫游/OEM 路径与三设备互通仍需真机矩阵；ZTE→Rescue2 final ACK 仍 UNVERIFIED；U01 ART API30/API35 Run #52090413360 FAILED，继续 OPEN；idle CPU/wakeup/battery 与 fragment-burst CPU 未测量。
+- **TrackingService：** 负责服务生命周期与编排，不得复制 Peer×Path route authority、Lease 或 final authorization。重构只能按 seam 渐进提取，不整体拆类或建立平行 Manager/Registry。
+- **资源约束：** BC-06 未新增常驻 worker/thread/timer/polling/scan/socket/listener/multicast/wake lock；Python ingress 时接口枚举属于 active-burst 成本，仍需测量。不得宣称 near-zero-energy 已实测。
