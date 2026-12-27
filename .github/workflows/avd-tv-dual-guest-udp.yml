@@ -200,35 +200,35 @@ jobs:
           "$ADB" -s "$SENDER" shell pm list features > "$RUNNER_TEMP/emulator-5554-features.txt" 2>&1 || true
           "$ADB" -s "$RECEIVER" shell pm list features > "$RUNNER_TEMP/emulator-5556-features.txt" 2>&1 || true
 
+          # Android TV image does not expose "toybox ip". Wait for the framework's
+          # actual Ethernet NetworkAgent event, which carries the configured IPv4 and
+          # capabilities; a DHCP ACK alone is not sufficient.
           deadline=$((SECONDS + 240))
           while (( SECONDS < deadline )); do
-            "$ADB" -s "$SENDER" shell 'toybox ip -o -4 addr show' > "$RUNNER_TEMP/sender-ip.txt" 2>&1 || true
-            "$ADB" -s "$RECEIVER" shell 'toybox ip -o -4 addr show' > "$RUNNER_TEMP/receiver-ip.txt" 2>&1 || true
-            if grep -Eq 'eth1[[:space:]].*inet 192[.]168[.]77[.]111/' "$RUNNER_TEMP/sender-ip.txt" \
-              && grep -Eq 'eth1[[:space:]].*inet 192[.]168[.]77[.]112/' "$RUNNER_TEMP/receiver-ip.txt"; then
+            "$ADB" -s "$SENDER" logcat -b all -d -v threadtime -t 20000 > "$RUNNER_TEMP/emulator-5554-logcat.txt" 2>&1 || true
+            "$ADB" -s "$RECEIVER" logcat -b all -d -v threadtime -t 20000 > "$RUNNER_TEMP/emulator-5556-logcat.txt" 2>&1 || true
+            if grep -Eq 'registerNetworkAgent .*InterfaceName: eth1 .*192[.]168[.]77[.]111/24.*Transports: ETHERNET.*NOT_RESTRICTED' "$RUNNER_TEMP/emulator-5554-logcat.txt" \
+              && grep -Eq 'registerNetworkAgent .*InterfaceName: eth1 .*192[.]168[.]77[.]112/24.*Transports: ETHERNET.*NOT_RESTRICTED' "$RUNNER_TEMP/emulator-5556-logcat.txt"; then
               break
             fi
             sleep 3
           done
-          # Collect guest and host network evidence before assertions. A failed NIC/IP gate
-          # must still leave enough live-state data to distinguish QEMU/TAP from Android
-          # Ethernet framework or DHCP configuration failures.
-          "$ADB" -s "$SENDER" shell 'toybox ip -o link show' > "$RUNNER_TEMP/emulator-5554-links.txt" 2>&1 || true
-          "$ADB" -s "$RECEIVER" shell 'toybox ip -o link show' > "$RUNNER_TEMP/emulator-5556-links.txt" 2>&1 || true
-          "$ADB" -s "$SENDER" shell 'toybox ip -d link show' > "$RUNNER_TEMP/emulator-5554-links-detail.txt" 2>&1 || true
-          "$ADB" -s "$RECEIVER" shell 'toybox ip -d link show' > "$RUNNER_TEMP/emulator-5556-links-detail.txt" 2>&1 || true
-          "$ADB" -s "$SENDER" shell 'for n in /sys/class/net/*; do echo "=== $n ==="; cat "$n/address" "$n/operstate" "$n/flags" 2>&1; done' > "$RUNNER_TEMP/emulator-5554-macs.txt" 2>&1 || true
-          "$ADB" -s "$RECEIVER" shell 'for n in /sys/class/net/*; do echo "=== $n ==="; cat "$n/address" "$n/operstate" "$n/flags" 2>&1; done' > "$RUNNER_TEMP/emulator-5556-macs.txt" 2>&1 || true
-          "$ADB" -s "$SENDER" logcat -b all -d -v threadtime -t 12000 > "$RUNNER_TEMP/emulator-5554-logcat.txt" 2>&1 || true
-          "$ADB" -s "$RECEIVER" logcat -b all -d -v threadtime -t 12000 > "$RUNNER_TEMP/emulator-5556-logcat.txt" 2>&1 || true
-          grep -iE 'EthernetTracker|EthernetNetworkFactory|IpClient|DhcpClient|eth1|NetworkAgent|netd' "$RUNNER_TEMP/emulator-5554-logcat.txt" > "$RUNNER_TEMP/emulator-5554-ethernet-logcat.txt" || true
-          grep -iE 'EthernetTracker|EthernetNetworkFactory|IpClient|DhcpClient|eth1|NetworkAgent|netd' "$RUNNER_TEMP/emulator-5556-logcat.txt" > "$RUNNER_TEMP/emulator-5556-ethernet-logcat.txt" || true
+
+          # Collect Android framework state and event evidence before assertions.
+          # /proc/net/dev is readable to shell and confirms kernel interface presence;
+          # dumpsys ethernet supplies interface MAC/up state without SELinux sysfs reads.
+          "$ADB" -s "$SENDER" shell cat /proc/net/dev > "$RUNNER_TEMP/emulator-5554-links.txt" 2>&1 || true
+          "$ADB" -s "$RECEIVER" shell cat /proc/net/dev > "$RUNNER_TEMP/emulator-5556-links.txt" 2>&1 || true
           "$ADB" -s "$SENDER" shell dumpsys ethernet > "$RUNNER_TEMP/emulator-5554-ethernet.txt" 2>&1 || true
           "$ADB" -s "$RECEIVER" shell dumpsys ethernet > "$RUNNER_TEMP/emulator-5556-ethernet.txt" 2>&1 || true
           "$ADB" -s "$SENDER" shell dumpsys connectivity > "$RUNNER_TEMP/sender-connectivity.txt" 2>&1 || true
           "$ADB" -s "$RECEIVER" shell dumpsys connectivity > "$RUNNER_TEMP/receiver-connectivity.txt" 2>&1 || true
           "$ADB" -s "$SENDER" shell getprop > "$RUNNER_TEMP/emulator-5554-properties.txt" 2>&1 || true
           "$ADB" -s "$RECEIVER" shell getprop > "$RUNNER_TEMP/emulator-5556-properties.txt" 2>&1 || true
+          grep -iE 'EthernetTracker|EthernetNetworkFactory|IpClient|DhcpClient|eth1|NetworkAgent|netd' "$RUNNER_TEMP/emulator-5554-logcat.txt" > "$RUNNER_TEMP/emulator-5554-ethernet-logcat.txt" || true
+          grep -iE 'EthernetTracker|EthernetNetworkFactory|IpClient|DhcpClient|eth1|NetworkAgent|netd' "$RUNNER_TEMP/emulator-5556-logcat.txt" > "$RUNNER_TEMP/emulator-5556-ethernet-logcat.txt" || true
+          grep -E 'registerNetworkAgent .*InterfaceName: eth1 .*192[.]168[.]77[.]111/24' "$RUNNER_TEMP/emulator-5554-logcat.txt" > "$RUNNER_TEMP/sender-ip.txt" || true
+          grep -E 'registerNetworkAgent .*InterfaceName: eth1 .*192[.]168[.]77[.]112/24' "$RUNNER_TEMP/emulator-5556-logcat.txt" > "$RUNNER_TEMP/receiver-ip.txt" || true
           "$ADB" devices -l > "$RUNNER_TEMP/android-tv-adb-devices-live.txt" 2>&1 || true
 
           {
@@ -245,22 +245,14 @@ jobs:
             tail -n 100 "$RUNNER_TEMP/android-tv-dual-dnsmasq.log"
             echo "=== Live ADB devices ==="
             cat "$RUNNER_TEMP/android-tv-adb-devices-live.txt"
-            echo "=== Sender IPv4 ==="
+            echo "=== Sender Ethernet registration ==="
             cat "$RUNNER_TEMP/sender-ip.txt"
-            echo "=== Receiver IPv4 ==="
+            echo "=== Receiver Ethernet registration ==="
             cat "$RUNNER_TEMP/receiver-ip.txt"
-            echo "=== Sender links ==="
+            echo "=== Sender kernel interfaces ==="
             cat "$RUNNER_TEMP/emulator-5554-links.txt"
-            echo "=== Receiver links ==="
+            echo "=== Receiver kernel interfaces ==="
             cat "$RUNNER_TEMP/emulator-5556-links.txt"
-            echo "=== Sender detailed links ==="
-            cat "$RUNNER_TEMP/emulator-5554-links-detail.txt"
-            echo "=== Receiver detailed links ==="
-            cat "$RUNNER_TEMP/emulator-5556-links-detail.txt"
-            echo "=== Sender MACs ==="
-            cat "$RUNNER_TEMP/emulator-5554-macs.txt"
-            echo "=== Receiver MACs ==="
-            cat "$RUNNER_TEMP/emulator-5556-macs.txt"
             echo "=== Sender Ethernet ==="
             cat "$RUNNER_TEMP/emulator-5554-ethernet.txt"
             echo "=== Receiver Ethernet ==="
@@ -275,13 +267,10 @@ jobs:
             cat "$RUNNER_TEMP/receiver-connectivity.txt"
           } > "$RUNNER_TEMP/android-tv-dual-network-gate.txt"
 
-          # Keep the gate strict; diagnostics above are retained even when these fail.
-          grep -Eq 'eth1[[:space:]].*inet 192[.]168[.]77[.]111/' "$RUNNER_TEMP/sender-ip.txt"
-          grep -Eq 'eth1[[:space:]].*inet 192[.]168[.]77[.]112/' "$RUNNER_TEMP/receiver-ip.txt"
-          grep -q 'Transports: ETHERNET' "$RUNNER_TEMP/sender-connectivity.txt"
-          grep -q 'NOT_RESTRICTED' "$RUNNER_TEMP/sender-connectivity.txt"
-          grep -q 'Transports: ETHERNET' "$RUNNER_TEMP/receiver-connectivity.txt"
-          grep -q 'NOT_RESTRICTED' "$RUNNER_TEMP/receiver-connectivity.txt"
+          # Require an actual registered Android Ethernet NetworkAgent on each Guest,
+          # including the expected IPv4 LinkAddress and NOT_RESTRICTED capability.
+          grep -Eq 'registerNetworkAgent .*InterfaceName: eth1 .*192[.]168[.]77[.]111/24.*Transports: ETHERNET.*NOT_RESTRICTED' "$RUNNER_TEMP/sender-ip.txt"
+          grep -Eq 'registerNetworkAgent .*InterfaceName: eth1 .*192[.]168[.]77[.]112/24.*Transports: ETHERNET.*NOT_RESTRICTED' "$RUNNER_TEMP/receiver-ip.txt"
 
       - name: Install APKs on both Guests
         shell: bash
