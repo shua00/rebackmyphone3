@@ -1540,3 +1540,12 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **后续候选：** 仅先评估无需 Guest reboot/system injection 的预置 Ethernet-capable image/平台；须先确认 EthernetService + eth1 Android Network，才进入 UDP 数据面。Host relay 不得充当 LAN E2E 证据。
 - **状态：** E2_HOST_TAP_NAMESPACE_PREFLIGHT_PASS / E2_DUAL_AVD_CREATED / E2_TAP_SECOND_GUEST_NO_CARRIER / API30_SYSTEM_INJECTION_STOPPED / GUEST_ADB_RECONNECT_FAILED / ETHERNET_SERVICE_NOT_VERIFIED / NETWORK_BINDING_NOT_TESTED / UDP_NOT_TESTED。
 - **范围/能耗：** disposable CI only；无 app/runtime/Production/E4/真机/Armbian/部署改动，无常驻任务或能耗测量。
+
+
+## 1343. AVD E2 后续候选：预置 AAOS image 需要先证明 EthernetService 启动条件（2026-12-27）
+
+- **主记录：** AVD 平台文档 §15.23。
+- 官方 Android Automotive Emulator 文档列有 API30 x86_64 Automotive image，也列有 API32/API35 image；但未承诺 EthernetService/TRANSPORT_ETHERNET。
+- AOSP Android 11 SystemServer 一个正式版本在 emulator 情况下无条件跳过 EthernetService（避免 QEMU SLIRP eth0 冲突）；另一 Android 11 mainline-extservices 分支按 FEATURE_ETHERNET 或 FEATURE_USB_HOST 启动服务。不同源码分支不能混为一谈。
+- 下一步只审计预置镜像包元数据、对应 SystemServer 条件与 eth interface regex；必须证明 EthernetService + eth1 Network 后，才建议一次 boot-only CI probe。禁止 system injection/remount 与 UDP 测试提前启动。
+- **状态：** API30_GOOGLE_APIS_SYSTEM_INJECTION_STOPPED / AAOS_PREBUILT_IMAGE_STATIC_AUDIT_CANDIDATE / ETHERNET_SERVICE_NOT_YET_PROVEN / UDP_NOT_TESTED。
