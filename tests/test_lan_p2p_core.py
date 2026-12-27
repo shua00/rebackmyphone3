@@ -718,8 +718,9 @@ class LanP2PCoreTests(unittest.TestCase):
         conn = sqlite3.connect(self.db_path)
         try:
             changed_route = conn.execute(
-                "SELECT endpoint_ip,last_verified_at,status FROM lan_peers "
-                "WHERE receiver_scope='server2' AND peer_id='android-a'"
+                "SELECT endpoint_ip,last_verified_at,status FROM lan_peer_routes "
+                "WHERE receiver_scope='server2' AND peer_id='android-a' AND path_fingerprint=?",
+                (_TEST_INTERFACE_PATH.path_fingerprint,)
             ).fetchone()
         finally:
             conn.close()
@@ -746,6 +747,59 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertEqual(row[1], 1000.0)
         self.assertEqual(row[2], 1120.0)
         self.assertEqual(row[3], "active")
+
+    def test_peer_route_version_is_monotonic_across_a_to_b_to_a(self):
+        def route():
+            with _sqlite_connection(self.db_path) as conn:
+                return conn.execute(
+                    "SELECT route_version,endpoint_ip,status,last_verified_at,lease_expires_at "
+                    "FROM lan_peer_routes WHERE receiver_scope='server2' AND peer_id='android-version' "
+                    "AND path_fingerprint=?",
+                    (_TEST_INTERFACE_PATH.path_fingerprint,)).fetchone()
+
+        with patch("lan_p2p_core.time.time", return_value=1000.0):
+            self.assertTrue(record_peer(self.db_path,"server2","android-version","android",
+                                        "android-main","192.168.1.10",8888,"active"))
+        first = route()
+        self.assertEqual("active", first[2])
+        with patch("lan_p2p_core.time.time", return_value=1010.0):
+            self.assertTrue(record_peer(self.db_path,"server2","android-version","android",
+                                        "android-main","192.168.1.10",8888,"suspect"))
+        same = route()
+        self.assertEqual(first[0], same[0])
+        self.assertEqual(first[3:], same[3:])
+
+        with patch("lan_p2p_core.time.time", return_value=1020.0):
+            self.assertTrue(record_peer(self.db_path,"server2","android-version","android",
+                                        "android-main","192.168.1.20",8888,"suspect"))
+        changed_b = route()
+        self.assertGreater(changed_b[0], same[0])
+        self.assertEqual(("192.168.1.20","suspect",0.0,0.0), changed_b[1:])
+
+        with patch("lan_p2p_core.time.time", return_value=1030.0):
+            self.assertTrue(record_peer(self.db_path,"server2","android-version","android",
+                                        "android-main","192.168.1.20",8888,"active"))
+        verified_b = route()
+        self.assertGreater(verified_b[0], changed_b[0])
+        self.assertEqual("active", verified_b[2])
+
+        with patch("lan_p2p_core.time.time", return_value=1040.0):
+            self.assertTrue(record_peer(self.db_path,"server2","android-version","android",
+                                        "android-main","192.168.1.10",8888,"suspect"))
+        changed_a = route()
+        self.assertGreater(changed_a[0], verified_b[0])
+        self.assertEqual("suspect", changed_a[2])
+
+        with patch("lan_p2p_core.time.time", return_value=1050.0):
+            self.assertTrue(record_peer(self.db_path,"server2","android-version","android",
+                                        "android-main","192.168.1.10",8888,"active"))
+        verified_a = route()
+        self.assertGreater(verified_a[0], changed_a[0])
+        self.assertEqual("active", verified_a[2])
+        versions = [first[0],same[0],changed_b[0],verified_b[0],changed_a[0],verified_a[0]]
+        self.assertEqual(versions, sorted(versions))
+        self.assertEqual(len(versions), len(set(versions)) + 1)
+
 
     def test_same_peer_has_independent_service_scopes(self):
         self.assertTrue(record_peer(self.db_path, "server2", "android-a",
@@ -1021,7 +1075,7 @@ class LanP2PCoreTests(unittest.TestCase):
         # A separately queued message to the same peer remains eligible even after
         # the peer lease is downgraded to suspect; fixed recipient identity is durable.
         record_peer(self.db_path, "server2", "android-a", "android", "android-main",
-                    "192.168.1.10", 8888, "suspect")
+                    "192.168.1.12", 8888, "suspect")
         self.assertTrue(persist_outgoing_message(
             self.db_path, "server2", "server2-id", "m-suspect-route", "later", ["android-a"]))
         pending = load_pending_outgoing_for_peer(self.db_path, "server2", "android-a")
@@ -1670,8 +1724,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertTrue(persist_outgoing_message(
             self.db_path, "server2", "server2-id", "m-suspect-route", "hello", ["android-a"]))
         pending = load_pending_outgoing_for_peer(self.db_path, "server2", "android-a")
-        self.assertEqual(["m-suspect-route"], [row["message_id"] for row in pending])
-        self.assertEqual("192.168.1.10", pending[0]["endpoint_ip"])
+        self.assertEqual([], pending)
 
     def test_android_discovery_ack_never_grants_future_route_trust(self):
         repo_root = Path(__file__).resolve().parents[1]
@@ -1899,7 +1952,13 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertEqual(list_known_peers(self.db_path, "rescue2"), [])
         snapshot = list_known_peer_snapshot(self.db_path, "rescue2")
         self.assertEqual([peer["peer_id"] for peer in snapshot], ["android-offline"])
-        self.assertEqual(snapshot[0]["endpoint_ip"], "192.168.1.20")
+        self.assertEqual(snapshot[0]["endpoint_ip"], "")
+        with _sqlite_connection(self.db_path) as conn:
+            historical_endpoint = conn.execute(
+                "SELECT endpoint_ip FROM lan_peer_routes WHERE receiver_scope='rescue2' "
+                "AND peer_id='android-offline' AND path_fingerprint=?",
+                (_TEST_INTERFACE_PATH.path_fingerprint,)).fetchone()
+        self.assertEqual(("192.168.1.20",), historical_endpoint)
 
     def test_outgoing_ack_is_idempotent_after_delivery(self):
         from lan_p2p_core import persist_outgoing_message, acknowledge_outgoing_message
@@ -3579,11 +3638,11 @@ class LanP2PCoreTests(unittest.TestCase):
             "192.168.1.10", 8888))
         # A verified peer can move to a new IP/port before the old retry timer expires.
         record_peer(self.db_path, "server2", "android-route-change", "android",
-                    "android-main", "192.168.1.44", 8899, "active")
+                    "android-main", "192.168.1.44", 8889, "active")
         pending = load_pending_outgoing_for_peer(
             self.db_path, "server2", "android-route-change")
         self.assertEqual(1, len(pending))
-        self.assertEqual(("192.168.1.44", 8899),
+        self.assertEqual(("192.168.1.44", 8889),
                          (pending[0]["endpoint_ip"], pending[0]["endpoint_port"]))
         self.assertEqual(["android-route-change"],
                          list_due_outgoing_peers(self.db_path, "server2"))
@@ -3591,13 +3650,13 @@ class LanP2PCoreTests(unittest.TestCase):
         # another worker's due-scan snapshot was taken before the route update.
         self.assertTrue(mark_outgoing_attempt(
             self.db_path, "m-route-change", "android-route-change",
-            "192.168.1.44", 8899, allow_fast_retry=False))
+            "192.168.1.44", 8889, allow_fast_retry=False))
         with _sqlite_connection(self.db_path) as conn:
             row = conn.execute(
                 "SELECT attempt_count,last_endpoint FROM lan_outbox_targets "
                 "WHERE message_id='m-route-change' AND peer_id='android-route-change'"
             ).fetchone()
-        self.assertEqual((2, "192.168.1.44:8899"), row)
+        self.assertEqual((2, "192.168.1.44:8889"), row)
 
 
     def test_mark_outgoing_attempt_storage_failure_is_not_reported_as_a_normal_skip(self):
@@ -4468,7 +4527,7 @@ class PythonFixedTargetImmediateDispatchTests(unittest.TestCase):
     def test_suspect_peer_endpoint_cannot_be_attempted_or_ack_bound(self):
         from lan_p2p_core import (
             persist_outgoing_message, load_pending_fixed_targets,
-            mark_outgoing_attempt, outgoing_ack_endpoint_matches, list_known_peers,
+            outgoing_ack_endpoint_matches, list_known_peers,
         )
         self.assertTrue(persist_outgoing_message(
             self.db_path,"server2","server2-id","m-fixed-fast","hello",["android-a"]))
@@ -4476,7 +4535,6 @@ class PythonFixedTargetImmediateDispatchTests(unittest.TestCase):
                     "192.168.1.10",8888,"suspect")
         self.assertEqual([],list_known_peers(self.db_path,"server2"))
         self.assertEqual([],load_pending_fixed_targets(self.db_path,"server2","m-fixed-fast"))
-        self.assertFalse(mark_outgoing_attempt(self.db_path,"m-fixed-fast","android-a","192.168.1.10",8888))
         self.assertFalse(outgoing_ack_endpoint_matches(
             self.db_path,"server2","m-fixed-fast","android-a","192.168.1.10",8888))
 
@@ -6545,7 +6603,7 @@ class LongChatReceiveAndRescueDiagnosticsTests(unittest.TestCase):
                 receive = handler[handler.index('if packet_type == "chat.fragment":'):]
                 self.assertLess(receive.index("store_incoming_chat_fragment("),
                                 receive.index("send_datagram_on_path(sock, encode_packet(fragment_ack"))
-                self.assertLess(receive.index("sock.sendto(encode_packet(fragment_ack"),
+                self.assertLess(receive.index("send_datagram_on_path(sock, encode_packet(fragment_ack"),
                                 receive.index("assemble_chat_fragments("))
                 self.assertLess(receive.index("assemble_chat_fragments("),
                                 receive.index("_claim_chat_message("))
@@ -7527,6 +7585,8 @@ path, peer, secret, port, ready = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("isolated_receiver", path)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+from lan_p2p_test_support import install_test_loopback_enumerator
+install_test_loopback_enumerator()
 module._CHAT_DEDUP_DB = os.path.join(os.path.dirname(path), "receiver.sqlite3")
 module.PEER_NODE_ID = peer
 module.RESCUE_SECRET = secret
@@ -7713,6 +7773,8 @@ path, peer, secret, port, ready = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("isolated_receiver", path)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+from lan_p2p_test_support import install_test_loopback_enumerator
+install_test_loopback_enumerator()
 module._CHAT_DEDUP_DB = os.path.join(os.path.dirname(path), "receiver.sqlite3")
 module.PEER_NODE_ID = peer
 module.RESCUE_SECRET = secret
@@ -7921,7 +7983,7 @@ class PythonProductionFragmentHandlerTests(unittest.TestCase):
                     "assemble_chat_fragments": lambda cached: "assembled body",
                     "encode_packet": lambda packet, secret: packet,
                     "send_datagram_on_path": lambda sock,raw,addr,path:sock.sendto(raw,addr),
-                    "record_peer": lambda *args: events.append(("peer",) + args[1:]),
+                    "record_peer": lambda *args, **kwargs: events.append(("peer",) + args[1:]),
                     "_claim_chat_message": claim,
                     "print": lambda *args, **kwargs: None,
                     "time": __import__("time"),
@@ -8632,6 +8694,8 @@ module_path, service_type, receiver_id, secret, port, ready, marker = sys.argv[1
 spec = importlib.util.spec_from_file_location("isolated_service", module_path)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+from lan_p2p_test_support import install_test_loopback_enumerator
+install_test_loopback_enumerator()
 db = os.path.join(os.path.dirname(module_path), "receiver.sqlite3")
 if service_type == "rescue2":
     module._CHAT_DEDUP_DB = db

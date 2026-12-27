@@ -11,7 +11,6 @@ def patch_test_loopback_enumerator():
     import lan_p2p_network_paths
     path=make_test_loopback_path()
     p=patch.object(lan_p2p_network_paths,"enumerate_ipv4_paths",return_value=(path,))
-    p.start()
     return p,path
 def install_test_loopback_enumerator():
     import lan_p2p_network_paths

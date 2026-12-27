@@ -476,7 +476,11 @@ def _route_path_fields(ingress_path):
         fingerprint = str(ingress_path.path_fingerprint)
         interface_name = str(ingress_path.interface_name)
         interface_index = int(ingress_path.interface_index)
-        local_address = str(ipaddress.IPv4Address(ingress_path.local_address))
+        local_address_value = getattr(ingress_path, "local_address", None)
+        if local_address_value is None:
+            # Interface snapshots expose address; receive receipts expose local_address.
+            local_address_value = getattr(ingress_path, "address")
+        local_address = str(ipaddress.IPv4Address(local_address_value))
         prefix_length = int(ingress_path.prefix_length)
         if (len(fingerprint) != 64 or any(ch not in "0123456789abcdef" for ch in fingerprint)
                 or not interface_name or interface_index <= 0
@@ -2168,9 +2172,12 @@ def load_active_pending_targets(db_path, sender_scope, message_id, limit=500):
         rows = conn.execute("""SELECT t.peer_id,r.endpoint_ip,r.endpoint_port,
                     r.path_fingerprint,r.route_version,r.interface_name,r.interface_index,
                     r.local_address,r.prefix_length
-            FROM lan_outbox_targets t JOIN lan_peer_routes r
-              ON r.receiver_scope=? AND r.peer_id=t.peer_id
+            FROM lan_outbox_targets t
+            JOIN lan_outbox o ON o.message_id=t.message_id
+            JOIN lan_peer_routes r ON r.receiver_scope=? AND r.peer_id=t.peer_id
             WHERE t.message_id=? AND t.status!='acked'
+              AND t.attempt_count<?
+              AND o.state NOT IN ('delivered','expired','waiting_peers')
               AND r.path_fingerprint=(
                 SELECT r2.path_fingerprint FROM lan_peer_routes r2
                 WHERE r2.receiver_scope=r.receiver_scope AND r2.peer_id=r.peer_id
@@ -2178,7 +2185,8 @@ def load_active_pending_targets(db_path, sender_scope, message_id, limit=500):
                 ORDER BY r2.last_verified_at DESC,r2.route_version DESC,r2.path_fingerprint LIMIT 1)
               AND r.status='active' AND r.last_verified_at>0 AND r.lease_expires_at>?
             ORDER BY t.peer_id LIMIT ?""",
-            (sender_scope, message_id, now, now, max(1, min(1000, int(limit))))).fetchall()
+            (sender_scope, message_id, MAX_OUTBOX_TARGET_ATTEMPTS, now, now,
+             max(1, min(1000, int(limit))))).fetchall()
         return [{
             "peer_id": row[0], "endpoint_ip": row[1], "endpoint_port": int(row[2]),
             "path_fingerprint": row[3], "route_version": int(row[4]),
