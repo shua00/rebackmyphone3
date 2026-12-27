@@ -59,7 +59,8 @@ from urllib.parse import urlparse, parse_qs
 # ★ 新增ThreadPoolExecutor 补丁： 2026-11-05 13:50
 from concurrent.futures import ThreadPoolExecutor
 from lan_p2p_network_paths import (enumerate_ipv4_paths, directed_broadcast_addresses,
-                                    enable_packet_info, recv_datagram_with_path)
+                                    enable_packet_info, recv_datagram_with_path,
+                                    send_datagram_on_path)
 
 from lan_p2p_core import LanP2PStorageError, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, load_outgoing_message, MAX_PEER_ID_BYTES, max_peer_id_budget_probe, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, encode_chat_http_fallback_payload, decode_chat_http_fallback_payload, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, is_outgoing_discovery_pending, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, packet_service_identity_matches
 UDP_LISTEN_PORT = 8887  # server2 独立监听端口；发往 Android 的指令仍使用 8888
@@ -300,14 +301,12 @@ def request_active_peer_discovery():
                 return {"status": "not_ready", "sent": 0}
         except Exception:
             return {"status": "not_ready", "sent": 0}
-        # Use only explicit interface broadcast addresses; limited broadcast is a
-        # bounded fallback when interface enumeration is unavailable.
-        addresses = directed_broadcast_addresses(enumerate_ipv4_paths())
-        if not addresses:
-            addresses = ("255.255.255.255",)
+        # Each HELLO challenge is bound to one explicit local Path; no guessed
+        # limited-broadcast fallback is allowed to create route authority.
+        interface_paths = enumerate_ipv4_paths()
         sent = send_startup_peer_beacon(
             sock, PEER_NODE_ID, "server2", PEER_NODE_ID, RESCUE_SECRET,
-            UDP_LISTEN_PORT, [8888, 8889, 8890], addresses,
+            UDP_LISTEN_PORT, [8888, 8889, 8890], interface_paths,
             db_path=CHAT_DEDUP_DB, receiver_scope="server2")
         _LAST_ACTIVE_PEER_DISCOVERY_AT = now
         return {"status": "ok" if sent else "unavailable", "sent": sent}
@@ -1673,6 +1672,7 @@ def _start_v2_recovery_retry_worker():
 
 
 def _handle_authenticated_v2_packet(envelope, sock, addr):
+    ingress_path = getattr(envelope, "ingress_path", None)
     packet_type = envelope.get("type")
     sender = str(envelope.get("sender_peer_id") or "")
     if sender == PEER_NODE_ID:
@@ -1687,14 +1687,14 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
         # our own nonce-bound challenge receives a matching peer.ack.
         if not record_peer(CHAT_DEDUP_DB, "server2", sender,
                            envelope.get("sender_peer_type", "unknown"),
-                           envelope.get("service_id", ""), addr[0], addr[1], "suspect"):
+                           envelope.get("service_id", ""), addr[0], addr[1], "suspect", ingress_path=ingress_path):
             print(f"⚠️ server2 peer HELLO persistence failed; withholding peer.ack")
             return
         reply = {"type": "peer.ack", "sender_peer_id": PEER_NODE_ID,
                  "sender_peer_type": "server2", "service_id": PEER_NODE_ID,
                  "reply_nonce": nonce, "listen_port": UDP_LISTEN_PORT}
         try:
-            sock.sendto(encode_packet(reply, RESCUE_SECRET), addr)
+            send_datagram_on_path(sock, encode_packet(reply, RESCUE_SECRET), addr, ingress_path)
         except OSError:
             return
         # Normal HELLO triggers a reverse challenge. challenge_only receives only
@@ -1703,14 +1703,14 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             send_directed_peer_challenge(
                 sock, CHAT_DEDUP_DB, "server2", PEER_NODE_ID, "server2",
                 PEER_NODE_ID, RESCUE_SECRET, UDP_LISTEN_PORT,
-                sender, addr[0], addr[1])
+                sender, addr[0], addr[1], ingress_path=ingress_path)
         return
     if packet_type == "peer.ack":
         reply_nonce = str(envelope.get("reply_nonce") or "")
         if reply_nonce and complete_peer_challenge(
                 CHAT_DEDUP_DB, "server2", reply_nonce, sender, addr[0], addr[1],
                 envelope.get("sender_peer_type", "unknown"),
-                envelope.get("service_id", "")):
+                envelope.get("service_id", ""), ingress_path=ingress_path):
             # Keep the UDP receive loop free for incoming messages and ACKs.
             with _V2_RECOVERY_RETRY_LOCK:
                 _V2_RECOVERY_RETRY_PEERS.add(sender)
@@ -1726,7 +1726,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                 or not sender or type(fragment_index) is not int
                 or int(addr[1]) not in (8887, 8888, 8889, 8890)):
             return
-        active_route = peer_endpoint_matches(CHAT_DEDUP_DB, "server2", sender, addr[0], addr[1])
+        active_route = peer_endpoint_matches(CHAT_DEDUP_DB, "server2", sender, addr[0], addr[1], ingress_path=ingress_path)
         sent_endpoint_route = outgoing_ack_endpoint_matches(
             CHAT_DEDUP_DB, "server2", message_id, sender, addr[0], addr[1])
         discovery_flight = fragment_index < 8 and is_outgoing_discovery_pending(
@@ -1759,7 +1759,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             if acknowledge_outgoing_message(CHAT_DEDUP_DB, "server2", message_id, sender):
                 if active_route:
                     record_peer(CHAT_DEDUP_DB, "server2", sender, "android", "android-main",
-                                addr[0], addr[1], "active")
+                                addr[0], addr[1], "active", ingress_path=ingress_path)
                 # Only a verified peer route may complete the recipient's HTTP fallback.
                 _remove_chat_fallback_for_message(sender, message_id)
         return
@@ -1784,7 +1784,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                         "fragment_index": fragment_index, "status": "received"}
         if stored != "complete_duplicate":
             try:
-                sock.sendto(encode_packet(fragment_ack, RESCUE_SECRET), addr)
+                send_datagram_on_path(sock, encode_packet(fragment_ack, RESCUE_SECRET), addr, ingress_path)
             except OSError:
                 return
         cached = load_incoming_chat_fragments(CHAT_DEDUP_DB, "server2", sender, message_id)
@@ -1806,7 +1806,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                      "sender_peer_type": "server2", "service_id": PEER_NODE_ID,
                      "target_peer_id": sender, "message_id": message_id, "status": "stored"}
         try:
-            sock.sendto(encode_packet(final_ack, RESCUE_SECRET), addr)
+            send_datagram_on_path(sock, encode_packet(final_ack, RESCUE_SECRET), addr, ingress_path)
         except OSError:
             return
         if not claim_result:
@@ -1847,7 +1847,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
     ack_packet = {"type": "chat.ack", "sender_peer_id": PEER_NODE_ID,
                   "sender_peer_type": "server2", "service_id": PEER_NODE_ID,
                   "target_peer_id": sender, "message_id": message_id, "status": "stored"}
-    try: sock.sendto(encode_packet(ack_packet, RESCUE_SECRET), addr)
+    try: send_datagram_on_path(sock, encode_packet(ack_packet, RESCUE_SECRET), addr, ingress_path)
     except OSError: pass
     if not claim_result:
         return
@@ -1977,9 +1977,10 @@ def udp_listener():
             UDP_LISTENER_SOCKET = udp_sock
             _start_v2_recovery_retry_worker()
             UDP_LISTENING = True
+            interface_paths = enumerate_ipv4_paths()
             announced = send_startup_peer_beacon(
                 udp_sock, PEER_NODE_ID, "server2", PEER_NODE_ID, RESCUE_SECRET,
-                UDP_LISTEN_PORT, [8888, 8889, 8890], ["255.255.255.255"],
+                UDP_LISTEN_PORT, [8888, 8889, 8890], interface_paths,
                 db_path=CHAT_DEDUP_DB, receiver_scope="server2")
             print(f"🎧 UDP 监听已启动 port={UDP_LISTEN_PORT}，等待局域网对讲机消息...")
             print(f"📡 server2 startup peer beacon sent={announced}")
