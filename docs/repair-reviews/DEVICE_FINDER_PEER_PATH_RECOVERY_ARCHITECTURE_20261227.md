@@ -229,3 +229,35 @@ After each sub-batch, assess code benefit/cost, test coverage, energy/resource e
 - No Production promotion, deployment, APK installation, service restart or physical-device action.
 - BC-07A, BC-07B, U08 and BC-08 remain separate; do not silently absorb them into U28.
 - BC-06/U28 is not closed until code, tests, exact-SHA CI, documentation, race matrix and audit/field cross-map are complete.
+
+## 12. BC-06B implementation evidence — CLOSED 2026-12-27
+
+**Tested Integration SHA:** `e31c0a6423422168d6803ca9d4433a7a388f0852`  
+**Actions Run:** #4731 / `52028335664` — all applicable jobs terminal SUCCESS; Android APK build was SKIPPED by change detection because no Android source changed.
+
+Implemented:
+- `lan_p2p_network_paths.py`: immutable `IPv4InterfacePath` / `IngressPath`, stable path fingerprint, exact Linux and Windows ingress resolvers, Linux IP_PKTINFO `recvmsg/sendmsg`, Windows IP_PKTINFO `WSARecvMsg/WSASendMsg` adapter isolated behind one module API.
+- `server2.py`, `rescue2.py`, `chat.py`: enable packet metadata on existing wildcard UDP sockets and pass exact ingress metadata to the existing bounded dispatcher. No per-interface listener fleet.
+- `lan_p2p_core.py`: `DispatchedPacket` carries OS metadata as an internal attribute outside wire JSON; remote packet fields cannot spoof it.
+- Tests cover exact interface/address matching, broadcast ambiguity rejection, missing Path fail-closed behavior, real UDP loopback receive and path-bound send on Linux and Windows, and dispatcher propagation.
+- Workflow `.github/workflows/build.yml` now runs the Path adapter integration test on Windows so WSARecvMsg/WSASendMsg is exercised by CI.
+
+Verification:
+- Ubuntu Python suite: 669 tests passed, 1 skipped.
+- Windows Path metadata suite: 10 tests passed, 0 skipped; the real UDP loopback test exercised WSARecvMsg and WSASendMsg.
+- Windows socket binding suite: 14 tests, 1 platform-specific skip.
+- Windows + Ubuntu RS/CH package validation passed.
+- Windows + Ubuntu three-node simulator passed.
+- Windows + Ubuntu Rescue2 diagnostic model passed.
+- Android E4 process/SQLite isolation passed.
+- Android API30 dual-AVD direct bidirectional UDP passed.
+- Android APK build was skipped by change detection (no Android source changed); it is not counted as a success.
+
+First CI attempt exposed three listener-test harness assumptions (recvfrom-only wrappers and an old import-line assertion); those were updated. Windows-specific CI then exposed and drove a fix for source-address normalization between `IPv4InterfacePath` and `IngressPath`. The final exact-SHA run above passed.
+
+Resource/energy:
+- No new listener socket, thread, timer, periodic interface poll, peer scan, multicast lock or wake lock.
+- Existing UDP sockets gained ancillary packet metadata; all three existing Python receive loops carry it through the existing bounded dispatcher.
+- Interface enumeration is local-only and currently occurs on Path resolution during packet ingress; this is active-traffic CPU work, not idle polling. Measure it under fragment bursts before considering a demand-driven cache. Do not claim battery savings or near-zero energy from CI.
+
+**BC-06B status: CLOSED.** This closes only Path metadata capture/propagation, not route persistence, recovery authorization, or U28. Next: BC-06C schema migration and Peer×Path route lifecycle. Production unchanged; PR #17/#19 remain Open/Draft/Unmerged.
