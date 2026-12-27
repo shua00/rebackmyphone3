@@ -169,11 +169,14 @@ class BC06DRecoveryConcurrencyTests(unittest.TestCase):
 
         self.assertEqual(1, sum(results))
         self.assertEqual(1, sock.sent)
-        with sqlite3.connect(self.db_path) as conn:
+        conn = sqlite3.connect(self.db_path)
+        try:
             attempts = conn.execute(
                 "SELECT attempt_count FROM lan_outbox_targets "
                 "WHERE message_id=? AND peer_id=?", (message_id, self.peer_id)
             ).fetchone()[0]
+        finally:
+            conn.close()
         self.assertEqual(1, attempts)
 
 
