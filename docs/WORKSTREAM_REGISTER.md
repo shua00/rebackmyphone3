@@ -1486,3 +1486,12 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **下一步：** 改用 AOSP 标准顺序 adb root → adb disable-verity → reboot/wait → adb root/wait_boot → adb remount → 写 RRO/feature XML → reboot/wait。若失败则停止。
 - **状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / WRITABLE_SYSTEM_ENABLED / DISABLE_VERITY_REBOOT_ADB_RECONNECT_UNVERIFIED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
 - **范围/能耗：** disposable AVD only；无 app/runtime/Production/E4 改动，无设备常驻任务/能耗测量，无真机/Armbian/部署。
+
+
+## 1338. AVD E2 Run16：采用 AOSP disable-verity/reboot/remount 顺序（2026-12-27）
+
+- **主记录：** AVD 平台文档 §15.17。
+- **提交：** 2011bb5f6776efff16298bb4fd006c90077a54d3。
+- **顺序：** adb root → adb disable-verity → reboot/wait → adb root/wait_boot → adb remount → push RRO/feature XML → reboot/wait → 验证 overlay/feature/service/eth1 Network。
+- **Run16：** #52124231836 queued，等待终态/artifact。
+- **边界：** disposable Guest only；失败停止；无 app/runtime/Production/E4/真机/Armbian/部署动作。
