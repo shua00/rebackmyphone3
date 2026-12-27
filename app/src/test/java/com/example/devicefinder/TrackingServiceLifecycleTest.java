@@ -736,7 +736,7 @@ public class TrackingServiceLifecycleTest {
     }
 
     @Test
-    public void destroyRejectsFragmentWindowContinuationAfterPersistingAuthenticatedAckBitmap()
+    public void discoveryFragmentAckPersistsBitmapWithoutAuthorizingContinuation()
             throws Exception {
         CountDownLatch continuationExecuteEntered = new CountDownLatch(1);
         CountDownLatch allowContinuationExecute = new CountDownLatch(1);
@@ -825,25 +825,31 @@ public class TrackingServiceLifecycleTest {
             sender.send(new DatagramPacket(payload, payload.length,
                     InetAddress.getByName("127.0.0.1"), 8888));
 
-            assertTrue("authenticated fragment ACK must persist and reach continuation submission",
-                    continuationExecuteEntered.await(3L, TimeUnit.SECONDS));
-            String persistedBitmap = store.loadTargetFragmentAckBitmap(messageId, senderId);
+            long ackDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3L);
+            String persistedBitmap = null;
+            while (System.nanoTime() < ackDeadline) {
+                persistedBitmap = store.loadTargetFragmentAckBitmap(messageId, senderId);
+                if (persistedBitmap != null && !persistedBitmap.isEmpty()
+                        && persistedBitmap.charAt(0) == '1') break;
+                Thread.sleep(10L);
+            }
             assertNotNull("authenticated broadcast fragment ACK must create a durable target bitmap",
                     persistedBitmap);
-            assertTrue("first ACK bit must be durable before continuation submission",
-                    persistedBitmap.charAt(0) == '1');
+            assertTrue("first ACK bit must be durable", persistedBitmap.charAt(0) == '1');
             assertTrue("all remaining fragment bits must remain pending",
                     persistedBitmap.substring(1).matches("0+"));
 
-            // The ACK executor has committed the bitmap and passed the schedule guard,
-            // but the Fragment Send executor submission has not happened yet.
+            // This first-discovery ACK has no reusable Peer×Path RouteBinding. Its durable
+            // bitmap is accepted, but it must not submit a fixed-target continuation.
+            assertFalse("discovery-window ACK must not enter the Fragment Send executor",
+                    continuationExecuteEntered.await(300L, TimeUnit.MILLISECONDS));
             controller.destroy();
             destroyed = true;
-            assertTrue("Destroy must close the Service Epoch before continuation submission",
+            assertTrue("Destroy must close the Service Epoch",
                     booleanField(service, "serviceDestroyed"));
             allowContinuationExecute.countDown();
-            assertTrue("closed Fragment Send executor must reject the late continuation",
-                    continuationRejected.await(2L, TimeUnit.SECONDS));
+            assertFalse("no late continuation may be submitted after teardown",
+                    continuationRejected.await(100L, TimeUnit.MILLISECONDS));
 
             long cleanupDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2L);
             java.util.Set<?> active = (java.util.Set<?>) field(service, "activeLanChatFragmentAdvances");
