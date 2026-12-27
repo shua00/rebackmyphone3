@@ -218,7 +218,8 @@ def is_server2_running():
 
 # [F1] 仅从本机活动接口枚举子网；不探测公网、不猜测 /24。
 from lan_p2p_network_paths import (enumerate_ipv4_paths, directed_broadcast_addresses,
-                                    enable_packet_info, recv_datagram_with_path)
+                                    enable_packet_info, recv_datagram_with_path,
+                                    send_datagram_on_path)
 
 
 def get_subnet_broadcasts():
@@ -580,6 +581,7 @@ def _start_v2_recovery_retry_worker():
 
 
 def _handle_authenticated_v2_packet(envelope, sock, addr):
+    ingress_path = getattr(envelope, "ingress_path", None)
     packet_type = envelope.get("type")
     sender = str(envelope.get("sender_peer_id") or "")
     if sender == PEER_NODE_ID:
@@ -594,14 +596,14 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
         # our own nonce-bound challenge receives a matching peer.ack.
         if not record_peer(CHAT_DB, "chat.py", sender,
                            envelope.get("sender_peer_type", "unknown"),
-                           envelope.get("service_id", ""), addr[0], addr[1], "suspect"):
+                           envelope.get("service_id", ""), addr[0], addr[1], "suspect", ingress_path=ingress_path):
             print(f"⚠️ chat.py peer HELLO persistence failed; withholding peer.ack")
             return
         reply = {"type": "peer.ack", "sender_peer_id": PEER_NODE_ID,
                  "sender_peer_type": "chat.py", "service_id": PEER_NODE_ID,
                  "reply_nonce": nonce, "listen_port": UDP_PORT}
         try:
-            sock.sendto(encode_packet(reply, RESCUE_SECRET), addr)
+            send_datagram_on_path(sock, encode_packet(reply, RESCUE_SECRET), addr, ingress_path)
         except OSError:
             return
         # Normal HELLO triggers a reverse challenge. challenge_only receives only
@@ -610,14 +612,14 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             send_directed_peer_challenge(
                 sock, CHAT_DB, "chat.py", PEER_NODE_ID, "chat.py",
                 PEER_NODE_ID, RESCUE_SECRET, UDP_PORT,
-                sender, addr[0], addr[1])
+                sender, addr[0], addr[1], ingress_path=ingress_path)
         return
     if packet_type == "peer.ack":
         reply_nonce = str(envelope.get("reply_nonce") or "")
         if reply_nonce and complete_peer_challenge(
                 CHAT_DB, "chat.py", reply_nonce, sender, addr[0], addr[1],
                 envelope.get("sender_peer_type", "unknown"),
-                envelope.get("service_id", "")):
+                envelope.get("service_id", ""), ingress_path=ingress_path):
             # Keep the UDP receive loop free for incoming messages and ACKs.
             with _V2_RECOVERY_RETRY_LOCK:
                 _V2_RECOVERY_RETRY_PEERS.add(sender)
@@ -633,7 +635,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                 or not sender or type(fragment_index) is not int
                 or int(addr[1]) not in (8887, 8888, 8889, 8890)):
             return
-        active_route = peer_endpoint_matches(CHAT_DB, "chat.py", sender, addr[0], addr[1])
+        active_route = peer_endpoint_matches(CHAT_DB, "chat.py", sender, addr[0], addr[1], ingress_path=ingress_path)
         sent_endpoint_route = outgoing_ack_endpoint_matches(
             CHAT_DB, "chat.py", message_id, sender, addr[0], addr[1])
         discovery_flight = fragment_index < 8 and is_outgoing_discovery_pending(
@@ -684,7 +686,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                         "fragment_index": fragment_index, "status": "received"}
         if stored != "complete_duplicate":
             try:
-                sock.sendto(encode_packet(fragment_ack, RESCUE_SECRET), addr)
+                send_datagram_on_path(sock, encode_packet(fragment_ack, RESCUE_SECRET), addr, ingress_path)
             except OSError:
                 return
         cached = load_incoming_chat_fragments(CHAT_DB, "chat.py", sender, message_id)
@@ -705,7 +707,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                      "sender_peer_type": "chat.py", "service_id": PEER_NODE_ID,
                      "target_peer_id": sender, "message_id": message_id, "status": "stored"}
         try:
-            sock.sendto(encode_packet(final_ack, RESCUE_SECRET), addr)
+            send_datagram_on_path(sock, encode_packet(final_ack, RESCUE_SECRET), addr, ingress_path)
         except OSError:
             return
         if not claim_result:
@@ -735,7 +737,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
     ack_packet = {"type": "chat.ack", "sender_peer_id": PEER_NODE_ID,
                   "sender_peer_type": "chat.py", "service_id": PEER_NODE_ID,
                   "target_peer_id": sender, "message_id": message_id, "status": "stored"}
-    try: sock.sendto(encode_packet(ack_packet, RESCUE_SECRET), addr)
+    try: send_datagram_on_path(sock, encode_packet(ack_packet, RESCUE_SECRET), addr, ingress_path)
     except OSError: pass
     if not claim_result:
         return
@@ -770,12 +772,11 @@ def udp_listener():
                 print("⚠️ chat.py UDP ingress has no Path metadata; unicast route authorization is disabled")
             UDP_LISTENER_SOCKET = udp_sock
             _start_v2_recovery_retry_worker()
-            subnet_broadcasts = list(get_subnet_broadcasts())
-            subnet_broadcasts.append("255.255.255.255")
+            interface_paths = enumerate_ipv4_paths()
+            subnet_broadcasts = list(directed_broadcast_addresses(interface_paths))
             announced = send_startup_peer_beacon(
                 udp_sock, PEER_NODE_ID, "chat.py", PEER_NODE_ID, RESCUE_SECRET,
-                UDP_PORT, [8888, 8887, 8889],
-                list(dict.fromkeys(subnet_broadcasts)),
+                UDP_PORT, [8888, 8887, 8889], interface_paths,
                 db_path=CHAT_DB, receiver_scope="chat.py")
             print(f"🎧 UDP 监听已启动 (端口 {UDP_PORT})，等待对讲机消息...")
             print(f"📡 chat.py startup peer beacon sent={announced}")
