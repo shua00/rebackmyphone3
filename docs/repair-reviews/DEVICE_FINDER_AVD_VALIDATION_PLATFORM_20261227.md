@@ -414,3 +414,14 @@ AVD 本身不是手机 idle 功耗测量工具。对生产代码的验收仍需�
 - E4 G0/G1/N1/N2 have not been validated by run `52099331298`; it stopped before scenario execution. U01 ART vectors remain unverified because both jobs were cancelled before instrumentation.
 - Phase C remains CI-pending until the hardened E4 full run and U01 API 30/35 required coverage reach successful terminal states.
 - Energy impact: no phone runtime behavior changes. A bounded AVD boot timeout limits CI runner occupancy; it is not evidence of handset energy improvement.
+
+
+### 14.4 API 35 instrumentation abort: evidence and isolation experiment
+
+- Run `52102929112` (Integration commit `519a8ebcfd7efd86c244fd0741d1ee6770e4dfe3`): API 30 completed all three U01 tests and passed XML validation; API 35 reported `INSTRUMENTATION_FAILED` / `Test run failed to complete. No test results`.
+- API 35 Guest logcat shows `TestRunner run started: 3 tests`, then only `artDecoderRejectsMalformedUtf8BeforeJsonOrHmac` started and finished. The other two tests and a normal run-finished event are absent. No `FATAL EXCEPTION`, `am_crash`, or matching `AndroidRuntime` stack trace was found.
+- API 35 uniquely logged delivery of `BOOT_COMPLETED` to `BootReceiver` during the instrumentation process lifetime; the receiver started `TrackingService`, whose startup reached `SERVICE_CREATE` and `STARTUP_SELF_CHECK`. API 30 U01 logcat contains no corresponding Device Finder boot/service startup during the test window. This is a correlation and a testable isolation hypothesis, not a proven cause.
+- Correction: the later `deletePackageX` / `PACKAGE_REMOVED` events are AGP `connectedDebugAndroidTest` cleanup after the instrumentation command returns. API 30 shows the same cleanup after all three tests pass. They are not evidence that package removal caused the API 35 abort.
+- Bounded experiment: U01 alone passes `-Pu01DisableBootReceiver=true`; the app manifest placeholder defaults to enabled, so ordinary debug/release builds and E4 retain existing BootReceiver behavior. This isolates codec-only ART execution from boot-time TrackingService startup without changing production runtime behavior.
+- Next decision: if API 35 now runs all three tests, retain the U01-only isolation and document the finding; if it still aborts, revert the experiment and investigate AndroidX Test Runner / API 35 instrumentation compatibility using the preserved Guest logs. Do not change protocol source or weaken the three-test XML requirement.
+- Energy/runtime assessment: no production runtime path or default manifest behavior changes. U01 suppresses a boot-time service only in its isolated CI build; no handset idle-energy claim is made.

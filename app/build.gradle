@@ -7,6 +7,10 @@ plugins {
 // The test-only shared LAN P2P vectors are also exposed to instrumentation assets.
 def includeDiagnostics = providers.gradleProperty("includeDiagnostics")
         .map { it.toBoolean() }.getOrElse(true)
+// U01 codec-only ART tests do not need boot-time production services. Keep the
+// normal manifest default enabled; only the U01 workflow opts into suppression.
+def disableBootReceiverForU01 = providers.gradleProperty("u01DisableBootReceiver")
+        .map { it.toBoolean() }.getOrElse(false)
 
 android {
     namespace 'com.example.devicefinder'
@@ -19,7 +23,10 @@ android {
         versionCode 1
         versionName "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        manifestPlaceholders = [diagnosticsEnabled: includeDiagnostics.toString()]
+        manifestPlaceholders = [
+            diagnosticsEnabled: includeDiagnostics.toString(),
+            bootReceiverEnabled: (!disableBootReceiverForU01).toString()
+        ]
         buildConfigField "boolean", "DIAGNOSTICS_ENABLED", includeDiagnostics.toString()
 
         // GMT+8 build identity.
