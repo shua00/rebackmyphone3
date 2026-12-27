@@ -176,14 +176,16 @@ jobs:
 
           setsid "$EMULATOR" -avd e2_tap_sender -port 5554 -no-window -no-audio -no-boot-anim \
             -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect \
-            -cores 2 -memory 1536 -net-tap tapdfe20 -qemu \
-            -global virtio-net-pci.mac=52:54:00:12:34:57 \
+            -cores 2 -memory 1536 -qemu \
+            -netdev tap,id=e2tap0,ifname=tapdfe20,script=no,downscript=no \
+            -device virtio-net-pci,netdev=e2tap0,mac=52:54:00:12:34:57 \
             > "$RUNNER_TEMP/e2-tap-sender-emulator.log" 2>&1 &
           SENDER_PID=$!
           setsid "$EMULATOR" -avd e2_tap_receiver -port 5556 -no-window -no-audio -no-boot-anim \
             -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect \
-            -cores 2 -memory 1536 -net-tap tapdfe21 -qemu \
-            -global virtio-net-pci.mac=52:54:00:12:34:58 \
+            -cores 2 -memory 1536 -qemu \
+            -netdev tap,id=e2tap1,ifname=tapdfe21,script=no,downscript=no \
+            -device virtio-net-pci,netdev=e2tap1,mac=52:54:00:12:34:58 \
             > "$RUNNER_TEMP/e2-tap-receiver-emulator.log" 2>&1 &
           RECEIVER_PID=$!
 
@@ -206,7 +208,7 @@ jobs:
             if [[ "$serial" == "emulator-5554" ]]; then label="sender"; else label="receiver"; fi
             while (( SECONDS < deadline )); do
               "$ADB" -s "$serial" shell ip -o -4 addr show > "$RUNNER_TEMP/e2-$label-ip.txt" 2>&1 || true
-              tap_ip="$(awk '$2 == "eth0" {split($4,a,"/"); if (a[1] ~ /^192[.]168[.]77[.]/) print a[1]}' "$RUNNER_TEMP/e2-$label-ip.txt" | tr -d '\r')"
+              tap_ip="$(awk '$2 == "eth1" {split($4,a,"/"); if (a[1] ~ /^192[.]168[.]77[.]/) print a[1]}' "$RUNNER_TEMP/e2-$label-ip.txt" | tr -d '\r')"
               wifi_ip="$(awk '$2 == "wlan0" {split($4,a,"/"); print a[1]; exit}' "$RUNNER_TEMP/e2-$label-ip.txt" | tr -d '\r')"
               if [[ "$tap_ip" == "$expected_tap_ip" && -n "$wifi_ip" ]]; then
                 printf '%s %s\n' "$tap_ip" "$wifi_ip"
@@ -236,9 +238,11 @@ jobs:
             "$ADB" -s "$serial" shell ip -o -4 addr show
             "$ADB" -s "$serial" shell ip route show table all
             "$ADB" -s "$serial" shell dumpsys connectivity > "$RUNNER_TEMP/e2-$serial-connectivity.txt"
+            "$ADB" -s "$serial" shell dumpsys ethernet > "$RUNNER_TEMP/e2-$serial-ethernet.txt"
             grep -q "Transports: WIFI" "$RUNNER_TEMP/e2-$serial-connectivity.txt"
-            grep -q "Transports: CELLULAR" "$RUNNER_TEMP/e2-$serial-connectivity.txt"
-            test "$(grep -c "NetworkAgentInfo{" "$RUNNER_TEMP/e2-$serial-connectivity.txt")" -ge 2
+            grep -q "Transports: ETHERNET" "$RUNNER_TEMP/e2-$serial-connectivity.txt"
+            grep -q "InterfaceName: eth1" "$RUNNER_TEMP/e2-$serial-connectivity.txt"
+            test "$(grep -c "NetworkAgentInfo{" "$RUNNER_TEMP/e2-$serial-connectivity.txt")" -ge 3
           done
 
           "$ADB" -s emulator-5554 install -r app/build/outputs/apk/debug/app-debug.apk
@@ -327,6 +331,8 @@ jobs:
             echo "=== guest connectivity ==="
             cat "$RUNNER_TEMP/e2-emulator-5554-connectivity.txt"
             cat "$RUNNER_TEMP/e2-emulator-5556-connectivity.txt"
+            cat "$RUNNER_TEMP/e2-emulator-5554-ethernet.txt"
+            cat "$RUNNER_TEMP/e2-emulator-5556-ethernet.txt"
           } > "$RUNNER_TEMP/e2-tap-cleanup-diagnostics.txt" 2>&1
           if [[ -f "$RUNNER_TEMP/e2-dual-dnsmasq.pid" ]]; then sudo kill "$(cat "$RUNNER_TEMP/e2-dual-dnsmasq.pid")" 2>/dev/null || true; fi
           sudo ip netns del df-e2-router 2>/dev/null || true
@@ -347,6 +353,8 @@ jobs:
             ${{ runner.temp }}/e2-receiver-ip.txt
             ${{ runner.temp }}/e2-emulator-5554-connectivity.txt
             ${{ runner.temp }}/e2-emulator-5556-connectivity.txt
+            ${{ runner.temp }}/e2-emulator-5554-ethernet.txt
+            ${{ runner.temp }}/e2-emulator-5556-ethernet.txt
             ${{ runner.temp }}/e2-tap-sender-emulator.log
             ${{ runner.temp }}/e2-tap-receiver-emulator.log
             ${{ runner.temp }}/e2-tap-sender-instrumentation.txt
