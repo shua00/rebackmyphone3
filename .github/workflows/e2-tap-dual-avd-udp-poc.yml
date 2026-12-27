@@ -274,6 +274,43 @@ jobs:
             capture_guest_network "$serial" "$label" >&2 || true
             return 1
           }
+          build_e2_eth1_overlay() {
+            local serial="$1"
+            local overlay_dir="$RUNNER_TEMP/e2-eth1-rro"
+            local aapt2 apksigner
+            mkdir -p "$overlay_dir/res/values"
+            "$ADB" -s "$serial" pull /system/framework/framework-res.apk "$overlay_dir/framework-res.apk"
+            aapt2="$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -type f -name aapt2 | sort -V | tail -n1)"
+            apksigner="$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -type f -name apksigner | sort -V | tail -n1)"
+            test -x "$aapt2"
+            test -x "$apksigner"
+            cat > "$overlay_dir/AndroidManifest.xml" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              package="com.example.devicefinder.e2ethernetoverlay">
+              <application android:hasCode="false" />
+              <overlay android:targetPackage="android" android:isStatic="true" android:priority="999" />
+          </manifest>
+          XML
+            cat > "$overlay_dir/res/values/strings.xml" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="config_ethernet_iface_regex" translatable="false">eth1</string>
+          </resources>
+          XML
+            "$aapt2" compile --dir "$overlay_dir/res" -o "$overlay_dir/compiled.zip"
+            "$aapt2" link -I "$overlay_dir/framework-res.apk" --manifest "$overlay_dir/AndroidManifest.xml" \
+              --min-sdk-version 30 --target-sdk-version 30 --auto-add-overlay \
+              -o "$overlay_dir/overlay-unsigned.apk" "$overlay_dir/compiled.zip"
+            keytool -genkeypair -keystore "$overlay_dir/e2-overlay.jks" -storepass android \
+              -keypass android -alias e2 -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=DeviceFinder E2 Test Overlay"
+            "$apksigner" sign --ks "$overlay_dir/e2-overlay.jks" --ks-key-alias e2 \
+              --ks-pass pass:android --key-pass pass:android \
+              --out "$RUNNER_TEMP/e2-ethernet-eth1-overlay.apk" "$overlay_dir/overlay-unsigned.apk"
+            cp "$overlay_dir/overlay-unsigned.apk" "$RUNNER_TEMP/e2-ethernet-eth1-overlay-unsigned.apk"
+          }
+
           prepare_guest_ethernet_service() {
             local serial="$1"
             local feature_xml="$RUNNER_TEMP/e2-ethernet-feature.xml"
@@ -283,32 +320,35 @@ jobs:
             "$ADB" -s "$serial" shell id | tee "$RUNNER_TEMP/e2-$serial-root-id.txt"
             grep -q 'uid=0(root)' "$RUNNER_TEMP/e2-$serial-root-id.txt"
 
-            "$ADB" -s "$serial" shell cmd overlay fabricate --target android --name E2Eth1Only \
-              android:string/config_ethernet_iface_regex string eth1
-            "$ADB" -s "$serial" shell cmd overlay enable --user 0 com.android.shell:E2Eth1Only
-            "$ADB" -s "$serial" shell cmd overlay lookup --verbose android android:string/config_ethernet_iface_regex \
-              | tee "$RUNNER_TEMP/e2-$serial-eth-regex-before-reboot.txt" | grep -qx 'eth1'
-
             "$ADB" -s "$serial" remount
+            "$ADB" -s "$serial" shell mkdir -p /product/overlay /product/etc/permissions
+            "$ADB" -s "$serial" push "$RUNNER_TEMP/e2-ethernet-eth1-overlay.apk" \
+              /product/overlay/DeviceFinderE2Eth1Overlay.apk
             cat > "$feature_xml" <<'XML'
           <?xml version="1.0" encoding="utf-8"?>
           <permissions>
               <feature name="android.hardware.ethernet" />
           </permissions>
           XML
-            "$ADB" -s "$serial" push "$feature_xml" /system/etc/permissions/df-e2-ethernet-feature.xml
-            "$ADB" -s "$serial" shell chmod 0644 /system/etc/permissions/df-e2-ethernet-feature.xml
+            "$ADB" -s "$serial" push "$feature_xml" /product/etc/permissions/df-e2-ethernet-feature.xml
+            "$ADB" -s "$serial" shell chmod 0644 \
+              /product/overlay/DeviceFinderE2Eth1Overlay.apk \
+              /product/etc/permissions/df-e2-ethernet-feature.xml
             "$ADB" -s "$serial" reboot
             timeout --signal=TERM --kill-after=5s 300 "$ADB" -s "$serial" wait-for-device
             wait_boot "$serial"
 
             "$ADB" -s "$serial" shell pm list features | tee "$RUNNER_TEMP/e2-$serial-features-after-shim.txt"
             grep -q 'android.hardware.ethernet' "$RUNNER_TEMP/e2-$serial-features-after-shim.txt"
+            "$ADB" -s "$serial" shell cmd overlay list android | tee "$RUNNER_TEMP/e2-$serial-overlays-after-shim.txt"
+            grep -q 'com.example.devicefinder.e2ethernetoverlay' "$RUNNER_TEMP/e2-$serial-overlays-after-shim.txt"
             "$ADB" -s "$serial" shell cmd overlay lookup --verbose android android:string/config_ethernet_iface_regex \
               | tee "$RUNNER_TEMP/e2-$serial-eth-regex-after-reboot.txt" | grep -qx 'eth1'
             "$ADB" -s "$serial" shell dumpsys ethernet | tee "$RUNNER_TEMP/e2-$serial-ethernet-after-shim.txt"
             ! grep -q "Can't find service: ethernet" "$RUNNER_TEMP/e2-$serial-ethernet-after-shim.txt"
           }
+
+          build_e2_eth1_overlay emulator-5554
 
           prepare_guest_ethernet_service emulator-5554
           prepare_guest_ethernet_service emulator-5556
