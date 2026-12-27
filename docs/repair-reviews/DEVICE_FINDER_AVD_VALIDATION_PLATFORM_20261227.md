@@ -776,3 +776,15 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - **停止条件：** disable-verity/reboot 后 ADB 不恢复、remount 失败、写入失败、RRO/feature 未加载或 eth0/wlan0 受影响，均停止后续 UDP。
 - **状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / DISABLE_VERITY_REBOOT_REMOUNT_SEQUENCE_PENDING / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
 - **范围/能耗：** disposable AVD/CI only；无 app/runtime/Production/E4 改动，无设备常驻任务或能耗测量，无真机/Armbian/部署。
+
+
+### 15.18 Run 16：disable-verity 成功，但 reboot 后 ADB 仍未恢复（2026-12-27）
+
+- **Run：** #52124231836，run_number 16，tested SHA 2011bb5f6776efff16298bb4fd006c90077a54d3，最终 completed/failure；Job #... failure；artifact #17982565749（19,588 bytes，SHA256 9b88f6912f3abe918b82cfe8472445ca90c2913080e7f9c40681346193b26324）。
+- **证据：** adb root 成功；adb disable-verity 返回 using overlayfs / Successfully disabled verity / Now reboot your device for settings to take effect。随后 adb reboot，等待 emulator-5554 300 秒，最终 exit 124；Host Emulator log 只记录初始 boot completed，随后出现 adb error: closed / device not found / device offline，没有第二次 boot completed。
+- 因此第二阶段 adb root、adb remount、写入 /system/overlay 与 /system/etc/permissions、第二次 reboot、feature/RRO/service/Network 验证全部未执行。static RRO 仍已成功构建，但未被 Guest 加载。
+- **判断：** 按 AOSP cookbook 分离 disable-verity 与 reboot 后，Guest 仍无法恢复 ADB；因此不能继续把问题归结为脚本忘记 reboot。当前 API30 Google APIs AVD 在 writable-system + verity change + guest reboot 这一段存在平台/启动边界，根因尚未确定。
+- **最后一次低成本尝试：** 使用 AOSP 文档建议的 adb remount -R 代替显式 disable-verity + adb reboot；随后 adb wait-for-device、adb root、adb remount，再尝试写入。若仍不能恢复设备连接，立即停止当前 AVD 系统注入路线，不再继续改 reboot 命令或引入完整 AOSP build。
+- **状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / DISABLE_VERITY_SUCCEEDED / GUEST_REBOOT_ADB_RECONNECT_FAILED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
+- **范围/能耗：** disposable CI AVD only；无 Guest 文件写入、无 APK 常驻任务/轮询/扫描/监听，无能耗测量；无 app/runtime/Production/E4/真机/Armbian/部署改动。
+
