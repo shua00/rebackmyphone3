@@ -1445,3 +1445,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **下一方案：** disposable Guest 内构建 static RRO APK（framework resource regex=eth1），预置到 /product/overlay；Ethernet feature XML 预置到 /product/etc/permissions；先试 adb remount。若 remount/RRO build/load/eth0 isolation 任一失败则停止，不做完整 AOSP build。RRO target android 若无 overlayable resource 必须预装系统镜像/分区，不能普通 data install。
 - **状态：** E2_KERNEL_ETH1_PRESENT / API30_ETHERNET_AND_USB_HOST_FEATURES_ABSENT / CMD_OVERLAY_FABRICATE_UNAVAILABLE / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
 - **范围/能耗：** 只改 E2 workflow；Guest root 测试在 disposable AVD；无 app/runtime/Production/E4 改动、无手机常驻任务或能耗测量，无真机/Armbian/部署。
+
+
+## 1334. AVD E2 Run12/13：static RRO 已构建，remount 受 writable-system 限制（2026-12-27）
+
+- **主记录：** AVD 平台文档 §15.13。
+- **Run12：** #52121908993 / SHA 02ac628e3f4eb6ee3aca14e9af275e40675bf8f3，FAILED；artifact #17980423825。
+- **Run13：** #52121935120 / SHA d223dad0213ec2ce440bc6a9a561019dd3f7d358，FAILED；artifact #17981690647（19,295 bytes）。AAPT2 framework-res pull、RRO compile/link、keytool/apksigner 均成功，产出 signed RRO 8,526 bytes / unsigned 1,331 bytes。
+- **失败点：** adb root 成功，但未带 -writable-system 启动的 Emulator 无法 adb remount；scratch/OverlayFS logical partition metadata 写入 Operation not permitted，system/product 只读。没有 push feature XML/RRO、没有 reboot、没有 Ethernet service/Network 验证。
+- **下一步：** commit 34382e9b2a0da2413c41047121fed081edb192ff 给两个 AVD 加 -writable-system，RRO/feature XML 改写入 /system/overlay 和 /system/etc/permissions。Run14 #52122484791 in_progress，等待终态。
+- **状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / AVD_WRITABLE_SYSTEM_NOT_YET_ENABLED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
+- **范围/能耗：** disposable AVD/CI only；无 app/runtime/Production/E4 改动，无设备常驻任务或能耗测量，无真机/Armbian/部署。
