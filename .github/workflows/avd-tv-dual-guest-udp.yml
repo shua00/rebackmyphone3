@@ -140,34 +140,46 @@ jobs:
           "$ADB" start-server
           test -s "$ADB_VENDOR_KEYS"
 
+          wait_boot() {
+            local serial="$1"
+            timeout 360 "$ADB" -s "$serial" wait-for-device
+            local deadline=$((SECONDS + 420))
+            while (( SECONDS < deadline )); do
+              local state boot
+              state="$("$ADB" -s "$serial" get-state 2>/dev/null || true)"
+              if [[ "$state" == "device" ]]; then
+                boot="$("$ADB" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+                if [[ "$boot" == "1" ]]; then
+                  "$ADB" devices -l > "$RUNNER_TEMP/android-tv-adb-devices-$serial.txt" 2>&1
+                  return 0
+                fi
+              fi
+              sleep 3
+            done
+            "$ADB" devices -l >&2 || true
+            echo "$serial did not become an authorized, boot-complete ADB device" >&2
+            return 1
+          }
+
           setsid "$EMULATOR" -avd df_android_tv_sender -port 5554 \
             -no-window -no-audio -no-boot-anim -no-snapshot-load -no-snapshot-save \
-            -wipe-data -gpu swiftshader_indirect -cores 2 -memory 2048 \
+            -wipe-data -gpu swiftshader_indirect -cores 2 -memory 1536 \
             -qemu -netdev tap,id=tvTap0,ifname=tapdftv0,script=no,downscript=no \
             -device virtio-net-pci,netdev=tvTap0,mac=52:54:00:12:34:57 \
             > "$RUNNER_TEMP/android-tv-sender-emulator.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/android-tv-sender-emulator.pid"
+          wait_boot emulator-5554
 
           setsid "$EMULATOR" -avd df_android_tv_receiver -port 5556 \
             -no-window -no-audio -no-boot-anim -no-snapshot-load -no-snapshot-save \
-            -wipe-data -gpu swiftshader_indirect -cores 2 -memory 2048 \
+            -wipe-data -gpu swiftshader_indirect -cores 2 -memory 1536 \
             -qemu -netdev tap,id=tvTap1,ifname=tapdftv1,script=no,downscript=no \
             -device virtio-net-pci,netdev=tvTap1,mac=52:54:00:12:34:58 \
             > "$RUNNER_TEMP/android-tv-receiver-emulator.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/android-tv-receiver-emulator.pid"
-
-          timeout 300 "$ADB" -s emulator-5554 wait-for-device
-          timeout 300 "$ADB" -s emulator-5556 wait-for-device
+          wait_boot emulator-5556
 
           for serial in emulator-5554 emulator-5556; do
-            deadline=$((SECONDS + 360))
-            until [[ "$("$ADB" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; do
-              if (( SECONDS >= deadline )); then
-                echo "$serial boot timeout" >&2
-                exit 1
-              fi
-              sleep 2
-            done
             "$ADB" -s "$serial" shell pm list features > "$RUNNER_TEMP/$serial-features.txt"
             "$ADB" -s "$serial" shell dumpsys ethernet > "$RUNNER_TEMP/$serial-ethernet.txt"
             "$ADB" -s "$serial" shell dumpsys connectivity > "$RUNNER_TEMP/$serial-connectivity.txt"
