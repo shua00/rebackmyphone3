@@ -419,3 +419,18 @@ The source audit in §15 was completed against an earlier Integration baseline. 
 - No new production thread/timer/polling/scan/socket/Listener/multicast/wake lock; no idle-energy measurement or near-zero-energy claim. Pre-gate attempt reservation may remain charged after stale-route rejection.
 - Production runtime blobs remain unchanged and distinct from Integration. PR #17/#19 remain Draft/Open/Unmerged. No merge, deployment, APK installation, physical-device action or Armbian smoke. OEM RF/multi-interface/power-management evidence remains outstanding.
 - **Disposition:** BC-06E is COMPLETE on Integration only. BC-06F remains OPEN; U28 remains OPEN pending cross-platform race/closeout and audit/field cross-map.
+
+
+## 17. BC-06F cross-platform closeout and audit/field cross-map (2026-12-27)
+
+Canonical technical detail: Integration Peer×Path recovery architecture §16.9; Integration Workstream Register §1320; Integration cumulative audit ledger §29.
+
+- Exact tested Integration HEAD `0eb79f960a584c5a3b7b9048c848d745f92f14e0`; Build Run #52087552403 completed 14/14 jobs SUCCESS.
+- Android 105 suites/720 tests; Python 688 passed/1 skipped on Ubuntu; Windows/Linux three-node simulator 57/57 each and BC-06D contention 2/2 each; Windows socket binding, Rescue2 reference model, RS/CH packages, E4 process/SQLite isolation and Debug/slim Release builds passed.
+- Exact-HEAD dual-AVD direct UDP smoke passed; both instrumentation roles returned OK, sender received echo on first attempt, receiver echoed and consumed DONE. Separate Gate 1 Run #52085010794 passed on parent SHA cd9650f1 and is source-equivalent because only the ADB-timeout build workflow changed afterward.
+- U28 original due-Peer/known-Peer endpoint TOCTOU is closed on Integration at the send-authorization layer: immutable per-target RecoverySnapshot + final exact Route/Path/Lease/Outbox/target/retry/bitmap CAS. BC-07B worker lifecycle, U39 observation ordering and U08 Peer-type handling remain separate.
+- U01's slash and Unicode key-order defects are corrected in Integration Java and shared Python/Robolectric vectors pass. Actual ART API30/API35 vector tests and quote/backslash/control/malformed-UTF8/duplicate-key edge coverage remain open. U30's six packet-type candidate vectors are now adopted as a shared fixture.
+- The previously documented ZTE→Rescue2 final-ACK gap has no post-change field trace or installed-version identity and remains UNVERIFIED. AVD evidence does not close OEM STA/AP/VPN/roaming/power-management or Armbian field validation.
+- Production runtime remains unchanged; PR #17/#19 remain Draft/Open/Unmerged. No merge, deployment, APK installation or physical-device operation.
+- No new runtime worker/timer/poll/scan/socket/Listener/multicast/wake lock; no battery/idle measurement or near-zero-energy claim.
+- Disposition: BC-06F COMPLETE on Integration; U28 CLOSED on Integration code/CI layer; U01 remains PARTIALLY_FIXED / ART_VALIDATION_OPEN; field issues remain separately open.

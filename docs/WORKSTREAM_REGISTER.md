@@ -1530,3 +1530,16 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - **Resource boundary:** no new production idle-work primitive; no near-zero-energy claim. Attempt reservation can remain charged if final Path-Gate admission rejects a stale binding; SQLite stays outside the gate.
 - **Production:** no runtime blob changed; PR #17/#19 remain Draft/Open/Unmerged; no merge, deployment, APK/device/Armbian operation. OEM field evidence remains outstanding.
 - **Next:** BC-06F cross-platform race/closeout and audit/field cross-map; U28 remains OPEN.
+
+
+## 1320. BC-06F Integration cross-platform closeout and U28 audit/field cross-map — 2026-12-27
+
+- **Status:** BC-06F COMPLETE on Integration only. U28 recovery-authorization finding CLOSED on Integration at code/CI layer. U01 PARTIALLY_FIXED / ART_VALIDATION_OPEN. U30 six-type shared test asset adopted.
+- **Exact tested Integration HEAD:** `0eb79f960a584c5a3b7b9048c848d745f92f14e0`; Run #52087552403, 14/14 jobs SUCCESS.
+- **Evidence:** Android 105 suites/720 tests/0 failures/errors/skips; Python 688 passed/1 skipped (Ubuntu); Windows/Linux three-node simulator 57/57 each; BC-06D contention tests 2/2 each; Windows socket binding; Rescue2 reference models and RS/CH packages; Debug/slim Release APK builds; E4 process/SQLite isolation; exact-HEAD dual-AVD direct UDP smoke.
+- **E4 Gate 1:** Run #52085010794 passed on parent SHA `cd9650f19ec10646e75cd982db4a12c8bea0022d`. Only later delta is ADB timeout wrapper in build workflow, so production/runtime/test sources are source-equivalent; do not call it exact full-HEAD Gate 1. Logs show two 2700-character production deliveries, full ACK bitmaps, receiver restart recovery, durable Inbox commit, Lease-revoke ACK, Wi-Fi loss/recovery and callback-burst success.
+- **Protocol:** six v2 packet types share one fixture and exact wire/HMAC bytes; Java canonicalization now matches Python for slash and BMP/non-BMP key ordering. v1-tagged chat and legacy plaintext are rejected by the v2-only decoder. Android vector test is Robolectric, not ART API30/API35; U01 remains open for ART and edge-case tests.
+- **U28 cross-map:** every fixed target is re-read as immutable RecoverySnapshot and final Route/Path/Lease/Outbox/target/retry/bitmap CAS is required before send. Stale outer due-peer/known-peer candidates cannot authorize egress. BC-07B worker lifecycle, U39 observation ordering and U08 peer-type behavior remain separate.
+- **Field boundary:** the prior ZTE→Rescue2 final-ACK issue has no new field trace or installed-version identity in this batch and remains UNVERIFIED. No OEM/Armbian validation or device operation.
+- **Resource/energy:** no new runtime worker/timer/poll/scan/socket/Listener/multicast/wake lock; no battery/idle measurement or near-zero-energy claim.
+- **Non-actions:** Production runtime unchanged; PR #17/#19 remain Draft/Open/Unmerged; no merge, deployment, APK installation or physical-device operation.
