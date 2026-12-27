@@ -2768,3 +2768,13 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - Energy/resource review: no new thread, timer, poll, scan, socket, multicast lock or background worker; extra SQLite eligibility work is limited to dispatch calls and was not benchmarked. No near-zero-energy measurement claim.
 - Production runtime remains at efc1d93ea0cb409276efcf5757c15ccf315dd304; PR #17/#19 remain Draft/Open/Unmerged. No merge, deployment, device operation, or Production runtime change is authorized by this event.
 - Next dependent work is BC-06D RecoverySnapshot/CAS/final path-bound dispatch and requires separate explicit authorization.
+
+
+## 4.17 BC-06D design audit and implementation boundary（2026-12-27）
+
+- Governance event GOV-2026-12-27-05; canonical audit and race matrix: Integration Peer×Path recovery architecture §16 and Production G0/G1 audit §14.
+- Confirmed gaps: no immutable coherent RecoverySnapshot; service wrappers discard Path tokens and may use fallback_addr; no final Route/target CAS; fixed-target send uses sendto(); Path token columns are unused; fragment flight lacks one max-eight BEGIN IMMEDIATE authorization transaction; ACK validation/persistence are split and lack ingress-Path-bound evidence; discovery broadcast is endpoint-only.
+- Corrected fact: fragment ACK processing writes last_ack_at/last_endpoint, not last_sent_endpoint; successful-send persistence writes endpoint-only last_sent_endpoint.
+- Recommended final contract: frozen one-target snapshot; final exact Route/Path/lease/Outbox/target/backoff/bitmap CAS; one retry charge per max-eight flight; Path-bound send_datagram_on_path() for unicast and explicit-interface broadcast; no endpoint/sendto fallback.
+- Blocking design decision: single-slot last_sent_* cannot prove late ACKs for multiple outstanding fragments across Paths. Recommend a narrow per-fragment successful-egress evidence ledger with bounded retention; otherwise explicitly accept latest-binding-only ACK semantics and possible benign retransmission.
+- Design/preparation only; no code/schema/wire/Production/device change. Implementation requires evidence decision and separate start confirmation.

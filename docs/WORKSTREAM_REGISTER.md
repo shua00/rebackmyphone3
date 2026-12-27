@@ -1492,3 +1492,14 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - No new production threads/timers/polling/scans/sockets/multicast locks/workers. Dispatch query work is not idle work; query cost is unmeasured. No wire protocol/schema version change.
 - Production runtime remains at efc1d93ea0cb409276efcf5757c15ccf315dd304; PR #17/#19 Draft/Open/Unmerged. No merge/deployment/device operation. OEM field and Armbian evidence remain outstanding.
 - Next: BC-06D RecoverySnapshot/CAS/final path-bound dispatch, subject to separate authorization. This section supersedes the BC-06C OPEN next-action in §1315; prior CI failures remain historical evidence.
+
+
+## 1317. BC-06D design audit and implementation boundary — 2026-12-27
+
+- Status: DESIGN AUDIT / PREPARATION ONLY; implementation NOT STARTED.
+- Audited Integration runtime SHA 605b678505c031409d24fd06636c66c278ad7f26; docs head e51b108a7b442f9d33dcdd732f36ec23a3910dec.
+- Confirmed gaps: mutable/incoherent loaders; Path token discarded; fallback_addr remains; no final Route/target CAS; sendto() fixed-target egress; Path-token columns unused; no single max-eight BEGIN IMMEDIATE flight; split ACK prevalidation/persistence without ingress Path evidence; endpoint-only discovery broadcast.
+- Corrected fact: fragment ACK writes last_ack_at/last_endpoint, not last_sent_endpoint; successful send writes endpoint-only last_sent_endpoint.
+- Recommended frozen one-target RecoverySnapshot + coherent read; final exact Route/Path/lease/Outbox/target/backoff/latest-bitmap CAS; one retry charge per max-eight flight; Path-bound send_datagram_on_path() for unicast and explicit-interface broadcast; no fallback.
+- Blocking: single-slot last_sent_* cannot prove late ACKs across multiple outstanding fragments/Paths. Recommend a narrow per-fragment egress-evidence ledger with bounded retention; otherwise explicitly accept latest-binding-only ACK semantics and possible retransmission. Details: Integration architecture §16.
+- No code/schema/wire/Production/device changes. Implementation requires resolution and separate start confirmation.

@@ -379,3 +379,16 @@ No new production thread, timer, polling loop, scan, socket, multicast lock, or 
 - Production runtime remains at code baseline efc1d93ea0cb409276efcf5757c15ccf315dd304; BC-06C code is not promoted or merged. PR #17/#19 remain Draft/Open/Unmerged.
 - No deployment, server restart, APK installation, physical-device action, or Armbian smoke occurred. CI AVD evidence does not replace OEM field evidence.
 - BC-06C is complete on Integration. BC-06D (immutable RecoverySnapshot, CAS/revalidation, final path-bound dispatch) is the next dependent slice and requires separate authorization.
+
+
+## 14. BC-06D first implementation-readiness audit (2026-12-27)
+
+Audited Integration runtime SHA 605b678505c031409d24fd06636c66c278ad7f26; Integration docs head e51b108a7b442f9d33dcdd732f36ec23a3910dec. Canonical findings and test matrix are in Integration Peer×Path recovery architecture §16.
+
+Confirmed: loaders return mutable/incoherent candidate data; all three service wrappers discard Path tokens and fragment continuation can use fallback_addr; retry admission lacks final Route/target CAS; fixed-target send still uses sendto(); Path-token columns are schema-only; fragments do not share one bounded max-eight BEGIN IMMEDIATE authorization transaction; ACK prevalidation and persistence are split without ingress-Path-bound evidence; explicit-interface discovery broadcast remains endpoint-only.
+
+Correction to older §13.3: record_outgoing_fragment_ack() writes last_ack_at/last_endpoint, not last_sent_endpoint. Successful-send persistence writes endpoint-only last_sent_endpoint; Path token columns are unused by runtime.
+
+Recommended: frozen one-target RecoverySnapshot from a side-effect-free coherent read; final BEGIN IMMEDIATE exact Route/Path/lease/Outbox/target/backoff/bitmap CAS; one retry charge per max-eight flight; all fixed-target and explicit-interface discovery egress through send_datagram_on_path(); no endpoint or sendto fallback.
+
+Blocking: the single-slot last_sent_* fields cannot prove late ACKs for multiple outstanding fragments across Paths. Recommend a narrow per-message/recipient/fragment successful-egress evidence ledger with bounded retention, not another Peer/Route registry. If rejected, latest-binding-only ACK semantics and possible benign retransmission must be explicitly accepted. No implementation started; see Integration architecture §16.4.
