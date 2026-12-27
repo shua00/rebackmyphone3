@@ -210,28 +210,53 @@ jobs:
             fi
             sleep 3
           done
-          grep -Eq 'eth1[[:space:]].*inet 192[.]168[.]77[.]111/' "$RUNNER_TEMP/sender-ip.txt"
-          grep -Eq 'eth1[[:space:]].*inet 192[.]168[.]77[.]112/' "$RUNNER_TEMP/receiver-ip.txt"
-
+          # Collect guest and host network evidence before assertions. A failed NIC/IP gate
+          # must still leave enough live-state data to distinguish QEMU/TAP from Android
+          # Ethernet framework or DHCP configuration failures.
+          "$ADB" -s "$SENDER" shell ip -o link show > "$RUNNER_TEMP/emulator-5554-links.txt" 2>&1 || true
+          "$ADB" -s "$RECEIVER" shell ip -o link show > "$RUNNER_TEMP/emulator-5556-links.txt" 2>&1 || true
+          "$ADB" -s "$SENDER" shell ip -d link show > "$RUNNER_TEMP/emulator-5554-links-detail.txt" 2>&1 || true
+          "$ADB" -s "$RECEIVER" shell ip -d link show > "$RUNNER_TEMP/emulator-5556-links-detail.txt" 2>&1 || true
+          "$ADB" -s "$SENDER" shell cat /sys/class/net/*/address > "$RUNNER_TEMP/emulator-5554-macs.txt" 2>&1 || true
+          "$ADB" -s "$RECEIVER" shell cat /sys/class/net/*/address > "$RUNNER_TEMP/emulator-5556-macs.txt" 2>&1 || true
           "$ADB" -s "$SENDER" shell dumpsys ethernet > "$RUNNER_TEMP/emulator-5554-ethernet.txt" 2>&1 || true
           "$ADB" -s "$RECEIVER" shell dumpsys ethernet > "$RUNNER_TEMP/emulator-5556-ethernet.txt" 2>&1 || true
           "$ADB" -s "$SENDER" shell dumpsys connectivity > "$RUNNER_TEMP/sender-connectivity.txt" 2>&1 || true
           "$ADB" -s "$RECEIVER" shell dumpsys connectivity > "$RUNNER_TEMP/receiver-connectivity.txt" 2>&1 || true
-          "$ADB" -s "$SENDER" shell ip -o link show > "$RUNNER_TEMP/emulator-5554-links.txt" 2>&1 || true
-          "$ADB" -s "$RECEIVER" shell ip -o link show > "$RUNNER_TEMP/emulator-5556-links.txt" 2>&1 || true
-
-          grep -q 'Transports: ETHERNET' "$RUNNER_TEMP/sender-connectivity.txt"
-          grep -q 'NOT_RESTRICTED' "$RUNNER_TEMP/sender-connectivity.txt"
-          grep -q 'Transports: ETHERNET' "$RUNNER_TEMP/receiver-connectivity.txt"
-          grep -q 'NOT_RESTRICTED' "$RUNNER_TEMP/receiver-connectivity.txt"
+          "$ADB" -s "$SENDER" shell getprop > "$RUNNER_TEMP/emulator-5554-properties.txt" 2>&1 || true
+          "$ADB" -s "$RECEIVER" shell getprop > "$RUNNER_TEMP/emulator-5556-properties.txt" 2>&1 || true
+          "$ADB" devices -l > "$RUNNER_TEMP/android-tv-adb-devices-live.txt" 2>&1 || true
 
           {
-            echo "=== ADB devices ==="
-            cat "$RUNNER_TEMP/android-tv-adb-devices-all.txt"
-            echo "=== Sender interfaces ==="
+            echo "=== Host process command lines ==="
+            ps -eo pid,ppid,args | grep -E '[q]emu-system-x86_64-headless|[e]mulator.*df_android_tv'
+            echo "=== Host TAP counters ==="
+            sudo ip -s link show tapdftv0
+            sudo ip -s link show tapdftv1
+            echo "=== Host bridge forwarding database ==="
+            sudo bridge fdb show br brdftv
+            echo "=== DHCP namespace neighbor table ==="
+            sudo ip netns exec df-tv-router ip neigh show dev vethdftvn
+            echo "=== DHCP log tail ==="
+            tail -n 100 "$RUNNER_TEMP/android-tv-dual-dnsmasq.log"
+            echo "=== Live ADB devices ==="
+            cat "$RUNNER_TEMP/android-tv-adb-devices-live.txt"
+            echo "=== Sender IPv4 ==="
             cat "$RUNNER_TEMP/sender-ip.txt"
-            echo "=== Receiver interfaces ==="
+            echo "=== Receiver IPv4 ==="
             cat "$RUNNER_TEMP/receiver-ip.txt"
+            echo "=== Sender links ==="
+            cat "$RUNNER_TEMP/emulator-5554-links.txt"
+            echo "=== Receiver links ==="
+            cat "$RUNNER_TEMP/emulator-5556-links.txt"
+            echo "=== Sender detailed links ==="
+            cat "$RUNNER_TEMP/emulator-5554-links-detail.txt"
+            echo "=== Receiver detailed links ==="
+            cat "$RUNNER_TEMP/emulator-5556-links-detail.txt"
+            echo "=== Sender MACs ==="
+            cat "$RUNNER_TEMP/emulator-5554-macs.txt"
+            echo "=== Receiver MACs ==="
+            cat "$RUNNER_TEMP/emulator-5556-macs.txt"
             echo "=== Sender Ethernet ==="
             cat "$RUNNER_TEMP/emulator-5554-ethernet.txt"
             echo "=== Receiver Ethernet ==="
@@ -241,6 +266,14 @@ jobs:
             echo "=== Receiver Connectivity ==="
             cat "$RUNNER_TEMP/receiver-connectivity.txt"
           } > "$RUNNER_TEMP/android-tv-dual-network-gate.txt"
+
+          # Keep the gate strict; diagnostics above are retained even when these fail.
+          grep -Eq 'eth1[[:space:]].*inet 192[.]168[.]77[.]111/' "$RUNNER_TEMP/sender-ip.txt"
+          grep -Eq 'eth1[[:space:]].*inet 192[.]168[.]77[.]112/' "$RUNNER_TEMP/receiver-ip.txt"
+          grep -q 'Transports: ETHERNET' "$RUNNER_TEMP/sender-connectivity.txt"
+          grep -q 'NOT_RESTRICTED' "$RUNNER_TEMP/sender-connectivity.txt"
+          grep -q 'Transports: ETHERNET' "$RUNNER_TEMP/receiver-connectivity.txt"
+          grep -q 'NOT_RESTRICTED' "$RUNNER_TEMP/receiver-connectivity.txt"
 
       - name: Install APKs on both Guests
         shell: bash
