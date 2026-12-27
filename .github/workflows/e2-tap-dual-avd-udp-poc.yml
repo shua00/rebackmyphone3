@@ -501,5 +501,12 @@ jobs:
             ${{ runner.temp }}/e2-tap-dual-avd-result.txt
             ${{ runner.temp }}/e2-tap-tcpdump.log
             ${{ runner.temp }}/e2-tap-cleanup-diagnostics.txt
+            ${{ runner.temp }}/e2-ethernet-eth1-overlay.apk
+            ${{ runner.temp }}/e2-ethernet-eth1-overlay-unsigned.apk
+            ${{ runner.temp }}/e2-ethernet-feature.xml
+            ${{ runner.temp }}/e2-emulator-5554-features-after-shim.txt
+            ${{ runner.temp }}/e2-emulator-5554-overlays-after-shim.txt
+            ${{ runner.temp }}/e2-emulator-5554-eth-regex-after-reboot.txt
+            ${{ runner.temp }}/e2-emulator-5554-ethernet-after-shim.txt
           if-no-files-found: warn
           retention-days: 14
