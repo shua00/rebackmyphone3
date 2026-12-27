@@ -40,6 +40,8 @@ class DispatchFailureOutboundSuppressionContractTest(unittest.TestCase):
         revoke_start = tracking.index("private void recordLanChatDispatchFailure(")
         revoke_end = tracking.index("boolean handleLanChatPrimaryDispatchFailure(", revoke_start)
         revoke = tracking[revoke_start:revoke_end]
+        self.assertIn("lanDispatchGate.withPathWrite(", revoke)
+        self.assertIn("failedBinding.pathVersion.pathIdentity", revoke)
         self.assertIn("lanChatPathRegistry.recordDispatchFailure(failedBinding)", revoke)
         self.assertIn("LanAdaptiveRouteSelector.selectPrimaryBinding", revoke)
         self.assertIn("shouldResetDiscoveryAfterDispatchFailure", revoke)
@@ -48,8 +50,11 @@ class DispatchFailureOutboundSuppressionContractTest(unittest.TestCase):
         target_binding_start = tracking.index("private boolean isCurrentLanChatTargetBinding(")
         target_binding_end = tracking.index("void executeLanChatFragmentAdvance(", target_binding_start)
         target_binding = tracking[target_binding_start:target_binding_end]
-        self.assertIn("getFreshPeerRouteBinding(peerId, pathFingerprint", target_binding)
-        self.assertIn("isDispatchEligible(retainedRoute)", target_binding)
+        self.assertIn("peerId.equals(binding.route.peerId)", target_binding)
+        self.assertIn("endpoint.equals(binding.route.endpoint)", target_binding)
+        self.assertIn("isDispatchEligible(", target_binding)
+        self.assertIn("SystemClock.elapsedRealtime()", target_binding)
+        self.assertNotIn("getFreshPeerRouteBinding(", target_binding)
 
         registry_start = registry.index("public synchronized boolean recordDispatchFailure(")
         registry_end = registry.index("public synchronized boolean isCurrentBinding(", registry_start)

@@ -2466,7 +2466,7 @@ class LanP2PCoreTests(unittest.TestCase):
         )
         attempt_pos = send_method.index("targetAttemptAllowed = store != null")
         skip_pos = send_method.index("continue;", attempt_pos)
-        udp_pos = send_method.index("dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, p,")
+        udp_pos = send_method.index("dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, routeBinding, p,")
         endpoint_pos = send_method.index("lanChatPeerExecutor.execute(", udp_pos)
         self.assertNotIn("lanChatControlExecutor.execute(", send_method)
         self.assertLess(attempt_pos, skip_pos)
@@ -3202,7 +3202,7 @@ class LanP2PCoreTests(unittest.TestCase):
             'store.markAttempt(messageId, peerId, attemptedEndpoint, "");'
         )
         dispatch = tracking.index(
-            "dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, p,",
+            "dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, routeBinding, p,",
             reservation,
         )
         self.assertLess(reservation, dispatch)
@@ -5033,32 +5033,41 @@ class PythonFixedTargetImmediateDispatchTests(unittest.TestCase):
 
 
 class AndroidFixedTargetImmediateDispatchTests(unittest.TestCase):
-    def test_fixed_target_payload_requires_a_current_path_scoped_verified_route(self):
+    def test_fixed_target_payload_requires_exact_route_binding_inside_path_gate(self):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        sender_source = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatPathDatagramSender.java").read_text(encoding="utf-8")
+        registry_source = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatPathRegistry.java").read_text(encoding="utf-8")
         send = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
-        route_resolution = extract_java_method(
-            source, "private LanChatTargetRouteSnapshot resolveLanChatTargetRoutes("
-        )
+        route_resolution = extract_java_method(source, "private LanChatTargetRouteSnapshot resolveLanChatTargetRoutes(")
         self.assertIn("LanAdaptiveRouteSelector.selectPrimaryBinding(", route_resolution)
         self.assertIn("dispatchBindings.put(target.peerId, liveBinding)", route_resolution)
         self.assertIn("dispatchEndpoints.put(target.peerId, liveBinding.route.endpoint)", route_resolution)
         self.assertIn("target.endpointIp", route_resolution)
         self.assertIn("directed-challenge candidate by default", route_resolution)
-        self.assertNotIn("dispatchEndpoints.put(target.peerId, cachedRoute)", route_resolution)
+        self.assertNotIn("store.hasFreshVerifiedPeerRoute", route_resolution)
+        self.assertNotIn("LanChatCachedRoutePolicy.isEligible", route_resolution)
         self.assertIn("routeSnapshot.dispatchEndpoints", send)
         self.assertNotIn("preparedCachedEndpoints", send)
         self.assertNotIn("verifiedChatPeers.get(target.peerId)", send)
         self.assertIn("store.markAttempt(messageId, peerId, attemptedEndpoint", send)
-        self.assertIn("isCurrentLanChatTargetBinding(routeBinding, socket, socketGeneration, peerId, peer)", send)
-        guard = extract_java_method(source, "private boolean isCurrentLanChatSendBinding(")
-        self.assertIn("lanChatPathRegistry.isDispatchEligible(binding)", guard)
-        self.assertIn("return false;", guard)
+        self.assertIn("isCurrentLanChatTargetBinding(routeBinding, peerId, peer)", send)
         target_guard = extract_java_method(source, "private boolean isCurrentLanChatTargetBinding(")
-        self.assertIn("store.hasFreshVerifiedPeerRoute(peerId", target_guard)
-        self.assertIn("lanChatListenerRuntime.unicastListenerCount() != 1", target_guard)
-        self.assertIn("lanChatPathRegistry.unicastListenerCount() != 1", target_guard)
-        self.assertIn("LanChatCachedRoutePolicy.isEligible", target_guard)
+        self.assertIn("binding != null", target_guard)
+        self.assertIn("peerId.equals(binding.route.peerId)", target_guard)
+        self.assertIn("endpoint.equals(binding.route.endpoint)", target_guard)
+        self.assertIn("isDispatchEligible(", target_guard)
+        self.assertNotIn("store.hasFreshVerifiedPeerRoute", target_guard)
+        target_dispatch = extract_java_method(source, "private boolean dispatchLanChatTargetPacket(")
+        self.assertIn("binding == null", target_dispatch)
+        self.assertIn("sendLanUdpPacket(context, packet, kind, binding, peerId)", target_dispatch)
+        self.assertIn("sendTarget(", sender_source)
+        self.assertIn("registry.isCurrentDispatchBinding(", sender_source)
+        self.assertIn("context.dispatch(gate, lifecycle", sender_source)
+        self.assertIn("socket.send(packet)", sender_source)
+        self.assertIn("nowElapsedMs < route.expiresAtMs", registry_source)
+        self.assertIn("!route.dispatchSuppressed", registry_source)
+
 
     def test_ack_matches_attempted_endpoint_but_not_historical_route_candidate(self):
         repo_root = Path(__file__).resolve().parents[1]
@@ -5143,7 +5152,7 @@ class AndroidLanInstantRouteRecoveryTests(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
         send = extract_java_method(source, "private void transmitLocalUdpMessageInternal(")
-        udp = send.index("dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, p,")
+        udp = send.index("dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, routeBinding, p,")
         persist = send.index("lanChatPeerExecutor.execute(", udp)
         self.assertLess(udp, persist)
         self.assertNotIn("lanChatControlExecutor.execute(", send)
@@ -9197,7 +9206,7 @@ while True:
         self.assertIn("tryLanChatFallbackDispatch(", failure_handler)
         self.assertIn("LanAdaptiveRouteSelector.selectFallbackBindings(", fallback)
         self.assertIn("dispatchLanChatTargetPacket(", fallback)
-        self.assertIn("sendLanUdpPacket(context, packet, kind)", target_dispatch)
+        self.assertIn("sendLanUdpPacket(context, packet, kind, binding, peerId)", target_dispatch)
         self.assertIn("lanChatTargetDatagramDispatcher.dispatchIfPending(", target_dispatch)
     def test_android_service_dispatches_only_encoded_fragment_windows_before_attempt_charge(self):
         root = Path(__file__).resolve().parents[1]

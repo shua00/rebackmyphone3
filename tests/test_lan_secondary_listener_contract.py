@@ -216,22 +216,28 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertLess(revoke, owner)
         self.assertNotIn("retireLanChatPathVersion(listenerInstance)", finally_block)
 
-    def test_single_listener_durable_route_fallback_uses_path_generation(self):
-        self.assertIn(
-            "cachedPathGeneration = cachedLease == null || cachedLease.pathVersion == null",
-            self.source,
+    def test_cached_sqlite_endpoint_cannot_authorize_payload_without_route_binding(self):
+        route_resolution = self._method(
+            "private LanChatTargetRouteSnapshot resolveLanChatTargetRoutes(",
+            "private boolean hasFreshLanChatPeerRoute(",
         )
-        self.assertIn(
-            "preferredChatPath, cachedPathGeneration, serviceInstanceId",
-            self.source,
-        )
+        self.assertIn("LanAdaptiveRouteSelector.selectPrimaryBinding(", route_resolution)
+        self.assertIn("target.endpointIp", route_resolution)
+        self.assertIn("directed-challenge candidate by default", route_resolution)
+        self.assertIn("dispatchBindings.put(target.peerId, liveBinding)", route_resolution)
+        self.assertNotIn("hasFreshVerifiedPeerRoute", route_resolution)
+        self.assertNotIn("cachedPathGeneration", route_resolution)
+        self.assertNotIn("LanChatCachedRoutePolicy.isEligible", route_resolution)
         target = self._method(
             "private boolean isCurrentLanChatTargetBinding(",
             "private void scheduleLanChatFragmentWindowAdvance(",
         )
-        self.assertIn("lease.pathVersion.pathGeneration", target)
-        self.assertIn("pathFingerprint, pathGeneration, serviceInstanceId", target)
-        self.assertIn("isCurrentLanChatSocket(socket, generation)", target)
+        self.assertIn("binding != null", target)
+        self.assertIn("peerId.equals(binding.route.peerId)", target)
+        self.assertIn("endpoint.equals(binding.route.endpoint)", target)
+        self.assertIn("isDispatchEligible(", target)
+        self.assertNotIn("isCurrentLanChatSocket(socket, generation)", target)
+
 
     def test_path_generation_changes_only_when_a_complete_plan_removes_identity(self):
         refresh = self._method(

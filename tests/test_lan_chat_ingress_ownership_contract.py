@@ -255,7 +255,7 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         self.assertIn("context.isCurrent()", helper)
         self.assertIn("isCurrentLanChatTargetBinding(fallback", helper)
         self.assertIn("store.markAttempt(messageId, peerId, endpointKey", helper)
-        self.assertIn('dispatchLanChatTargetPacket(messageId, peerId, store, context, packet, "CHAT_UNICAST_FALLBACK", -1, false)', helper)
+        self.assertIn('dispatchLanChatTargetPacket(messageId, peerId, store, context, fallback, packet, "CHAT_UNICAST_FALLBACK", -1, false)', helper)
         self.assertIn("CHAT_FRAGMENT_UNICAST_FALLBACK", helper)
         self.assertIn("store.recordSuccessfulSendEndpoint(", helper)
         self.assertIn("if (dispatched)", helper)
@@ -332,14 +332,18 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
         )
         self.assertIn("directed-challenge candidate by default", route_resolution)
         self.assertIn("LanAdaptiveRouteSelector.selectPrimaryBinding(", route_resolution)
+        self.assertIn("target.endpointIp", route_resolution)
+        self.assertIn("directed-challenge candidate by default", route_resolution)
         self.assertIn("dispatchBindings.put(target.peerId, liveBinding)", route_resolution)
         self.assertIn("dispatchEndpoints.put(target.peerId, liveBinding.route.endpoint)", route_resolution)
+        self.assertNotIn("store.hasFreshVerifiedPeerRoute", route_resolution)
         self.assertNotIn("dispatchEndpoints.put(target.peerId, cachedRoute)", route_resolution)
         binding_guard = self._method(
             "private boolean isCurrentLanChatSendBinding(",
             "private void scheduleLanChatFragmentWindowAdvance(",
         )
-        self.assertIn("lanChatPathRegistry.isCurrentBinding(binding)", binding_guard)
+        self.assertIn("lanChatPathRegistry.isDispatchEligible(", binding_guard)
+        self.assertIn("SystemClock.elapsedRealtime()", binding_guard)
         self.assertIn("return false;", binding_guard)
         self.assertNotIn("listenerCount() == 1", binding_guard)
         self.assertIn("routeSnapshot.dispatchEndpoints", sender)
@@ -347,9 +351,12 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             "private boolean isCurrentLanChatTargetBinding(",
             "private void scheduleLanChatFragmentWindowAdvance(",
         )
-        self.assertIn("store.hasFreshVerifiedPeerRoute(peerId", target_guard)
-        self.assertIn("lanChatListenerRuntime.unicastListenerCount() != 1", target_guard)
-        self.assertIn("LanChatCachedRoutePolicy.isEligible", target_guard)
+        self.assertIn("binding != null", target_guard)
+        self.assertIn("peerId.equals(binding.route.peerId)", target_guard)
+        self.assertIn("endpoint.equals(binding.route.endpoint)", target_guard)
+        self.assertIn("isDispatchEligible(", target_guard)
+        self.assertNotIn("store.hasFreshVerifiedPeerRoute", target_guard)
+        self.assertNotIn("LanChatCachedRoutePolicy.isEligible", target_guard)
         self.assertIn("DatagramSocket peerSocket = routeBinding == null ? socket : routeBinding.listener.socket", sender)
 
         self.assertIn("hasFreshLanChatPeerRoute(target.peerId)", self.source)
@@ -374,11 +381,11 @@ class LanChatIngressOwnershipContractTests(unittest.TestCase):
             'if ("peer.ack".equals(type))',
             'if ("chat.ack".equals(type))',
         )
-        self.assertIn(
-            "verifiedAt, verifiedAt + 120_000L,\n"
-            "                                            socket, verifiedListenerGeneration)",
-            peer_ack,
-        )
+        self.assertIn("verifiedAt, verifiedAt + 120_000L", peer_ack)
+        self.assertIn("ingressPathVersion.pathIdentity", peer_ack)
+        self.assertIn("lanDispatchGate.withPathWrite(", peer_ack)
+        self.assertIn("lanChatPathRegistry.recordVerifiedPeer(", peer_ack)
+        self.assertIn("verifiedIngressContext.isCurrent()", peer_ack)
         self.assertIn('logPeerChallengeStageFailure(challengeTraceId, "registry"', peer_ack)
         self.assertIn("verifiedIngressContext.isCurrent()", peer_ack)
         self.assertIn("store.markPeerRouteRegistryAdmitted(", peer_ack)

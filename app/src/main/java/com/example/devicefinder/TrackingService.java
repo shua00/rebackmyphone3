@@ -9782,9 +9782,11 @@ public class TrackingService extends Service implements LocationListener {
         for (LanChatStore.Target target : savedTargets) {
             if (target == null || target.peerId == null || "acked".equals(target.status)
                     || store.isTargetAcked(messageId, target.peerId)) continue;
-            // A cached SQLite endpoint cannot be upgraded into a send binding by a
-            // single-listener heuristic. Without a current authenticated binding, leave
-            // this target out of fixed-target dispatch; challenge/discovery may refresh it.
+            // target.endpointIp remains a directed-challenge candidate by default; it is
+            // never promoted from SQLite into a fixed-target payload binding.
+            LanChatPathRegistry.RouteBinding liveBinding =
+                    LanAdaptiveRouteSelector.selectPrimaryBinding(
+                            lanChatPathRegistry, target.peerId, preferredChatPath, routeLookupNow);
             if (liveBinding != null
                     && lanChatPathRegistry.isDispatchEligible(liveBinding, routeLookupNow)) {
                 dispatchBindings.put(target.peerId, liveBinding);
