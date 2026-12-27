@@ -225,11 +225,22 @@ jobs:
               "$ADB" -s "$serial" shell readlink -f /sys/class/net/eth1/device/driver 2>&1 || true
               echo "=== PCI devices ==="
               "$ADB" -s "$serial" shell ls -la /sys/bus/pci/devices
+              echo "=== Boot / emulator properties ==="
+              for prop in ro.kernel.qemu ro.boot.qemu ro.boot.hardware ro.hardware; do
+                echo "--- $prop ---"
+                "$ADB" -s "$serial" shell getprop "$prop" || true
+              done
+              echo "=== PackageManager hardware features ==="
+              "$ADB" -s "$serial" shell pm list features || true
+              echo "=== Effective Ethernet iface regex resource ==="
+              "$ADB" -s "$serial" shell cmd overlay lookup --verbose android android:string/config_ethernet_iface_regex || true
+              echo "=== Enabled Android resource overlays ==="
+              "$ADB" -s "$serial" shell cmd overlay list android || true
               echo "=== Ethernet-related properties ==="
               "$ADB" -s "$serial" shell getprop | grep -iE 'ethernet|net\.' || true
               echo "=== Ethernet service ==="
               "$ADB" -s "$serial" shell dumpsys ethernet
-              echo "=== Ethernet / IpClient logs ==="
+              echo "=== Ethernet / IpClient / SystemServer startup logs ==="
               "$ADB" -s "$serial" logcat -b all -d 2>&1 | grep -iE 'EthernetTracker|EthernetNetworkFactory|IpClient|eth1' | tail -n 240 || true
               echo "=== vendor.net.shared_net_ip ==="
               "$ADB" -s "$serial" shell getprop vendor.net.shared_net_ip
