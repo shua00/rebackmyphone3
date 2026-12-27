@@ -294,8 +294,8 @@ jobs:
           REASON="UDP exchange not completed"
           # Run tcpdump under a stable PID written by the process that execs it.
           # Signal the actual capture process, then wait for its pcap flush/summary.
-          sudo sh -c 'echo "$$" > "$1"; exec tcpdump -U -nn -s0 -ni brdftv -w "$2" "udp port 18887"' \\
-            sh "$RUNNER_TEMP/android-tv-dual-tcpdump.pid" "$RUNNER_TEMP/android-tv-dual-udp.pcap" \\
+          sudo sh -c 'echo "$$" > "$1"; exec tcpdump -U -nn -s0 -ni brdftv -w "$2" "udp port 18887"' \
+            sh "$RUNNER_TEMP/android-tv-dual-tcpdump.pid" "$RUNNER_TEMP/android-tv-dual-udp.pcap" \
             > "$RUNNER_TEMP/android-tv-dual-tcpdump.log" 2>&1 &
           CAPTURE_WRAPPER_PID=$!
           for _ in $(seq 1 50); do
@@ -337,9 +337,9 @@ jobs:
 
           # Decode the saved pcap offline. Require all four application payloads,
           # both endpoint addresses, and at least four UDP frames before PASS.
-          tcpdump -nn -A -r "$RUNNER_TEMP/android-tv-dual-udp.pcap" \\
+          tcpdump -nn -A -r "$RUNNER_TEMP/android-tv-dual-udp.pcap" \
             > "$RUNNER_TEMP/android-tv-dual-udp-decoded.txt" 2>&1
-          tcpdump -nn -r "$RUNNER_TEMP/android-tv-dual-udp.pcap" \\
+          tcpdump -nn -r "$RUNNER_TEMP/android-tv-dual-udp.pcap" \
             > "$RUNNER_TEMP/android-tv-dual-udp-packets.txt" 2>&1
           PACKET_COUNT="$(grep -c ' IP ' "$RUNNER_TEMP/android-tv-dual-udp-packets.txt" || true)"
           TRACE_OK=1
@@ -349,12 +349,12 @@ jobs:
             fi
           done
 
-          if [[ "$SENDER_RC" -eq 0 ]] && [[ "$RECEIVER_RC" -eq 0 ]] \\
-            && grep -q 'OK (1 test)' "$RUNNER_TEMP/android-tv-dual-sender-instrumentation.txt" \\
+          if [[ "$SENDER_RC" -eq 0 ]] && [[ "$RECEIVER_RC" -eq 0 ]] \
+            && grep -q 'OK (1 test)' "$RUNNER_TEMP/android-tv-dual-sender-instrumentation.txt" \
             && grep -q 'OK (1 test)' "$RUNNER_TEMP/android-tv-receiver-instrumentation.txt"; then
-            if [[ "$CAPTURE_RC" -eq 0 ]] && [[ -s "$RUNNER_TEMP/android-tv-dual-udp.pcap" ]] \\
-              && [[ "$PACKET_COUNT" -ge 4 ]] && [[ "$TRACE_OK" -eq 1 ]] \\
-              && grep -q '192.168.77.111' "$RUNNER_TEMP/android-tv-dual-udp-packets.txt" \\
+            if [[ "$CAPTURE_RC" -eq 0 ]] && [[ -s "$RUNNER_TEMP/android-tv-dual-udp.pcap" ]] \
+              && [[ "$PACKET_COUNT" -ge 4 ]] && [[ "$TRACE_OK" -eq 1 ]] \
+              && grep -q '192.168.77.111' "$RUNNER_TEMP/android-tv-dual-udp-packets.txt" \
               && grep -q '192.168.77.112' "$RUNNER_TEMP/android-tv-dual-udp-packets.txt"; then
               GATE="PASS"
               REASON="Both Guests passed instrumentation and the saved TAP pcap contains all four UDP payloads between .111 and .112"
