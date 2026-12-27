@@ -240,3 +240,8 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 
 - Run12 #52121908993 and Run13 #52121935120 FAILED at adb remount. Static RRO build itself succeeded in Run13 (signed APK 8,526 bytes; unsigned 1,331 bytes), but AVD was not started with -writable-system, so scratch/OverlayFS remount failed. No system files were pushed.
 - Run14 #52122484791 adds -writable-system and targets /system/overlay + /system/etc/permissions; pending. Main record §15.13 / Workstream §1334.
+
+
+#### Phase E E2 Run14 writable-system remount sequencing
+
+- Run14 #52122484791 FAILED because script wrote before reboot after adb remount. Important: remount itself succeeded and OverlayFS was configured for system/vendor/product/system_ext; output explicitly requested reboot. No files were pushed. Next sequence: remount → reboot → adb root/wait → push RRO+feature XML → reboot. Main record §15.14 / Workstream §1335.
