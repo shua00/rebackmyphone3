@@ -372,14 +372,14 @@ This is a required downstream quality-closure phase before claiming the broader 
 
 ## BC-06 approved architecture and implementation plan — 2026-12-27
 
-- User approval received for careful architecture design and implementation; optimize maintainability and total benefit. Old internal Python/Android recovery implementation compatibility and database downgrade support are not requirements. Preserve LAN P2P v2 wire semantics unless evidence proves otherwise.
+- User approval: complete design and implementation under project principles; maximize maintainability and benefit; old internal recovery compatibility and database downgrade are not required. Keep LAN P2P v2 wire semantics unchanged unless evidence proves otherwise.
 - Canonical design: `docs/repair-reviews/DEVICE_FINDER_PEER_PATH_RECOVERY_ARCHITECTURE_20261227.md`.
-- Replace the earlier compatibility-oriented additive-table proposal with a clean model: `lan_peers` is identity-only; `lan_peer_routes` is the sole Peer×Path route authority, keyed by receiver_scope/peer_id/path_fingerprint with monotonic route_version and retained tombstones.
-- Python must capture local ingress Path via OS packet metadata, not source IP inference: Linux IP_PKTINFO recvmsg/sendmsg; Windows IP_PKTINFO WSARecvMsg/WSASendMsg. Keep one wildcard listener; ambiguous metadata fails closed.
-- Recovery becomes one bounded immutable target×route snapshot. Final dispatch uses a SQLite write-serialized route/target recheck and exact path-bound send. Stale token/expired/suspect/ACKed/terminal state must produce neither a datagram nor an attempt increment.
-- Android reuses current PathVersion/Listener Lease/Peer×Path RouteBinding; add the exact target RouteBinding guard inside the Path Gate immediately before send. Preserve real Path-A failure → verified Path-B fallback.
-- Migration is atomic and versioned: preserve business messages, Outbox/Inbox/dedup, ACK/attempt/backoff/fragment progress and Peer identity. Do not migrate endpoint-only legacy rows into active routes. No dual-read/dual-write or downgrade support.
-- Execution order, one batch at a time: BC-06B Path metadata; BC-06C schema/route lifecycle; BC-06D snapshot and authorized dispatch; BC-06E Android guard; BC-06F cross-platform race suite and exact-SHA Actions closeout.
-- Resource constraints: no polling, periodic scans, new timers/workers/listeners/sockets/MulticastLock/WakeLock. Measure bounded SQLite lock duration and active send cost; do not claim near-zero energy without measurements/proxies.
-- BC-07A U39, BC-07B worker lifecycle, U08 and BC-08 remain separate. No U/AUDIT/PHONE/LT issue auto-closes.
-- Production unchanged; PR #17/#19 remain Draft/Open/Unmerged; no merge/close, deployment, install, restart or physical-device operation. U28 remains OPEN until BC-06F and cross-map closeout.
+- **BC-06A CLOSED:** architecture decisions and migration/race matrix documented.
+- **BC-06B CLOSED:** Linux IP_PKTINFO recvmsg/sendmsg + Windows WSARecvMsg/WSASendMsg Path adapter; all three Python receive services propagate ingress metadata through existing dispatcher. Exact SHA `e31c0a6423422168d6803ca9d4433a7a388f0852`; Actions Run #4731 / ID `52028335664`; all applicable jobs terminal SUCCESS. Ubuntu 669 tests/1 skipped; Windows WSA loopback 10/10; packages/simulators/reference models, Android E4 and dual-AVD pass. Android build skipped because no Android source changed.
+- **BC-06C NEXT:** atomic schema-version migration; rebuild Peer identity table; create Peer×Path route table; tombstone/version rules; challenge-bound activation and renewal. Preserve all business message/ACK/Inbox/Outbox state. No old endpoint promoted to verified route.
+- **BC-06D:** immutable RecoverySnapshot, CAS and final path-bound dispatch; all unicast/fragment sender paths audited.
+- **BC-06E:** Android exact target RouteBinding guard inside Path Gate.
+- **BC-06F:** race matrix, mixed-version basic LAN smoke, cross-platform CI and audit/field issue mapping.
+- Resource guardrails: no polling/new timers/workers/listeners/sockets/MulticastLock/WakeLock. Existing sockets use packet metadata. Path enumeration is local-only on ingress events; measure active traffic cost; no near-zero-energy claim without measurements/proxies.
+- BC-07A U39, BC-07B worker lifecycle, U08 and BC-08 remain separate. No issue auto-closes.
+- Production unchanged; PR #17/#19 remain Draft/Open/Unmerged; no merge/close, deployment, install, restart or physical-device operation. U28 remains OPEN until BC-06F.
