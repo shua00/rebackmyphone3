@@ -292,9 +292,18 @@ jobs:
           ADB="$ANDROID_HOME/platform-tools/adb"
           GATE="NO_GO"
           REASON="UDP exchange not completed"
-          sudo timeout --signal=INT 90 tcpdump -U -ni brdftv -w "$RUNNER_TEMP/android-tv-dual-udp.pcap" 'udp port 18887' \
+          # Run tcpdump under a stable PID written by the process that execs it.
+          # Signal the actual capture process, then wait for its pcap flush/summary.
+          sudo sh -c 'echo "$$" > "$1"; exec tcpdump -U -nn -s0 -ni brdftv -w "$2" "udp port 18887"' \\
+            sh "$RUNNER_TEMP/android-tv-dual-tcpdump.pid" "$RUNNER_TEMP/android-tv-dual-udp.pcap" \\
             > "$RUNNER_TEMP/android-tv-dual-tcpdump.log" 2>&1 &
-          echo "$!" > "$RUNNER_TEMP/android-tv-dual-tcpdump.pid"
+          CAPTURE_WRAPPER_PID=$!
+          for _ in $(seq 1 50); do
+            [[ -s "$RUNNER_TEMP/android-tv-dual-tcpdump.pid" ]] && break
+            sleep 0.1
+          done
+          CAPTURE_PID="$(cat "$RUNNER_TEMP/android-tv-dual-tcpdump.pid" 2>/dev/null || true)"
+          [[ -n "$CAPTURE_PID" ]] && sudo kill -0 "$CAPTURE_PID"
           sleep 2
 
           timeout --signal=TERM --kill-after=5s 50 "$ADB" -s 127.0.0.1:5557 shell am instrument -w -r \
@@ -316,16 +325,44 @@ jobs:
           RECEIVER_RC=$?
           set -e
 
-          sudo kill -INT "$(cat "$RUNNER_TEMP/android-tv-dual-tcpdump.pid")" 2>/dev/null || true
-          sleep 2
+          CAPTURE_PID="$(cat "$RUNNER_TEMP/android-tv-dual-tcpdump.pid" 2>/dev/null || true)"
+          if [[ -n "$CAPTURE_PID" ]]; then
+            sudo kill -INT "$CAPTURE_PID" 2>/dev/null || true
+          fi
+          set +e
+          wait "$CAPTURE_WRAPPER_PID"
+          CAPTURE_RC=$?
+          set -e
+          rm -f "$RUNNER_TEMP/android-tv-dual-tcpdump.pid"
 
-          if [[ "$SENDER_RC" -eq 0 ]] && [[ "$RECEIVER_RC" -eq 0 ]] \
-            && grep -q 'OK (1 test)' "$RUNNER_TEMP/android-tv-dual-sender-instrumentation.txt" \
+          # Decode the saved pcap offline. Require all four application payloads,
+          # both endpoint addresses, and at least four UDP frames before PASS.
+          tcpdump -nn -A -r "$RUNNER_TEMP/android-tv-dual-udp.pcap" \\
+            > "$RUNNER_TEMP/android-tv-dual-udp-decoded.txt" 2>&1
+          tcpdump -nn -r "$RUNNER_TEMP/android-tv-dual-udp.pcap" \\
+            > "$RUNNER_TEMP/android-tv-dual-udp-packets.txt" 2>&1
+          PACKET_COUNT="$(grep -c ' IP ' "$RUNNER_TEMP/android-tv-dual-udp-packets.txt" || true)"
+          TRACE_OK=1
+          for marker in DF-TV-PING DF-TV-PONG DF-TV-REVERSE DF-TV-FINAL; do
+            if ! grep -aFq "$marker" "$RUNNER_TEMP/android-tv-dual-udp-decoded.txt"; then
+              TRACE_OK=0
+            fi
+          done
+
+          if [[ "$SENDER_RC" -eq 0 ]] && [[ "$RECEIVER_RC" -eq 0 ]] \\
+            && grep -q 'OK (1 test)' "$RUNNER_TEMP/android-tv-dual-sender-instrumentation.txt" \\
             && grep -q 'OK (1 test)' "$RUNNER_TEMP/android-tv-receiver-instrumentation.txt"; then
-            GATE="PASS"
-            REASON="Both Android TV Guests exchanged UDP packets in both directions over their non-restricted Ethernet Networks"
+            if [[ "$CAPTURE_RC" -eq 0 ]] && [[ -s "$RUNNER_TEMP/android-tv-dual-udp.pcap" ]] \\
+              && [[ "$PACKET_COUNT" -ge 4 ]] && [[ "$TRACE_OK" -eq 1 ]] \\
+              && grep -q '192.168.77.111' "$RUNNER_TEMP/android-tv-dual-udp-packets.txt" \\
+              && grep -q '192.168.77.112' "$RUNNER_TEMP/android-tv-dual-udp-packets.txt"; then
+              GATE="PASS"
+              REASON="Both Guests passed instrumentation and the saved TAP pcap contains all four UDP payloads between .111 and .112"
+            else
+              REASON="UDP instrumentation passed, but TAP pcap verification failed: capture_rc=$CAPTURE_RC packets=$PACKET_COUNT trace_ok=$TRACE_OK"
+            fi
           else
-            REASON="UDP test failed: sender_rc=$SENDER_RC receiver_rc=$RECEIVER_RC"
+            REASON="UDP instrumentation failed: sender_rc=$SENDER_RC receiver_rc=$RECEIVER_RC"
           fi
 
           {
@@ -337,6 +374,10 @@ jobs:
             cat "$RUNNER_TEMP/android-tv-receiver-instrumentation.txt" 2>/dev/null || true
             echo "=== TAP tcpdump ==="
             cat "$RUNNER_TEMP/android-tv-dual-tcpdump.log" 2>/dev/null || true
+            echo "=== Decoded UDP PCAP ==="
+            cat "$RUNNER_TEMP/android-tv-dual-udp-decoded.txt" 2>/dev/null || true
+            echo "=== UDP packet list ==="
+            cat "$RUNNER_TEMP/android-tv-dual-udp-packets.txt" 2>/dev/null || true
             echo "=== DHCP ==="
             cat "$RUNNER_TEMP/android-tv-dual-dnsmasq.log" 2>/dev/null || true
           } | tee "$RUNNER_TEMP/android-tv-dual-udp-result.txt"
@@ -408,6 +449,8 @@ jobs:
             ${{ runner.temp }}/android-tv-receiver-instrumentation.txt
             ${{ runner.temp }}/android-tv-dual-tcpdump.log
             ${{ runner.temp }}/android-tv-dual-udp.pcap
+            ${{ runner.temp }}/android-tv-dual-udp-decoded.txt
+            ${{ runner.temp }}/android-tv-dual-udp-packets.txt
             ${{ runner.temp }}/android-tv-dual-dnsmasq.log
             ${{ runner.temp }}/android-tv-sender-emulator.log
             ${{ runner.temp }}/android-tv-receiver-emulator.log
