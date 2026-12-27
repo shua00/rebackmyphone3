@@ -200,12 +200,18 @@ jobs:
           cat "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt"
           test -n "$TAP_IP" || { echo "TAP NIC did not receive DHCP address"; exit 1; }
           test -n "$WIFI_IP" || { echo "Wi-Fi NIC did not receive IPv4 address"; exit 1; }
-          grep -q "TRANSPORT_WIFI" "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt" || {
-            echo "Android WIFI transport not found"; exit 1; }
-          grep -Eq "TRANSPORT_ETHERNET|TRANSPORT_CELLULAR" "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt" || {
-            echo "Android TAP-side transport not found"; exit 1; }
+          grep -q "Transports: WIFI" "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt" || {
+            echo "Android WIFI Network transport not found"; exit 1; }
+          grep -Eq "Transports: (ETHERNET|CELLULAR)" "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt" || {
+            echo "Android TAP-side Network transport not found"; exit 1; }
+          NETWORK_COUNT="$(grep -c "NetworkAgentInfo{" "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt" || true)"
+          test "$NETWORK_COUNT" -ge 2 || { echo "Expected at least two Android NetworkAgentInfo objects, found $NETWORK_COUNT"; exit 1; }
+          grep -q "InterfaceName: wlan0" "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt"
+          grep -q "InterfaceName: eth0" "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt"
+          grep -q "10.0.2.0/24 dev wlan0" "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt"
+          grep -q "192.168.77.0/24 dev eth0" "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt"
           test "$TAP_IP" != "$WIFI_IP"
-          echo "SINGLE_AVD_DUAL_NETWORK=PASS tap_ip=$TAP_IP wifi_ip=$WIFI_IP"
+          echo "SINGLE_AVD_DUAL_NETWORK=PASS network_agents=$NETWORK_COUNT tap_ip=$TAP_IP wifi_ip=$WIFI_IP"
 
       - name: Capture diagnostics and cleanup Host TAP namespace
         if: always()
