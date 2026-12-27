@@ -305,3 +305,12 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 - 当前缺少具体镜像的 feature XML/PackageManager feature、最终合并 regex（需 eth1 匹配且 eth0 隔离）和 SystemServer 对应分支证据。
 - 结论：API32/API35 Automotive = UNVERIFIED / NO-GO FOR BOOT-ONLY CI；不启动 CI、不做 system injection/remount。主记录 §15.24 / Workstream §1344。
 - 纯静态研究，无 runtime/workflow/Production/设备/Armbian/部署改动，无能耗测量。
+
+
+#### AVD 专题阶段性收口与 3 AVD 立项门槛（2026-12-27）
+
+- AVD 专题暂时暂停；不立即增加 3 AVD。E1 已完成，E2 仅 Host TAP/namespace 与双 AVD 创建等基础设施部分通过；Guest 独立 Ethernet Network 与 Guest-to-Guest UDP 未证明。
+- 双 AVD 的 EthernetService/eth1 Network 前置条件尚未解决，第三台 AVD 不会修复该缺口。API30 system-injection 已停止；API32/API35 Automotive 未取得具体镜像正向证据，不启动 boot-only CI。
+- 保存 ROI 原则：失败分类 PRODUCT/TEST/HARNESS/ENVIRONMENT/UNKNOWN；记录是否触达目标生产路径与可复现性；按快速测试→单 AVD→必要时双 AVD 分层；环境前置失败快速退出；不提前抽象通用框架；统计真实生产缺陷捕获到回归验证的产出并对照 CI/工具成本。
+- 3 AVD 仅在明确三节点独有风险（如三节点发现/广播、单发双收扇出、多发送者并发/重复 ingress 去重）且说明双 AVD 不足时重新评估。前置门槛是双 Guest 独立 Network/bindSocket/双向 UDP 已证实，并具备三 Guest 稳定网络、ADB 和逐节点诊断；先做限时 disposable PoC，失败即停。
+- 本次仅文档决策；无 runtime/workflow/Production/设备/Armbian/部署改动，无 CI 触发，无能耗测量。主记录 §15.25 / Workstream §1345。
