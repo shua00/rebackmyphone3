@@ -548,3 +548,39 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - **近零能耗：** 所有 TAP/bridge/netns/DHCP 均为 CI Host 临时资源；不进入 APK，不创建手机常驻任务、timer、polling、scan、Socket 或 Listener。无手机能耗测量，不作近零能耗实测声明。
 - **当前状态：** `E2_TAP_KERNEL_NIC_PRESENT / ANDROID11_EMULATOR_ETHERNET_SERVICE_ABSENT / NETWORK_BINDING_NOT_TESTED`。PoC失败不是LAN协议失败，也不是Android应用Socket绑定失败。
 - **范围：** 仅 Integration PoC workflow/test probe 与文档；没有修改 E4、Production runtime、协议、数据库、TrackingService 或 APK生产配置；无Production同步、PR merge、部署、真机/Armbian操作。
+
+
+### 15.7 API 30 Automotive / AOSP System Image 可行性审计（2026-12-27）
+
+#### 审计问题与源码事实
+
+- 目标不是仅安装一个带 Ethernet feature 的镜像，而是让 Android framework 启动 Ethernet Service，由 EthernetTracker 管理第二接口并向应用公开独立 ETHERNET Network；之后才能测试应用 UID 的 Network.bindSocket()、双 Guest UDP 与 broadcast。
+- AOSP Android 11.0.0_r5 的 SystemServer 在启动早期读取 `ro.kernel.qemu` 形成 `isEmulator`；启动网络服务时，只有 `!isEmulator` 才启动 `ETHERNET_SERVICE_CLASS`。模拟器分支明确记录“Not starting Ethernet service (emulator)”，理由是 Ethernet service 会干扰 QEMU SLIRP 使用的 IPv4/eth0。该判断是 Emulator 环境门控，不是 eth1 命名、DHCP 或 FEATURE_ETHERNET 单独可覆盖的条件。
+- Android 11 EthernetService 的启动链为 SystemServer → EthernetService → PHASE_SYSTEM_SERVICES_READY → EthernetServiceImpl.start()；后者才会创建/启动 EthernetTracker。没有 Binder service 时，修改 iface regex、增加 MAC、静态配置 Guest eth1 都不能构成 Android Network 管理证据。
+- 官方 Automotive emulator 文档列出 API 30 Intel x86_64 image，但没有说明它修改了 SystemServer 的 emulator guard，也没有证明 EthernetService 可用或 Wi-Fi/Netsim 与第二 Ethernet Network 能并存。因此 Automotive image 的“存在”不能推导出“可用作 E2 环境”。
+
+#### 候选方案评估
+
+1. **原版 API 30 Automotive image：不作为默认下一步。** 它仍通过 Android Emulator/QEMU 启动；若镜像沿用 Android 11 标准 SystemServer guard，仍会跳过 Ethernet Service。公开文档没有给出该镜像的服务启动例外。为它单独下载、启动、排查 Wi-Fi/Netsim 和服务状态，预期收益低；只有镜像已经在 Runner 缓存/本地可用时，才值得做一次极短只读 preflight（读取 `getprop ro.kernel.qemu`、`dumpsys ethernet`、`pm list features`、`dumpsys connectivity`），任一不满足即停止，不进入 TAP/DHCP/双 Guest。
+2. **自建、修改过的 API 30 AOSP Emulator system image：技术上可行，但维护成本高。** 理论上可在测试专用 SystemServer 中以显式测试配置允许 EthernetService 启动，并将 `config_ethernet_iface_regex` 限定到第二接口（例如 eth1），避免 EthernetTracker 接管 QEMU SLIRP 的 eth0；之后必须验证服务启动、eth1 LinkProperties/NetworkCapabilities、应用 UID bindSocket、双向 UDP、广播和 Wi-Fi/Netsim 并存。此镜像是修改过的 Android framework 测试平台，不是 stock Android/OEM 行为证据。需要维护 API30 AOSP 源码/构建环境、镜像产物与版本、framework patch、启动配置和回归；不应在当前短生命周期 GitHub-hosted Runner 上临时引入完整 AOSP 构建链，也不应以修改 `ro.kernel.qemu` 或关闭 Emulator 标志的方式绕过 guard，因为这会影响其他系统服务并改变被测平台语义。
+3. **实际 API 30 硬件或具备独立 STA/AP/USB-Ethernet 的设备：最可信但不属于当前授权动作。** 需要另行明确授权后才能安排真机测试；本轮不连接、不操作任何设备。
+
+#### 决策与停止条件
+
+- **决策：** 不启动 Automotive image 的专门 CI 下载/双 Guest 试验；不启动 AOSP system image 构建；E2 保持阻塞状态。若未来已有现成 API30 Automotive 镜像可用，只允许先做一次只读服务 preflight，确认 `dumpsys ethernet` 存在、`ro.kernel.qemu`/服务日志与 Network 列表后再评估；没有 Ethernet Binder service 即停止。
+- **不接受的替代：** Host UDP relay、手工 IP/路由、手动启动接口、仅内核 eth1 枚举、改名为 eth1、仅有 FEATURE_ETHERNET、绕过应用 UID 网络权限，均不能代替系统 Ethernet Network + Network.bindSocket + 双 Guest LAN E2E。
+- **状态保持：** `E2_TAP_KERNEL_NIC_PRESENT / ANDROID11_EMULATOR_ETHERNET_SERVICE_ABSENT / NETWORK_BINDING_NOT_TESTED`。E2 不是 LAN 协议失败，也不是应用 Socket 绑定失败；这两项尚未被触达。
+
+#### 收益、成本、能耗与范围
+
+- **收益：** 明确区分了“API30 Automotive 镜像可下载”与“Android Ethernet Service 实际启动”；避免将 Automotive 名称当作平台能力证据，并避免无收益的重复 MAC/DHCP 调参。
+- **成本：** 本轮只读源码/官方文档审计，代码成本 0；未启动新 AVD、未下载镜像、未构建 AOSP。自建镜像的持续构建、patch 维护和平台偏差成本明显高于当前 E2 证据收益，暂不立项。
+- **近零能耗：** 本轮没有 Guest/手机运行，不引入 APK timer、polling、scan、socket、listener 或常驻服务；没有设备能耗测量，不作近零能耗实测声明。
+- **CI 状态：** 诊断增强提交 `7f026f44f8a6adc4525a0fbd7cd3822f9f62af94` 仍未取得可核验的 Actions run；本轮没有将其描述为通过，也没有触发新 CI。
+- **范围：** 只读审计与本记录；未修改 workflow、Instrumentation、Android runtime、APK、协议、数据库或 Production；无 PR merge、Production 同步、部署、APK 安装、服务重启、Armbian 或真机操作。
+
+#### 外部依据
+
+- AOSP Android 11.0.0_r5 SystemServer： https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-11.0.0_r5/services/java/com/android/server/SystemServer.java
+- Android 11 EthernetService： https://android.googlesource.com/platform/frameworks/opt/net/ethernet/+/refs/tags/platform-tools-30.0.0/java/com/android/server/ethernet/EthernetService.java
+- Android Automotive emulator image availability (API 30 x86_64)： https://developer.android.com/training/cars/testing/emulator
