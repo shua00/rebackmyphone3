@@ -627,3 +627,27 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - AOSP EthernetService startup：https://android.googlesource.com/platform/frameworks/opt/net/ethernet/+/refs/tags/platform-tools-30.0.0/java/com/android/server/ethernet/EthernetService.java
 - AOSP generic car overlay commit (2021-07-30, regex do_not_match)：https://android.googlesource.com/device/generic/car/+/e25acc5fdc73f7c00d003be81c542a4112f71ba6%5E1..e25acc5fdc73f7c00d003be81c542a4112f71ba6/
 - Official API30 Automotive image availability：https://developer.android.com/training/cars/testing/emulator
+
+
+### 15.9 Run 9 诊断结果与 API30 feature/overlay 探针补强（2026-12-27）
+
+#### Run 9 终态证据
+
+- **Run：** #52119190746，tested SHA `7f026f44f8a6adc4525a0fbd7cd3822f9f62af94`，最终 `completed / failure`；Job #161159870866 最终 failure；artifact #17979304272（18,792 bytes，SHA256 `b0b3eba6ca85fade12eb6cecae0319ea7381879a190323662927bb5346881055`）。
+- Host TAP/namespace、Emulator 37.3.10.0/API30 image、Debug/Instrumentation APK build、TAP bridge/DHCP namespace、双 AVD 创建均成功。Guest 网络验收步骤失败；cleanup 与 artifact upload 成功。
+- Artifact 中 sender Guest 已枚举 `eth1`（PCI/virtio sysfs path 存在），但 `/proc/net/dev` 的 eth1 RX/TX 均为 0、无 IPv4；Guest 只有 Wi-Fi `wlan0` 与 Cellular `eth0` 两个 Android Network，未出现 eth1 ETHERNET Network；`dumpsys ethernet` 为 `Can't find service: ethernet`。
+- DHCP 日志只有 dnsmasq 启动与地址池配置，没有 Guest DHCP Discover/Request/ACK；pcap 仅 24 bytes（空 capture header），未观察到 UDP 数据包。故本轮没有到达 Android Network.bindSocket 或应用层 UDP/broadcast。
+- Emulator 启动日志显示 QEMU 用户态启动属性 `qemu=1`，但 artifact 没有 Guest `pm list features`、Guest `ro.kernel.qemu`、有效 `config_ethernet_iface_regex` 资源值；因此不能区分 feature 未声明、SystemServer 产品/分支 guard、EthernetTracker regex 不匹配等可能原因。
+
+#### 诊断补强
+
+- 在既有 E2 专用 workflow 的 Guest failure diagnostics 中追加：`getprop ro.kernel.qemu/ro.boot.qemu/ro.boot.hardware/ro.hardware`、`pm list features`、`cmd overlay lookup --verbose android android:string/config_ethernet_iface_regex`、`cmd overlay list android`。保留原 Ethernet service、eth1、Connectivity、logcat 诊断。
+- 该变更仅修改 Integration 的 E2 test workflow，不改 APK/Instrumentation/Android runtime/E4/Production。提交：`404960da9222df354fdae8987f53cb71f4feb419`。
+- **Run 10：** #52120060472，run_number 10，针对该诊断提交的 Push run；记录时状态 `queued`，尚无结果。必须等其 terminal state，并检查 artifact 是否实际包含 feature 与有效 regex 值。
+
+#### 决策边界
+
+- API30 精确 AOSP tag `android-11.0.0_r5` 的服务启动条件为 `FEATURE_ETHERNET || FEATURE_USB_HOST`；当前镜像缺服务的确切原因仍未证明。另一 AOSP snapshot 的 emulator guard 不得直接套用。
+- Automotive generic product overlay 存在 `do_not_match` regex 以防 EthernetTracker 抢占 Wi-Fi 的证据，但尚未证明该 overlay 对应官方 API30 Automotive 镜像。原版 Automotive 仍只允许低成本只读 preflight；不得直接开完整双 Guest 测试。
+- **状态：** `E2_TAP_KERNEL_NIC_PRESENT / ANDROID11_ETHERNET_SERVICE_OR_TRACKER_NOT_ADOPTING_ETH1 / NETWORK_BINDING_NOT_TESTED`。E2 失败是平台 Network 暴露前置条件失败，不是 LAN P2P 协议或应用 Socket 绑定失败。
+- **成本/能耗：** 诊断仅在 CI 启动期运行，不在 Android Guest/Production 常驻；没有手机 idle/能耗测量。无生产改动、部署、安装、服务重启、Armbian 或真机操作。
