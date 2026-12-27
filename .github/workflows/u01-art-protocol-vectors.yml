@@ -106,7 +106,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -cores 2 -memory 2048
           disable-animations: true
           script: >-
-            bash -c 'set +e; gradle connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.devicefinder.U01ArtProtocolVectorTest --stacktrace; test_status=$?; adb logcat -b all -d -v threadtime > "$RUNNER_TEMP/u01-api-${{ matrix.api-level }}-logcat.txt" 2>&1 || true; adb shell dumpsys package com.example.devicefinder > "$RUNNER_TEMP/u01-api-${{ matrix.api-level }}-app-package.txt" 2>&1 || true; adb shell dumpsys package com.example.devicefinder.test > "$RUNNER_TEMP/u01-api-${{ matrix.api-level }}-test-package.txt" 2>&1 || true; adb shell getprop > "$RUNNER_TEMP/u01-api-${{ matrix.api-level }}-getprop.txt" 2>&1 || true; exit "$test_status"'
+            bash -c 'set +e; gradle connectedDebugAndroidTest -Pu01DisableBootReceiver=true -Pandroid.experimental.androidTest.useUnifiedTestPlatform=false -Pandroid.testInstrumentationRunnerArguments.class=com.example.devicefinder.U01ArtProtocolVectorTest --stacktrace; test_status=$?; adb logcat -b all -d -v threadtime > "$RUNNER_TEMP/u01-api-${{ matrix.api-level }}-logcat.txt" 2>&1 || true; adb shell dumpsys package com.example.devicefinder > "$RUNNER_TEMP/u01-api-${{ matrix.api-level }}-app-package.txt" 2>&1 || true; adb shell dumpsys package com.example.devicefinder.test > "$RUNNER_TEMP/u01-api-${{ matrix.api-level }}-test-package.txt" 2>&1 || true; adb shell getprop > "$RUNNER_TEMP/u01-api-${{ matrix.api-level }}-getprop.txt" 2>&1 || true; exit "$test_status"'
 
       - name: Require all U01 ART test cases in XML reports
         if: always() && steps.u01-art-tests.outcome == 'success'
