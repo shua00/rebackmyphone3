@@ -174,12 +174,14 @@ jobs:
 
           setsid "$EMULATOR" -avd e2_tap_sender -port 5554 -no-window -no-audio -no-boot-anim \
             -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect \
-            -cores 2 -memory 1536 -net-tap tapdfe20 \
+            -cores 2 -memory 1536 -net-tap tapdfe20 -qemu \
+            -global virtio-net-pci.mac=52:54:00:12:34:57 \
             > "$RUNNER_TEMP/e2-tap-sender-emulator.log" 2>&1 &
           SENDER_PID=$!
           setsid "$EMULATOR" -avd e2_tap_receiver -port 5556 -no-window -no-audio -no-boot-anim \
             -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect \
-            -cores 2 -memory 1536 -net-tap tapdfe21 \
+            -cores 2 -memory 1536 -net-tap tapdfe21 -qemu \
+            -global virtio-net-pci.mac=52:54:00:12:34:58 \
             > "$RUNNER_TEMP/e2-tap-receiver-emulator.log" 2>&1 &
           RECEIVER_PID=$!
 
@@ -217,10 +219,11 @@ jobs:
           read -r SENDER_TAP_IP SENDER_WIFI_IP < <(wait_guest_addresses emulator-5554)
           read -r RECEIVER_TAP_IP RECEIVER_WIFI_IP < <(wait_guest_addresses emulator-5556)
 
-          SENDER_TAP_MAC="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5554 shell ip -o link show dev eth0 | sed -nE 's/.*link\/ether ([0-9a-f:]+).*/\1/p' | tr -d '\r')"
-          RECEIVER_TAP_MAC="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell ip -o link show dev eth0 | sed -nE 's/.*link\/ether ([0-9a-f:]+).*/\1/p' | tr -d '\r')"
+          SENDER_TAP_MAC="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5554 shell cat /sys/class/net/eth0/address 2>/dev/null | tr -d '\r' || true)"
+          RECEIVER_TAP_MAC="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell cat /sys/class/net/eth0/address 2>/dev/null | tr -d '\r' || true)"
           echo "Sender: tap=$SENDER_TAP_IP mac=$SENDER_TAP_MAC wifi=$SENDER_WIFI_IP"
           echo "Receiver: tap=$RECEIVER_TAP_IP mac=$RECEIVER_TAP_MAC wifi=$RECEIVER_WIFI_IP"
+          echo "Guest MACs and addresses captured; validating uniqueness next."
           test "$SENDER_TAP_IP" != "$RECEIVER_TAP_IP"
           test "$SENDER_TAP_MAC" != "$RECEIVER_TAP_MAC"
           test "$SENDER_WIFI_IP" != "$RECEIVER_WIFI_IP"
