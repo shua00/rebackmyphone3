@@ -1,8 +1,12 @@
 """Shared, dependency-free persistence primitives for LAN P2P services."""
+import ipaddress
+import os
 import queue
 import sqlite3
 import threading
 import time
+
+from lan_p2p_network_paths import send_datagram_on_path
 
 
 _ACK_ENDPOINT_LOCK = threading.RLock()
@@ -17,6 +21,9 @@ MAX_PEER_ID_BYTES = 128
 MAX_DATAGRAM_BYTES = 1200
 MAX_OUTBOX_TARGET_ATTEMPTS = 8
 OUTBOX_RETRY_RECOVERY_COOLDOWN_MS = 60_000
+_PEER_ROUTE_SCHEMA_VERSION = 1
+_PEER_ROUTE_SCHEMA_LOCK = threading.RLock()
+_PEER_ROUTE_SCHEMA_READY = set()
 
 
 class LanP2PStorageError(RuntimeError):
@@ -132,60 +139,304 @@ def _safe_close(conn):
             pass
 
 
+
+def _ensure_peer_route_schema(db_path):
+    """Atomically migrate legacy Peer rows to identity-only + Peer×Path route storage."""
+    if not db_path:
+        raise LanP2PStorageError("LAN peer route schema requires a database path")
+    key = os.path.abspath(os.fspath(db_path))
+    with _PEER_ROUTE_SCHEMA_LOCK:
+        if key in _PEER_ROUTE_SCHEMA_READY:
+            return True
+        conn = None
+        try:
+            conn = sqlite3.connect(db_path, timeout=10)
+            conn.execute("PRAGMA busy_timeout=10000")
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("""CREATE TABLE IF NOT EXISTS lan_p2p_schema_meta (
+                schema_name TEXT PRIMARY KEY NOT NULL,
+                schema_version INTEGER NOT NULL,
+                updated_at REAL NOT NULL
+            )""")
+            version_row = conn.execute(
+                "SELECT schema_version FROM lan_p2p_schema_meta WHERE schema_name='peer_path_routes'"
+            ).fetchone()
+            version = int(version_row[0]) if version_row else 0
+            if version > _PEER_ROUTE_SCHEMA_VERSION:
+                raise LanP2PStorageError("LAN Peer×Path schema is newer than this runtime")
+
+            identity_columns = (
+                "receiver_scope", "peer_id", "peer_type", "service_id",
+                "protocol_version", "capabilities", "network_scope",
+                "first_seen_at", "last_seen_at",
+            )
+            route_columns = {
+                "endpoint_ip", "endpoint_port", "last_verified_at",
+                "lease_expires_at", "status",
+            }
+            table_exists = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lan_peers'"
+            ).fetchone() is not None
+
+            if version == 0:
+                if table_exists:
+                    old_columns = {row[1] for row in conn.execute("PRAGMA table_info(lan_peers)")}
+                    if not {"receiver_scope", "peer_id"}.issubset(old_columns):
+                        raise LanP2PStorageError("legacy lan_peers table has no durable identity key")
+                    if route_columns.intersection(old_columns) or set(identity_columns) != old_columns:
+                        conn.execute("DROP TABLE IF EXISTS lan_peers_identity_new")
+                        conn.execute("""CREATE TABLE lan_peers_identity_new (
+                            receiver_scope TEXT NOT NULL,
+                            peer_id TEXT NOT NULL,
+                            peer_type TEXT NOT NULL DEFAULT 'unknown',
+                            service_id TEXT NOT NULL DEFAULT '',
+                            protocol_version INTEGER NOT NULL DEFAULT 2,
+                            capabilities TEXT NOT NULL DEFAULT '',
+                            network_scope TEXT NOT NULL DEFAULT '',
+                            first_seen_at REAL NOT NULL DEFAULT 0,
+                            last_seen_at REAL NOT NULL DEFAULT 0,
+                            PRIMARY KEY(receiver_scope, peer_id)
+                        )""")
+                        defaults = {
+                            "peer_type": "'unknown'", "service_id": "''",
+                            "protocol_version": "2", "capabilities": "''",
+                            "network_scope": "''", "first_seen_at": "0",
+                            "last_seen_at": "0",
+                        }
+                        expressions = [
+                            name if name in old_columns else defaults[name]
+                            for name in identity_columns
+                        ]
+                        conn.execute(
+                            "INSERT OR IGNORE INTO lan_peers_identity_new (" +
+                            ",".join(identity_columns) + ") SELECT " +
+                            ",".join(expressions) + " FROM lan_peers")
+                        conn.execute("DROP TABLE lan_peers")
+                        conn.execute("ALTER TABLE lan_peers_identity_new RENAME TO lan_peers")
+                else:
+                    conn.execute("""CREATE TABLE lan_peers (
+                        receiver_scope TEXT NOT NULL,
+                        peer_id TEXT NOT NULL,
+                        peer_type TEXT NOT NULL DEFAULT 'unknown',
+                        service_id TEXT NOT NULL DEFAULT '',
+                        protocol_version INTEGER NOT NULL DEFAULT 2,
+                        capabilities TEXT NOT NULL DEFAULT '',
+                        network_scope TEXT NOT NULL DEFAULT '',
+                        first_seen_at REAL NOT NULL DEFAULT 0,
+                        last_seen_at REAL NOT NULL DEFAULT 0,
+                        PRIMARY KEY(receiver_scope, peer_id)
+                    )""")
+
+                conn.execute("""CREATE TABLE IF NOT EXISTS lan_peer_routes (
+                    receiver_scope TEXT NOT NULL,
+                    peer_id TEXT NOT NULL,
+                    path_fingerprint TEXT NOT NULL,
+                    interface_name TEXT NOT NULL,
+                    interface_index INTEGER NOT NULL,
+                    local_address TEXT NOT NULL,
+                    prefix_length INTEGER NOT NULL,
+                    endpoint_ip TEXT NOT NULL,
+                    endpoint_port INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'suspect'
+                        CHECK(status IN ('suspect','active','retired')),
+                    last_seen_at REAL NOT NULL DEFAULT 0,
+                    last_verified_at REAL NOT NULL DEFAULT 0,
+                    lease_expires_at REAL NOT NULL DEFAULT 0,
+                    route_version INTEGER NOT NULL DEFAULT 1 CHECK(route_version > 0),
+                    PRIMARY KEY(receiver_scope, peer_id, path_fingerprint)
+                )""")
+                conn.execute("""CREATE INDEX IF NOT EXISTS idx_lan_peer_routes_active
+                    ON lan_peer_routes(receiver_scope,status,lease_expires_at,last_verified_at)""")
+                conn.execute("""CREATE INDEX IF NOT EXISTS idx_lan_peer_routes_peer
+                    ON lan_peer_routes(receiver_scope,peer_id,status,last_seen_at)""")
+
+                challenge_exists = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lan_peer_challenges'"
+                ).fetchone() is not None
+                if challenge_exists:
+                    challenge_columns = {
+                        row[1] for row in conn.execute("PRAGMA table_info(lan_peer_challenges)")
+                    }
+                    if "expected_path_fingerprint" not in challenge_columns:
+                        # Challenges are short-lived authorization tokens, not business data.
+                        conn.execute("DROP TABLE lan_peer_challenges")
+                conn.execute("""CREATE TABLE IF NOT EXISTS lan_peer_challenges (
+                    receiver_scope TEXT NOT NULL,
+                    nonce TEXT NOT NULL,
+                    expected_peer_id TEXT NOT NULL DEFAULT '',
+                    expected_ip TEXT NOT NULL DEFAULT '',
+                    expected_port INTEGER NOT NULL DEFAULT 0,
+                    expected_path_fingerprint TEXT NOT NULL,
+                    expected_interface_name TEXT NOT NULL,
+                    expected_interface_index INTEGER NOT NULL,
+                    expected_local_address TEXT NOT NULL,
+                    expected_prefix_length INTEGER NOT NULL,
+                    expires_at REAL NOT NULL,
+                    PRIMARY KEY(receiver_scope, nonce)
+                )""")
+                target_exists = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lan_outbox_targets'"
+                ).fetchone() is not None
+                if target_exists:
+                    target_columns = {
+                        row[1] for row in conn.execute("PRAGMA table_info(lan_outbox_targets)")
+                    }
+                    for column, declaration in (
+                        ("last_attempt_path_fingerprint", "TEXT NOT NULL DEFAULT ''"),
+                        ("last_attempt_route_version", "INTEGER NOT NULL DEFAULT 0"),
+                        ("last_sent_path_fingerprint", "TEXT NOT NULL DEFAULT ''"),
+                        ("last_sent_route_version", "INTEGER NOT NULL DEFAULT 0"),
+                    ):
+                        if column not in target_columns:
+                            conn.execute("ALTER TABLE lan_outbox_targets ADD COLUMN " +
+                                         column + " " + declaration)
+                conn.execute("""INSERT INTO lan_p2p_schema_meta
+                    (schema_name,schema_version,updated_at) VALUES('peer_path_routes',?,?)
+                    ON CONFLICT(schema_name) DO UPDATE SET
+                        schema_version=excluded.schema_version,updated_at=excluded.updated_at""",
+                    (_PEER_ROUTE_SCHEMA_VERSION, time.time()))
+            else:
+                peer_columns = {
+                    row[1] for row in conn.execute("PRAGMA table_info(lan_peers)")
+                }
+                route_table_exists = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lan_peer_routes'"
+                ).fetchone() is not None
+                if (not set(identity_columns).issubset(peer_columns)
+                        or route_columns.intersection(peer_columns)
+                        or not route_table_exists):
+                    raise LanP2PStorageError("Peer×Path schema version and table layout disagree")
+                challenge_columns = {
+                    row[1] for row in conn.execute("PRAGMA table_info(lan_peer_challenges)")
+                }
+                if "expected_path_fingerprint" not in challenge_columns:
+                    raise LanP2PStorageError("Peer challenge schema lacks Path binding")
+                target_exists = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lan_outbox_targets'"
+                ).fetchone() is not None
+                if target_exists:
+                    target_columns = {
+                        row[1] for row in conn.execute("PRAGMA table_info(lan_outbox_targets)")
+                    }
+                    for column, declaration in (
+                        ("last_attempt_path_fingerprint", "TEXT NOT NULL DEFAULT ''"),
+                        ("last_attempt_route_version", "INTEGER NOT NULL DEFAULT 0"),
+                        ("last_sent_path_fingerprint", "TEXT NOT NULL DEFAULT ''"),
+                        ("last_sent_route_version", "INTEGER NOT NULL DEFAULT 0"),
+                    ):
+                        if column not in target_columns:
+                            conn.execute("ALTER TABLE lan_outbox_targets ADD COLUMN " +
+                                         column + " " + declaration)
+            conn.commit()
+            _PEER_ROUTE_SCHEMA_READY.add(key)
+            return True
+        except Exception as exc:
+            if conn is not None:
+                _safe_rollback(conn)
+            if isinstance(exc, LanP2PStorageError):
+                raise
+            raise LanP2PStorageError("failed to migrate LAN Peer×Path schema") from exc
+        finally:
+            _safe_close(conn)
+
+
+def _route_path_fields(ingress_path):
+    """Validate immutable OS-derived Path metadata before it can enter route authority."""
+    if ingress_path is None:
+        return None
+    try:
+        fingerprint = str(ingress_path.path_fingerprint)
+        interface_name = str(ingress_path.interface_name)
+        interface_index = int(ingress_path.interface_index)
+        local_address = str(ipaddress.IPv4Address(ingress_path.local_address))
+        prefix_length = int(ingress_path.prefix_length)
+        if (len(fingerprint) != 64 or any(ch not in "0123456789abcdef" for ch in fingerprint)
+                or not interface_name or interface_index <= 0
+                or not 1 <= prefix_length <= 32):
+            return None
+        return {
+            "path_fingerprint": fingerprint,
+            "interface_name": interface_name,
+            "interface_index": interface_index,
+            "local_address": local_address,
+            "prefix_length": prefix_length,
+        }
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
 def record_peer(db_path, receiver_scope, peer_id, peer_type, service_id,
-                endpoint_ip, endpoint_port, status="suspect"):
-    """Persist a discovered peer without treating an unconfirmed HELLO as active."""
+                endpoint_ip, endpoint_port, status="suspect", ingress_path=None):
+    """Persist Peer identity and a suspect observation on one exact local Path.
+
+    This function never activates or renews a route. Only a matching nonce challenge
+    response received on the same Path can grant active/verified route authority.
+    """
     if not peer_id or not receiver_scope:
         return False
-    now = time.time()
     try:
+        _ensure_peer_route_schema(db_path)
+        now = time.time()
         conn = sqlite3.connect(db_path, timeout=10)
         try:
             conn.execute("PRAGMA busy_timeout=10000")
-            conn.execute("""CREATE TABLE IF NOT EXISTS lan_peers (
-                receiver_scope TEXT NOT NULL,
-                peer_id TEXT NOT NULL,
-                peer_type TEXT NOT NULL DEFAULT 'unknown',
-                service_id TEXT NOT NULL DEFAULT '',
-                protocol_version INTEGER NOT NULL DEFAULT 2,
-                capabilities TEXT NOT NULL DEFAULT '',
-                network_scope TEXT NOT NULL DEFAULT '',
-                endpoint_ip TEXT NOT NULL DEFAULT '',
-                endpoint_port INTEGER NOT NULL DEFAULT 0,
-                last_seen_at REAL NOT NULL DEFAULT 0,
-                last_verified_at REAL NOT NULL DEFAULT 0,
-                lease_expires_at REAL NOT NULL DEFAULT 0,
-                status TEXT NOT NULL DEFAULT 'suspect',
-                PRIMARY KEY(receiver_scope, peer_id)
-            )""")
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute("""INSERT INTO lan_peers
                 (receiver_scope,peer_id,peer_type,service_id,protocol_version,
-                 endpoint_ip,endpoint_port,last_seen_at,last_verified_at,lease_expires_at,status)
-                VALUES(?,?,?,?,2,?,?,?,?,?,?)
+                 first_seen_at,last_seen_at)
+                VALUES(?,?,?,?,2,?,?)
                 ON CONFLICT(receiver_scope,peer_id) DO UPDATE SET
                     peer_type=excluded.peer_type,
                     service_id=excluded.service_id,
-                    endpoint_ip=excluded.endpoint_ip,
-                    endpoint_port=excluded.endpoint_port,
-                    last_seen_at=excluded.last_seen_at,
-                    last_verified_at=CASE
-                        WHEN excluded.status='active' THEN excluded.last_verified_at
-                        WHEN excluded.status='suspect' AND
-                             (lan_peers.endpoint_ip!=excluded.endpoint_ip OR
-                              lan_peers.endpoint_port!=excluded.endpoint_port) THEN 0
-                        ELSE lan_peers.last_verified_at END,
-                    lease_expires_at=CASE
-                        WHEN excluded.status='active' THEN excluded.lease_expires_at
-                        ELSE lan_peers.lease_expires_at END,
-                    status=CASE
-                        WHEN excluded.status='suspect' AND
-                             (lan_peers.endpoint_ip!=excluded.endpoint_ip OR
-                              lan_peers.endpoint_port!=excluded.endpoint_port) THEN 'suspect'
-                        WHEN lan_peers.status='active' AND excluded.status='suspect'
-                        THEN 'active' ELSE excluded.status END""",
-                (receiver_scope, str(peer_id), peer_type or "unknown", service_id or "",
-                 endpoint_ip or "", int(endpoint_port or 0), now,
-                 now if status == "active" else 0.0, now + 120.0, status))
+                    last_seen_at=excluded.last_seen_at""",
+                (receiver_scope, str(peer_id), peer_type or "unknown",
+                 service_id or "", now, now))
+            path = _route_path_fields(ingress_path)
+            try:
+                endpoint_ip = str(ipaddress.IPv4Address(endpoint_ip))
+                endpoint_port = int(endpoint_port)
+            except (TypeError, ValueError):
+                path = None
+            if path is not None and endpoint_port in (8887, 8888, 8889, 8890):
+                row = conn.execute("""SELECT endpoint_ip,endpoint_port,status,
+                        interface_name,interface_index,local_address,prefix_length,route_version
+                    FROM lan_peer_routes
+                    WHERE receiver_scope=? AND peer_id=? AND path_fingerprint=?""",
+                    (receiver_scope, str(peer_id), path["path_fingerprint"])).fetchone()
+                if row is None:
+                    conn.execute("""INSERT INTO lan_peer_routes
+                        (receiver_scope,peer_id,path_fingerprint,interface_name,interface_index,
+                         local_address,prefix_length,endpoint_ip,endpoint_port,status,
+                         last_seen_at,last_verified_at,lease_expires_at,route_version)
+                        VALUES(?,?,?,?,?,?,?,?,?,'suspect',?,0,0,1)""",
+                        (receiver_scope, str(peer_id), path["path_fingerprint"],
+                         path["interface_name"], path["interface_index"], path["local_address"],
+                         path["prefix_length"], endpoint_ip, endpoint_port, now))
+                else:
+                    binding_changed = (
+                        str(row[0]) != endpoint_ip or int(row[1]) != endpoint_port
+                        or str(row[3]) != path["interface_name"]
+                        or int(row[4]) != path["interface_index"]
+                        or str(row[5]) != path["local_address"]
+                        or int(row[6]) != path["prefix_length"]
+                        or str(row[2]) == "retired"
+                    )
+                    if binding_changed:
+                        conn.execute("""UPDATE lan_peer_routes SET
+                            interface_name=?,interface_index=?,local_address=?,prefix_length=?,
+                            endpoint_ip=?,endpoint_port=?,status='suspect',
+                            last_seen_at=?,last_verified_at=0,lease_expires_at=0,
+                            route_version=route_version+1
+                            WHERE receiver_scope=? AND peer_id=? AND path_fingerprint=?""",
+                            (path["interface_name"], path["interface_index"], path["local_address"],
+                             path["prefix_length"], endpoint_ip, endpoint_port, now,
+                             receiver_scope, str(peer_id), path["path_fingerprint"]))
+                    else:
+                        # Same-endpoint HELLO/message observations refresh only last_seen.
+                        # They cannot extend a lease or turn suspect into active.
+                        conn.execute("""UPDATE lan_peer_routes SET last_seen_at=?
+                            WHERE receiver_scope=? AND peer_id=? AND path_fingerprint=?""",
+                            (now, receiver_scope, str(peer_id), path["path_fingerprint"]))
             conn.commit()
             return True
         finally:
