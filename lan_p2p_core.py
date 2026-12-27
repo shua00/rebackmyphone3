@@ -156,7 +156,7 @@ def _sqlite_primary_key(conn, table_name):
 
 
 def _validate_peer_route_schema_layout(conn, identity_columns):
-    """Fail closed unless the versioned Peer×Path tables have exact keys and guards."""
+    """Fail closed unless versioned Peer×Path tables have exact keys, nullability and indexes."""
     expected_identity = set(identity_columns)
     expected_routes = {
         "receiver_scope", "peer_id", "path_fingerprint", "interface_name",
@@ -170,17 +170,37 @@ def _validate_peer_route_schema_layout(conn, identity_columns):
         "expected_interface_index", "expected_local_address",
         "expected_prefix_length", "expires_at",
     }
-    if set(_sqlite_table_columns(conn, "lan_peers")) != expected_identity:
-        raise LanP2PStorageError("lan_peers columns do not match identity-only schema")
+
+    def validate_columns(table, expected, defaults):
+        rows = conn.execute("PRAGMA table_info(" + table + ")").fetchall()
+        if {row[1] for row in rows} != set(expected):
+            raise LanP2PStorageError(table + " columns do not match its versioned schema")
+        for row in rows:
+            name, not_null, default_value = row[1], int(row[3]), row[4]
+            if not not_null:
+                raise LanP2PStorageError(table + "." + name + " must be NOT NULL")
+            if name in defaults and default_value != defaults[name]:
+                raise LanP2PStorageError(table + "." + name + " has an invalid default")
+            if name not in defaults and default_value is not None:
+                raise LanP2PStorageError(table + "." + name + " has an unexpected default")
+
+    validate_columns("lan_peers", expected_identity, {
+        "peer_type": "'unknown'", "service_id": "''", "protocol_version": "2",
+        "capabilities": "''", "network_scope": "''", "first_seen_at": "0",
+        "last_seen_at": "0",
+    })
     if _sqlite_primary_key(conn, "lan_peers") != ("receiver_scope", "peer_id"):
         raise LanP2PStorageError("lan_peers primary key is not (receiver_scope, peer_id)")
-    if set(_sqlite_table_columns(conn, "lan_peer_routes")) != expected_routes:
-        raise LanP2PStorageError("lan_peer_routes columns do not match Peer×Path schema")
+    validate_columns("lan_peer_routes", expected_routes, {
+        "status": "'suspect'", "last_seen_at": "0", "last_verified_at": "0",
+        "lease_expires_at": "0", "route_version": "1",
+    })
     if _sqlite_primary_key(conn, "lan_peer_routes") != (
             "receiver_scope", "peer_id", "path_fingerprint"):
         raise LanP2PStorageError("lan_peer_routes primary key is not Peer×Path")
-    if set(_sqlite_table_columns(conn, "lan_peer_challenges")) != expected_challenges:
-        raise LanP2PStorageError("lan_peer_challenges columns do not match Path-bound schema")
+    validate_columns("lan_peer_challenges", expected_challenges, {
+        "expected_peer_id": "''", "expected_ip": "''", "expected_port": "0",
+    })
     if _sqlite_primary_key(conn, "lan_peer_challenges") != ("receiver_scope", "nonce"):
         raise LanP2PStorageError("lan_peer_challenges primary key is invalid")
 
@@ -198,16 +218,37 @@ def _validate_peer_route_schema_layout(conn, identity_columns):
         "idx_lan_peer_routes_peer": (
             "receiver_scope", "peer_id", "status", "last_seen_at"),
     }
+    index_rows = {
+        row[1]: row for row in conn.execute("PRAGMA index_list(lan_peer_routes)")
+    }
     for index_name, expected_columns in expected_indexes.items():
-        index_row = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
-            (index_name,)).fetchone()
+        index_row = index_rows.get(index_name)
         if index_row is None:
             raise LanP2PStorageError("missing Peer×Path index: " + index_name)
+        if int(index_row[2]) != 0 or (len(index_row) > 4 and int(index_row[4]) != 0):
+            raise LanP2PStorageError("Peer×Path index must be non-unique and non-partial: " + index_name)
         actual_columns = tuple(row[2] for row in conn.execute(
             "PRAGMA index_info(" + index_name + ")"))
         if actual_columns != expected_columns:
             raise LanP2PStorageError("invalid Peer×Path index: " + index_name)
+
+    target_exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lan_outbox_targets'"
+    ).fetchone() is not None
+    if target_exists:
+        validate_columns("lan_outbox_targets", _sqlite_table_columns(conn, "lan_outbox_targets"), {
+            "last_attempt_path_fingerprint": "''",
+            "last_attempt_route_version": "0",
+            "last_sent_path_fingerprint": "''",
+            "last_sent_route_version": "0",
+        })
+        target_columns = set(_sqlite_table_columns(conn, "lan_outbox_targets"))
+        required_tokens = {
+            "last_attempt_path_fingerprint", "last_attempt_route_version",
+            "last_sent_path_fingerprint", "last_sent_route_version",
+        }
+        if not required_tokens.issubset(target_columns):
+            raise LanP2PStorageError("lan_outbox_targets lacks fixed-target Path provenance columns")
 
 
 def _ensure_peer_route_schema(db_path):
@@ -1068,7 +1109,7 @@ def list_due_outgoing_peers(db_path, sender_scope, limit=500, now_ms=None):
               AND t.status!='acked' AND t.attempt_count<?
               AND r.status='active' AND r.last_verified_at>0 AND r.lease_expires_at>?
               AND (t.attempt_count=0
-                   OR t.last_endpoint != (r.endpoint_ip || ':' || r.endpoint_port)
+                   OR t.last_attempt_endpoint != (r.endpoint_ip || ':' || r.endpoint_port)
                    OR t.last_attempt_at +
                       CASE t.attempt_count WHEN 1 THEN 1500 WHEN 2 THEN 4000
                         WHEN 3 THEN 10000 WHEN 4 THEN 20000 WHEN 5 THEN 40000
@@ -1366,7 +1407,7 @@ def record_outgoing_fragment_ack(db_path, sender_scope, message_id, peer_id,
                  last_endpoint,last_attempt_endpoint,last_sent_endpoint,
                  fragment_count,fragment_ack_bitmap)
                 VALUES(?,?,'sent',1,?,?,?,?,?,?,?)""",
-                (message_id, peer_id, now, now, endpoint, endpoint, endpoint, count, "0" * count))
+                (message_id, peer_id, now, now, endpoint, "", "", count, "0" * count))
             target = (count, "0" * count, "sent")
         existing_count, bitmap, status = int(target[0] or 0), target[1] or "", target[2]
         if status == "acked":
@@ -1382,9 +1423,9 @@ def record_outgoing_fragment_ack(db_path, sender_scope, message_id, peer_id,
             return None
         updated = bitmap[:fragment_index] + "1" + bitmap[fragment_index + 1:]
         conn.execute("""UPDATE lan_outbox_targets SET fragment_count=?,fragment_ack_bitmap=?,
-            last_ack_at=?,last_endpoint=?,last_sent_endpoint=?
+            last_ack_at=?,last_endpoint=?
             WHERE message_id=? AND peer_id=? AND status!='acked'""",
-            (count, updated, now, endpoint, endpoint, message_id, peer_id))
+            (count, updated, now, endpoint, message_id, peer_id))
         conn.commit()
         return updated
     except Exception as exc:
@@ -1604,7 +1645,7 @@ def mark_outgoing_attempt(db_path, message_id, peer_id, endpoint_ip, endpoint_po
             attempt_count=attempt_count+1,last_attempt_at=?,last_endpoint=?,
             last_attempt_endpoint=?,last_error=''
             WHERE message_id=? AND peer_id=? AND status!='acked' AND attempt_count<?
-              AND (?=1 OR attempt_count=0 OR last_endpoint<>? OR last_attempt_at +
+              AND (?=1 OR attempt_count=0 OR last_attempt_endpoint<>? OR last_attempt_at +
                    CASE attempt_count WHEN 1 THEN 1500 WHEN 2 THEN 4000
                      WHEN 3 THEN 10000 WHEN 4 THEN 20000 WHEN 5 THEN 40000
                      ELSE 60000 END <= ?)

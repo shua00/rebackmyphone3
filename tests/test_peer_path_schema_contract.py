@@ -114,5 +114,61 @@ class PeerPathSchemaIntegrityTests(unittest.TestCase):
             lan_p2p_core._ensure_peer_route_schema(self.db)
 
 
+    def test_route_columns_must_be_not_null(self):
+        self.assertTrue(lan_p2p_core._ensure_peer_route_schema(self.db))
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("DROP TABLE lan_peer_routes")
+            conn.execute("""CREATE TABLE lan_peer_routes (
+                receiver_scope TEXT NOT NULL, peer_id TEXT NOT NULL,
+                path_fingerprint TEXT NOT NULL, interface_name TEXT NOT NULL,
+                interface_index INTEGER NOT NULL, local_address TEXT NOT NULL,
+                prefix_length INTEGER NOT NULL, endpoint_ip TEXT,
+                endpoint_port INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'suspect'
+                    CHECK(status IN ('suspect','active','retired')),
+                last_seen_at REAL NOT NULL DEFAULT 0,
+                last_verified_at REAL NOT NULL DEFAULT 0,
+                lease_expires_at REAL NOT NULL DEFAULT 0,
+                route_version INTEGER NOT NULL DEFAULT 1 CHECK(route_version > 0),
+                PRIMARY KEY(receiver_scope,peer_id,path_fingerprint)
+            )""")
+            conn.execute("""CREATE INDEX idx_lan_peer_routes_active
+                ON lan_peer_routes(receiver_scope,status,lease_expires_at,last_verified_at)""")
+            conn.execute("""CREATE INDEX idx_lan_peer_routes_peer
+                ON lan_peer_routes(receiver_scope,peer_id,status,last_seen_at)""")
+            with self.assertRaises(lan_p2p_core.LanP2PStorageError):
+                lan_p2p_core._validate_peer_route_schema_layout(conn, (
+                    "receiver_scope", "peer_id", "peer_type", "service_id",
+                    "protocol_version", "capabilities", "network_scope",
+                    "first_seen_at", "last_seen_at"))
+
+    def test_route_index_must_not_be_unique_or_partial(self):
+        self.assertTrue(lan_p2p_core._ensure_peer_route_schema(self.db))
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("DROP INDEX idx_lan_peer_routes_active")
+            conn.execute("""CREATE UNIQUE INDEX idx_lan_peer_routes_active
+                ON lan_peer_routes(receiver_scope,status,lease_expires_at,last_verified_at)""")
+            with self.assertRaises(lan_p2p_core.LanP2PStorageError):
+                lan_p2p_core._validate_peer_route_schema_layout(conn, (
+                    "receiver_scope", "peer_id", "peer_type", "service_id",
+                    "protocol_version", "capabilities", "network_scope",
+                    "first_seen_at", "last_seen_at"))
+
+    def test_target_path_token_columns_are_required(self):
+        self.assertTrue(lan_p2p_core._ensure_peer_route_schema(self.db))
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("""CREATE TABLE lan_outbox_targets (
+                message_id TEXT NOT NULL, peer_id TEXT NOT NULL,
+                last_attempt_path_fingerprint TEXT NOT NULL DEFAULT '',
+                last_attempt_route_version INTEGER NOT NULL DEFAULT 0,
+                last_sent_path_fingerprint TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY(message_id,peer_id))""")
+            with self.assertRaises(lan_p2p_core.LanP2PStorageError):
+                lan_p2p_core._validate_peer_route_schema_layout(conn, (
+                    "receiver_scope", "peer_id", "peer_type", "service_id",
+                    "protocol_version", "capabilities", "network_scope",
+                    "first_seen_at", "last_seen_at"))
+
+
 if __name__ == "__main__":
     unittest.main()
