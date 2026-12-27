@@ -76,7 +76,7 @@ public class LanP2pProtocolCrossLanguageVectorTest {
     }
 
     @Test
-    public void androidV2OnlyDecoderRejectsAuthenticatedV1ChatAndLegacyPlainText() throws Exception {
+    public void androidV2OnlyDecoderRejectsV1TaggedChatAndLegacyPlainText() throws Exception {
         JSONObject root = fixture();
         String secret = root.getString("secret");
         try {

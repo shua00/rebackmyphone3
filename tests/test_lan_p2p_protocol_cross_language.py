@@ -26,7 +26,7 @@ class LanP2PProtocolCrossLanguageVectorTests(unittest.TestCase):
                 for key, value in vector["fields"].items():
                     self.assertEqual(value, decoded[key], vector["name"] + "." + key)
 
-    def test_v2_only_decoder_rejects_authenticated_v1_chat_and_legacy_plain_text(self):
+    def test_v2_only_decoder_rejects_v1_tagged_chat_and_legacy_plain_text(self):
         v1 = bytes.fromhex(self.fixture["version1_chat_message_wire_hex"])
         with self.assertRaisesRegex(ValueError, "unsupported LAN P2P protocol version"):
             decode_packet(v1, self.secret)
