@@ -67,6 +67,19 @@ jobs:
           echo "available=true" >> "$GITHUB_OUTPUT"
           echo "TV_IMAGE_PACKAGE=AVAILABLE"
 
+      - name: Set up JDK 17
+        if: steps.sdk.outputs.available == 'true'
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+
+      - name: Setup Gradle 8.4
+        if: steps.sdk.outputs.available == 'true'
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.4
+
       - name: Build app and instrumentation APKs
         if: steps.sdk.outputs.available == 'true'
         run: gradle assembleDebug assembleDebugAndroidTest --stacktrace
@@ -261,20 +274,20 @@ jobs:
           ADB="$ANDROID_HOME/platform-tools/adb"
           if [[ -f "$RUNNER_TEMP/android-tv-emulator.pid" ]]; then
             timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5554 emu kill >/dev/null 2>&1
-            kill "$(cat "$RUNNER_TEMP/android-tv-emulator.pid")" 2>/dev/null
+            kill "$(cat "$RUNNER_TEMP/android-tv-emulator.pid")" 2>/dev/null || true
           fi
-          sudo ip netns del df-tv-router 2>/dev/null
-          sudo ip link del brdftv 2>/dev/null
-          sudo ip link del tapdftv0 2>/dev/null
-          sudo ip link del vethdftvh 2>/dev/null
-          sudo ip link del vethdftvn 2>/dev/null
+          sudo ip netns del df-tv-router 2>/dev/null || true
+          sudo ip link del brdftv 2>/dev/null || true
+          sudo ip link del tapdftv0 2>/dev/null || true
+          sudo ip link del vethdftvh 2>/dev/null || true
+          sudo ip link del vethdftvn 2>/dev/null || true
           {
             echo "=== Host interfaces ==="
             ip -d link show
             echo "=== DHCP ==="
-            cat "$RUNNER_TEMP/android-tv-dnsmasq.log" 2>/dev/null
+            cat "$RUNNER_TEMP/android-tv-dnsmasq.log" 2>/dev/null || true
             echo "=== Emulator tail ==="
-            tail -n 250 "$RUNNER_TEMP/android-tv-emulator.log" 2>/dev/null
+            tail -n 250 "$RUNNER_TEMP/android-tv-emulator.log" 2>/dev/null || true
           } > "$RUNNER_TEMP/android-tv-cleanup-diagnostics.txt" 2>&1
 
       - name: Upload Android TV single-Guest evidence
