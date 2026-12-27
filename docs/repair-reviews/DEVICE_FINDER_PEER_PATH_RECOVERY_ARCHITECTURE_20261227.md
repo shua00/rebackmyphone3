@@ -393,3 +393,34 @@ One consolidated Integration-only batch should:
 - add explicit route-version lifecycle tests and keep the current challenge-only activation rule.
 
 Do not modify Production runtime, wire protocol, worker lifecycle, discovery policy or device deployment in this batch. Run the Python suite first, then the full applicable Actions matrix on the exact tested SHA. All jobs must reach terminal state; any remaining failures require a fresh classification and repair.
+
+
+## 15. BC-06C Integration implementation closeout (2026-12-27)
+
+**Status: COMPLETE on Integration only. This is not a Production promotion.**
+
+- Integration code SHA: 605b678505c031409d24fd06636c66c278ad7f26.
+- Consolidated implementation/test commits: 270d8f30, 7e7d7659, 01070388, 605b6785. The preceding Integration baseline already contained the retry due-query correction 141dde10, which this batch regression-tested.
+- Exact-SHA Actions Run #4756 / ID 52054207601: completed successfully; all 12 jobs terminal, 11 SUCCESS and APK build SKIPPED by Android change detection.
+- Python: 680 tests, 1 skipped, all passed. Windows socket binding, Ubuntu/Windows three-node simulators, Ubuntu/Windows Rescue2 reference model, Ubuntu/Windows RS/CH minimal packages, Android E4 process/SQLite isolation, and Android E4 dual-AVD direct bidirectional UDP topology smoke all passed.
+- Dual-AVD diagnostics artifact ID: 17953897063. APK build was skipped because this batch made no Android source changes; the E4 jobs independently built and exercised their test APKs.
+
+### Implemented and verified
+
+1. _route_path_fields() now accepts both receive-side IngressPath.local_address and interface-snapshot IPv4InterfacePath.address. This fixes challenge persistence for startup HELLOs built from the interface enumerator; the startup beacon now imports the standard-library UUID generator it uses.
+2. load_active_pending_targets() now joins the outbox state and rejects exhausted targets and terminal/waiting_peers messages before returning an active fixed target. This prevents repeated selection of targets that exhausted their retry budget or are not dispatchable.
+3. The existing due-query correction to use last_attempt_endpoint rather than ACK-overwritten last_endpoint is covered by endpoint-change retry regression tests. ACK ingress is not treated as successful local egress evidence.
+4. Schema and lifecycle tests cover strict challenge/index layout, future schema-version fail-closed behavior, atomic migration rollback, business-row preservation, ready-cache rollback, route-version monotonicity across A→B→A, and no lease extension from an unauthenticated same-binding observation.
+5. Listener/UDP tests carry explicit test-only loopback ingress Path metadata and forward sendmsg through socket doubles. Production interface enumeration still excludes loopback; no production relaxation was made.
+
+### Resource and energy review
+
+- No new production threads, timers, polling loops, scans, sockets, multicast locks, or background cleanup workers were added.
+- Path-field acceptance is pure validation. The outbox query adds a join and eligibility predicates only on the existing dispatch path; it adds no idle wakeups or network traffic. Query-cost impact was not benchmarked, so no measured near-zero-energy claim is made.
+- Loopback Path injection is test-only and has no runtime energy effect. Wire protocol and persisted schema version were not changed by this batch.
+
+### Boundaries and next dependency
+
+- Production runtime remains at code baseline efc1d93ea0cb409276efcf5757c15ccf315dd304; no BC-06C code was promoted, no deployment or physical-device operation occurred, and PR #17/#19 remain Draft/Open/Unmerged.
+- CI AVD evidence does not replace OEM field evidence. ZTE/Note8/Redmi field verification and Armbian final smoke remain separate and were not performed in this batch.
+- BC-06C is closed on Integration. The next dependent slice is BC-06D: immutable RecoverySnapshot, CAS/revalidation, and final path-bound dispatch. It requires its own implementation authorization; do not infer authorization from this closeout.

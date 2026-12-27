@@ -1231,3 +1231,15 @@ This is a test-only Integration closeout; it does not change production runtime 
 - Key fixture repairs: old schema assertions → lan_peer_routes; create active routes via ingress Path + persisted challenge + complete_peer_challenge; invert suspect/no-lease send expectations; inject send_datagram_on_path in AST namespace; use test-only loopback Path for UDP ACK tests; fix subprocess helper imports and stale sendto anchors.
 - Real retry provenance defect: due-query compares last_endpoint, but ACK processing overwrites it. Use last_attempt_endpoint; keep ACK ingress separate from local successful-send evidence.
 - BC-06C remains OPEN; no runtime changes or CI run in this triage.
+
+
+## 1316. BC-06C Integration closeout — 2026-12-27
+
+- Status: COMPLETE on Integration only; no Production runtime promotion.
+- Tested code SHA 605b678505c031409d24fd06636c66c278ad7f26; implementation/test commits 270d8f30, 7e7d7659, 01070388, 605b6785.
+- Exact-SHA Actions Run #4756 / ID 52054207601: 12/12 jobs terminal; 11 SUCCESS, Android APK build SKIPPED by change detection. Python 680 tests / 1 skipped / all passed. Windows socket binding, both OS simulators, both Rescue2 reference models, both RS/CH minimal-package jobs, Android E4 process/SQLite isolation, and dual-AVD direct bidirectional UDP smoke passed.
+- Runtime fixes: accept IPv4InterfacePath.address as well as IngressPath.local_address for Path/challenge metadata; filter active fixed-target loads by retry budget and dispatchable outbox state. Existing last_attempt_endpoint due-query correction was regression-tested.
+- Tests: strict schema/index/challenge contracts, future-version refusal, atomic migration rollback and preservation of identity/outbox/target/inbox rows, route-version A→B→A monotonicity, same-binding non-renewal, test-only loopback ingress injection, and Path-bound sendmsg listener coverage.
+- Energy review: no new threads/timers/polling/scans/sockets/multicast locks; SQL eligibility work occurs only on existing dispatch calls. Query cost not benchmarked; no battery claim. Production loopback enumeration remains unchanged.
+- Production code baseline remains efc1d93ea0cb409276efcf5757c15ccf315dd304; PR #17/#19 remain Draft/Open/Unmerged. No deployment or OEM/Armbian field test in this batch.
+- Next: BC-06D RecoverySnapshot/CAS/final path-bound dispatch, subject to separate authorization. Historical Run #4749/#4753–#4755 failure entries remain as evidence; this section supersedes their BC-06C OPEN next-action status.
