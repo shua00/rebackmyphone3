@@ -261,3 +261,8 @@ Resource/energy:
 - Interface enumeration is local-only and currently occurs on Path resolution during packet ingress; this is active-traffic CPU work, not idle polling. Measure it under fragment bursts before considering a demand-driven cache. Do not claim battery savings or near-zero energy from CI.
 
 **BC-06B status: CLOSED.** This closes only Path metadata capture/propagation, not route persistence, recovery authorization, or U28. Next: BC-06C schema migration and Peer×Path route lifecycle. Production unchanged; PR #17/#19 remain Open/Draft/Unmerged.
+
+
+## BC-06C implementation note — schema fail-closed boundary (2026-12-27)
+
+The Integration implementation now validates the complete Peer×Path schema layout before accepting a cold-start schema: identity-only Peer columns and ordered `(receiver_scope, peer_id)` primary key; route columns and ordered `(receiver_scope, peer_id, path_fingerprint)` primary key; Path-bound challenge columns and ordered `(receiver_scope, nonce)` primary key; route status and positive route-version CHECK constraints; and the two required route indexes with exact column order. A version-0 `lan_peers` table with the correct columns but an incorrect primary-key order is rebuilt while preserving identity rows. A version-1 database with a malformed route or challenge layout fails closed rather than dropping route authority. Short-lived malformed challenges may be recreated only during version-0 migration. This is a schema-integrity slice of BC-06C, not closure of route lifecycle/tombstone semantics, BC-06D recovery dispatch, BC-06E Android gating, or U28.

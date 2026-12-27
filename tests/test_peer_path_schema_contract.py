@@ -1,0 +1,118 @@
+"""Peer×Path SQLite schema integrity and migration contract tests."""
+import os
+import sqlite3
+import tempfile
+import unittest
+
+import lan_p2p_core
+
+
+IDENTITY_DDL = """CREATE TABLE lan_peers (
+    receiver_scope TEXT NOT NULL,
+    peer_id TEXT NOT NULL,
+    peer_type TEXT NOT NULL DEFAULT 'unknown',
+    service_id TEXT NOT NULL DEFAULT '',
+    protocol_version INTEGER NOT NULL DEFAULT 2,
+    capabilities TEXT NOT NULL DEFAULT '',
+    network_scope TEXT NOT NULL DEFAULT '',
+    first_seen_at REAL NOT NULL DEFAULT 0,
+    last_seen_at REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY(peer_id, receiver_scope)
+)"""
+
+
+class PeerPathSchemaIntegrityTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.db = os.path.join(self.temp.name, "peer-path.sqlite3")
+        lan_p2p_core._PEER_ROUTE_SCHEMA_READY.discard(os.path.abspath(self.db))
+
+    def tearDown(self):
+        lan_p2p_core._PEER_ROUTE_SCHEMA_READY.discard(os.path.abspath(self.db))
+        self.temp.cleanup()
+
+    def test_version_zero_identity_columns_with_wrong_primary_key_are_rebuilt(self):
+        with sqlite3.connect(self.db) as conn:
+            conn.execute(IDENTITY_DDL)
+            conn.execute("""INSERT INTO lan_peers
+                (receiver_scope,peer_id,peer_type,service_id,protocol_version,
+                 capabilities,network_scope,first_seen_at,last_seen_at)
+                VALUES('server2','peer-a','android','svc',2,'','lan',1,2)""")
+        self.assertTrue(lan_p2p_core._ensure_peer_route_schema(self.db))
+        with sqlite3.connect(self.db) as conn:
+            info = conn.execute("PRAGMA table_info(lan_peers)").fetchall()
+            pk = tuple(row[1] for row in sorted(
+                (row for row in info if row[5]), key=lambda row: row[5]))
+            row = conn.execute(
+                "SELECT receiver_scope,peer_id FROM lan_peers").fetchone()
+        self.assertEqual(("receiver_scope", "peer_id"), pk)
+        self.assertEqual(("server2", "peer-a"), row)
+
+    def test_version_one_wrong_peer_path_primary_key_fails_closed(self):
+        self.assertTrue(lan_p2p_core._ensure_peer_route_schema(self.db))
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("DROP TABLE lan_peer_routes")
+            conn.execute("""CREATE TABLE lan_peer_routes (
+                receiver_scope TEXT NOT NULL, peer_id TEXT NOT NULL,
+                path_fingerprint TEXT NOT NULL, interface_name TEXT NOT NULL,
+                interface_index INTEGER NOT NULL, local_address TEXT NOT NULL,
+                prefix_length INTEGER NOT NULL, endpoint_ip TEXT NOT NULL,
+                endpoint_port INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'suspect'
+                    CHECK(status IN ('suspect','active','retired')),
+                last_seen_at REAL NOT NULL DEFAULT 0,
+                last_verified_at REAL NOT NULL DEFAULT 0,
+                lease_expires_at REAL NOT NULL DEFAULT 0,
+                route_version INTEGER NOT NULL DEFAULT 1 CHECK(route_version > 0),
+                PRIMARY KEY(peer_id, receiver_scope, path_fingerprint)
+            )""")
+        lan_p2p_core._PEER_ROUTE_SCHEMA_READY.discard(os.path.abspath(self.db))
+        with self.assertRaises(lan_p2p_core.LanP2PStorageError):
+            lan_p2p_core._ensure_peer_route_schema(self.db)
+
+    def test_version_one_missing_route_version_constraint_fails_closed(self):
+        self.assertTrue(lan_p2p_core._ensure_peer_route_schema(self.db))
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("DROP TABLE lan_peer_routes")
+            conn.execute("""CREATE TABLE lan_peer_routes (
+                receiver_scope TEXT NOT NULL, peer_id TEXT NOT NULL,
+                path_fingerprint TEXT NOT NULL, interface_name TEXT NOT NULL,
+                interface_index INTEGER NOT NULL, local_address TEXT NOT NULL,
+                prefix_length INTEGER NOT NULL, endpoint_ip TEXT NOT NULL,
+                endpoint_port INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'suspect'
+                    CHECK(status IN ('suspect','active','retired')),
+                last_seen_at REAL NOT NULL DEFAULT 0,
+                last_verified_at REAL NOT NULL DEFAULT 0,
+                lease_expires_at REAL NOT NULL DEFAULT 0,
+                route_version INTEGER NOT NULL DEFAULT 1,
+                PRIMARY KEY(receiver_scope, peer_id, path_fingerprint)
+            )""")
+        lan_p2p_core._PEER_ROUTE_SCHEMA_READY.discard(os.path.abspath(self.db))
+        with self.assertRaises(lan_p2p_core.LanP2PStorageError):
+            lan_p2p_core._ensure_peer_route_schema(self.db)
+
+    def test_version_one_wrong_challenge_primary_key_fails_closed(self):
+        self.assertTrue(lan_p2p_core._ensure_peer_route_schema(self.db))
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("DROP TABLE lan_peer_challenges")
+            conn.execute("""CREATE TABLE lan_peer_challenges (
+                receiver_scope TEXT NOT NULL, nonce TEXT NOT NULL,
+                expected_peer_id TEXT NOT NULL DEFAULT '',
+                expected_ip TEXT NOT NULL DEFAULT '',
+                expected_port INTEGER NOT NULL DEFAULT 0,
+                expected_path_fingerprint TEXT NOT NULL,
+                expected_interface_name TEXT NOT NULL,
+                expected_interface_index INTEGER NOT NULL,
+                expected_local_address TEXT NOT NULL,
+                expected_prefix_length INTEGER NOT NULL,
+                expires_at REAL NOT NULL,
+                PRIMARY KEY(nonce, receiver_scope)
+            )""")
+        lan_p2p_core._PEER_ROUTE_SCHEMA_READY.discard(os.path.abspath(self.db))
+        with self.assertRaises(lan_p2p_core.LanP2PStorageError):
+            lan_p2p_core._ensure_peer_route_schema(self.db)
+
+
+if __name__ == "__main__":
+    unittest.main()

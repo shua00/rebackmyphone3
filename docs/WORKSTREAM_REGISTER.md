@@ -1184,3 +1184,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **Scope exclusions:** BC-07A U39, BC-07B worker lifecycle, U08 ACK Peer-type handling and BC-08 E2E/shutdown remain separate. No U/AUDIT/PHONE/LT finding auto-closes.
 - **Authorization:** Integration only. Production remains unchanged; PR #17/#19 remain Open/Draft/Unmerged. No merge/close, deployment, install, service restart or physical-device action.
 - **Current stage:** BC-06A and BC-06B closed; BC-06C is the sole next batch. U28 remains OPEN until BC-06F and audit/field cross-map closeout.
+
+
+## BC-06C — Peer×Path schema integrity implementation (2026-12-27)
+
+- Added exact schema validation for identity-only `lan_peers`, `lan_peer_routes`, and Path-bound challenge storage. Validation checks complete column sets, ordered composite primary keys, route status/version CHECK constraints, and required index column order.
+- Version-0 migration now rebuilds an identity-only `lan_peers` table when its columns look correct but its composite primary-key order is wrong. Existing peer identity rows are preserved.
+- Malformed short-lived challenge tables are recreated during version-0 migration. For version-1 databases, malformed Peer×Path route/challenge layouts fail closed; route rows are not dropped or silently rebuilt.
+- Required route indexes are restored if absent and validated before schema version use. Existing index names with incorrect definitions fail closed.
+- Added focused regression tests for wrong identity PK, wrong route PK, missing route-version constraint, and wrong challenge PK.
+- Scope is migration/schema only: no wire protocol, dispatch, worker, socket, timer, polling, scan, listener or lock behavior changed. No device-energy claim.
+- Pending: execute the new schema contract tests and complete Integration Actions on the exact resulting SHA. BC-06C remains OPEN until all route lifecycle/tombstone invariants and tests are closed.

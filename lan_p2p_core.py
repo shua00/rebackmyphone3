@@ -140,6 +140,76 @@ def _safe_close(conn):
 
 
 
+
+def _sqlite_table_columns(conn, table_name):
+    """Return declared columns for a fixed internal table name."""
+    return tuple(row[1] for row in conn.execute(
+        "PRAGMA table_info(" + str(table_name) + ")"))
+
+
+def _sqlite_primary_key(conn, table_name):
+    """Return primary-key columns in their declared ordinal order."""
+    rows = conn.execute(
+        "PRAGMA table_info(" + str(table_name) + ")").fetchall()
+    return tuple(row[1] for row in sorted(
+        (row for row in rows if int(row[5]) > 0), key=lambda row: int(row[5])))
+
+
+def _validate_peer_route_schema_layout(conn, identity_columns):
+    """Fail closed unless the versioned Peer×Path tables have exact keys and guards."""
+    expected_identity = set(identity_columns)
+    expected_routes = {
+        "receiver_scope", "peer_id", "path_fingerprint", "interface_name",
+        "interface_index", "local_address", "prefix_length", "endpoint_ip",
+        "endpoint_port", "status", "last_seen_at", "last_verified_at",
+        "lease_expires_at", "route_version",
+    }
+    expected_challenges = {
+        "receiver_scope", "nonce", "expected_peer_id", "expected_ip",
+        "expected_port", "expected_path_fingerprint", "expected_interface_name",
+        "expected_interface_index", "expected_local_address",
+        "expected_prefix_length", "expires_at",
+    }
+    if set(_sqlite_table_columns(conn, "lan_peers")) != expected_identity:
+        raise LanP2PStorageError("lan_peers columns do not match identity-only schema")
+    if _sqlite_primary_key(conn, "lan_peers") != ("receiver_scope", "peer_id"):
+        raise LanP2PStorageError("lan_peers primary key is not (receiver_scope, peer_id)")
+    if set(_sqlite_table_columns(conn, "lan_peer_routes")) != expected_routes:
+        raise LanP2PStorageError("lan_peer_routes columns do not match Peer×Path schema")
+    if _sqlite_primary_key(conn, "lan_peer_routes") != (
+            "receiver_scope", "peer_id", "path_fingerprint"):
+        raise LanP2PStorageError("lan_peer_routes primary key is not Peer×Path")
+    if set(_sqlite_table_columns(conn, "lan_peer_challenges")) != expected_challenges:
+        raise LanP2PStorageError("lan_peer_challenges columns do not match Path-bound schema")
+    if _sqlite_primary_key(conn, "lan_peer_challenges") != ("receiver_scope", "nonce"):
+        raise LanP2PStorageError("lan_peer_challenges primary key is invalid")
+
+    route_sql_row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='lan_peer_routes'"
+    ).fetchone()
+    route_sql = "".join(str(route_sql_row[0] or "").lower().split()) if route_sql_row else ""
+    if ("check(statusin('suspect','active','retired'))" not in route_sql
+            or "check(route_version>0)" not in route_sql):
+        raise LanP2PStorageError("lan_peer_routes is missing status/version constraints")
+
+    expected_indexes = {
+        "idx_lan_peer_routes_active": (
+            "receiver_scope", "status", "lease_expires_at", "last_verified_at"),
+        "idx_lan_peer_routes_peer": (
+            "receiver_scope", "peer_id", "status", "last_seen_at"),
+    }
+    for index_name, expected_columns in expected_indexes.items():
+        index_row = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
+            (index_name,)).fetchone()
+        if index_row is None:
+            raise LanP2PStorageError("missing Peer×Path index: " + index_name)
+        actual_columns = tuple(row[2] for row in conn.execute(
+            "PRAGMA index_info(" + index_name + ")"))
+        if actual_columns != expected_columns:
+            raise LanP2PStorageError("invalid Peer×Path index: " + index_name)
+
+
 def _ensure_peer_route_schema(db_path):
     """Atomically migrate legacy Peer rows to identity-only + Peer×Path route storage."""
     if not db_path:
@@ -183,7 +253,9 @@ def _ensure_peer_route_schema(db_path):
                     old_columns = {row[1] for row in conn.execute("PRAGMA table_info(lan_peers)")}
                     if not {"receiver_scope", "peer_id"}.issubset(old_columns):
                         raise LanP2PStorageError("legacy lan_peers table has no durable identity key")
-                    if route_columns.intersection(old_columns) or set(identity_columns) != old_columns:
+                    if (route_columns.intersection(old_columns)
+                            or set(identity_columns) != old_columns
+                            or _sqlite_primary_key(conn, "lan_peers") != ("receiver_scope", "peer_id")):
                         conn.execute("DROP TABLE IF EXISTS lan_peers_identity_new")
                         conn.execute("""CREATE TABLE lan_peers_identity_new (
                             receiver_scope TEXT NOT NULL,
@@ -257,8 +329,15 @@ def _ensure_peer_route_schema(db_path):
                     challenge_columns = {
                         row[1] for row in conn.execute("PRAGMA table_info(lan_peer_challenges)")
                     }
-                    if "expected_path_fingerprint" not in challenge_columns:
+                    if (set(challenge_columns) != {
+                            "receiver_scope", "nonce", "expected_peer_id", "expected_ip",
+                            "expected_port", "expected_path_fingerprint", "expected_interface_name",
+                            "expected_interface_index", "expected_local_address",
+                            "expected_prefix_length", "expires_at"}
+                            or _sqlite_primary_key(conn, "lan_peer_challenges")
+                            != ("receiver_scope", "nonce")):
                         # Challenges are short-lived authorization tokens, not business data.
+                        # Recreate malformed/legacy leases rather than risk reusing a weak token.
                         conn.execute("DROP TABLE lan_peer_challenges")
                 conn.execute("""CREATE TABLE IF NOT EXISTS lan_peer_challenges (
                     receiver_scope TEXT NOT NULL,
@@ -327,6 +406,13 @@ def _ensure_peer_route_schema(db_path):
                         if column not in target_columns:
                             conn.execute("ALTER TABLE lan_outbox_targets ADD COLUMN " +
                                          column + " " + declaration)
+            # Indexes are part of the bounded query contract; restore absent indexes
+            # before validating the complete versioned layout.
+            conn.execute("""CREATE INDEX IF NOT EXISTS idx_lan_peer_routes_active
+                ON lan_peer_routes(receiver_scope,status,lease_expires_at,last_verified_at)""")
+            conn.execute("""CREATE INDEX IF NOT EXISTS idx_lan_peer_routes_peer
+                ON lan_peer_routes(receiver_scope,peer_id,status,last_seen_at)""")
+            _validate_peer_route_schema_layout(conn, identity_columns)
             conn.commit()
             _PEER_ROUTE_SCHEMA_READY.add(key)
             return True
