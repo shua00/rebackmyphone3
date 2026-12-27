@@ -798,3 +798,15 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - **停止条件：** remount -R 或 reboot 后 ADB 不恢复、第二阶段 remount/写入失败、RRO/feature 不加载、EthernetService/eth1 Network 不出现、或 eth0/wlan0 受影响，均停止，不继续 UDP。
 - **状态：** E2_KERNEL_ETH1_PRESENT / API30_FEATURES_ABSENT / STATIC_RRO_BUILD_VERIFIED / ADB_REMOUNT_R_BOUNDED_REBOOT_PENDING / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
 - **范围/能耗：** disposable API30 AVD/CI only；无 app/runtime/Production/E4/真机/Armbian/部署改动；无 Guest/手机常驻 timer/polling/scan/listener 或能耗测量。
+
+
+### 15.18 Run 17：remount -R 已完成 OverlayFS 配置并触发 reboot，但 ADB 断连返回码使脚本提前退出（2026-12-27）
+
+- **Run：** #52125388692，run_number 17，tested SHA ddf36ffc0bbf94779148301d2d8e34f4c7ed416a，最终 completed/failure；Job #161179634340；artifact #17982795838（19,373 bytes，SHA256 78128013ec8e51d5fead5e0a66648baff6cf15ac325e714f3f0871b9c784f4ef）。
+- Host TAP/namespace、API30 system image、Debug/instrumentation APK、双 AVD 启动均成功。static RRO build/sign 已完成。
+- Guest 端 adb root 成功；adb remount -R 输出 Disabling verity for /system、Using overlayfs for system/vendor/product/system_ext、Successfully setup overlayfs、rebooting device。随后 ADB 命令以 exit 255 返回；bash set -e 立即终止步骤，没有执行后续 wait-for-device、root/wait_boot、写入 RRO/feature XML 或 reboot 后验证。
+- **判断：** 与 Run16 不同，Run17 已执行到 remount -R 主动触发 reboot；255 是 reboot 断开 transport 时 adb 客户端的返回，不应直接当作 remount 前置失败。但不能仅凭输出认定 Guest 已重新启动，必须以 wait-for-device + wait_boot 验证。
+- **修正：** commit 40dcb7f2d9291570ef51c6e40b15656912e317a3 捕获 remount -R 的输出和退出码；仅当日志明确包含 rebooting device 时容忍非零退出，然后仍强制等待设备重连并通过 wait_boot；若无该标记则 fail closed。
+- **Run18：** #52127650712，tested SHA 40dcb7f2d9291570ef51c6e40b15656912e317a3，记录时 queued。等待终态与 artifact。
+- **状态：** E2_KERNEL_ETH1_PRESENT / STATIC_RRO_BUILD_VERIFIED / REMOUNT_R_CONFIGURED_OVERLAYFS / REBOOT_RECONNECT_NOT_YET_VERIFIED / ETHERNET_SERVICE_NOT_STARTED / NETWORK_BINDING_NOT_TESTED。
+- **范围/能耗：** 仅 disposable CI AVD；无 app/runtime/Production/E4 改动，无 APK 常驻任务、polling、scan、listener 或能耗测量；无真机/Armbian/部署。
