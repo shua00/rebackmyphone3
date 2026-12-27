@@ -72,6 +72,9 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+          # The hosted runner may keep the existing static node's 0660 mode
+          # after the udev trigger; apply the intended rule to the live node.
+          if [[ -e /dev/kvm ]]; then sudo chmod 0666 /dev/kvm; fi
           if [[ ! -e /dev/kvm || ! -r /dev/kvm || ! -w /dev/kvm ]]; then
             echo "::error::KVM device is unavailable or not accessible; refusing to enter an emulator ADB boot-poll loop."
             ls -l /dev/kvm 2>&1 || true
