@@ -266,3 +266,97 @@ Resource/energy:
 ## BC-06C implementation note — schema fail-closed boundary (2026-12-27)
 
 The Integration implementation now validates the complete Peer×Path schema layout before accepting a cold-start schema: identity-only Peer columns and ordered `(receiver_scope, peer_id)` primary key; route columns and ordered `(receiver_scope, peer_id, path_fingerprint)` primary key; Path-bound challenge columns and ordered `(receiver_scope, nonce)` primary key; route status and positive route-version CHECK constraints; and the two required route indexes with exact column order. A version-0 `lan_peers` table with the correct columns but an incorrect primary-key order is rebuilt while preserving identity rows. A version-1 database with a malformed route or challenge layout fails closed rather than dropping route authority. Short-lived malformed challenges may be recreated only during version-0 migration. This is a schema-integrity slice of BC-06C, not closure of route lifecycle/tombstone semantics, BC-06D recovery dispatch, BC-06E Android gating, or U28.
+
+## 13. G0/G1 cross-module contract calibration — 2026-12-27
+
+**Review identity:** ARCH-G0G1-20261227-01  
+**Decision:** DEC-20261227-001  
+**Code baseline:** Integration runtime source at 2489db78f2279d075d5f8b7f24f8a0b2198b774c; Integration HEAD 1fb163366553e043191bcc1a0158127de7f1f7c1 adds only the G0/G1 register pointer.  
+**Review status:** contract calibration recorded; implementation not started by this note.
+
+### 13.1 Android exact RouteBinding and Path Write Gate
+
+The current LanChatPathDatagramSender accepts only LanChatDispatchContext and packet. LanChatDispatchContext.dispatch() checks Service Epoch, PathVersion, ResourceOwner, Path Lifecycle and current Listener Lease, but does not check the intended Peer×Path RouteBinding. RouteBinding.pathVersion already exposes the corresponding LanPathVersion; no second Path identity map is required.
+
+The BC-06E final send contract is:
+
+1. The target send carries the exact captured RouteBinding plus intended peer identity; the packet destination must equal binding.route.endpoint.
+2. binding.pathVersion must equal the dispatch context PathVersion; binding.listener must be the exact Registry Listener held by the context Lease; socket, path fingerprint and listener generation must agree.
+3. Immediately before socket.send(), while the existing LanDispatchGate Path Read Gate is held, verify that the exact binding object is still current, outbound-eligible, not dispatch-suppressed, and elapsedRealtime() < route.expiresAtMs.
+4. Do not replace the existing Path Gate, add a second gate, perform SQLite/network work, encode packets, wait or log heavily inside it.
+5. Route authorization mutations must use the same Path Write Gate: authenticated recordVerifiedPeer() publication and recordDispatchFailure() suppression. The current production call sites in TrackingService.java around lines 9435 and 8682 are outside that gate. Listener registration/removal and Path retirement are already performed under the Path Write Gate in their lifecycle paths.
+6. Lock order is Path Gate → Registry monitor. Never acquire the Path Gate while holding the Registry monitor. Existing Registry synchronized methods may remain the short in-memory serialization mechanism inside the Path Gate.
+7. getFreshPeerRouteBinding(s) becomes side-effect-free: expired or stale bindings are omitted, not deleted during a read. Any memory pruning is an explicit bounded mutation under the relevant Path Write Gate; no cleanup timer or worker is added.
+
+isCurrentBinding() / isDispatchEligible() currently do not independently reject an expired route. The final guard must include the lease deadline, rather than relying on an earlier “fresh route” query. Path-A → Path-B remains the real production failure chain; Path B must be freshly captured and independently verified.
+
+### 13.2 Python fixed-target egress: use the existing token fields and one final path-bound API
+
+The current target schema already contains last_attempt_path_fingerprint, last_attempt_route_version, last_sent_path_fingerprint, and last_sent_route_version. The route-aware loaders (load_pending_outgoing_for_peer(), load_outgoing_fragment_targets_for_peer(), and load_pending_fixed_targets()) already return Path fingerprint, route version and local interface metadata. These are currently only candidate data: service wrappers discard the token and pass endpoint tuples to sendto() helpers. Do not add duplicate token columns.
+
+The complete audit scope is every fixed-target send in all three services:
+
+- initial short-message fixed-target sends through send_outbox_to_active_peers();
+- initial long-message sends through send_outgoing_fragment_window();
+- short and long pending recovery in _resume_pending_v2_for_peer();
+- ACK-driven fragment continuation and completion probes in _advance_v2_fragment_windows();
+- all legacy/helper call sites, including the shared send_outbox_to_active_peers() implementation.
+
+The shared helper currently documents that it can send a persisted endpoint even when its route is suspect or expired. All three service wrappers call it. The fragment continuation wrappers can substitute fallback_addr when the route endpoint is missing. Both are forbidden as fixed-target authorization. A missing/stale route means no unicast; obtain a fresh independently verified route or wait for a later event.
+
+One final dispatch contract must consume the immutable candidate token and, under SQLite write serialization, recheck exact (receiver_scope, peer_id, path_fingerprint, route_version), interface name/index/local address/prefix, endpoint, active status, verified timestamp, lease, target ACK/terminal state, retry eligibility and current fragment bitmap. The actual UDP egress must call the existing send_datagram_on_path() adapter with that exact local Path. There is no fallback to ordinary sendto() after a Path-bound failure.
+
+Discovery broadcast is a separate bounded operation, not fixed-target unicast authorization. However, send_discovery_broadcast_with_retries() and send_discovery_fragment_window() currently send endpoint tuples with ordinary sendto(). The discovery destination model must retain the selected local IPv4InterfacePath and use the existing Path-bound send adapter for each explicit interface broadcast. No Peer Route token is required for broadcast, and a broadcast ACK must not become a unicast route.
+
+### 13.3 ACK ingress provenance is distinct from local successful-send evidence
+
+record_outgoing_fragment_ack() currently writes ACK source endpoint into last_endpoint and last_sent_endpoint; the first unknown-recipient discovery ACK also inserts a target row with last_sent_endpoint set to the ACK source. outgoing_ack_endpoint_matches() compares only the endpoint string and does not accept ingress Path metadata.
+
+Contract:
+
+- last_sent_endpoint, last_sent_path_fingerprint and last_sent_route_version are written only by the local successful fixed-target send operation, after the OS accepts the datagram.
+- ACK processing writes separate ACK-ingress provenance (endpoint and local ingress Path metadata) and the ACK bitmap/time. It never mutates successful-send provenance or retry-attempt provenance.
+- For a known fixed target, ACK validation matches the sender endpoint and ingress Path to the recorded successful egress evidence. The stored route version identifies which local route token authorized that send; an ACK for an already-sent datagram is historical evidence and must not require the current route to remain active.
+- Preserve the bounded first-discovery exception: an authenticated ACK may admit an unknown recipient only while that message's initial discovery window is open and only for the first eight fragments. Store that admission/ingress evidence distinctly from a local unicast send. It must not authorize later fixed-target sends.
+- last_attempt_endpoint / attempt Path token remain attempt facts; ACK source must not rewrite them.
+
+The exact minimal ACK-ingress columns or reuse of an existing non-authoritative field is to be chosen during BC-06D call-site implementation, after the handler's discovery-vs-fixed-target branches are traced. Do not create a second Peer/Route registry.
+
+### 13.4 SQLite authorization transaction: retain the approved bounded-flight contract
+
+BC-06A §5.2 already permits the final authorization transaction to cover either one datagram or one bounded flight of at most eight fragments. The current calibrated baseline is to retain one bounded transaction per fixed-target flight (maximum eight datagrams), not to silently change the contract to one transaction per fragment.
+
+Inside BEGIN IMMEDIATE:
+
+1. Recheck the exact Route token, endpoint, Path metadata, active/verified/unexpired lease, target state, retry/backoff and latest ACK bitmap.
+2. Consume at most one retry attempt for the flight (ACK-driven continuation still does not consume a new retry attempt).
+3. Send no more than the already-built missing fragments in the current eight-fragment window, each through send_datagram_on_path() on the same captured Path.
+4. Record successful-send provenance only for datagrams whose OS send succeeds. If a send fails, retain the consumed attempt and all earlier successful-send facts; do not claim success for the failed datagram and do not fall back to sendto().
+5. Commit before releasing the authorization boundary. A storage/commit failure after a datagram escaped is fail-closed for ACK evidence; durable message/fragment identity preserves at-least-once replay behavior.
+
+Packet encoding, interface enumeration, sleeps, retry delays and unbounded work remain outside the transaction. ACK and route writers may wait behind the bounded flight, so BC-06D tests must record maximum and percentile write-lock hold time, ACK persistence wait, route-update wait, partial-flight failure and datagram counts on Windows and Linux. If measured lock/ACK latency is unacceptable, changing to per-datagram transactions requires a separate explicit contract revision; it is not assumed here.
+
+### 13.5 BC-06C schema and route-lifecycle completion gaps
+
+The four current test_peer_path_schema_contract.py tests cover wrong identity/route/challenge primary-key order and missing route-version CHECK. The current validator checks table column sets, ordered primary keys, route status/version CHECK text and required index column order, but does not yet assert every column's NOT NULL property or reject unexpected UNIQUE/partial indexes. The target Path-token columns are not part of _validate_peer_route_schema_layout() validation.
+
+Before BC-06C closes, add focused tests for:
+- all identity/route/challenge/target Path-token NOT NULL and default contracts;
+- required indexes' exact columns, uniqueness and partial-index flags;
+- schema-version/table-layout mismatch and future schema version;
+- migration failure after partial DDL/data copy: old business rows, old schema version and in-process ready cache remain consistent after rollback/retry;
+- preservation of Outbox, target ACK/attempt/backoff/fragment bitmap, Inbox/deduplication and unrelated service data;
+- route version monotonicity for first observation, changed binding, challenge success and A→B→A; ordinary same-binding observation must not extend a lease;
+- no legacy endpoint migration into an active route.
+
+Do not add a migration framework. Keep the current single atomic schema gate and fail closed on malformed versioned state. Do not add route-retirement polling or infer local Path disappearance without a reliable event source; expired leases are immediately ineligible at final send even if their historical row remains.
+
+### 13.6 Test and resource acceptance
+
+BC-06D/E/F must exercise real service entry points, not only helpers. Required coverage includes all three services' short/long initial sends, recovery and continuation; route mutation racing final send; lease expiry after snapshot; endpoint/path/version mismatch; Path A failure followed only by a fresh Path B; ACK arriving during a bounded flight; discovery ACK admission versus fixed-target ACK validation; Windows WSA and Linux IP_PKTINFO source-path behavior; SQLite failure and partial-flight behavior.
+
+No new polling, interface scan, worker, timer, socket, lock or multicast/wake lock is authorized by this calibration. Existing per-datagram interface enumeration is active-burst CPU cost; the one-second recovery Event wait remains BC-07B idle-wakeup work. No CPU/battery measurement is claimed.
+
+### 13.7 Current verification boundary
+
+The code baseline 2489db78f2279d075d5f8b7f24f8a0b2198b774c remains associated with Run #4749 / 52035518822: Python 673 tests with 23 failures, 15 errors and 1 skipped; the failure set matched Run #4748. Other applicable jobs completed successfully. This calibration ran no tests or CI and does not alter that evidence. BC-06C remains OPEN; BC-06D/E/F remain not implemented/closed.

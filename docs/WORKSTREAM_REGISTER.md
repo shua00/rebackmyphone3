@@ -1208,3 +1208,15 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **Resource boundaries:** Python per-packet interface enumeration is active-burst cost; 1-second recovery worker waits remain BC-07B. No new runtime resources or energy claim.
 - **BC-06C:** schema implementation slice at current HEAD remains OPEN; do not call it complete. The G0/G1 audit did not run tests/CI and does not change the Run #4749 failure evidence. Resume only after the BC-06 contract reconciliation is recorded.
 - **No side effects:** no runtime/test/workflow/schema changes, CI trigger, PR action, Production promotion, APK installation, service restart or physical-device operation in this audit.
+
+## 1314. BC-06 cross-module contract calibration（2026-12-27）
+
+- Decision/Audit: DEC-20261227-001 / ARCH-G0G1-20261227-01; Production governance event GOV-2026-12-27-02.
+- Code baseline: 2489db78f2279d075d5f8b7f24f8a0b2198b774c; current Integration HEAD 1fb163366553e043191bcc1a0158127de7f1f7c1 is documentation-only after that code baseline.
+- Detailed contract: docs/repair-reviews/DEVICE_FINDER_PEER_PATH_RECOVERY_ARCHITECTURE_20261227.md §13.
+- Android exact RouteBinding, including expiry, must be checked inside existing Path Gate; route publication and dispatch suppression must use the same Path Write Gate; ordinary Registry reads must not mutate.
+- Python all fixed-target initial/recovery/continuation sends across server2/rescue2/chat must consume current route token and use path-bound send. Existing four target Path-token columns are reused; endpoint-only helper and fallback_addr are not authorization. Explicit discovery broadcasts also use local Path-bound egress but remain outside fixed-target Route auth.
+- ACK ingress facts must not overwrite successful-send provenance; first-discovery ACK admission remains bounded to the open initial window/first eight fragments.
+- Keep the BC-06A bounded max-eight-fragment BEGIN IMMEDIATE transaction baseline; measure lock/ACK latency. Do not silently switch to per-datagram transactions.
+- BC-06C validator/tests need NOT NULL, index uniqueness/partial flags, target token schema, migration rollback/cache and business-row preservation coverage. No migration framework or inferred retirement polling.
+- Run #4749 failure evidence unchanged; no tests/CI/AVD/device run in this calibration. BC-06C remains OPEN.
