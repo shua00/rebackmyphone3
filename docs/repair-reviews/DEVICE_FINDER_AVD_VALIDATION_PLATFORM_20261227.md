@@ -2,11 +2,11 @@
 
 - **记录日期：** 2026-12-27
 - **资产 ID：** `AVD-PLATFORM-001`
-- **状态：** `DESIGN_BASELINED / IMPLEMENTATION_NOT_STARTED`
+- **状态：** `DESIGN_BASELINED / PHASE_C_CI_VERIFIED / PHASE_E_E1_DIAGNOSTIC_ADDED`
 - **权威实现分支：** `integration/device-finder-mainline`
 - **治理映射：** Production `feature/lan-p2p-v2-only` 仅记录 Integration 资产与状态，不表示 Production 已同步。
 - **范围：** Android Virtual Device (AVD) 自动化验收平台、场景模块、执行选择、诊断和证据管理。
-- **非目标：** 本文不授权 Production runtime、应用测试代码、CI workflow、APK、部署、设备或服务变更。
+- **授权边界（2026-12-27）：** 已获准仅在 Integration 上执行 Phase E 的验收测试、AVD workflow 与治理文档工作；不包含 Production runtime、生产分支写入、PR merge、APK 安装、部署、服务重启或真机/Armbian操作。
 
 ## 1. 目的与核心决策
 
@@ -253,11 +253,13 @@ AVD 本身不是手机 idle 功耗测量工具。对生产代码的验收仍需�
 **退出：** 至少两个不同场景复用同一支撑实现；known-bad 与正常场景均能验证；cleanup失败可检测。
 
 ### Phase E — G1/G2 Coverage Expansion
-- 补真实应用 Peer discovery/authentication/Peer×Path route binding 验收；
-- 补 Path A→B 真实调用链、Lease revoke、ACK迟到/重复/错误 ingress 和多网络切换；
-- 对每项明确 AVD 可模拟的事实及真机残余风险。
+- 先审计现有 E4：G1 已从空 Peer/Route 状态经真实广播发现、challenge `peer.ack` 身份/端点/Listener Lease 校验、Path Gate 下的 Peer×Path RouteBinding 提交，再完成消息/分片 ACK 与 Inbox 持久化；`skipRouteBinding=true` 仅阻止 Harness 在角色配置阶段预置路由，不代表自然发现后绕过生产 RouteBinding。
+- 保留已有 N4 ACK ingress 捕获后 Lease 撤销竞态、N5 空状态自然发现/收件人授权门禁、N6 分片/进程恢复场景，以及 Robolectric 真实 Service send-entry Path A→B 测试；不得重复实现或以直接调用 fallback helper 替代生产入口。
+- 先完成 E1 AVD 双 Network 可行性判定：必须证明两个不同 Android `Network` 对象、独立接口地址/路由和各自绑定 Socket 的有效性；重复 IP、同一 Network 的多个 Socket、逻辑 Path 标签均不算多路径。
+- 只有 E1 通过，才建立 E2 双 AVD 真实 Path A→B / 跨路径 ACK 验收；若当前 Emulator 无法提供独立路径，保留现有单路径 AVD + Path A→B Robolectric 证据，并把真实多路径留给专门网络仿真或 OEM 真机验收。
+- 对每项明确 AVD 可模拟的事实、生产 Listener owner 边界、资源清理和真机残余风险。
 
-**退出：** 生产调用链、失败路径、持久化结果和资源生命周期均有可追溯测试证据；不以 helper 直接调用替代真实入口。
+**退出：** 生产调用链、失败路径、持久化结果和资源生命周期均有可追溯测试证据；多路径结论必须由真实独立 Android Network 证据支持，不以 helper 直接调用或重复接口冒充真实路径。
 
 ### Phase F — G3 Matrix & Regression Policy
 - 修复并通过 U01 ART API30/API35；
@@ -269,12 +271,13 @@ AVD 本身不是手机 idle 功耗测量工具。对生产代码的验收仍需�
 ## 10. 当前状态、未完成项与授权边界
 
 - **设计：** 已建立本平台资产盘点、架构边界和 Phase A–F 计划；Phase A、Phase B 静态审计完成。
-- **现有工具：** E4 dual-AVD workflow、G0、G1、N1/N2、process/SQLite isolation、U01 ART 场景已完成 Phase B 静态复用边界审计；详细结论见 §12。
-- **ART：** U01 Run `#52090413360` 历史失败，保持 OPEN；不能登记为 API 30/API 35 通过。
-- **完整 LAN-P2P：** Peer discovery/authentication/Peer×Path route binding 仍需补齐 AVD 端到端证据；Path A→B/Lease/ACK race 的双 AVD 场景尚未全部建立。
-- **OEM/现场：** STA+AP、VPN、多接口、漫游、OEM电源策略、真实无线和三设备互通必须另做真机验收。
+- **现有工具：** Phase A/B 静态审计、Phase C profile/触发映射与 CI 验证均完成；E4 G0/G1/N1/N2、U01 ART API30/API35、720 Android unit tests 的最终证据见 §14.5。
+- **G1 证据：** 自然发现、认证 `peer.ack`、Peer×Path RouteBinding 提交及 ACK/Inbox 持久化已经纳入 G1 真实双 AVD 流程；仍受单 Wi-Fi Network、Sender 测试自有 ACK ingress Socket 等 Harness 边界约束，不等于双 Network 或双端完整生产启动拓扑。
+- **G2 证据：** N4/N5/N6 已包含在 G1 场景内部；真实 Service send-entry Path A→B 与 ACK/Lease 负向边界已有 Robolectric/单元级覆盖，但尚无真实双 Network AVD Path A→B。
+- **ART：** U01 Run `#52106613462` API30/API35 均通过，每个 API 3/3 测试；AGP UTP compatibility flag 将在 AGP 9 升级前重新评估。
+- **OEM/现场：** STA+AP、VPN、多接口、漫游、OEM电源策略、真实无线和三设备互通仍需专门真机验收。
 - **能耗：** idle CPU/wakeup/battery/active-burst 测量尚未建立；AVD 不能替代功耗仪器或真机测量。
-- **授权：** 本文是设计和资产治理记录，不授权 runtime/test/workflow/build/schema 变更，不授权 PR merge、部署、APK安装、服务重启、Armbian或物理设备操作。
+- **授权：** Phase E 当前仅授权 Integration 上 AVD workflow 诊断/验收测试和相关治理文档；本批不修改 Production runtime/生产分支，不执行 PR merge、部署、APK安装、服务重启、Armbian或物理设备操作。
 
 ## 11. 复核触发条件
 
@@ -301,7 +304,7 @@ AVD 本身不是手机 idle 功耗测量工具。对生产代码的验收仍需�
 | Guest network snapshot / route / socket / connectivity diagnostics | E4 workflow 的 `capture_network_state` 等函数 | **候选共享诊断能力** | 保留 bounded timeout 和诊断不完整标记；将诊断采集与断言分开，避免把诊断失败误作产品失败 |
 | phase timing / artifact summary | E4 workflow | **低耦合平台能力** | 可形成统一结果字段；不先建独立报告服务 |
 | G0 UDP topology smoke | E4 workflow 单独调用 `E4DualAvdUdpTopologySmokeTest#directGuestToGuestUdpEcho` | **场景模块已存在** | 保留 Guest sender/receiver role 和 nonce 参数；由 profile 选择调用 |
-| G1 production delivery | E4 workflow 调用 `E4DualAvdProductionDeliveryTest#productionLongMessageDeliveryAcrossIndependentAvds` | **场景模块已存在，但证据边界受限** | 保留真实 TrackingService/UDP/fragment/ACK 测试；单独登记 `skipRouteBinding=true` 限制 |
+| G1 production delivery | E4 workflow 调用 `E4DualAvdProductionDeliveryTest#productionLongMessageDeliveryAcrossIndependentAvds` | **自然发现与单路径 Peer×Path 授权已在场景内验证** | `skipRouteBinding=true` 只清空既有发现状态并跳过 Harness 预置；后续 N5 通过真实广播 `peer.ack` 校验和 Path Gate 提交 RouteBinding。仍不证明双 Network 或双端完整生产 Listener 启动拓扑 |
 | N1 Wi-Fi loss/recovery | E4 workflow 调用 `E4NetworkSwitchIntegrationTest#wifiLossAndRecoveryAdvanceProductionNetworkAndPathLifecycle` | **场景模块已存在** | 作为 network/recovery profile 插件入口 |
 | N2 callback burst | E4 workflow 调用 `E4NetworkSwitchIntegrationTest#wifiCallbackBurstsKeepListenerStateBounded` | **场景模块已存在** | 与 N1 可单独选择，也可由 network/full profile 组合 |
 | Process/SQLite isolation | `E4IndependentProcessIsolationTest` | **独立场景，不属于当前 E4 dual-AVD workflow 顺序** | 保留单 AVD、多 Linux process 的证据定位；不能标记为双 Guest 网络验收 |
@@ -387,7 +390,8 @@ AVD 本身不是手机 idle 功耗测量工具。对生产代码的验收仍需�
 ### 13.3 状态与证据边界
 
 - 当前实现状态：IMPLEMENTED / CI_VERIFIED（Integration SHA `48de1240eec81edbe5c52e71f1bc73d5b7d696ca`；最终验证见 §14.5）。
-- E4 的 G1 skipRouteBinding=true 证据限制不变；profile 选择不改变测试语义，也不把 G1 升格为完整 Peer×Path 授权链证明。
+- E4 的 G1 `skipRouteBinding=true` 是 Harness 角色配置阶段“不预置 RouteBinding”的开关；G1 内部 N5 从空状态执行自然发现，真实校验 `peer.ack` 并通过 Path Gate 提交 Peer×Path RouteBinding。因此 G1 已证明单 Wi-Fi 路径上的发现/认证/授权链，而不是完整双 Network 路径。
+- G1 Receiver 使用真实生产 Listener；Sender ACK ingress 仍由 Debug Harness 自有 Socket 承担。此拓扑边界不应被描述为双端均由完整生产启动流程建立 Listener。
 - network profile 仍只验证 AVD 可模拟的 Wi-Fi Network/Listener 生命周期；不证明 OEM STA+AP、VPN、多接口、漫游或真实射频行为。
 - AVD profile 是 CI active workload，不改变生产 Android idle 能耗；近零能耗仍须通过生产源码资源生命周期审计与真机 idle/active 测量验证。
 - Phase C 未抽取共享 harness，未改生产 runtime、协议源码、Instrumentation test source 或数据库 schema。为 U01 codec-only ART 测试增加了 test-build-only BootReceiver manifest placeholder（默认仍 enabled，仅 U01 显式关闭），并在 U01 命令中关闭 AGP Unified Test Platform；普通 debug/release/E4 构建默认 BootReceiver 仍启用。
@@ -435,5 +439,30 @@ AVD 本身不是手机 idle 功耗测量工具。对生产代码的验收仍需�
 - **E4 full profile:** Run `52106613365` SUCCESS. G0 direct Guest-to-Guest UDP topology, G1 production TrackingService long-message delivery/durable ACK, N1 Wi-Fi loss/recovery, and N2 NetworkCallback burst all report `passed`. Diagnostic/timing artifact `17975810265`; measured phases include AVD boot/guest ready 49.180 s, guest network/route ready 18.043 s, G0 4.195 s, G1 production sender delivery/durable ACK 22.278 s, N1 6.976 s, N2 30.371 s. These are CI wall-clock timings, not phone energy measurements.
 - **Build/regression:** Run `52106613405` SUCCESS. The final unit-test artifact `17975251222` contains 105 XML files totaling 720 tests, failures=0, errors=0, skipped=0. E4 dual-AVD direct UDP topology smoke, Debug process/SQLite isolation, Python, Windows socket binding, RS/CH packages, BC-06D concurrency, Rescue2 reference model, and three-node simulator jobs all pass.
 - **Transient unit-test failure follow-up:** the prior Run `52105533333` initially had one Robolectric failure in `TrackingServiceAuthenticatedAckUdpIntegrationTest.longFragmentMessageArrivesThroughRealUdpIngressAndCommitsInboxBeforeFinalAck` (expected `chat.fragment.ack`, observed `chat.ack`). Re-running only the failed Build job without source changes passed; artifact `17975560150` also contains 720 tests, 0 failures/errors/skips. Do not weaken the assertion; retain it as a flake/watch item and investigate if it recurs.
-- **Scope and evidence boundary:** no Production branch code or governance files were changed, no runtime/protocol/test-source/schema changes were made in this Phase C batch, and no PR merge/deployment/APK installation/real-device operation occurred. E4 G1 retains its `skipRouteBinding` limitation and therefore does not prove the complete Peer discovery/authentication/Peer×Path authorization chain. OEM STA+AP/VPN/multi-network/roaming, real-radio behavior, and handset idle/power measurements remain outside AVD evidence.
+- **Scope and evidence boundary:** no Production branch code or governance files were changed, no runtime/protocol/test-source/schema changes were made in Phase C, and no PR merge/deployment/APK installation/real-device operation occurred. G1's `skipRouteBinding` clears pre-seeded discovery state and suppresses Harness-side route prepopulation; the same G1 scenario then performs natural broadcast discovery, authenticates `peer.ack`, commits the exact Peer×Path RouteBinding and validates ACK/Inbox persistence. It proves that chain on one Wi-Fi path, not simultaneous multi-Network operation or complete production Listener startup on both endpoints. OEM STA+AP/VPN/multi-network/roaming, real-radio behavior, and handset idle/power measurements remain outside AVD evidence.
 - **Near-zero-energy assessment:** no production runtime behavior or idle resource lifetime changed. U01's BootReceiver suppression is confined to the codec-only test build; default app builds keep the receiver enabled. CI emulator work is host-side active workload and is not evidence of handset near-zero energy.
+
+
+## 15. Phase E：G1/G2 证据边界校准与 E1 双 Network 可行性诊断（2026-12-27）
+
+### 15.1 G1 现有证据复核
+
+- Integration E4 workflow 只执行 `E4DualAvdProductionDeliveryTest#productionLongMessageDeliveryAcrossIndependentAvds` 一个 Instrumentation 方法；该方法内部按真实 Sender/Receiver 角色执行自然发现、消息投递、ACK/持久化和进程/Lease场景。
+- Harness 的 `skipRouteBinding=true` 在 `configureSender()` / `configureReceiver()` 中先调用 `clearPeerDiscoveryState()`，并跳过 Harness 为角色配置预置 Peer RouteBinding；它不关闭 TrackingService 的自然发现/认证逻辑。
+- G1 内部 N5 从空 `lan_peers` / RouteBinding 状态开始，发送真实广播 `peer.hello`，接收端经 challenge `peer.ack` 入口完成身份、nonce、端点、Listener Lease/Generation 校验；生产 `TrackingService` 随后在 Path Write Gate 下提交 Peer×Path Registry 路由，再允许精确 `chat.ack` 增加收件人。
+- N4 在真实 ACK ingress receipt 捕获后撤销网络/Listener Lease，再验证延迟持久化权限；N6 覆盖分片 ACK、Inbox 持久化及 Receiver 进程重启恢复。以上场景属于同一 G1 Instrumentation 方法内部，不是独立 workflow profile。
+- G1 的剩余拓扑限制：当前 workflow 为避免模拟蜂窝 `eth0` 与 Wi-Fi `wlan0` 的重复/冲突地址而关闭蜂窝接口；Receiver 使用真实生产 UDP Listener，Sender ACK ingress 使用 Harness 自有 Socket。故现有 G1 证明单 Wi-Fi 路径的自然发现与授权链，不证明双 Android Network 上的 Peer×Path 或双端完整生产 Listener 拓扑。
+
+### 15.2 E1 双 Network 诊断的判定标准
+
+- 仅当同一 Guest 同时报告至少两个不同 Android `Network` 对象，且对应不同 TRANSPORT/接口、非重叠可用地址与可区分路由，并能分别绑定 UDP Socket 时，才可判为双 Network 候选。
+- 若蜂窝 `eth0` 与 Wi-Fi `wlan0` 使用同一 IPv4 地址/网段、相互覆盖路由，或关闭其中一个接口后另一个才可稳定工作，则判定当前 AVD Guest 拓扑不适合真实双路径 E2E；不得以接口数量、Network handle 数量或逻辑标签单独判通过。
+- E1 仅采集现有 E4 双 AVD在关闭蜂窝接口之前的只读快照（`ip addr`、全路由表、规则、`dumpsys connectivity`、Wi-Fi状态及移动数据状态）；不更改生产网络配置，不启用新的后台行为，不改变 G0/G1 Wi-Fi-only 拓扑。
+- 若 E1 不通过，下一步只评估可控的网络仿真器/虚拟路由方案或真机验收，不在现有 E4 workflow 中强行保留冲突接口。
+
+### 15.3 官方 Emulator 能力参考与边界
+
+- Android Emulator 文档列出 Wi-Fi（AndroidWifi，API 25+）、Cellular（API 30+）和 Ethernet（API 15+）能力，但“支持这些传输”本身不证明同一 Guest 可同时得到两条独立、可用的 LAN 路径。
+- Emulator Console 的 `network` 命令只管理 Ethernet/Cellular；移动数据可通过 GSM data state 控制。E1 必须以 Guest 运行时 NetworkCapabilities、LinkProperties、接口地址/路由和 Socket 绑定证据为准。
+- 参考：[Android Emulator networking](https://developer.android.com/studio/run/emulator-networking)、[Send emulator console commands](https://developer.android.com/studio/run/emulator-console)、[Advanced emulator networking](https://developer.android.com/studio/run/emulator-networking-advanced)。
+- 本节当前记录为诊断设计；E1 运行证据与最终判定将在 workflow 终态后追加，不提前宣称双 Network 可行或不可行。

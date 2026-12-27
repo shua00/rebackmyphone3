@@ -360,6 +360,34 @@ jobs:
           RECEIVER_SUBNET="$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]+"/24").network)' "$RECEIVER_IP")"
           test "$SENDER_SUBNET" = "$RECEIVER_SUBNET"
 
+          # Phase E E1: capture the Guest's untouched Wi-Fi + cellular state before
+          # the established Wi-Fi-only E4 isolation disables eth0. This is diagnostic
+          # evidence only; it does not change network state or relax G0/G1 assertions.
+          for serial in emulator-5554 emulator-5556; do
+            inventory="$RUNNER_TEMP/e4-gate1-$serial-pre-isolation-network.txt"
+            {
+              echo "=== E1 pre-isolation network inventory serial=$serial ==="
+              for spec in \
+                "IPv4 addresses|shell ip -o -4 addr show" \
+                "link state|shell ip -o link show" \
+                "all route tables|shell ip route show table all" \
+                "policy rules|shell ip rule show" \
+                "ConnectivityManager networks and capabilities|shell dumpsys connectivity" \
+                "Wi-Fi state|shell dumpsys wifi" \
+                "mobile data state|shell svc data state" \
+                "mobile_data setting|shell settings get global mobile_data"; do
+                label="\${spec%%|*}"
+                command="\${spec#*|}"
+                read -r -a argv <<< "$command"
+                echo "--- $label ---"
+                timeout --signal=TERM --kill-after=2s 8 "$ADB" -s "$serial" "\${argv[@]}" \
+                  || echo "DIAGNOSTIC_INCOMPLETE label=$label"
+              done
+            } > "$inventory" 2>&1
+            echo "E1 inventory captured: $inventory"
+            cat "$inventory"
+          done
+
           adb_diagnostic() {
             local serial="$1" label="$2"
             shift 2
