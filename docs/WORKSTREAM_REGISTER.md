@@ -24,7 +24,7 @@
 | WS-AUDIT | 第三方审计成果复核与 PAUSE-007 收尾 | P1 | PAUSED | 保留 U-01..U-38 成果；核实材料完整性并逐项映射当前生产代码 | PAUSED_WORK_RESUME_REGISTER.md §6/§8 |
 | WS-STAGE0 | 三服务异构独立进程 E2E | P1 | IN_PROGRESS / PARTIALLY_VERIFIED / NOT EXIT | 已有三服务独立 OS process harness；不再从零搭建。因WS-FIELD P0日志增长专项优先，Stage-0 M1暂缓 | GOVERNANCE_MASTER.md §3.64–§3.66；本文件 §17–§19；PR #14/#15/#16 |
 | WS-VALIDATION | 仿真、故障注入与测试逃逸改进 | P1 | PLANNED | 设计网络、ACK/fragment、进程编排、Android lifecycle harness | ENGINEERING_VALIDATION_STANDARD.md |
-| WS-AVD | AVD 验收平台资产化与演进 | P1 | IN_PROGRESS / DESIGN_BASELINED | Phase B：审计现有 E4/U01 workflow、Instrumentation、Debug harness 的复用边界；不先改工具 | repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md |
+| WS-AVD | AVD 验收平台资产化与演进 | P1 | IN_PROGRESS / PHASE_B_AUDIT_COMPLETE | Phase C：受控 Scenario ID/Profile、依赖展开、手动选择与 path-trigger 映射；保留默认完整 required gate | repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md §12 |
 | WS-SOURCE-AUDIT | 全源码及跨模块审计方法 | P2 | PLANNED | 固定源码 manifest，建立文件/行为双维覆盖与跨模块复核 | SOURCE_AUDIT_COVERAGE_STANDARD.md |
 | WS-THIRD-PARTY | 第三方审计制度与供应方能力矩阵 | P2 | IN_PROGRESS（制度文档阶段性完成） | 建立审计者筛选、小范围试审和成本收益评估 | THIRD_PARTY_AUDIT_STANDARD.md |
 | WS-SELF-AUDIT | 助手/开发者自我审计与独立复核 | P1 | PLANNED | 将开工前、执行中、交付前自检变成每批验收清单 | ENGINEERING_VALIDATION_STANDARD.md |
@@ -1324,3 +1324,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **平台原则：** 轻量 Scenario Modules + 统一 Host Orchestrator/Topology Profile/Shared Harness/Evidence；不做动态插件框架或第二套 runner。新增场景复用 ADB timeout、snapshot、diagnostics、timing、cleanup。
 - **计划：** Phase A 资产基线（本批完成）；Phase B 复用边界审计；Phase C 可选择场景；Phase D 抽取经证明重复的共享 harness；Phase E G1/G2完整链路与故障恢复；Phase F ART/API矩阵与回归策略。
 - **授权/非动作：** 仅 Integration 文档；无 runtime/test/workflow/build/schema 修改，无 CI 运行，无 Production 同步，无 PR merge、部署、安装、服务重启、Armbian或真机操作。
+
+
+## 1323. AVD Phase B 复用边界审计完成（2026-12-27）
+
+- **资产：** `AVD-PLATFORM-001` / WS-AVD；主记录 §12。
+- **审计基线：** Integration HEAD `ab695ced00c733f77111f28a60ef95b3564bc402`；E4 workflow 814 lines；U01 workflow 102 lines；Instrumentation、Debug process harness/services、Gradle source-set 已逐项回读。
+- **结论：** 场景层已模块化（G0/G1/N1/N2/U01/process isolation）；Host 编排层尚未模块化。E4 workflow 把双 AVD、网络隔离、场景顺序、诊断、清理集中在单 job，dispatch 无 profile。U01 是独立 API30/35 单 AVD matrix，不应合并拓扑。
+- **复用判断：** E4 bounded ADB/diagnostics/timing/cleanup 是平台候选，但目前只有一个双 AVD Host 消费者；先做 profile/Scenario ID，不急于抽通用 action。E4 harness 强依赖 TrackingService 私有状态和 Debug process，不整体泛化。Messenger request/reply 样板有小范围重复，bind/reconnect lifecycle 不宜强行统一。
+- **触发风险：** E4 对宽泛 `app/**` 触发，U01 对整个 `app/src/androidTest/**` 触发，部分 instrumentation-only 修改会双重触发昂贵工作流。
+- **下一步：** Phase C 受控 Scenario ID/Profile、依赖展开、手动选择、path-trigger 映射；Push/PR 默认完整 required gate 不变。Phase D 仅在真实复用出现后抽取共享 Host helper。
+- **边界：** G1 `skipRouteBinding=true` 限制保留；process isolation 不是双 Guest 网络证据；U01 ART #52090413360 FAILED/OPEN；无 runtime/test/workflow 修改、无CI运行、无真机操作。

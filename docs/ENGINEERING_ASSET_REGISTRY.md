@@ -179,7 +179,7 @@ PHONE_FIELD_TEST_LEDGER.md（真机轮次/问题主账本）；PAUSED_WORK_RESUM
 
 - **主记录：** `docs/repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md`。
 - **类别：** Android AVD / Instrumentation / 双设备网络 / 生产调用链 / 网络切换 / 协议 ART / CI orchestration。
-- **状态：** `DESIGN_BASELINED / IMPLEMENTATION_NOT_STARTED`。
+- **状态：** `DESIGN_BASELINED / PHASE_B_AUDIT_COMPLETE / PHASE_C_PENDING`；本批仅静态审计和文档更新。
 - **现有代码资产：** `e4-gate1-dual-avd.yml`、`E4DualAvdUdpTopologySmokeTest`、`E4DualAvdProductionDeliveryTest`、`E4NetworkSwitchIntegrationTest`、`E4IndependentProcessIsolationTest`、`U01ArtProtocolVectorTest`、`E4CrossProcessSessionHarness` 与 E4 Debug process services。
 - **复用原则：** 场景模块可选组合；Host AVD lifecycle、bounded ADB、Guest snapshot、diagnostic/artifact、phase timing 和 cleanup 只维护一份；先证明重复再抽取共享 helper；不做重量级动态插件系统。
 - **证据边界：** G1 的 `skipRouteBinding` 限制、U01 ART FAILED/OPEN、OEM/真实无线/功耗未覆盖，详见主记录。

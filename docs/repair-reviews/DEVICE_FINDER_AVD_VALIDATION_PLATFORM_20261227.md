@@ -214,12 +214,23 @@ AVD 本身不是手机 idle 功耗测量工具。对生产代码的验收仍需�
 **退出：** 资产清单和证据边界完成；权威文档索引一致。
 
 ### Phase B — Reuse Boundary Audit
-- 对 E4 workflow shell、Instrumentation helper、Debug service harness 做重复逻辑盘点；
-- 区分必须保留的场景特有逻辑与可共享的 ADB/diagnostic/cleanup；
-- 先证明至少两个现有场景可复用同一 helper，再决定抽取边界；
-- 审计 workflow trigger、path filter、API matrix 和失败分类。
 
-**退出：** 有精确重复点、调用者、迁移计划和回归用例；没有为了抽象而抽象。
+**状态：** `SOURCE_AUDIT_COMPLETE / IMPLEMENTATION_NOT_STARTED`（2026-12-27）。
+
+已完成对 E4/U01 两个 workflow、五个主要 Instrumentation 场景、E4 Debug process harness、Debug process services 和 Gradle source-set 配置的静态审计。详细矩阵见 §12。
+
+审计结论：
+- 场景层已经有可独立调用的 G0、G1、N1、N2、U01 和 process-isolation 测试入口；主要缺口是 Host workflow 的选择/编排能力，而不是测试场景完全耦合。
+- E4 workflow 约 814 行，将双 AVD 生命周期、网络隔离、G0/G1/N1/N2 顺序执行、ADB、诊断、超时、清理和 artifact 汇总集中在单个 job/shell 中；`workflow_dispatch` 没有场景输入。
+- E4 Push path filter 覆盖大部分 `app/**`（排除 `app/src/test/**`），而 U01 也监听整个 `app/src/androidTest/**`；Android instrumentation 改动可能同时启动双 AVD Gate 和 API30/API35 ART 矩阵。
+- U01 的单 AVD/API matrix 与 E4 双 AVD 拓扑目的不同，应保留独立 workflow，通过统一场景目录/证据格式关联，不强行合并执行器。
+- `E4CrossProcessSessionHarness` 是约 1,075 行、强依赖 TrackingService 私有状态/反射和 E4 Debug Service 生命周期的领域测试夹具，不是通用插件框架；不整体抽象或复制。
+- E4 ProductionDelivery、NetworkSwitch、IndependentProcessIsolation 三个测试类存在相似 Messenger request/bind 样板，但 IndependentProcessIsolation 有 process death/reconnect 语义，不能无差别统一 ServiceConnection 生命周期。仅把无状态 request 传输辅助列为低风险候选；暂不抽取。
+- E4 workflow 的 ADB bounded calls、network snapshots、phase timing、process cleanup 和 artifacts 具有平台价值，但当前只有一个双 AVD Host workflow 消费者；在出现第二个真实消费者前，不建设泛化的 composite action / shell framework。先在 Phase C 以受控 profile 组织现有步骤。
+- E4 当前 workflow 实际按序执行 G0、G1、N1、N2；`E4IndependentProcessIsolationTest` 是独立测试，不属于该双 AVD Gate 当前执行序列。
+- G1 当前显式设置 `skipRouteBinding=true`，所以只能证明当前受控生产投递/分片/ACK相关行为，不能声称完整 Peer×Path 授权链已被双 AVD 端到端验证。
+
+**退出：** 已明确每类资产的复用状态、调用者、不可抽象边界、触发策略风险和下一阶段实现顺序。无需为了完成审计而先改代码。
 
 ### Phase C — Selectable Scenario Execution
 - 引入 allowlist 场景目录和 profile/dependency 定义；
@@ -252,8 +263,8 @@ AVD 本身不是手机 idle 功耗测量工具。对生产代码的验收仍需�
 
 ## 10. 当前状态、未完成项与授权边界
 
-- **设计：** 已建立本平台资产盘点、架构边界和 Phase A–F 计划。
-- **现有工具：** E4 dual-AVD workflow、G0、G1、N1/N2、process/SQLite isolation、U01 ART 场景存在；可复用程度仍需 Phase B 审计。
+- **设计：** 已建立本平台资产盘点、架构边界和 Phase A–F 计划；Phase A、Phase B 静态审计完成。
+- **现有工具：** E4 dual-AVD workflow、G0、G1、N1/N2、process/SQLite isolation、U01 ART 场景已完成 Phase B 静态复用边界审计；详细结论见 §12。
 - **ART：** U01 Run `#52090413360` 历史失败，保持 OPEN；不能登记为 API 30/API 35 通过。
 - **完整 LAN-P2P：** Peer discovery/authentication/Peer×Path route binding 仍需补齐 AVD 端到端证据；Path A→B/Lease/ACK race 的双 AVD 场景尚未全部建立。
 - **OEM/现场：** STA+AP、VPN、多接口、漫游、OEM电源策略、真实无线和三设备互通必须另做真机验收。
@@ -263,4 +274,79 @@ AVD 本身不是手机 idle 功耗测量工具。对生产代码的验收仍需�
 ## 11. 复核触发条件
 
 出现以下情况时更新本专题主记录：E4 workflow 拆分或触发策略变化；Scenario ID/参数契约变化；AVD image/API/emulator 升级；新增或废弃场景；U01 ART 状态变化；测试夹具进入/退出 Debug source set；cleanup/ADB 超时策略变化；真机发现新的测试逃逸；平台开始采集性能/功耗代理指标。
+
+
+
+## 12. Phase B：现有资产复用边界审计（2026-12-27）
+
+### 12.1 审计基线
+
+- Integration HEAD：`ab695ced00c733f77111f28a60ef95b3564bc402`。
+- E4 workflow：`.github/workflows/e4-gate1-dual-avd.yml`（814 lines；blob `adf056f0eadceed00a997bbfcd03ee332a853b15`）。
+- U01 workflow：`.github/workflows/u01-art-protocol-vectors.yml`（102 lines；blob `ac462deef2b2a8ee34406bc2b0fe02f8a79ad949`）。
+- Android source-set：`app/build.gradle`（blob `ec024210c720f7fcf59660dc652bbcac32d8681c`；Debug harness 位于 `src/debug`，向 androidTest 暴露共享 vectors assets）。
+- 这是源码结构/调用路径审计，不代表本轮重新运行过任何 CI/AVD 测试。
+
+### 12.2 资产复用矩阵
+
+| 资产 | 当前消费者/入口 | 判定 | 后续处理 |
+|---|---|---|---|
+| E4 dual-AVD Host orchestration | E4 workflow 一个双 AVD workflow | **单一消费者、强场景绑定** | 保留现有编排；Phase C 增加受控 profile/场景选择。第二个真实双 AVD 消费者出现前不做通用 action/framework |
+| AVD boot、serial、ADB timeout、process-group cleanup | E4 workflow shell | **可复用平台能力，但尚无跨 workflow 复用证据** | Phase C 先明确调用契约；Phase D 仅在第二消费者或多 profile 真实共享后抽取 |
+| Guest network snapshot / route / socket / connectivity diagnostics | E4 workflow 的 `capture_network_state` 等函数 | **候选共享诊断能力** | 保留 bounded timeout 和诊断不完整标记；将诊断采集与断言分开，避免把诊断失败误作产品失败 |
+| phase timing / artifact summary | E4 workflow | **低耦合平台能力** | 可形成统一结果字段；不先建独立报告服务 |
+| G0 UDP topology smoke | E4 workflow 单独调用 `E4DualAvdUdpTopologySmokeTest#directGuestToGuestUdpEcho` | **场景模块已存在** | 保留 Guest sender/receiver role 和 nonce 参数；由 profile 选择调用 |
+| G1 production delivery | E4 workflow 调用 `E4DualAvdProductionDeliveryTest#productionLongMessageDeliveryAcrossIndependentAvds` | **场景模块已存在，但证据边界受限** | 保留真实 TrackingService/UDP/fragment/ACK 测试；单独登记 `skipRouteBinding=true` 限制 |
+| N1 Wi-Fi loss/recovery | E4 workflow 调用 `E4NetworkSwitchIntegrationTest#wifiLossAndRecoveryAdvanceProductionNetworkAndPathLifecycle` | **场景模块已存在** | 作为 network/recovery profile 插件入口 |
+| N2 callback burst | E4 workflow 调用 `E4NetworkSwitchIntegrationTest#wifiCallbackBurstsKeepListenerStateBounded` | **场景模块已存在** | 与 N1 可单独选择，也可由 network/full profile 组合 |
+| Process/SQLite isolation | `E4IndependentProcessIsolationTest` | **独立场景，不属于当前 E4 dual-AVD workflow 顺序** | 保留单 AVD、多 Linux process 的证据定位；不能标记为双 Guest 网络验收 |
+| E4 Debug process services | `E4LocalProcessService`、`E4RemoteProcessService`、`E4ProcessProbeService` | **专用 Debug fixture** | 继续保持 `src/debug` 隔离；不进入 Production APK，不改成通用 Service 框架 |
+| E4 cross-process session harness | `E4CrossProcessSessionHarness` | **领域专用、反射耦合强** | 保留其真实 TrackingService 控制/状态探测能力；不整体拆分、不复制为第二套框架 |
+| U01 ART protocol vectors | 独立 U01 workflow，API 30/35 单 AVD matrix | **独立场景模块与独立执行拓扑** | 保留单独 workflow；统一 Scenario ID、结果元数据和证据格式，不并入双 AVD 生命周期 |
+| Shared Python/Android golden vectors | `app/src/test/resources/lan_p2p_chat_vectors.json` 通过 Gradle androidTest assets 提供 | **已复用的稳定 fixture** | 继续作为跨语言唯一向量源，不复制成 API 专属文件 |
+
+### 12.3 真实重复点与不应合并的边界
+
+**低风险重复：**
+- `E4DualAvdProductionDeliveryTest`、`E4NetworkSwitchIntegrationTest`、`E4IndependentProcessIsolationTest` 都实现 Messenger request/reply 样板。
+- 前两者的 Service bind 和 request/reply 结构高度相似；第三者增加断线、进程死亡和 reconnect 状态。
+- 后续可评估只抽取无状态 request/reply helper；bind/connection lifecycle 保持场景所有权，不能用一个简化 Bound 类型抹掉 reconnect 语义。
+- `executeShellCommand` 在 E4 ProductionDelivery 与 NetworkSwitch 中重复，但它是小型 test utility；仅在确有调用者和统一超时/输出上限契约时与 request helper 同批处理，不单独制造提交。
+
+**明确不合并：**
+- E4 双 AVD 自定义 Host orchestration 与 U01 的 `android-emulator-runner`：拓扑和生命周期不同。
+- G0 UDP echo 与 G1 生产 TrackingService delivery：前者验证 Guest 网络底座，后者验证应用数据路径，不能合并成一个模糊断言。
+- N1/N2 与 G1：网络故障/回调风暴有独立前置条件和退出判据，应可单独运行。
+- Process isolation 与双 AVD：一个验证同 Guest 多进程/数据库隔离，一个验证不同 Guest 网络，证据不可互换。
+- E4 Debug harness 与生产运行时：Harness 是 Debug 测试夹具，不是新的 runtime ownership layer。
+
+### 12.4 触发策略与选择性执行缺口
+
+当前 E4 workflow：
+- Push path filter 覆盖 `app/**`，排除 `app/src/test/**`，并监听自身 workflow；因此许多与双 AVD 无关的 app/androidTest 改动也可能触发完整双 AVD 流程。
+- `workflow_dispatch` 无 inputs，G0/G1/N1/N2 固定按序执行，没有 profile 选择。
+- 单 job 包含双 AVD cold boot、网络准备、Guest isolation、G0 preflight、G1 delivery、N1/N2、诊断和 cleanup。
+
+当前 U01 workflow：
+- 使用 API 30/35 matrix 和单 AVD emulator runner。
+- Push path 包含整个 `app/src/androidTest/**`，因此部分 androidTest-only 改动会与 E4 双 AVD workflow 重叠触发。
+- 其 API matrix 价值独立，不应为统一平台而退化为单 API 或与 E4 强行共享 Guest topology。
+
+### 12.5 Phase C 实施设计
+
+1. 建立受控 Scenario ID allowlist：`g0-topology`、`g1-production-delivery`、`n1-wifi-recovery`、`n2-callback-burst`、`process-isolation`、`u01-art-vectors`。ID 映射到固定测试入口，不允许自由输入 shell 命令或类名。
+2. 建立 Profile：`smoke`、`delivery`、`network`、`process`、`protocol`、`full`。Profile 展开为固定场景列表并检查依赖。
+3. 双 AVD workflow 的 Push/PR required 默认行为保持现有完整 E4 gate，不允许通过选择参数绕过 required checks；手动 dispatch 才允许选择 profile，默认 `full`。
+4. U01 保持独立 API 30/35 workflow；process isolation 保持独立单 Guest process profile。统一的是 Scenario ID、run metadata、结果分类和 artifact 命名，不强制统一执行器。
+5. 精细化 Push path filters：协议向量变更不应无条件启动双 AVD；E4场景代码/双 AVD编排变更应触发 E4；生产网络/TrackingService 关键源文件仍触发适当的 required gate。先绘制路径→场景映射，再改 workflow。
+6. 每个 profile 的依赖展开结果必须出现在 Step Summary；被选择跳过的场景要明确列出原因，不能静默跳过。
+7. 先在现有 E4 workflow 中实现选择/编排，不同时抽取通用 composite action。若后续第二个双 AVD workflow 真正复用 ADB/diagnostic/cleanup，再按 Phase D 抽取共享 Host helper。
+
+### 12.6 Phase B 代码成本判断
+
+- **本批代码改动：** 0 行；本轮仅做静态审计和文档更新。
+- **当前最值得复用的资产：** 既有独立场景入口、E4 Debug role harness、跨语言 golden vectors、bounded diagnostics/cleanup 经验。
+- **最高收益下一步：** 受控 profile/Scenario ID 和 path-trigger 映射，解决“不能选、重复触发、平台编排与场景耦合”。
+- **暂缓：** 动态插件加载器、通用双 AVD action、全面拆分 1,075 行 E4 harness、统一所有 ServiceConnection lifecycle。
+- **能耗/资源原则：** AVD Host orchestration 不改变手机运行时能耗；场景执行本身是 CI active workload。生产代码的近零能耗仍需另做事件驱动/资源生命周期审计及真机测量，不能由 AVD 通过替代。
 
