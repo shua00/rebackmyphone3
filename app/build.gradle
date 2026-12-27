@@ -4,7 +4,7 @@ plugins {
 
 // Diagnostics are enabled for development/acceptance builds by default.
 // Release slimming: ./gradlew assembleRelease -PincludeDiagnostics=false
-// CI verifies both variants; keep the opt-out build path free of diagnostics package classes.
+// The test-only shared LAN P2P vectors are also exposed to instrumentation assets.
 def includeDiagnostics = providers.gradleProperty("includeDiagnostics")
         .map { it.toBoolean() }.getOrElse(true)
 
@@ -22,12 +22,11 @@ android {
         manifestPlaceholders = [diagnosticsEnabled: includeDiagnostics.toString()]
         buildConfigField "boolean", "DIAGNOSTICS_ENABLED", includeDiagnostics.toString()
 
-        // ★ 自动生成 GMT+8（Asia/Shanghai）格式的版本号
-        // 格式：YYYYMMDD-HHmm，例如 20261203-1404
+        // GMT+8 build identity.
         def buildTimeFormat = new java.text.SimpleDateFormat("yyyyMMdd-HHmm")
         buildTimeFormat.setTimeZone(java.util.TimeZone.getTimeZone("Asia/Shanghai"))
         def buildTime = buildTimeFormat.format(new java.util.Date())
-        buildConfigField "String", "AUTO_BUILD_VERSION", "\"${buildTime}\""
+        buildConfigField "String", "AUTO_BUILD_VERSION", "\"\u0024{buildTime}\""
     }
 
     buildTypes {
@@ -36,15 +35,15 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
-    
+
     sourceSets {
         main {
-            // The diagnostic UI, probes, report/history stores and batch spool are optional.
-            // The tiny LAN runtime-state bridge stays in core because TrackingService publishes
-            // lifecycle snapshots through it; it has no UI, storage, worker or network behavior.
             if (!includeDiagnostics) {
                 java.exclude 'com/example/devicefinder/diagnostics/**'
             }
+        }
+        androidTest {
+            assets.srcDir 'src/test/resources'
         }
     }
 
@@ -53,12 +52,10 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
-    // ★ 必须开启这个选项，否则无法生成 BuildConfig.java 文件
     buildFeatures {
         buildConfig true
     }
 
-    // Robolectric runs against the Android framework in the local JVM test task.
     testOptions {
         unitTests.includeAndroidResources = true
         unitTests.all {
@@ -71,7 +68,6 @@ android {
 }
 
 dependencies {
-    // Test-only dependencies: never packaged into the production APK.
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.12.2'
 
