@@ -2831,3 +2831,13 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - U01 ART API30/API35 Run #52090413360 FAILURE，继续 OPEN；STA/AP/VPN/漫游/OEM 与三设备互通待真机验证；ZTE→Rescue2 final ACK UNVERIFIED；idle CPU/wakeup/battery 和 ingress burst CPU 未测量。
 - TrackingService 是生命周期/编排入口，不得成为第二套 Peer×Path route authority；未来只按已审计 seam 渐进提取，不一次性全类拆分。
 - 本批仅权威 Markdown；不修改 runtime/tests/workflow/schema/build，不合并 PR、不部署、不安装 APK、不操作服务或真机。
+
+
+### 3.69 Integration AVD 验收平台资产与路线图索引（2026-12-27）
+
+- **Integration 主记录：** [DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md](https://github.com/shua00/rebackmyphone3/blob/integration/device-finder-mainline/docs/repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md)；资产 ID `AVD-PLATFORM-001`。
+- **状态：** Integration 已完成既有 E4/U01 AVD 资产盘点和平台化设计；实现仍为 `IMPLEMENTATION_NOT_STARTED`。本 Production 文档只作治理索引，不代表 Production 已同步 AVD 测试/workflow。
+- **资产范围：** 双 AVD G0 UDP 拓扑、G1 TrackingService 投递、N1/N2 网络变化、进程/SQLite隔离、U01 ART向量、Debug harness 与 bounded ADB/诊断经验。
+- **关键证据边界：** G1 当前配置含 `skipRouteBinding`，不能证明完整 Peer discovery/authentication/Peer×Path route authorization；U01 ART Run #52090413360 FAILED/OPEN；OEM/真实无线/功耗仍未验证。
+- **演进：** Phase A 资产基线已完成；Phase B 复用边界审计 → Phase C 可选择场景 → Phase D 共享 harness 抽取 → Phase E G1/G2链路/恢复覆盖 → Phase F ART/API矩阵。
+- **授权边界：** 仅 Integration/Production 文档同步；未改 Production runtime、测试代码、workflow、build/schema；无CI运行、PR merge、部署、APK安装、服务重启或真机操作。

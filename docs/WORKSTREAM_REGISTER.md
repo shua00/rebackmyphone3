@@ -1554,3 +1554,12 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - **状态：** BC-06A–F COMPLETE on Integration（SHA 0eb79f960a584c5a3b7b9048c848d745f92f14e0 / Run #52087552403 14/14 SUCCESS）；Production runtime 未同步。U01 ART Run #52090413360 FAILED，仍 OPEN；OEM/现场/功耗验证未完成。
 - **能耗审计：** BC-06 未新增常驻 worker/thread/timer/polling/scan/socket/listener/multicast/wake lock；ingress 时接口枚举属于 active-burst 成本，尚无 idle/battery/CPU 实测。
 - 本次仅文档同步，无 runtime/test/workflow/schema/build 变更、无 PR merge、无部署/安装/真机操作。
+
+
+## 77. Integration AVD 验收平台资产与演进索引（2026-12-27）
+
+- **资产/主记录：** `AVD-PLATFORM-001`；Integration `docs/repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md`。
+- **状态：** Integration 设计基线已建立；平台化实现尚未开始。Production 未同步测试代码或 workflow。
+- **已有证据资产：** G0双AVD UDP拓扑、G1 TrackingService投递、N1/N2网络切换与callback burst、进程/SQLite隔离、U01 ART vectors及Debug E4 harness。
+- **未关闭边界：** G1 `skipRouteBinding` 不能证明Peer×Path授权全链路；U01 ART #52090413360 FAILED/OPEN；OEM/真实无线/功耗未验证。
+- **下一步：** Phase B 复用边界审计；其后按 Phase C–F 建设选择执行、共享harness、G1/G2故障恢复与API矩阵。Production runtime保持未同步。
