@@ -274,6 +274,45 @@ jobs:
             capture_guest_network "$serial" "$label" >&2 || true
             return 1
           }
+          prepare_guest_ethernet_service() {
+            local serial="$1"
+            local feature_xml="$RUNNER_TEMP/e2-ethernet-feature.xml"
+            echo "Preparing disposable API30 Ethernet service shim on $serial"
+            "$ADB" -s "$serial" root
+            timeout --signal=TERM --kill-after=5s 30 "$ADB" -s "$serial" wait-for-device
+            "$ADB" -s "$serial" shell id | tee "$RUNNER_TEMP/e2-$serial-root-id.txt"
+            grep -q 'uid=0(root)' "$RUNNER_TEMP/e2-$serial-root-id.txt"
+
+            "$ADB" -s "$serial" shell cmd overlay fabricate --target android --name E2Eth1Only \
+              android:string/config_ethernet_iface_regex string eth1
+            "$ADB" -s "$serial" shell cmd overlay enable --user 0 com.android.shell:E2Eth1Only
+            "$ADB" -s "$serial" shell cmd overlay lookup --verbose android android:string/config_ethernet_iface_regex \
+              | tee "$RUNNER_TEMP/e2-$serial-eth-regex-before-reboot.txt" | grep -qx 'eth1'
+
+            "$ADB" -s "$serial" remount
+            cat > "$feature_xml" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <permissions>
+              <feature name="android.hardware.ethernet" />
+          </permissions>
+          XML
+            "$ADB" -s "$serial" push "$feature_xml" /system/etc/permissions/df-e2-ethernet-feature.xml
+            "$ADB" -s "$serial" shell chmod 0644 /system/etc/permissions/df-e2-ethernet-feature.xml
+            "$ADB" -s "$serial" reboot
+            timeout --signal=TERM --kill-after=5s 300 "$ADB" -s "$serial" wait-for-device
+            wait_boot "$serial"
+
+            "$ADB" -s "$serial" shell pm list features | tee "$RUNNER_TEMP/e2-$serial-features-after-shim.txt"
+            grep -q 'android.hardware.ethernet' "$RUNNER_TEMP/e2-$serial-features-after-shim.txt"
+            "$ADB" -s "$serial" shell cmd overlay lookup --verbose android android:string/config_ethernet_iface_regex \
+              | tee "$RUNNER_TEMP/e2-$serial-eth-regex-after-reboot.txt" | grep -qx 'eth1'
+            "$ADB" -s "$serial" shell dumpsys ethernet | tee "$RUNNER_TEMP/e2-$serial-ethernet-after-shim.txt"
+            ! grep -q "Can't find service: ethernet" "$RUNNER_TEMP/e2-$serial-ethernet-after-shim.txt"
+          }
+
+          prepare_guest_ethernet_service emulator-5554
+          prepare_guest_ethernet_service emulator-5556
+
           if ! sender_addresses="$(wait_guest_addresses emulator-5554 192.168.77.111)"; then exit 1; fi
           read -r SENDER_TAP_IP SENDER_WIFI_IP <<< "$sender_addresses"
           if ! receiver_addresses="$(wait_guest_addresses emulator-5556 192.168.77.112)"; then exit 1; fi
