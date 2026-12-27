@@ -1404,3 +1404,13 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **Run 9：** #52119190746 对应 SHA `7f026f44f8a6adc4525a0fbd7cd3822f9f62af94`；记录时仍为 in_progress。其现有诊断不显式输出 `pm list features` 或 regex；最终 artifact 需要按实际覆盖范围解释，不可从 no service 直接推断 feature 根因。
 - **状态：** `E2_TAP_KERNEL_NIC_PRESENT / ANDROID11_ETHERNET_SERVICE_OR_TRACKER_NOT_ADOPTING_ETH1 / NETWORK_BINDING_NOT_TESTED`。无 bindSocket/UDP/broadcast 证据。
 - **成本/能耗/非动作：** 本轮只读源码纠错，代码成本 0；未下载镜像、构建 AOSP、改 workflow/runtime/Production；无手机常驻任务/轮询/扫描/能耗测量；无 APK 安装、部署、服务重启、真机或 Armbian 操作。
+
+
+## 1330. AVD E2 Run 9 终态与 API30 feature/overlay 诊断补强（2026-12-27）
+
+- **主记录：** AVD 平台文档 §15.9。
+- **Run 9：** #52119190746 / SHA `7f026f44f8a6adc4525a0fbd7cd3822f9f62af94` 最终 FAILED；Job #161159870866 failure；artifact #17979304272（18,792 bytes，SHA256 `b0b3eba6ca85fade12eb6cecae0319ea7381879a190323662927bb5346881055`）。Host TAP、Emulator/API30、APK build、双 AVD 创建通过；Guest eth1 kernel NIC 存在但 counters 0、无 IPv4；只有 WIFI wlan0 + CELLULAR eth0；`dumpsys ethernet` 无服务；DHCP 无 Discover/Request/ACK，pcap 24 bytes。无 Network.bindSocket/UDP/broadcast 测试。
+- **缺失证据：** Run9 artifact 未包含 Guest PackageManager features、Guest qemu properties、有效 Ethernet iface regex，不能区分 feature gate、产品分支 guard 或 Tracker regex。
+- **诊断补强：** E2 workflow 增加 `pm list features`、qemu/boot/hardware properties、`cmd overlay lookup ... config_ethernet_iface_regex` 与 overlay list；提交 `404960da9222df354fdae8987f53cb71f4feb419`。Run10 #52120060472 queued，等待终态及 artifact。
+- **状态：** `E2_TAP_KERNEL_NIC_PRESENT / ANDROID11_ETHERNET_SERVICE_OR_TRACKER_NOT_ADOPTING_ETH1 / NETWORK_BINDING_NOT_TESTED`。当前失败定位于 Android Network 暴露前置条件，非应用 LAN 协议或 Socket 绑定结论。
+- **能耗/范围：** 仅 CI failure diagnostics；无 Guest/Production 常驻轮询/扫描/监听或能耗实测。未改 APK/runtime/E4/Production，无部署、安装、服务重启、真机/Armbian 操作。
