@@ -5,7 +5,7 @@
 - Execution repository: `shua00/rebackmyphone3`
 - Sole Integration line: `integration/device-finder-mainline`
 - Production authority: `feature/lan-p2p-v2-only`
-- Status: `PLANNED / READY_TO_RESUME`
+- Status: `IN_PROGRESS / PASS_B_CURRENTIZATION`
 - Authority: user requested this plan be persisted in project documentation. This authorizes documentation of the plan only; it does not authorize runtime/test/workflow/schema/build changes, PR merge/closure, Production promotion, branch deletion, deployment, APK installation, service restart, or device testing.
 - Audit input: `DEVICE_FINDER_44_BRANCH_SECOND_PASS_AUDIT_20261227.md` (Pass A complete; Pass B feature-level currentization remains).
 - Lineage input: `DEVICE_FINDER_BRANCH_CONVERGENCE_MAP_20261226.md` plus the cumulative audit ledger and completed batch closeouts.
@@ -384,3 +384,15 @@ This is a required downstream quality-closure phase before claiming the broader 
 - U01 ART API30/API35 parity and remaining codec edge cases remain OPEN; U08 ACK Peer-type handling and BC-08 Stage-0 E2E/shutdown remain separate.
 - Resource guardrails: no idle polling, duplicate worker/scheduler, new socket/Listener/MulticastLock/WakeLock; no near-zero-energy claim without measurements/proxies.
 - Production unchanged; PR #17/#19 remain Draft/Open/Unmerged; no merge/close, deployment, install, restart or physical-device operation.
+
+## 8. Live inventory delta and BC-09 Pass B checkpoint (2026-12-28)
+
+- **Execution status:** `IN_PROGRESS / PASS_B_CURRENTIZATION` (the original 2026-12-27 44-branch audit remains a historical snapshot, not the live inventory).
+- **Live inventory:** 46 repository refs. All 42 candidate refs listed in the second-pass audit table still exist; two new candidate refs are `experiment/avd-tv-single-guest-20261228` and `integration/avd-tv-ethernet-gates-20261228`. The other two refs are the Production authority and Integration working line. The current closeout therefore has 44 candidate refs plus 2 control refs.
+- **Production / Integration:** Production `feature/lan-p2p-v2-only` SHA `8985c98eee153055bafe3ce443b06057f4d862c6`; Integration `integration/device-finder-mainline` SHA `5111d6126bba59d6c632ad57b06bdc622474cbf8`.
+- **PR #19 current state:** Draft/Open/Unmerged; source head `4331df0185300fc3ccc3e00cb03c8de0e6f03a29`; PR base SHA remains `9b286cb34e9e65df253b777a6faf57a1d8f9aa7c`; current Integration/source compare 1407 ahead / 1293 behind / 173 changed paths. Reuse the existing 173-path inventory and 30-path mapping.
+- **AVD branch delta:** PR #23 is closed/merged at `061400695ee9d9a58b36532c1deb2aad30d1abf4`; its three dual-Guest workflow/instrumentation/Debug Manifest blobs are identical on current Integration. Classify `integration/avd-tv-ethernet-gates-20261228` as already selectively absorbed / historical. The standalone single-Guest workflow and test remain only on `experiment/avd-tv-single-guest-20261228`; keep them DEFERRED due environment preflight failures, not as failed Android assertions.
+- **Cross-Platform currentization:** BC-06 U28, BC-07A U39, BC-07B Python Recovery Worker, BC-08A three-service E2E and BC-08B graceful shutdown are already complete on current Integration; their exact code/test SHA and CI bindings are recorded in WORKSTREAM_REGISTER §1352. Do not reabsorb these slices from PR #19.
+- **Residual test audit:** source `TrackingServiceCrossCallbackReconciliationTest` (Blob `c0a19db39b7b9537037df2c245476b340f5e032f`, 16 methods) is absent from current Integration. Some behaviors are replaced by `LanNetworkEventFilterTest` and `TrackingServiceNetworkSnapshotIntegrationTest`; executor rejection recovery, queued-event coalescing during rejection, bounded retry/new-event wake, and destroy-cancels-retry require explicit assertion-level mapping. Current filter updates membership/link snapshot before the coalesced maintenance submission; if that submission is rejected, the code relies on a later callback, while duplicate callbacks may be filtered. This is a targeted regression hypothesis, not a confirmed defect.
+- **Next single action:** map all 16 source test methods against current Integration assertions and design one production-seam fault-injection regression for rejected maintenance submission. No runtime change until the exact gap and batch scope are separately authorized.
+- **Non-actions:** no branch creation/deletion, cherry-pick, PR merge/closure, Production change, runtime/test/workflow change, deployment, APK install, service restart, Armbian or device action. Stage-0 remains NOT EXIT.

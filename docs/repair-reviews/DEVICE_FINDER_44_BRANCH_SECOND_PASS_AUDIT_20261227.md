@@ -168,7 +168,7 @@ PR #20 is Closed/Merged by squash. The source branch is not expected to be an an
 - Identify the B01 direction error and PR #17 stale disposition.
 - Confirm PR #17/#19/#21 remain open/unmerged and PR #20 is merged.
 
-### Pass B — feature-level currentization, next
+### Pass B — feature-level currentization, IN PROGRESS
 
 1. **Cross-Platform / PR #19 (final endpoint):** reuse 173/173 inventory and prior 30-path mapping; update only current Blob and feature coverage for rows not closed by F02/F48–F51/F60–F66 or other completed batches. Resolve U28 atomic Peer/Path/Lease snapshot, U39 observation provenance/Endpoint Authority, Python Recovery Worker event/deadline lifecycle, and Stage-0 three-service isolation/shutdown.
 2. **P0 Primary parallel branch:** verify current coverage after F48–F51, F46/F47/F07. Do not repeat closed slices. Any residual unique P0 delta must have a separate feature ID, current Blob, race matrix, and exact test gap.
@@ -199,3 +199,33 @@ This checkpoint is read-only and changes no runtime behavior. It adds no worker,
 - Production branch remains authoritative and untouched by runtime changes.
 - Integration remains the sole working line.
 - Stage-0 remains `IN_PROGRESS / NOT EXIT`; WS-ARCH remains `PAUSED`.
+
+## 8. Pass B currentization checkpoint — Cross-Platform / PR #19 (2026-12-28)
+
+### 8.1 Live ref reconciliation
+- Repository currently has 46 refs. The 42 candidate refs in the historical Pass A table remain present; two new candidates are the AVD experiment and its selective integration branch. Production and Integration are the two control refs. Final Pass C must disposition 44 candidates plus 2 controls.
+- Current Integration `5111d6126bba59d6c632ad57b06bdc622474cbf8`; Production `8985c98eee153055bafe3ce443b06057f4d862c6`.
+- PR #19 remains Draft/Open/Unmerged; source head `4331df0185300fc3ccc3e00cb03c8de0e6f03a29`; base remains stale at `9b286cb34e9e65df253b777a6faf57a1d8f9aa7c`; current compare is 1407 ahead / 1293 behind / 173 changed paths. The 173-path inventory remains authoritative; do not recreate it.
+
+### 8.2 New AVD candidate refs
+- `integration/avd-tv-ethernet-gates-20261228` SHA `bf4aabe2fc97f735bebe9941ee8cae1bf9e08172`: PR #23 closed/merged at `061400695ee9d9a58b36532c1deb2aad30d1abf4`. The current Integration blobs for the three selectively absorbed paths match exactly: dual-Guest workflow `3c57c868293f7fdfd107943720c754184c6be996`, instrumentation `1dcc444f70bebdd5b6e3a94f69cdb44b8616449f`, Debug Manifest `dcd6f1977ba22c3c2d3ab72df375a69ceb83939d`. Branch disposition: `SUPERSEDED_NO_DELTA / HISTORICAL_AFTER_SELECTIVE_ABSORPTION`.
+- `experiment/avd-tv-single-guest-20261228` SHA `c0c96408496a28aa8e58e3c32997ebbd26540b2b`: dual-Guest evidence already selectively absorbed through PR #23; standalone single-Guest workflow `94917923ef9c51319ba7fe78f3230f2100bdb2dc` and test `97a1e6df882b299b155e28c073bac56b26e52ddf` remain absent from Integration. PR #23 records ADB/TAP NO-CARRIER/DHCP and `/dev/net/tun` permission preflight failures before instrumentation; classify standalone single-Guest slice `DEFERRED / ENVIRONMENT`, not a failed Android assertion. Branch disposition: `SELECTIVE_FEATURES_REMAIN` (only deferred standalone single-Guest slice).
+
+### 8.3 PR #19 feature-slice currentization
+- **U28:** already closed by BC-06A–F; current provider/test/integration test blobs are `cab86e13894346c4b101a06e2a18f7e0fe75b094`, `8106050430935669d9a3d6b050e071ee544ada3e`, `2814057fc4ae9f6fcd5ceee6fcf511d38a5e3817`. BC-06 code SHA `0eb79f960a584c5a3b7b9048c848d745f92f14e0`, Run #52087552403 14/14 success. No re-absorption.
+- **U39:** already closed by BC-07A; current `tests/test_u39_observation_order.py` blob `7b5b05d4da8920d115f996392680b70dc8b1367e`; code SHA `eeb63094012e0bf4e8fb95f27afee8e174bef574`, Run #4847 / ID `52212573867`, 16/16 success. No re-absorption.
+- **Python Recovery Worker:** already closed by BC-07B; current `chat.py` / `rescue2.py` / `server2.py` blobs are `f6a24413f02fbd92f2745816e55d1c0c8df19061`, `4fef2af166cd7520b9efc3793aa3f17a18bf9568`, `9fddae896390833eb5613a45f63532fa029c731f`; code SHA `d4dbaa02ea4887763650e30dbc04146fb5c01305`, Run #4855 / ID `52220156640`, 18/18 success. No re-absorption.
+- **Three-service E2E/shutdown:** BC-08A SHA `c99073386871df699a4719b9c3d0ebe5dc0a5c46`, Run #4882 / ID `52235702555`; BC-08B final squash SHA `1428a856fbd61aeb020cb2d9e28a531867050a34`, Run #4901 / ID `52259983732`, 22/22 success. No re-absorption; retain HTTP straggler/non-socket stuck-handler caveat.
+- **Android callback/path/ACK/fragment/listener:** current Integration has broad replacement coverage in `LanNetworkEventFilterTest`, `LanPathGenerationRegistryTest`, `LanChatDispatchContextTest`, `LanChatAckIngressReceiptTest`, `LanChatFragmentReceiveCoordinatorTest`, `LanChatListenerRuntimeTest`, `LanChatTargetDatagramDispatcherTest`, `TrackingServiceLifecycleTest`, `TrackingServicePrimaryListenerUdpLoopIntegrationTest`, and `TrackingServiceAuthenticatedAckUdpIntegrationTest` (exact current Blobs in WORKSTREAM_REGISTER §1352).
+
+### 8.4 Explicit residual assertion gap
+- Source `TrackingServiceCrossCallbackReconciliationTest` blob `c0a19db39b7b9537037df2c245476b340f5e032f` (760 lines / 16 test methods) is not present in the current Integration tree. Current event-filter and network-snapshot tests replace several behaviors, but do not establish assertion-level equivalence for executor rejection recovery, event coalescing while submission is rejected, bounded rejection recovery/new-event wake, or service-destroy cancellation of pending retry/debounce.
+- Current `TrackingService.java` blob `f7f91e0ec54fce8544209195f8c725f0d6608d89` uses `executeCoalescedMaintenance`; queue rejection resets the coalescing state and relies on a later callback. Current `LanNetworkEventFilter.java` blob `f132f0df2dea768a0aa42f71d107a78d5dd9319a` records membership/LinkProperties before the maintenance task is accepted. A later identical callback may be filtered. This is a **testable recovery-race hypothesis**, not a proven runtime defect.
+- Disposition: PR #19 remains `SELECTIVE_FEATURES_REMAIN`; U28/U39/Worker/BC-08 are `ABSORBED_COMPLETE`; callback rejection recovery is `PARTIAL / TARGETED_REGRESSION_REQUIRED`; endpoint-hint retention and unchanged-path retry-budget assertions remain `UNREVIEWED_ASSERTION_MAPPING` until their current tests are inspected at assertion level. No whole-PR merge.
+
+### 8.5 Energy/resource and authorization
+- This checkpoint is read-only and adds no runtime energy cost. Existing callback flow is event-driven; `LanNetworkEventFilter` is bounded to 32 tracked Networks; maintenance executor is one worker with queue size 8; no new idle polling/scan/socket/listener/lock/wakelock. No CPU/wakeup/battery measurement was made.
+- No runtime/test/workflow changes, branch operations, PR merge/closure, Production edits, deployment, APK install, service restart, Armbian or physical-device operation. Stage-0 remains `IN_PROGRESS / NOT EXIT`.
+
+### 8.6 Next single action
+- Map each of the 16 source test methods to exact current Integration tests/assertions, then design one bounded fault-injection test at the real NetworkCallback → LanNetworkEventFilter → executeCoalescedMaintenance boundary. Do not implement a runtime retry policy until the assertion gap and intended recovery contract are established.

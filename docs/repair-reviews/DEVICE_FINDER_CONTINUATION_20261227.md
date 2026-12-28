@@ -191,3 +191,12 @@ During each BC-01–BC-09 batch, cross-map the touched feature slices to relevan
 - Integration docs checkpoint before this calibration: 9b286cb34e9e65df253b777a6faf57a1d8f9aa7c. Register §1351 and Roadmap addendum are the evidence-chain correction; BC-08B shutdown caveat remains: no active HTTP straggler/non-socket stuck-handler hard-timeout proof.
 - Next planned work: BC-09 Pass B feature-level currentization and final branch/feature disposition. Refresh live refs first; historical 44-branch/42-source inventory is not a current count. Keep BC-10 audit/field recheck separate; Stage-0 remains NOT EXIT.
 - Scope remains Integration only. No Production docs/runtime changes, PR actions, deployment, install, service restart, Armbian or physical-device operation.
+
+## BC-09 Pass B checkpoint — 2026-12-28
+
+- Live repository inventory: 46 refs = 44 candidate refs + Production/Integration control refs. All 42 source rows from the historical audit remain; two AVD candidate refs were added. Production SHA `8985c98eee153055bafe3ce443b06057f4d862c6`; Integration SHA `5111d6126bba59d6c632ad57b06bdc622474cbf8`.
+- PR #19 remains Draft/Open/Unmerged; head `4331df0185300fc3ccc3e00cb03c8de0e6f03a29`, stale base `9b286cb34e9e65df253b777a6faf57a1d8f9aa7c`, current compare 1407/1293/173. Keep it unmerged.
+- AVD branch dispositions: PR #23 selective dual-Guest gate is merged; current Integration has exact matching workflow/test/Debug Manifest blobs. The standalone single-Guest workflow/test remains deferred on the experiment branch due environment preflight failure before instrumentation.
+- PR #19 feature currentization: U28, U39, Python Recovery Worker, BC-08A and BC-08B are already complete on Integration; no reabsorption. Remaining candidate is exact assertion mapping for 16 source tests in `TrackingServiceCrossCallbackReconciliationTest`, especially rejected maintenance submission and callback-filter recovery interaction.
+- Potential event-loss interleaving is a hypothesis only: filter state is updated before maintenance queue acceptance; rejection resets coalescing state and relies on a later callback, while duplicate callbacks may be filtered. Next action is assertion-level mapping and one targeted real-seam regression design. No runtime patch yet.
+- This checkpoint is docs-only; no Production edit, runtime/test/workflow change, PR action, deployment, install, service restart, Armbian or device action. Stage-0 NOT EXIT.

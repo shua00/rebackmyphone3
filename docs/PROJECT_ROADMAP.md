@@ -87,3 +87,10 @@
 - 更正前一条 BC-08B 补记中将 Run #4900 当作最终验收的表述：Run #4900 是 squash 前提交 ce90801ec6375e4ae984edf3ad9964fae411fc0a 的验证；最终 squash 代码提交为 1428a856fbd61aeb020cb2d9e28a531867050a34，其 tree 与 #4900 被测 tree 完全一致。
 - 最终 squash SHA 的直接验收为 Run #4901（https://github.com/shua00/rebackmyphone3/actions/runs/52259983732）：22/22 Jobs success，0 failure、0 skipped、0 active。最终 docs commit 为 9b286cb34e9e65df253b777a6faf57a1d8f9aa7c（本轮校准前 HEAD）。
 - BC-08B 只关闭正常负载 graceful shutdown / worker drain / SQLite integrity / TCP+UDP port release 的已测范围。HTTP straggler、非 socket 卡死 handler 的硬超时仍未证明；DB 并发/崩溃矩阵、challenge/endpoint 负向矩阵、短消息边界、Armbian systemd、真实设备/OEM/现场及功耗仍开放。Stage-0/R2 不得标为 Exit。
+
+### 2026-12-28 BC-09 Pass B 实时分支与 Cross-Platform 当前化补记
+- 实时仓库共有 46 refs：原第二轮审计 42 个 source/candidate refs 全部仍在，新增两个 AVD 候选 refs；Production 与 Integration 为两个控制 refs。BC-09 需要按 44 个候选 refs 更新最终处置，不能沿用历史 44 total / 42 source 的计数。
+- PR #19 仍 Draft/Open/Unmerged；head `4331df0185300fc3ccc3e00cb03c8de0e6f03a29`，base 仍为 `9b286cb34e9e65df253b777a6faf57a1d8f9aa7c`，当前 Integration `5111d6126bba59d6c632ad57b06bdc622474cbf8`；compare 1407 ahead / 1293 behind / 173 paths。U28/U39/Python Worker/BC-08 E2E+shutdown 已由 Integration 后续批次关闭，不再从 PR #19 重吸收。
+- 新增 AVD 分支处置：PR #23 已 merged（merge SHA `061400695ee9d9a58b36532c1deb2aad30d1abf4`），双 Guest Ethernet/UDP 的 3 个文件 Blob 与当前 Integration 一致；`integration/avd-tv-ethernet-gates-20261228` 为已吸收后的历史分支。`experiment/avd-tv-single-guest-20261228` 保留 standalone single-Guest workflow/test；其此前未进入 instrumentation 的尝试属环境前置失败，明确 DEFER，不算 Android 断言失败，也未吸收。
+- PR #19 剩余重点为旧 `TrackingServiceCrossCallbackReconciliationTest` 16 个断言与当前 `LanNetworkEventFilter` / coalesced maintenance 实现的逐项映射。发现 maintenance submit rejection 与 callback filter 已更新状态之间存在待验证的恢复竞态；目前列为 `PARTIAL / TARGETED_REGRESSION_REQUIRED`，不是已证实 bug。
+- 本阶段仅文档/只读审计；Stage-0/R2 仍 NOT EXIT；Production runtime 与 Production docs 未改。
