@@ -411,7 +411,7 @@ while True:
                         "message_id":"race-message","created_at_ms":int(time.time() * 1000),
                         "display_name":"audit","body":"claim before route write"},"p0-audit-secret"),
                         ("127.0.0.1",port))
-                    self._wait_file_diagnostic(marker,proc,[result+".race.diag"])
+                    self._wait_file_diagnostic(marker+".claim",proc,[result+".race.diag"])
                     b.sendto(encode_packet({"type":"peer.hello","sender_peer_id":"race-peer",
                         "sender_peer_type":"python","service_id":"race-peer","nonce":"race-nonce",
                         "listen_port":8888,"challenge_only":True},"p0-audit-secret"),
@@ -419,7 +419,7 @@ while True:
                     row_b = self._peer_row(db,scope,"race-peer")
                     self.assertIsNotNone(row_b,"new HELLO endpoint was not persisted")
                     self.assertEqual(row_b[1],8888)
-                    open(release,"w").close()
+                    open(release+".claim","w").close()
                     # The delayed Message-lane task carries an older observation
                     # sequence. Releasing it must not roll the authoritative endpoint
                     # back from the newer HELLO endpoint (8888) to 8887.
