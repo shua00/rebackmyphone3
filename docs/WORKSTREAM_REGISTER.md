@@ -1603,7 +1603,7 @@ This is a test-only Integration closeout; it does not change production runtime 
 
 ## 1348. BC-08A 三服务独立进程 E2E — Integration 完成（2026-12-28）
 
-- **精确证据：** Integration `integration/device-finder-mainline` SHA `c99073386871df699a4719b9c3d0ebe5dc0a5c46`；Actions Run [#4882](https://github.com/shua00/rebackmyphone3/actions/runs/52235702555)，ID `52235702555`，tested SHA 与 HEAD 相同。19 Jobs 中 18 个适用/required Jobs success，Android Build Job 因无 Android 源码变化跳过；Workflow 最终 success。
+- **精确证据：** Integration `integration/device-finder-mainline` SHA `c99073386871df699a4719b9c3d0ebe5dc0a5c46`；Actions Run [#4882](https://github.com/shua00/rebackmyphone3/actions/runs/52235702555)，ID `52235702555`，tested SHA 与 HEAD 相同。20 Jobs 中 19 个适用/required Jobs success，Android Build Job 因无 Android 源码变化跳过；Workflow 最终 success。
 - **Windows BC-08A：** 主流程 2 tests / 144.542s 通过，覆盖 chat 启动顺序、proxy/standalone、Rescue2 生产 `send_chat_v2()`、固定接收者、离线目标、378/517 分片真实 UDP、发送端重启、接收端重启和 durable ACK/assembly。另一个交叉服务身份测试 1 test / 3.116s 通过，覆盖 Rescue2→chat.py、chat.py→server2、server2→Rescue2；错误 Service ID ACK 被拒绝，不推进 ACK bitmap。
 - **DB 作用域：** 测试确认 server2/Rescue2 使用共享 DB，chat.py 使用独立 DB。该测试结果不等于完整并发 writer、锁竞争、进程崩溃 DB topology 矩阵全部关闭。
 - **平台证据：** Ubuntu BC-08A success；Python 707 tests / 2 skipped；Windows socket binding/wildcard UDP Path、双 AVD UDP topology、Android process/SQLite isolation 与其余适用 CI Jobs success。
