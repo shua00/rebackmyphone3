@@ -217,7 +217,7 @@ if mode == "race":
     def race_diag(stage, **fields):
         with open(result + ".race.diag", "a", encoding="utf-8") as stream:
             stream.write(json.dumps({"stage": stage, "fields": fields,
-                                     "at": rt.time()}, sort_keys=True) + "\\n")
+                                     "at": rt.time()}, sort_keys=True) + "\n")
     original_decode = m.decode_packet
     def observed_race_decode(data, secret):
         race_diag("decode_enter", bytes=len(data))
