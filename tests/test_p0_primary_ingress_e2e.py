@@ -401,8 +401,10 @@ class W:
  def close(self):self.closed=True;return self.s.close()
  def __getattr__(self,n):return getattr(self.s,n)
 def sf(*a,**k):
- x=W(rs.socket(*a,**k));created.append(x);return x
-m.socket=type("S",(),{"socket":staticmethod(sf),"AF_INET":rs.AF_INET,"SOCK_DGRAM":rs.SOCK_DGRAM,"SOL_SOCKET":rs.SOL_SOCKET,"SO_REUSEADDR":rs.SO_REUSEADDR,"SO_BROADCAST":rs.SO_BROADCAST})
+ if len(a)>1 and a[1]==rs.SOCK_DGRAM:
+  x=W(rs.socket(*a,**k));created.append(x);return x
+ return rs.socket(*a,**k)
+m.socket=type("S",(),{"socket":staticmethod(sf),"AF_INET":rs.AF_INET,"SOCK_DGRAM":rs.SOCK_DGRAM,"SOCK_STREAM":rs.SOCK_STREAM,"SOL_SOCKET":rs.SOL_SOCKET,"SO_REUSEADDR":rs.SO_REUSEADDR,"SO_BROADCAST":rs.SO_BROADCAST})
 real_stop=threading.Event()
 class ControlledStop:
  def is_set(self):return real_stop.is_set()
