@@ -18,12 +18,12 @@ class PrimaryListenerPathAdmissionContractTests(unittest.TestCase):
 
     def test_readiness_is_published_only_after_complete_path_snapshot(self):
         refresh = self.method(
-            "private void refreshLanChatListenerPathPlan(",
+            "private boolean reconcileLanPathSnapshot(",
             "static boolean requiresPathOwnedPrimaryListenerRestart(",
         )
-        self.assertIn("if (!published || update[0] == null) return;", refresh)
+        self.assertIn("if (!published || update[0] == null) return false;", refresh)
         self.assertLess(
-            refresh.index("if (!published || update[0] == null) return;"),
+            refresh.index("if (!published || update[0] == null) return false;"),
             refresh.index("lanChatPathPlanReady = true;"),
         )
 
@@ -59,7 +59,7 @@ class PrimaryListenerPathAdmissionContractTests(unittest.TestCase):
             "private void refreshWifiLanTransport(",
             "private void refreshLanTransferDiscoveryNow(",
         )
-        self.assertIn("refreshLanChatListenerPathPlan(cm, reason)", network)
+        self.assertIn("reconcileLanPathSnapshot(snapshot, reason)", network)
         unchanged = network.index("if (fingerprintUnchanged)")
         self.assertIn("wakeAbsentPrimaryListenerAfterPathEvent(reason)", network[unchanged:])
 
@@ -72,9 +72,9 @@ class PrimaryListenerPathAdmissionContractTests(unittest.TestCase):
             "private void refreshLanTransferDiscoveryNow()",
             "private void publishPendingLanPairingSessions()",
         )
-        self.assertIn("refreshLanChatListenerPathPlan(cm, reason)", hotspot)
+        self.assertIn("reconcileLanPathSnapshot(snapshot, reason)", hotspot)
         self.assertIn("wakeAbsentPrimaryListenerAfterPathEvent(reason)", hotspot)
-        self.assertIn("refreshLanChatListenerPathPlan(cm, \"user requested device refresh\")", user_refresh)
+        self.assertIn("reconcileLanPathSnapshot(snapshot, \"user requested device refresh\")", user_refresh)
         self.assertIn("wakeAbsentPrimaryListenerAfterPathEvent(\"user requested device refresh\")", user_refresh)
 
     def test_event_wake_preserves_plan_readiness_and_pending_retry(self):
@@ -106,7 +106,7 @@ class PrimaryListenerPathAdmissionContractTests(unittest.TestCase):
 
     def test_path_generation_snapshot_precedes_retired_owner_revocation_under_path_write_gate(self):
         refresh = self.method(
-            "private void refreshLanChatListenerPathPlan(",
+            "private boolean reconcileLanPathSnapshot(",
             "static boolean requiresPathOwnedPrimaryListenerRestart(",
         )
         self.assertIn("lanDispatchGate.withPathWrites(affected, () -> {", refresh)

@@ -362,7 +362,7 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
     }
 
     private void installSenderSocketAsServicePrimary() throws Exception {
-        LanTransferPathSet pathSet = LanTransferPathSet.select(
+        LanPathSet pathSet = LanPathSet.select(
                 Collections.<LanNetworkPath>emptyList(),
                 Collections.singletonList(path),
                 Collections.<String>emptySet());
@@ -392,7 +392,7 @@ public class TrackingServiceTwoInstanceUdpSessionIntegrationTest {
     }
 
     private void publishPrimaryReceiverPathAndStart() throws Exception {
-        LanTransferPathSet pathSet = LanTransferPathSet.select(
+        LanPathSet pathSet = LanPathSet.select(
                 Collections.<LanNetworkPath>emptyList(),
                 Collections.singletonList(path),
                 Collections.<String>emptySet());

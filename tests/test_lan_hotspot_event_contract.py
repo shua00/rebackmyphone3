@@ -19,7 +19,7 @@ class LanHotspotEventContractTests(unittest.TestCase):
 
     def test_startup_seeds_initial_plan_and_registers_event_observer(self):
         self.assertIn("registerLanHotspotStateReceiver();", self.source)
-        self.assertIn('refreshLanChatListenerPathPlan(lanCm, "service startup")', self.source)
+        self.assertIn('reconcileLanPathSnapshot(initial, "service startup")', self.source)
         self.assertIn("lanHotspotInterfaceRegistry.updateFromTetherState(intent)", self.source)
         self.assertIn("LanChatListenerKey.Role.BROADCAST_INGRESS", self.source)
         self.assertIn("LanSocketBinding.bindDatagramApBroadcastIngressSocket(", self.source)
@@ -35,7 +35,8 @@ class LanHotspotEventContractTests(unittest.TestCase):
         self.assertIn('"android.net.conn.TETHER_STATE_CHANGED"', method)
         self.assertIn("Context.RECEIVER_NOT_EXPORTED", method)
         self.assertIn("registerReceiver(receiver, filter);", method)
-        self.assertIn("refreshLanChatListenerPathPlan(cm,", method)
+        self.assertIn("captureLanPathReconcileSnapshot(cm)", method)
+        self.assertIn("reconcileLanPathSnapshot(snapshot, reason)", method)
         self.assertNotIn("postDelayed", method)
         self.assertNotIn("new Thread(", method)
         self.assertNotIn("startRescueListener(", method)

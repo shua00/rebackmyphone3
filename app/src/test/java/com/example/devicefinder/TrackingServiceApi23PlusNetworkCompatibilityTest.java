@@ -39,16 +39,20 @@ public class TrackingServiceApi23PlusNetworkCompatibilityTest {
                         cause.getMessage() != null && cause.getMessage().contains("API 23+"));
             }
 
-            Method pathSet = TrackingService.class.getDeclaredMethod(
-                    "currentLanTransferPathSet", ConnectivityManager.class);
-            pathSet.setAccessible(true);
+            Method snapshotCapture = TrackingService.class.getDeclaredMethod(
+                    "captureLanPathReconcileSnapshot", ConnectivityManager.class);
+            snapshotCapture.setAccessible(true);
             try {
-                Object result = pathSet.invoke(service,
-                        service.getSystemService(ConnectivityManager.class));
-                assertNotNull("API 23+ path-set enumeration should be callable", result);
+                LanPathReconcileSnapshot snapshot = (LanPathReconcileSnapshot) snapshotCapture.invoke(
+                        service, service.getSystemService(ConnectivityManager.class));
+                assertNotNull("API 23+ shared topology snapshot should be callable", snapshot);
+                assertNotNull("shared snapshot must expose the common immutable Path Set",
+                        snapshot.pathSet());
+                assertNotNull("shared snapshot must expose its Wi-Fi fingerprint",
+                        snapshot.wifiFingerprint());
             } catch (InvocationTargetException expectedWithoutNetwork) {
                 Throwable cause = expectedWithoutNetwork.getCause();
-                assertTrue("path-set enumeration should fail closed with IOException",
+                assertTrue("shared snapshot capture should fail closed with IOException",
                         cause instanceof IOException);
                 assertFalse("API 23+ must not take the pre-M compatibility rejection",
                         cause.getMessage() != null && cause.getMessage().contains("API 23+"));

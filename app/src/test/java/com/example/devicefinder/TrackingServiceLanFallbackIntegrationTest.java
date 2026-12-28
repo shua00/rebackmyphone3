@@ -1499,7 +1499,7 @@ public class TrackingServiceLanFallbackIntegrationTest {
                     localInterface.getNetworkPrefixLength(), pathBLocalAddress);
             LanNetworkPath pathB = LanNetworkPath.fromAndroidNetwork(networkB, "wlan1",
                     pathBLocalAddress, localInterface.getNetworkPrefixLength(), localBroadcast);
-            LanTransferPathSet pathSet = LanTransferPathSet.select(
+            LanPathSet pathSet = LanPathSet.select(
                     Arrays.asList(pathA, pathB), Collections.<LanNetworkPath>emptyList(),
                     Collections.<String>emptySet());
             LanChatListenerPathPlan listenerPlan =

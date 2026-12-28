@@ -861,8 +861,14 @@ final class E4CrossProcessSessionHarness {
         if (cm == null) throw new IllegalStateException("ConnectivityManager unavailable");
         // Reuse the production complete-snapshot publisher and Path Write Gate. The test
         // must never mutate LanPathLifecycle directly or bypass listener-generation ownership.
-        invoke("refreshLanChatListenerPathPlan",
-                new Class<?>[]{ConnectivityManager.class, String.class}, cm, "e4-cross-process");
+        Object snapshot = invoke("captureLanPathReconcileSnapshot",
+                new Class<?>[]{ConnectivityManager.class}, cm);
+        Object published = invoke("reconcileLanPathSnapshot",
+                new Class<?>[]{LanPathReconcileSnapshot.class, String.class},
+                snapshot, "e4-cross-process");
+        if (!Boolean.TRUE.equals(published)) {
+            throw new IllegalStateException("TrackingService rejected the complete E4 LAN path snapshot");
+        }
         LanChatListenerPathPlan plan = (LanChatListenerPathPlan) field("lanChatListenerPathPlan");
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         while (plan == null && System.nanoTime() < deadline) {

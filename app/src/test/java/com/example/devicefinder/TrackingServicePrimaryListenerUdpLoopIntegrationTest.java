@@ -110,7 +110,7 @@ public class TrackingServicePrimaryListenerUdpLoopIntegrationTest {
 
         path = LanNetworkPath.localInterfaceCandidate(
                 "primary-loop-test-iface", localAddress, prefixLength, findBroadcast(localAddress));
-        LanTransferPathSet pathSet = LanTransferPathSet.select(
+        LanPathSet pathSet = LanPathSet.select(
                 Collections.<LanNetworkPath>emptyList(),
                 Collections.singletonList(path),
                 Collections.<String>emptySet());

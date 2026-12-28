@@ -32,7 +32,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("LanChatBroadcastIngressPolicy.canOpenWildcardIngress", reconcile)
         self.assertIn("instance.pathVersion != null", reconcile)
         self.assertIn("lanPathLifecycle.isCurrent(instance.pathVersion)", reconcile)
-        self.assertIn("LanChatListenerPathPlan.from(paths, preferredWifiNetwork)", self.source)
+        self.assertIn("LanChatListenerPathPlan.from(paths, snapshot.preferredWifiNetwork())", self.source)
         self.assertIn("lanPathLifecycle.versionFor(path.identity())", reconcile)
         self.assertIn("startSecondaryLanChatListener(path, version, LanChatListenerKey.Role.UNICAST)", reconcile)
 
@@ -198,13 +198,13 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         startup_end = self.source.index("startLocationUpdates();", startup_start)
         startup = self.source[startup_start:startup_end]
         self.assertLess(
-            startup.index("refreshLanChatListenerPathPlan(lanCm, \"service startup\")"),
+            startup.index("reconcileLanPathSnapshot(initial, \"service startup\")"),
             startup.index("triggerRescueListener();"),
         )
 
         restart = self._method(
             "private void requestRescueListenerRestart(",
-            "private void refreshLanChatListenerPathPlan(",
+            "private boolean reconcileLanPathSnapshot(",
         )
         self.assertNotIn("stopSecondaryLanChatListener(instance)", restart)
 
@@ -241,7 +241,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
 
     def test_path_generation_changes_only_when_a_complete_plan_removes_identity(self):
         refresh = self._method(
-            "private void refreshLanChatListenerPathPlan(",
+            "private boolean reconcileLanPathSnapshot(",
             "private boolean needsLocalPrimaryListenerRebind(",
         )
         self.assertIn("synchronized (lanPathReconcileLock)", refresh)
@@ -255,7 +255,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
 
         restart = self._method(
             "private void requestRescueListenerRestart(",
-            "private void refreshLanChatListenerPathPlan(",
+            "private boolean reconcileLanPathSnapshot(",
         )
         self.assertIn("retireActivePrimaryListenerForRestart(true, null)", restart)
         retirement = self._method(
@@ -468,10 +468,32 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertNotIn("stopSecondaryLanChatListener(instance)", refresh)
         restart = self._method(
             "private void requestRescueListenerRestart(",
-            "private void refreshLanChatListenerPathPlan(",
+            "private boolean reconcileLanPathSnapshot(",
         )
         self.assertNotIn("stopSecondaryLanChatListener(instance)", restart)
 
+
+    def test_chat_and_transfer_consume_one_transport_neutral_snapshot(self):
+        snapshot = (ROOT / "app/src/main/java/com/example/devicefinder/LanPathReconcileSnapshot.java").read_text(encoding="utf-8")
+        path_set = (ROOT / "app/src/main/java/com/example/devicefinder/LanPathSet.java").read_text(encoding="utf-8")
+        chat_plan = (ROOT / "app/src/main/java/com/example/devicefinder/LanChatListenerPathPlan.java").read_text(encoding="utf-8")
+        transfer_set = (ROOT / "app/src/main/java/com/example/devicefinder/LanTransferPathSet.java").read_text(encoding="utf-8")
+        self.assertIn("Network[] allNetworks()", snapshot)
+        self.assertIn("LanPathSet.select(", snapshot)
+        self.assertNotIn("LanTransferPathSet", chat_plan)
+        self.assertNotIn("LanTransfer", path_set)
+        self.assertIn("LanPathSet delegate", transfer_set)
+        self.assertIn("return delegate.paths()", transfer_set)
+
+    def test_ambiguous_wifi_does_not_force_chat_primary_selection(self):
+        reconcile = self._method(
+            "private boolean reconcileLanPathSnapshot(",
+            "private void reconcileLanChatListenerResources(",
+        )
+        self.assertIn("snapshot.hasAmbiguousWifiSelection()", reconcile)
+        self.assertIn("paths.containsIdentity(previousPlan.primary().identity())", reconcile)
+        self.assertIn("LanChatListenerPathPlan.from(paths, previousPlan.primary().identity())", reconcile)
+        self.assertIn("refreshLanTransferResources(snapshot, reason)", reconcile)
 
 if __name__ == "__main__":
     unittest.main()

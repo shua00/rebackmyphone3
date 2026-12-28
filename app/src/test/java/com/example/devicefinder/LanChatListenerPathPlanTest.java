@@ -30,7 +30,7 @@ public class LanChatListenerPathPlanTest {
 
     @Test public void singleWifiPathProducesExactlyOneListenerAndNoSecondaryWork() throws Exception {
         LanNetworkPath sta = wifi("wlan0", "192.168.1.20", 1);
-        LanTransferPathSet set = LanTransferPathSet.select(
+        LanPathSet set = LanPathSet.select(
                 Collections.singletonList(sta), Collections.<LanNetworkPath>emptyList(),
                 Collections.<String>emptySet());
         LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(set);
@@ -43,7 +43,7 @@ public class LanChatListenerPathPlanTest {
     @Test public void wifiStaRemainsPrimaryAndHotspotCandidateBecomesSecondary() throws Exception {
         LanNetworkPath sta = wifi("wlan0", "192.168.1.20", 1);
         LanNetworkPath ap = candidate("vendor_iface", "192.168.43.1", "192.168.43.255");
-        LanTransferPathSet set = LanTransferPathSet.select(
+        LanPathSet set = LanPathSet.select(
                 Collections.singletonList(sta), Collections.singletonList(ap),
                 Collections.<String>emptySet());
         LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(set);
@@ -58,7 +58,7 @@ public class LanChatListenerPathPlanTest {
             throws Exception {
         LanNetworkPath first = wifi("wlan0", "192.168.1.20", 1);
         LanNetworkPath active = wifi("wlan1", "10.0.0.20", 2);
-        LanTransferPathSet set = LanTransferPathSet.select(
+        LanPathSet set = LanPathSet.select(
                 Arrays.asList(first, active), Collections.<LanNetworkPath>emptyList(),
                 Collections.<String>emptySet());
         LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(set, active.network);
@@ -71,15 +71,26 @@ public class LanChatListenerPathPlanTest {
     public void rejectsPreferredWifiNetworkMissingFromValidatedPathSet() throws Exception {
         LanNetworkPath available = wifi("wlan0", "192.168.1.20", 1);
         LanNetworkPath missing = wifi("wlan1", "10.0.0.20", 2);
-        LanTransferPathSet set = LanTransferPathSet.select(
+        LanPathSet set = LanPathSet.select(
                 Collections.singletonList(available), Collections.<LanNetworkPath>emptyList(),
                 Collections.<String>emptySet());
         LanChatListenerPathPlan.from(set, missing.network);
     }
 
+    @Test public void retainedPrimaryIdentitySurvivesAmbiguousWifiSelection() throws Exception {
+        LanNetworkPath first = wifi("wlan0", "192.168.1.20", 1);
+        LanNetworkPath second = wifi("wlan1", "10.0.0.20", 2);
+        LanPathSet set = LanPathSet.select(
+                Arrays.asList(first, second), Collections.<LanNetworkPath>emptyList(),
+                Collections.<String>emptySet());
+        LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(set, first.identity());
+        assertSame(first, plan.primary());
+        assertSame(second, plan.secondary().get(0));
+    }
+
     @Test public void localCandidateCanBePrimaryWhenNoAndroidWifiNetworkExists() throws Exception {
         LanNetworkPath ap = candidate("vendor_iface", "192.168.43.1", "192.168.43.255");
-        LanTransferPathSet set = LanTransferPathSet.select(
+        LanPathSet set = LanPathSet.select(
                 Collections.<LanNetworkPath>emptyList(), Collections.singletonList(ap),
                 Collections.<String>emptySet());
         LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(set);
@@ -90,10 +101,10 @@ public class LanChatListenerPathPlanTest {
     @Test public void primarySelectionIsIndependentOfInputEnumerationOrder() throws Exception {
         LanNetworkPath ap = candidate("vendor_iface", "192.168.43.1", "192.168.43.255");
         LanNetworkPath sta = wifi("wlan0", "192.168.1.20", 1);
-        LanTransferPathSet first = LanTransferPathSet.select(
+        LanPathSet first = LanPathSet.select(
                 Collections.singletonList(sta), Collections.singletonList(ap),
                 Collections.<String>emptySet());
-        LanTransferPathSet second = LanTransferPathSet.select(
+        LanPathSet second = LanPathSet.select(
                 Collections.singletonList(sta), Collections.singletonList(ap),
                 Collections.<String>emptySet());
         LanChatListenerPathPlan a = LanChatListenerPathPlan.from(first);
@@ -105,7 +116,7 @@ public class LanChatListenerPathPlanTest {
     @Test public void allPathsReturnsImmutableCompleteSnapshot() throws Exception {
         LanNetworkPath sta = wifi("wlan0", "192.168.1.20", 1);
         LanNetworkPath ap = candidate("vendor_iface", "192.168.43.1", "192.168.43.255");
-        LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(LanTransferPathSet.select(
+        LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(LanPathSet.select(
                 Collections.singletonList(sta), Collections.singletonList(ap),
                 Collections.<String>emptySet()));
         assertEquals(Arrays.asList(sta, ap), plan.allPaths());

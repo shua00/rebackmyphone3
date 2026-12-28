@@ -372,7 +372,7 @@ public class TrackingServiceListenerLifecycleSeamTest {
                 "robolectric-primary", (Inet4Address) InetAddress.getByName("192.168.1.8"),
                 24, (Inet4Address) InetAddress.getByName("192.168.1.255"));
         LanChatListenerPathPlan plan = LanChatListenerPathPlan.from(
-                LanTransferPathSet.select(Collections.<LanNetworkPath>emptyList(),
+                LanPathSet.select(Collections.<LanNetworkPath>emptyList(),
                         Collections.singletonList(path), Collections.<String>emptySet()));
         ((LanPathLifecycle) field(service, "lanPathLifecycle"))
                 .reconcileCompletePlan(Collections.singletonList(path));

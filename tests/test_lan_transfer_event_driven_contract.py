@@ -27,8 +27,9 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
         start = self.source.index("// Seed the initial plan once;")
         end = self.source.index("startLocationUpdates();", start)
         startup = self.source[start:end]
-        self.assertIn("lan-transfer-startup-path-refresh", startup)
-        self.assertIn('refreshLanTransferTcpListener("service startup")', startup)
+        self.assertIn("captureLanPathReconcileSnapshot(lanCm)", startup)
+        self.assertIn('reconcileLanPathSnapshot(initial, "service startup")', startup)
+        self.assertNotIn("buildWifiLanFingerprint(cm)", startup)
 
     def test_hotspot_and_tethering_events_refresh_chat_and_transfer_paths(self):
         receiver = self._method(
@@ -37,14 +38,17 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
         )
         self.assertIn("android.net.wifi.WIFI_AP_STATE_CHANGED", receiver)
         self.assertIn("android.net.conn.TETHER_STATE_CHANGED", receiver)
-        self.assertIn("refreshLanChatListenerPathPlan(cm, reason)", receiver)
-        self.assertIn("refreshLanTransferTcpListener(reason)", receiver)
+        self.assertIn("captureLanPathReconcileSnapshot(cm)", receiver)
+        self.assertIn("reconcileLanPathSnapshot(snapshot, reason)", receiver)
+        self.assertIn("wakeAbsentPrimaryListenerAfterPathEvent(reason)", receiver)
 
     def test_wifi_network_events_still_reconcile_transfer_resources(self):
         start = self.source.index("private void refreshWifiLanTransport(")
         end = self.source.index("/** User-triggered refresh;", start)
         refresh = self.source[start:end]
-        self.assertIn("refreshLanTransferTcpListener(reason)", refresh)
+        self.assertIn("captureLanPathReconcileSnapshot(cm)", refresh)
+        self.assertIn("reconcileLanPathSnapshot(snapshot, reason)", refresh)
+        self.assertIn("snapshot.wifiFingerprint()", refresh)
         start = self.source.index("private static final class WifiLanNetworkCallback")
         end = self.source.index("static final class NetworkCallbackCleanupOwner", start)
         callbacks = self.source[start:end]
@@ -57,7 +61,55 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
             "private void finishLanPathReconcile(",
         )
         self.assertIn("refreshWifiLanTransport(reason)", coordinator)
+        reconcile = self._method(
+            "private boolean reconcileLanPathSnapshot(",
+            "private void reconcileLanChatListenerResources(",
+        )
+        self.assertIn("refreshLanTransferResources(snapshot, reason)", reconcile)
 
+
+    def test_ambiguous_wifi_keeps_transfer_path_set_complete_without_guessing_chat_primary(self):
+        reconcile = self._method(
+            "private boolean reconcileLanPathSnapshot(",
+            "private void reconcileLanChatListenerResources(",
+        )
+        self.assertIn("snapshot.hasAmbiguousWifiSelection()", reconcile)
+        self.assertIn("paths.containsIdentity(previousPlan.primary().identity())", reconcile)
+        self.assertIn("LanChatListenerPathPlan.from(paths, snapshot.preferredWifiNetwork())", reconcile)
+
+
+    def test_chat_and_transfer_are_independent_consumers_of_the_same_path_set(self):
+        resources = self._method(
+            "private void refreshLanTransferResources(LanPathReconcileSnapshot snapshot, String reason)",
+            "private void refreshLanTransferTcpListener(LanPathSet paths, String reason)",
+        )
+        self.assertIn("LanPathSet paths = snapshot.pathSet();", resources)
+        self.assertIn("refreshLanTransferPairingControlHost(paths, reason)", resources)
+        self.assertIn("refreshLanTransferDiscovery(paths, reason)", resources)
+        self.assertIn("refreshLanTransferTcpListener(paths, reason)", resources)
+        self.assertNotIn("captureLanPathReconcileSnapshot", resources)
+
+    def test_transfer_feature_off_releases_transfer_resources_without_extra_snapshot_capture(self):
+        wrapper = self._method(
+            "private void refreshLanTransferResourcesFromCurrentSnapshot(",
+            "private void refreshLanTransferResources(",
+        )
+        disabled = wrapper[:wrapper.index("return;")]
+        self.assertIn("!LanTransferFeature.isEnabled(this)", disabled)
+        self.assertIn("stopLanTransferPairingControlHost();", disabled)
+        self.assertIn("closeLanTransferPairingInitiators();", disabled)
+        self.assertIn("stopLanTransferDiscovery();", disabled)
+        self.assertIn("stopLanTransferTcpListener(", disabled)
+        self.assertNotIn("captureLanPathReconcileSnapshot", disabled)
+        resources = self._method(
+            "private void refreshLanTransferResources(LanPathReconcileSnapshot snapshot, String reason)",
+            "private void refreshLanTransferTcpListener(LanPathSet paths, String reason)",
+        )
+        self.assertIn("!LanTransferFeature.isEnabled(this)", resources)
+        self.assertIn("stopLanTransferPairingControlHost();", resources)
+        self.assertIn("closeLanTransferPairingInitiators();", resources)
+        self.assertIn("stopLanTransferDiscovery();", resources)
+        self.assertIn("stopLanTransferTcpListener(", resources)
 
 if __name__ == "__main__":
     unittest.main()

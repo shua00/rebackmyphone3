@@ -25,8 +25,8 @@ public final class LanChatListenerPathPlan {
         this.fingerprint = key.toString();
     }
 
-    public static LanChatListenerPathPlan from(LanTransferPathSet paths) {
-        return from(paths, null);
+    public static LanChatListenerPathPlan from(LanPathSet paths) {
+        return from(paths, (android.net.Network) null);
     }
 
     /**
@@ -34,7 +34,7 @@ public final class LanChatListenerPathPlan {
      * This keeps the existing single-listener fast path and its path identity aligned when
      * Android exposes more than one Wi-Fi Network concurrently.
      */
-    public static LanChatListenerPathPlan from(LanTransferPathSet paths,
+    public static LanChatListenerPathPlan from(LanPathSet paths,
             android.net.Network preferredNetwork) {
         if (paths == null || paths.size() == 0)
             throw new IllegalArgumentException("A non-empty validated LAN path set is required");
@@ -62,6 +62,25 @@ public final class LanChatListenerPathPlan {
             }
         }
         if (primary == null) primary = paths.paths().get(0);
+        return fromSelectedPrimary(paths, primary);
+    }
+
+    /** Retain a previously selected logical primary when current Wi-Fi selection is ambiguous. */
+    public static LanChatListenerPathPlan from(LanPathSet paths,
+            LanPathIdentity preferredIdentity) {
+        if (paths == null || paths.size() == 0 || preferredIdentity == null)
+            throw new IllegalArgumentException("A non-empty path set and preferred identity are required");
+        for (LanNetworkPath path : paths.paths()) {
+            if (path == null) throw new IllegalArgumentException("Path set contains a null path");
+            if (preferredIdentity.equals(path.identity()))
+                return fromSelectedPrimary(paths, path);
+        }
+        throw new IllegalArgumentException("Previously selected primary is absent from current path set");
+    }
+
+    private static LanChatListenerPathPlan fromSelectedPrimary(
+            LanPathSet paths, LanNetworkPath primary) {
+        List<LanNetworkPath> secondary = new ArrayList<>();
         for (LanNetworkPath path : paths.paths()) {
             if (path != primary) secondary.add(path);
         }
