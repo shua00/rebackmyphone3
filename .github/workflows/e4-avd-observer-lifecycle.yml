@@ -1,6 +1,16 @@
 name: E4 Three-Role Observer Lifecycle
 
 on:
+  push:
+    branches:
+      - integration/device-finder-mainline
+    paths:
+      - "tools/e4_avd_lifecycle.py"
+      - "tools/e4_avd_role_plan.py"
+      - "tools/e4_avd_three_role_roles.json"
+      - "tests/test_e4_avd_lifecycle.py"
+      - "tests/test_e4_avd_role_plan.py"
+      - ".github/workflows/e4-avd-observer-lifecycle.yml"
   workflow_dispatch:
 
 permissions:
@@ -15,7 +25,7 @@ jobs:
       - name: Checkout Integration
         uses: actions/checkout@v4
         with:
-          ref: integration/device-finder-mainline
+          ref: ${{ github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
