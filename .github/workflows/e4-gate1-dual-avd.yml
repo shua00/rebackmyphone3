@@ -129,7 +129,21 @@ jobs:
               E4_SENDER_AVD|E4_SENDER_PORT|E4_SENDER_SERIAL|E4_RECEIVER_AVD|E4_RECEIVER_PORT|E4_RECEIVER_SERIAL) ;;
               *) echo "Unexpected role-plan environment key: $name" >&2; exit 2 ;;
             esac
-            [[ -n "$value" && "$value" != *
+            [[ -n "$value" ]] || { echo "Empty role-plan value for $name" >&2; exit 2; }
+            printf -v "$name" '%s' "$value"
+            export "$name"
+            printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"
+          done < "$role_env"
+          {
+            echo "## Validated E4 role assignment"
+            echo
+            echo "- Sender: $E4_SENDER_AVD / $E4_SENDER_SERIAL"
+            echo "- Receiver: $E4_RECEIVER_AVD / $E4_RECEIVER_SERIAL"
+            echo "- Scenario: full (two-role compatibility profile)"
+            echo "- Observer is not provisioned by this workflow."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "E4_ROLE_PLAN_VALIDATED sender=$E4_SENDER_SERIAL receiver=$E4_RECEIVER_SERIAL"
+
       - name: Enable KVM group permissions
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
