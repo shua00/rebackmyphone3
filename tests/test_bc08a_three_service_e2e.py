@@ -224,6 +224,10 @@ def _stop_process(process):
     except subprocess.TimeoutExpired:
         process.kill()
         process.wait(timeout=5)
+    handle = getattr(process, "_bc08a_log_handle", None)
+    if handle is not None and not handle.closed:
+        handle.flush()
+        handle.close()
 
 
 def _remove_sqlite_artifacts(directory):
@@ -310,11 +314,14 @@ class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
     def _target_rows(db_path, message_id):
         if not os.path.exists(db_path):
             return []
-        with sqlite3.connect(db_path, timeout=2) as conn:
+        conn = sqlite3.connect(db_path, timeout=2)
+        try:
             return conn.execute(
                 "SELECT peer_id,status,fragment_count,fragment_ack_bitmap "
                 "FROM lan_outbox_targets WHERE message_id=? ORDER BY peer_id",
                 (message_id,)).fetchall()
+        finally:
+            conn.close()
 
     def _wait_acked(self, db_path, message_id, expected_peers, timeout=180):
         def complete():
@@ -398,11 +405,14 @@ class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
                 def partial_chat_receive():
                     if not os.path.exists(chat_db):
                         return None
-                    with sqlite3.connect(chat_db, timeout=1) as conn:
+                    conn = sqlite3.connect(chat_db, timeout=1)
+                    try:
                         row = conn.execute(
                             "SELECT COUNT(*) FROM lan_chat_fragments "
                             "WHERE receiver_scope='chat.py' AND message_id=?",
                             (message_517,)).fetchone()
+                    finally:
+                        conn.close()
                     return row[0] if row and 0 < row[0] < 517 else None
 
                 _wait_for(partial_chat_receive, 45, "partial 517-fragment chat.py persistence")
@@ -428,7 +438,8 @@ class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
                 _stop_process(chat)
                 _stop_process(server)
                 for process in (sender, chat, server):
-                    if process is not None and hasattr(process, "_bc08a_log_handle"):
+                    if (process is not None and hasattr(process, "_bc08a_log_handle")
+                            and not process._bc08a_log_handle.closed):
                         process._bc08a_log_handle.close()
                 _remove_sqlite_artifacts(temp_dir)
 
