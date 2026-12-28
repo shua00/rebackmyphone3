@@ -1753,6 +1753,12 @@ public class TrackingService extends Service implements LocationListener {
         FileLogger.log(this, "WAKE_SOURCE", "🚩 当前服务启动源: " + source);
     }
 
+    // Independent maintenance categories (for example, network snapshot reporting)
+    // retain their own coalescing state; LAN Path Set work uses the coordinator below.
+    private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>
+            coalescedMaintenanceStates = new java.util.concurrent.ConcurrentHashMap<>();
+
+    // TS 2026-12-28: cross-callback Path Set reconciliation uses bounded event-driven retry.
     // Cross-callback Path Set reconciliation: default-route and Wi-Fi callbacks
     // share one bounded event-driven transaction. Retries exist only after executor
     // rejection; no periodic polling or additional worker thread is created.

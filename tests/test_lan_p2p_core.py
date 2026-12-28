@@ -2723,20 +2723,29 @@ class LanP2PCoreTests(unittest.TestCase):
         default_start = source.index("private static final class DefaultNetworkCallback")
         default_end = source.index("private static final class WifiLanNetworkCallback", default_start)
         default_callback = source[default_start:default_end]
-        self.assertEqual(default_callback.count('s.executeMaintenance("peer-route-refresh"'), 4)
-        # Refresh calls belong inside queued Runnable lambdas, not on callback threads.
-        self.assertEqual(len(re.findall(
-            r's.executeMaintenance\(\s*"peer-route-refresh"\s*,\s*\(\s*\)\s*->\s*s\.refreshPeerRoutesForNetworkChange\s*\(',
-            default_callback)), 4)
+        self.assertEqual(default_callback.count("s.requestDefaultNetworkPathReconcile("), 4)
+        self.assertNotIn('s.executeMaintenance("peer-route-refresh"', default_callback)
+        self.assertNotIn("s.refreshPeerRoutesForNetworkChange(", default_callback)
 
         wifi_start = source.index("private static final class WifiLanNetworkCallback")
         wifi_end = source.index("static final class NetworkCallbackCleanupOwner", wifi_start)
         wifi_callback = source[wifi_start:wifi_end]
-        self.assertEqual(wifi_callback.count('s.executeMaintenance("wifi-lan-refresh"'), 4)
-        self.assertEqual(len(re.findall(
-            r's.executeMaintenance\(\s*"wifi-lan-refresh"\s*,\s*\(\s*\)\s*->\s*s\.refreshWifiLanTransport\s*\(',
-            wifi_callback)), 4)
+        self.assertEqual(wifi_callback.count("s.requestLanPathReconcile("), 4)
+        self.assertNotIn('s.executeMaintenance("wifi-lan-refresh"', wifi_callback)
+        self.assertNotIn("s.refreshWifiLanTransport(", wifi_callback)
 
+        coordinator_start = source.index("void requestLanPathReconcile(")
+        coordinator_end = source.index("private void executeCoalescedMaintenance", coordinator_start)
+        coordinator = source[coordinator_start:coordinator_end]
+        self.assertIn("lanChatScheduler.schedule(", coordinator)
+        self.assertIn("submitLanPathReconcileTask(", coordinator)
+        self.assertIn("pendingLanPathReconcileReasons.addAll(reasons)", coordinator)
+        self.assertIn("lanPathReconcileRetryExhausted = true", coordinator)
+        self.assertIn("finishLanPathReconcile();", coordinator)
+        self.assertIn("LAN_PATH_RECONCILE_MAX_REJECT_RETRIES = 2", source)
+        self.assertIn("LAN_PATH_RECONCILE_REJECT_RETRY_DELAY_MS = 250L", source)
+        self.assertIn("coalescedMaintenanceStates.computeIfAbsent(taskName", source)
+        self.assertIn("cancelLanPathReconcile();", source)
 
 
     def test_android_network_refresh_tasks_coalesce_callback_bursts_without_losing_final_state(self):
@@ -3659,12 +3668,13 @@ class LanP2PCoreTests(unittest.TestCase):
     def test_android_default_network_switch_does_not_revoke_unchanged_wifi_lan_peers(self):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
-        start = source.index("private void refreshPeerRoutesForNetworkChange(")
+        start = source.index("private boolean refreshPeerRoutesForNetworkChange(")
         end = source.index("/** 网络路径变化立即撤销旧 LAN endpoint", start)
         refresh = source[start:end]
+        self.assertIn("NetworkSnapshotProvider.isNetworkSnapshotComplete(snapshot)", refresh)
         self.assertIn("if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)", refresh)
         pre_m_start = refresh.index("if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)")
-        modern_start = refresh.index("// The default Internet route can switch", pre_m_start)
+        modern_start = refresh.index("// The default Internet route changed.", pre_m_start)
         pre_m = refresh[pre_m_start:modern_start]
         modern = refresh[modern_start:]
         self.assertIn("invalidateVerifiedChatPeers(", pre_m)
@@ -3673,9 +3683,13 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("lanSocketGeneration.incrementAndGet()", retirement)
         self.assertIn("oldSocket.close()", pre_m)
         self.assertIn("triggerRescueListener()", pre_m)
-        self.assertIn("默认网络路径变化但保留 LAN peer", modern)
+        self.assertIn("刷新完整 Wi-Fi LAN Path Set", modern)
+        self.assertIn("return true;", modern)
         self.assertNotIn("invalidateVerifiedChatPeers(", modern)
         self.assertNotIn("broadcastLanPeerHello", refresh)
+        coordinator = extract_java_method(source, "void runLanPathReconcileRefresh(")
+        self.assertIn("refreshPeerRoutesForNetworkChange(reason)", coordinator)
+        self.assertIn("refreshWifiLanTransport(reason)", coordinator)
         wifi_start = source.index("private void refreshWifiLanTransport(")
         wifi_end = source.index("private void registerNetworkCallback()", wifi_start)
         wifi_refresh = source[wifi_start:wifi_end]

@@ -460,7 +460,7 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         )
         self.assertIn("Build.VERSION.SDK_INT >= Build.VERSION_CODES.M", reconcile)
         refresh = self._method(
-            "private void refreshPeerRoutesForNetworkChange(",
+            "private boolean refreshPeerRoutesForNetworkChange(",
             "private void invalidateVerifiedChatPeers(",
         )
         self.assertIn("Build.VERSION.SDK_INT < Build.VERSION_CODES.M", refresh)

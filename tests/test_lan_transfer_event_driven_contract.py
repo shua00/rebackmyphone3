@@ -48,9 +48,15 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
         start = self.source.index("private static final class WifiLanNetworkCallback")
         end = self.source.index("static final class NetworkCallbackCleanupOwner", start)
         callbacks = self.source[start:end]
-        self.assertIn("refreshWifiLanTransport(\"Wi-Fi available\")", callbacks)
-        self.assertIn("refreshWifiLanTransport(\"Wi-Fi lost\")", callbacks)
-        self.assertIn("refreshWifiLanTransport(\"Wi-Fi link properties changed\")", callbacks)
+        self.assertIn("requestLanPathReconcile(\"Wi-Fi available\")", callbacks)
+        self.assertIn("requestLanPathReconcile(\"Wi-Fi lost\")", callbacks)
+        self.assertIn("requestLanPathReconcile(\"Wi-Fi link properties changed\")", callbacks)
+        self.assertNotIn("refreshWifiLanTransport(", callbacks)
+        coordinator = self._method(
+            "void runLanPathReconcileRefresh(",
+            "private void finishLanPathReconcile(",
+        )
+        self.assertIn("refreshWifiLanTransport(reason)", coordinator)
 
 
 if __name__ == "__main__":

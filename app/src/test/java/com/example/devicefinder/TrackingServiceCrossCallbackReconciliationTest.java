@@ -223,7 +223,9 @@ public class TrackingServiceCrossCallbackReconciliationTest {
             service.submitEvents = new CountDownLatch(1);
             service.refreshEvents = new CountDownLatch(1);
             service.submitAttempts.set(0);
-            service.requestDefaultNetworkPathReconcile("new platform event");
+            ConnectivityManager.NetworkCallback callback =
+                    (ConnectivityManager.NetworkCallback) field(service, "networkCallback");
+            callback.onAvailable(ShadowNetwork.newInstance(7603));
             assertTrue("new event must wake the preserved dirty coordinator",
                     service.submitEvents.await(5, TimeUnit.SECONDS));
             assertTrue(service.refreshEvents.await(5, TimeUnit.SECONDS));
@@ -234,7 +236,7 @@ public class TrackingServiceCrossCallbackReconciliationTest {
             String observed = service.observations.poll(1, TimeUnit.SECONDS);
             assertNotNull(observed);
             assertTrue(observed.contains("preserve original dirty Path Set"));
-            assertTrue(observed.contains("new platform event"));
+            assertTrue(observed.contains("default network available/switch"));
             assertTrue(observed.contains("|default=true|wifi=true"));
         } finally {
             controller.destroy();
@@ -282,6 +284,10 @@ public class TrackingServiceCrossCallbackReconciliationTest {
             assertTrue("one coalesced follow-up capture must run",
                     service.refreshEvents.await(5, TimeUnit.SECONDS));
             assertEquals(2, service.refreshRuns.get());
+            assertNotNull("first capture must be observed",
+                    service.observations.poll(1, TimeUnit.SECONDS));
+            assertNotNull("coalesced follow-up capture must be observed",
+                    service.observations.poll(1, TimeUnit.SECONDS));
             assertNull("events during a capture must not schedule a third capture",
                     service.observations.poll(350, TimeUnit.MILLISECONDS));
             assertEquals(2, service.refreshRuns.get());
