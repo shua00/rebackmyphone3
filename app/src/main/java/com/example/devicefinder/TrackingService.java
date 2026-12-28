@@ -309,6 +309,7 @@ public class TrackingService extends Service implements LocationListener {
     private static final long PROCESS_START_WALL_TIME_MS = System.currentTimeMillis();
     // 每次 TrackingService 实例创建时生成，用于区分同一进程内的服务重建。
     private final String serviceInstanceId = java.util.UUID.randomUUID().toString();
+    private final String deviceBootEpoch = LanChatStore.readDeviceBootEpoch();
     private volatile DatagramSocket rescueSocketRef = null;
     // LAN P2P v2：消息 ACK 等待表。每条消息只保留一个短时 latch，不启动常驻线程。
     // Coalesce one bounded recheck when a broadcast ACK races its peer-route handshake.
@@ -560,6 +561,10 @@ public class TrackingService extends Service implements LocationListener {
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String, java.net.InetSocketAddress> pendingPeerChallengeExpectedEndpoints =
             new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> pendingPeerChallengeObservationSequences =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> pendingPeerChallengeObservationGenerations =
+            new java.util.concurrent.ConcurrentHashMap<>();
     // Deduplicate directed challenges while they wait in the peer executor queue.
     private final java.util.concurrent.ConcurrentHashMap<String, Object> pendingPeerChallengeDispatches =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -627,6 +632,8 @@ public class TrackingService extends Service implements LocationListener {
         pendingPeerChallengeIngress.clear();
         pendingPeerChallengeExpectedIds.clear();
         pendingPeerChallengeExpectedEndpoints.clear();
+        pendingPeerChallengeObservationSequences.clear();
+        pendingPeerChallengeObservationGenerations.clear();
         pendingPeerChallengeDispatches.clear();
         pendingPeerChallengeReservationTokens.clear();
         pendingPeerChallengeGlobalReservationTokens.clear();
@@ -3665,6 +3672,8 @@ public class TrackingService extends Service implements LocationListener {
         final String nonce = java.util.UUID.randomUUID().toString();
         final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
         pendingPeerChallenges.put(nonce, latch);
+        pendingPeerChallengeObservationSequences.put(nonce, android.os.SystemClock.elapsedRealtimeNanos());
+        pendingPeerChallengeObservationGenerations.put(nonce, lanChatPathRegistry.getObservationEvictionGeneration());
         if (!registerPendingPeerChallengeIngress(nonce, dispatchContext)) {
             clearPendingPeerChallenge(nonce);
             return;
@@ -8166,6 +8175,8 @@ public class TrackingService extends Service implements LocationListener {
             String nonce = java.util.UUID.randomUUID().toString();
             java.util.concurrent.CountDownLatch peerLatch = new java.util.concurrent.CountDownLatch(1);
             pendingPeerChallenges.put(nonce, peerLatch);
+            pendingPeerChallengeObservationSequences.put(nonce, android.os.SystemClock.elapsedRealtimeNanos());
+            pendingPeerChallengeObservationGenerations.put(nonce, lanChatPathRegistry.getObservationEvictionGeneration());
             if (emptyRecipientReservationToken != null) {
                 pendingPeerChallengeGlobalReservationTokens.put(nonce, emptyRecipientReservationToken);
             }
@@ -9067,6 +9078,8 @@ public class TrackingService extends Service implements LocationListener {
         pendingPeerChallengeIngress.remove(nonce);
         pendingPeerChallengeExpectedIds.remove(nonce);
         pendingPeerChallengeExpectedEndpoints.remove(nonce);
+        pendingPeerChallengeObservationSequences.remove(nonce);
+        pendingPeerChallengeObservationGenerations.remove(nonce);
     }
 
     private void sendPeerHello(DatagramSocket socket, String address, int[] ports, boolean challengeOnly) {
@@ -9094,6 +9107,8 @@ public class TrackingService extends Service implements LocationListener {
         java.util.concurrent.CountDownLatch challengeLatch =
                 new java.util.concurrent.CountDownLatch(1);
         pendingPeerChallenges.put(nonce, challengeLatch);
+        pendingPeerChallengeObservationSequences.put(nonce, android.os.SystemClock.elapsedRealtimeNanos());
+        pendingPeerChallengeObservationGenerations.put(nonce, lanChatPathRegistry.getObservationEvictionGeneration());
         if (!registerPendingPeerChallengeIngress(nonce, dispatchContext)) {
             clearPendingPeerChallenge(nonce);
             return;
@@ -9240,6 +9255,7 @@ public class TrackingService extends Service implements LocationListener {
     private boolean handleAuthenticatedLanPacket(DatagramSocket socket, DatagramPacket packet,
                                                    JSONObject envelope, long packetReceivedAtElapsedMs,
                                                    LanChatDispatchContext ingressContext) {
+        final long packetObservationSequence = android.os.SystemClock.elapsedRealtimeNanos();
         try {
             String type = envelope.optString("type", "");
             // The AP wildcard listener is a narrowly scoped discovery ingress, never a
@@ -9253,6 +9269,22 @@ public class TrackingService extends Service implements LocationListener {
             // The receive loop captures this immutable Lease context once per listener, not per packet.
             final String listenerPathFingerprint = ingressContext == null ? null : ingressContext.pathFingerprint;
             final long listenerGeneration = ingressContext == null ? -1L : ingressContext.listenerGeneration;
+            // Publish low-trust receive ordering synchronously before any executor handoff.
+            // HELLO/message/fragment can advance a candidate, but never grant route authority.
+            int ingressSourcePort = packet.getPort();
+            if (listenerPathFingerprint != null && ingressContext != null
+                    && ingressContext.isCurrent() && !senderId.isEmpty()
+                    && !senderId.equals(getUniqueDeviceId())
+                    && (ingressSourcePort == 8888 || ingressSourcePort == 8887
+                    || ingressSourcePort == 8889 || ingressSourcePort == 8890)
+                    && (("peer.hello".equals(type) && !envelope.optString("nonce", "").isEmpty())
+                    || (("chat.message".equals(type) || "chat.fragment".equals(type))
+                    && ("*".equals(envelope.optString("target_peer_id", ""))
+                    || getUniqueDeviceId().equals(envelope.optString("target_peer_id", "")))))) {
+                lanChatPathRegistry.recordPeerObservation(senderId, listenerPathFingerprint,
+                        new java.net.InetSocketAddress(packet.getAddress(), packet.getPort()),
+                        packetObservationSequence);
+            }
             final String ackIngressPath = ingressContext == null ? null : ingressContext.pathFingerprint;
             final long ackIngressGeneration = ingressContext == null ? -1L : ingressContext.listenerGeneration;
             if ("peer.hello".equals(type)) {
@@ -9300,7 +9332,8 @@ public class TrackingService extends Service implements LocationListener {
                             if (helloIngressPath != null
                                     && (helloIngressContext == null || !helloIngressContext.isCurrent())) return;
                             if (!store.observePeer(senderId, peerType, serviceId, peerNetwork,
-                                    peerIp, sourcePort, now, now + 120_000L)) {
+                                    peerIp, sourcePort, now, now + 120_000L,
+                                    packetObservationSequence, deviceBootEpoch)) {
                                 FileLogger.log(this, "CHAT", "⚠️ peer HELLO 持久化未确认，不发送 peer.ack peer="
                                         + senderId + " path=" + helloIngressPath);
                                 return;
@@ -9369,6 +9402,18 @@ public class TrackingService extends Service implements LocationListener {
                 String expectedPeerId = pendingPeerChallengeExpectedIds.get(nonce);
                 java.net.InetSocketAddress expectedEndpoint =
                         pendingPeerChallengeExpectedEndpoints.get(nonce);
+                final Long challengeBaselineSequence =
+                        pendingPeerChallengeObservationSequences.get(nonce);
+                final Long challengeObservationEvictionGeneration =
+                        pendingPeerChallengeObservationGenerations.get(nonce);
+                if (latch != null && (challengeObservationEvictionGeneration == null
+                        || challengeObservationEvictionGeneration.longValue()
+                                != lanChatPathRegistry.getObservationEvictionGeneration())) {
+                    clearPendingPeerChallenge(nonce);
+                    FileLogger.log(this, "CHAT", "P2P peer.ack rejected after observation watermark eviction peer="
+                            + senderId);
+                    return true;
+                }
                 LanPeerChallengeAckPolicy.Rejection ackRejection = LanPeerChallengeAckPolicy.evaluate(
                         ackIngressPath != null && ackIngressGeneration >= 0L,
                         latch != null,
@@ -9394,6 +9439,8 @@ public class TrackingService extends Service implements LocationListener {
                         pendingPeerChallengeIngress.remove(nonce, challengeIngress);
                         pendingPeerChallengeExpectedIds.remove(nonce);
                         pendingPeerChallengeExpectedEndpoints.remove(nonce);
+                        pendingPeerChallengeObservationSequences.remove(nonce);
+                        pendingPeerChallengeObservationGenerations.remove(nonce);
                         pendingPeerChallengeRejectionLogged.remove(nonce);
                         pendingPeerChallengeReservationTokens.remove(nonce);
                         lanPeerDiscoveryBackoff.recordVerified(senderId);
@@ -9433,9 +9480,24 @@ public class TrackingService extends Service implements LocationListener {
                                 FileLogger.log(this, "CHAT", "P2P peer.ack control queueMs="
                                         + controlQueueMs + " peer=" + senderId);
                             }
+                            if (challengeObservationEvictionGeneration == null
+                                    || challengeObservationEvictionGeneration.longValue()
+                                            != lanChatPathRegistry.getObservationEvictionGeneration()) {
+                                logPeerChallengeStageFailure(challengeTraceId, "peer_store",
+                                        senderId, "observation_watermark_evicted", verifiedPathFingerprint,
+                                        verifiedListenerGeneration);
+                                return;
+                            }
+                            if (challengeBaselineSequence == null) {
+                                logPeerChallengeStageFailure(challengeTraceId, "peer_store",
+                                        senderId, "missing_observation_baseline", verifiedPathFingerprint,
+                                        verifiedListenerGeneration);
+                                return;
+                            }
                             boolean persisted = store.upsertPeer(senderId, peerType, serviceId,
                                     peerNetwork, peerAddress.getHostAddress(), port, now, now + 120_000L,
-                                    verifiedPathFingerprint, verifiedListenerGeneration, serviceInstanceId);
+                                    verifiedPathFingerprint, verifiedListenerGeneration, serviceInstanceId,
+                                    packetObservationSequence, challengeBaselineSequence, deviceBootEpoch);
                             if (!persisted) {
                                 logPeerChallengeStageFailure(challengeTraceId, "peer_store",
                                         senderId, "write_failed", verifiedPathFingerprint,
@@ -9465,12 +9527,16 @@ public class TrackingService extends Service implements LocationListener {
                                     final boolean[] routeCommitted = new boolean[1];
                                     boolean pathGateOpen = lanDispatchGate.withPathWrites(
                                             java.util.Collections.singletonList(ingressPathVersion.pathIdentity), () -> {
-                                                if (verifiedIngressContext.isCurrent()) {
+                                                if (verifiedIngressContext.isCurrent()
+                                                        && challengeObservationEvictionGeneration != null
+                                                        && challengeObservationEvictionGeneration.longValue()
+                                                                == lanChatPathRegistry.getObservationEvictionGeneration()) {
                                                     lanChatPathRegistry.recordVerifiedPeer(senderId,
                                                             verifiedPathFingerprint,
                                                             new java.net.InetSocketAddress(peerAddress, port),
                                                             verifiedAt, verifiedAt + 120_000L,
-                                                            socket, verifiedListenerGeneration);
+                                                            socket, verifiedListenerGeneration,
+                                                            packetObservationSequence);
                                                     routeCommitted[0] = true;
                                                 }
                                             });

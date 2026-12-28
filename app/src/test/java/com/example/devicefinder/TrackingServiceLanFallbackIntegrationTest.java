@@ -539,7 +539,8 @@ public class TrackingServiceLanFallbackIntegrationTest {
             long now = android.os.SystemClock.elapsedRealtime();
             registry.recordVerifiedPeer(PEER_ID, primaryFingerprint,
                     new InetSocketAddress(peerSocket.getLocalAddress(), peerSocket.getLocalPort()),
-                    now, now + 120000L);
+                    now, now + 120000L, primarySocket, primaryLease.generation,
+                    android.os.SystemClock.elapsedRealtimeNanos() + 1_000_000_000L);
             LanChatDispatchContext ingress = LanChatDispatchContext.capture(
                     runtime, primarySocket, primaryFingerprint, primaryLease.generation);
             assertNotNull("ACK ingress must be bound to the current Path A lease", ingress);
@@ -663,7 +664,8 @@ public class TrackingServiceLanFallbackIntegrationTest {
             // Path B uses a different synthetic endpoint in the same subnet; its UDP test socket
             // redirects that endpoint to the real peer emulator, preserving distinct attempt keys.
             registry.recordVerifiedPeer(PEER_ID, primaryFingerprint, peerEndpoint,
-                    now, now + 120000L);
+                    now, now + 120000L, primarySocket, primaryLease.generation,
+                    android.os.SystemClock.elapsedRealtimeNanos() + 1_000_000_000L);
             // Path B's test interface shares the CI runner's LAN subnet so its real
             // receive filter admits the UDP peer source. Interface identity remains distinct
             // (wlan0 vs wlan1); the sender socket redirects to the peer emulator locally.

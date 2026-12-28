@@ -46,14 +46,17 @@ public final class LanChatPathRegistry {
         public final long verifiedAtMs;
         public final long expiresAtMs;
         public final long listenerGeneration;
+        public final long observationSequence;
         // A failed outbound UDP send suppresses future dispatch selection, but does not
         // erase authenticated ingress/ACK authority on this still-current Listener lease.
         private boolean dispatchSuppressed;
         private PeerRoute(String peer, String path, InetSocketAddress endpoint,
-                long verifiedAt, long expiresAt, long listenerGeneration) {
+                long verifiedAt, long expiresAt, long listenerGeneration,
+                long observationSequence) {
             this.peerId = peer; this.pathFingerprint = path; this.endpoint = endpoint;
             this.verifiedAtMs = verifiedAt; this.expiresAtMs = expiresAt;
             this.listenerGeneration = listenerGeneration;
+            this.observationSequence = observationSequence;
         }
     }
 
@@ -77,6 +80,15 @@ public final class LanChatPathRegistry {
 
     private final Map<LanChatListenerKey, Listener> listeners = new HashMap<>();
     private final Map<String, Map<String, PeerRoute>> routes = new HashMap<>();
+    private static final int MAX_OBSERVATION_PEERS = 2048;
+    private final Map<String, Map<String, Long>> latestObservationSequences =
+            new java.util.LinkedHashMap<>();
+    // Invalidates every outstanding challenge when bounded watermark eviction occurs.
+    private long observationEvictionGeneration = 0L;
+
+    public synchronized long getObservationEvictionGeneration() {
+        return observationEvictionGeneration;
+    }
 
     private static void requireKey(String value, String label) {
         if (value == null || value.trim().isEmpty())
@@ -206,7 +218,58 @@ public final class LanChatPathRegistry {
     /** Call only after authenticated challenge/response and durable peer-route commit. */
     public synchronized PeerRoute recordVerifiedPeer(String peer, String path,
             InetSocketAddress endpoint, long verifiedAt, long expiresAt) {
-        return recordVerifiedPeerLocked(peer, path, endpoint, verifiedAt, expiresAt, null, -1L);
+        return recordVerifiedPeerLocked(peer, path, endpoint, verifiedAt, expiresAt,
+                null, -1L, android.os.SystemClock.elapsedRealtimeNanos());
+    }
+
+    /** Explicit sequence overload for deterministic authenticated-route admission. */
+    public synchronized PeerRoute recordVerifiedPeer(String peer, String path,
+            InetSocketAddress endpoint, long verifiedAt, long expiresAt, long observationSequence) {
+        return recordVerifiedPeerLocked(peer, path, endpoint, verifiedAt, expiresAt,
+                null, -1L, observationSequence);
+    }
+
+    public synchronized PeerRoute recordVerifiedPeer(String peer, String path,
+            InetSocketAddress endpoint, long verifiedAt, long expiresAt,
+            DatagramSocket expectedSocket, long expectedGeneration, long observationSequence) {
+        if (expectedSocket == null || expectedGeneration < 0L)
+            throw new IllegalArgumentException("Expected listener socket and generation are required");
+        return recordVerifiedPeerLocked(peer, path, endpoint, verifiedAt, expiresAt,
+                expectedSocket, expectedGeneration, observationSequence);
+    }
+
+    /** Record authenticated low-trust ingress ordering without granting route authority. */
+    public synchronized boolean recordPeerObservation(String peer, String path,
+            InetSocketAddress endpoint, long observationSequence) {
+        requireKey(peer, "peer id"); requireKey(path, "path fingerprint");
+        if (endpoint == null || endpoint.isUnresolved() || observationSequence <= 0L) return false;
+        Map<String, Long> peerSequences = latestObservationSequences.get(peer);
+        if (peerSequences == null) {
+            if (latestObservationSequences.size() >= MAX_OBSERVATION_PEERS) {
+                Iterator<Map.Entry<String, Map<String, Long>>> oldest =
+                        latestObservationSequences.entrySet().iterator();
+                if (oldest.hasNext()) {
+                    String evictedPeer = oldest.next().getKey();
+                    oldest.remove();
+                    // Invalidate all outstanding challenge snapshots before dropping this peer's
+                    // watermark; otherwise a delayed ACK could recreate the evicted route.
+                    observationEvictionGeneration++;
+                    routes.remove(evictedPeer);
+                }
+            }
+            peerSequences = new HashMap<>();
+            latestObservationSequences.put(peer, peerSequences);
+        }
+        Long previous = peerSequences.get(path);
+        if (previous != null && observationSequence <= previous) return false;
+        peerSequences.put(path, observationSequence);
+        Map<String, PeerRoute> peerRoutes = routes.get(peer);
+        PeerRoute route = peerRoutes == null ? null : peerRoutes.get(path);
+        if (route != null && !route.endpoint.equals(endpoint)) {
+            peerRoutes.remove(path);
+            if (peerRoutes.isEmpty()) routes.remove(peer);
+        }
+        return true;
     }
 
     /**
@@ -220,12 +283,12 @@ public final class LanChatPathRegistry {
         if (expectedSocket == null || expectedGeneration < 0L)
             throw new IllegalArgumentException("Expected listener socket and generation are required");
         return recordVerifiedPeerLocked(peer, path, endpoint, verifiedAt, expiresAt,
-                expectedSocket, expectedGeneration);
+                expectedSocket, expectedGeneration, android.os.SystemClock.elapsedRealtimeNanos());
     }
 
     private PeerRoute recordVerifiedPeerLocked(String peer, String path,
             InetSocketAddress endpoint, long verifiedAt, long expiresAt,
-            DatagramSocket expectedSocket, long expectedGeneration) {
+            DatagramSocket expectedSocket, long expectedGeneration, long observationSequence) {
         requireKey(peer, "peer id"); requireKey(path, "path fingerprint");
         if (endpoint == null || endpoint.isUnresolved()
                 || !(endpoint.getAddress() instanceof Inet4Address)
@@ -241,10 +304,19 @@ public final class LanChatPathRegistry {
         if (expectedSocket != null && (listener.socket != expectedSocket
                 || listener.generation != expectedGeneration))
             throw new IllegalStateException("Ingress listener epoch changed before peer route admission");
+        Map<String, Long> peerSequences = latestObservationSequences.get(peer);
+        Long latestSequence = peerSequences == null ? null : peerSequences.get(path);
+        if (latestSequence != null && observationSequence <= latestSequence)
+            throw new IllegalStateException("Peer observation advanced after challenge ingress");
+        if (peerSequences == null) {
+            peerSequences = new HashMap<>();
+            latestObservationSequences.put(peer, peerSequences);
+        }
+        peerSequences.put(path, observationSequence);
         Map<String, PeerRoute> peerRoutes = routes.get(peer);
         if (peerRoutes == null) { peerRoutes = new HashMap<>(); routes.put(peer, peerRoutes); }
         PeerRoute route = new PeerRoute(peer, path, endpoint, verifiedAt, expiresAt,
-                listener.generation);
+                listener.generation, observationSequence);
         peerRoutes.put(path, route);
         return route;
     }
@@ -428,6 +500,13 @@ public final class LanChatPathRegistry {
             Map<String, PeerRoute> peerRoutes = iterator.next().getValue();
             peerRoutes.remove(path);
             if (peerRoutes.isEmpty()) iterator.remove();
+        }
+        Iterator<Map.Entry<String, Map<String, Long>>> sequenceIterator =
+                latestObservationSequences.entrySet().iterator();
+        while (sequenceIterator.hasNext()) {
+            Map<String, Long> peerSequences = sequenceIterator.next().getValue();
+            peerSequences.remove(path);
+            if (peerSequences.isEmpty()) sequenceIterator.remove();
         }
     }
 

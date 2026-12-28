@@ -1,6 +1,9 @@
 package com.example.devicefinder;
 
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -10,6 +13,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.Assert.*;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 28)
 public class LanChatPathRegistryTest {
     private static final long NOW = 1_000_000L;
     private static DatagramSocket socket() throws Exception {
@@ -54,7 +59,7 @@ public class LanChatPathRegistryTest {
                     try {
                         start.await();
                         registry.recordVerifiedPeer("same-peer", staPath,
-                                endpoint("192.168.1.31"), NOW, NOW + 120000L, sta, 101L);
+                                endpoint("192.168.1.31"), NOW, NOW + 120000L, sta, 101L, 100L);
                     } catch (Throwable error) {
                         failure.compareAndSet(null, error);
                     } finally { done.countDown(); }
@@ -295,9 +300,9 @@ public class LanChatPathRegistryTest {
         try {
             String path = "sta|wlan0|192.168.1.20/24";
             registry.registerListener(path, routerLan, 8);
-            registry.recordVerifiedPeer("peer-a", path, endpoint("192.168.1.31"), NOW, NOW + 120000);
-            registry.recordVerifiedPeer("peer-b", path, endpoint("192.168.1.32"), NOW, NOW + 120000);
-            registry.recordVerifiedPeer("peer-a", path, endpoint("192.168.1.41"), NOW + 5, NOW + 120005);
+            registry.recordVerifiedPeer("peer-a", path, endpoint("192.168.1.31"), NOW, NOW + 120000, 100L);
+            registry.recordVerifiedPeer("peer-b", path, endpoint("192.168.1.32"), NOW, NOW + 120000, 100L);
+            registry.recordVerifiedPeer("peer-a", path, endpoint("192.168.1.41"), NOW + 5, NOW + 120005, 101L);
             assertEquals("192.168.1.41", registry.getFreshPeerRoutes("peer-a", NOW + 6)
                     .get(0).endpoint.getAddress().getHostAddress());
             assertEquals("192.168.1.32", registry.getFreshPeerRoutes("peer-b", NOW + 6)
@@ -398,10 +403,10 @@ public class LanChatPathRegistryTest {
             String path = "sta|wlan0|192.168.1.20/24";
             InetSocketAddress peer = endpoint("192.168.1.31");
             registry.registerListener(path, listener, 81);
-            registry.recordVerifiedPeer("peer", path, peer, NOW, NOW + 10);
+            registry.recordVerifiedPeer("peer", path, peer, NOW, NOW + 10, 100L);
             assertNull(registry.findCurrentPeerRouteBinding(
                     "peer", path, listener, 81, peer, NOW + 10));
-            registry.recordVerifiedPeer("peer", path, peer, NOW + 11, NOW + 100);
+            registry.recordVerifiedPeer("peer", path, peer, NOW + 11, NOW + 100, 101L);
             listener.close();
             assertNull(registry.findCurrentPeerRouteBinding(
                     "peer", path, listener, 81, peer, NOW + 12));
@@ -633,7 +638,7 @@ public class LanChatPathRegistryTest {
             registry.recordVerifiedPeer("same-peer", staPath, endpoint("192.168.1.31"),
                     NOW, NOW + 120000L, sta, 101L);
             registry.recordVerifiedPeer("same-peer", apPath, endpoint("192.168.43.32"),
-                    NOW, NOW + 120000L, ap, 202L);
+                    NOW, NOW + 120000L, ap, 202L, 100L);
             LanChatPathRegistry.RouteBinding staBinding =
                     registry.findCurrentPeerRouteBinding("same-peer", staPath, sta, 101L,
                             endpoint("192.168.1.31"), NOW + 1L);
@@ -662,12 +667,12 @@ public class LanChatPathRegistryTest {
         try {
             registry.registerListener(path, listener, 101L);
             registry.recordVerifiedPeer("same-peer", path, endpoint("192.168.1.31"),
-                    NOW, NOW + 120000L, listener, 101L);
+                    NOW, NOW + 120000L, listener, 101L, 100L);
             LanChatPathRegistry.RouteBinding stale =
                     registry.findCurrentPeerRouteBinding("same-peer", path, listener, 101L,
                             endpoint("192.168.1.31"), NOW + 1L);
             registry.recordVerifiedPeer("same-peer", path, endpoint("192.168.1.32"),
-                    NOW + 2L, NOW + 120002L, listener, 101L);
+                    NOW + 2L, NOW + 120002L, listener, 101L, 101L);
             LanChatPathRegistry.RouteBinding replacement =
                     registry.findCurrentPeerRouteBinding("same-peer", path, listener, 101L,
                             endpoint("192.168.1.32"), NOW + 3L);
@@ -692,9 +697,9 @@ public class LanChatPathRegistryTest {
             registry.registerListener(staPath, sta, 101L);
             registry.registerListener(apPath, ap, 202L);
             registry.recordVerifiedPeer("same-peer", staPath, endpoint("192.168.1.31"),
-                    NOW, NOW + 120000L, sta, 101L);
+                    NOW, NOW + 120000L, sta, 101L, 100L);
             registry.recordVerifiedPeer("same-peer", apPath, endpoint("192.168.43.32"),
-                    NOW, NOW + 120000L, ap, 202L);
+                    NOW, NOW + 120000L, ap, 202L, 100L);
             LanChatPathRegistry.RouteBinding failed =
                     registry.findCurrentPeerRouteBinding("same-peer", staPath, sta, 101L,
                             endpoint("192.168.1.31"), NOW + 1L);
@@ -705,7 +710,7 @@ public class LanChatPathRegistryTest {
             assertNotNull(retained);
             assertFalse(registry.isDispatchEligible(retained));
             registry.recordVerifiedPeer("same-peer", staPath, endpoint("192.168.1.33"),
-                    NOW + 2L, NOW + 120002L, sta, 101L);
+                    NOW + 2L, NOW + 120002L, sta, 101L, 101L);
             LanChatPathRegistry.RouteBinding reauthenticated =
                     registry.getFreshPeerRouteBinding("same-peer", staPath, NOW + 3L);
             assertNotNull(reauthenticated);
@@ -715,6 +720,60 @@ public class LanChatPathRegistryTest {
         } finally {
             sta.close();
             ap.close();
+        }
+    }
+
+
+    @Test public void newerPeerObservationInvalidatesDelayedChallengeAdmission() throws Exception {
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        DatagramSocket listener = socket();
+        try {
+            String path = "sta|wlan0|192.168.1.20/24";
+            InetSocketAddress first = endpoint("192.168.1.31");
+            InetSocketAddress changed = endpoint("192.168.1.32");
+            registry.registerListener(path, listener, 91L);
+            assertTrue(registry.recordPeerObservation("peer-u39", path, first, 200L));
+            assertNotNull(registry.recordVerifiedPeer("peer-u39", path, first,
+                    NOW, NOW + 10_000L, listener, 91L, 300L));
+            assertTrue(registry.recordPeerObservation("peer-u39", path, changed, 400L));
+            assertNull(registry.getFreshPeerRouteBinding("peer-u39", path, NOW + 1L));
+            try {
+                registry.recordVerifiedPeer("peer-u39", path, first,
+                        NOW + 1L, NOW + 10_001L, listener, 91L, 350L);
+                fail("older challenge must not restore superseded endpoint");
+            } catch (IllegalStateException expected) { }
+        } finally { listener.close(); }
+    }
+
+    @Test public void boundedObservationEvictionAdvancesChallengeGenerationAndDropsRoute() throws Exception {
+        LanChatPathRegistry registry = new LanChatPathRegistry();
+        String path = "sta|wlan0|192.168.1.20/24";
+        DatagramSocket listener = socket();
+        try {
+            InetSocketAddress firstEndpoint = endpoint("192.168.1.31");
+            registry.registerListener(path, listener, 91L);
+            assertTrue(registry.recordPeerObservation("peer-0", path, firstEndpoint, 1L));
+            assertNotNull(registry.recordVerifiedPeer("peer-0", path, firstEndpoint,
+                    NOW, NOW + 120_000L, listener, 91L, 2L));
+            long initialGeneration = registry.getObservationEvictionGeneration();
+
+            for (int index = 1; index < 2048; index++) {
+                assertTrue(registry.recordPeerObservation("bounded-peer-" + index,
+                        path, firstEndpoint, index + 10L));
+            }
+            assertEquals(initialGeneration, registry.getObservationEvictionGeneration());
+            assertTrue(registry.recordPeerObservation("overflow-peer", path,
+                    firstEndpoint, 5000L));
+            assertEquals(initialGeneration + 1L, registry.getObservationEvictionGeneration());
+            assertNull("evicting the oldest watermark must also drop its route authority",
+                    registry.getFreshPeerRouteBinding("peer-0", path, NOW + 1L));
+
+            // Reintroducing the evicted peer consumes another bounded slot and advances
+            // the generation again, so any challenge issued before this eviction is stale.
+            assertTrue(registry.recordPeerObservation("peer-0", path, firstEndpoint, 6000L));
+            assertEquals(initialGeneration + 2L, registry.getObservationEvictionGeneration());
+        } finally {
+            listener.close();
         }
     }
 

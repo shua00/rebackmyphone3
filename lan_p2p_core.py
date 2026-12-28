@@ -2,6 +2,7 @@
 import ipaddress
 import os
 import queue
+from collections import OrderedDict
 import sqlite3
 import threading
 import time
@@ -23,9 +24,27 @@ MAX_PEER_ID_BYTES = 128
 MAX_DATAGRAM_BYTES = 1200
 MAX_OUTBOX_TARGET_ATTEMPTS = 8
 OUTBOX_RETRY_RECOVERY_COOLDOWN_MS = 60_000
-_PEER_ROUTE_SCHEMA_VERSION = 1
+_PEER_ROUTE_SCHEMA_VERSION = 2
 _PEER_ROUTE_SCHEMA_LOCK = threading.RLock()
 _PEER_ROUTE_SCHEMA_READY = set()
+
+
+def _read_system_boot_id():
+    """Return an OS boot identity shared by every process on this machine."""
+    try:
+        with open("/proc/sys/kernel/random/boot_id", "r", encoding="ascii") as source:
+            value = source.read(128).strip()
+        return value if value else ""
+    except (OSError, UnicodeError):
+        # Windows and other non-proc platforms still need a process-independent boot epoch.
+        # Wall-clock minus monotonic uptime is stable across processes; minute rounding
+        # absorbs small read-time differences. A clock correction fails closed by resetting
+        # short-lived challenges rather than retaining an incomparable monotonic watermark.
+        try:
+            boot_time = int(round((time.time() - time.monotonic()) / 60.0) * 60)
+            return "boot-time:" + str(boot_time)
+        except Exception:
+            return ""
 
 
 class LanP2PStorageError(RuntimeError):
@@ -73,9 +92,27 @@ class RecoverySnapshot:
 
 class DispatchedPacket(dict):
     """Authenticated envelope carrying OS-derived ingress metadata outside the wire fields."""
-    def __init__(self, envelope, ingress_path=None):
+    def __init__(self, envelope, ingress_path=None, observation_sequence=0,
+                 prior_observation_sequence=0, listener_socket=None):
         super().__init__(envelope)
         self.ingress_path = ingress_path
+        self.observation_sequence = int(observation_sequence)
+        self.prior_observation_sequence = int(prior_observation_sequence)
+        self.listener_socket_id = id(listener_socket) if listener_socket is not None else None
+        try:
+            self.listener_socket_fd = listener_socket.fileno() if listener_socket is not None else None
+        except Exception:
+            self.listener_socket_fd = None
+
+    def is_listener_current(self, listener_socket):
+        if self.listener_socket_id is None or id(listener_socket) != self.listener_socket_id:
+            return self.listener_socket_id is None
+        if self.listener_socket_fd is None:
+            return True
+        try:
+            return listener_socket.fileno() == self.listener_socket_fd and self.listener_socket_fd >= 0
+        except Exception:
+            return False
 
 
 class BoundedPacketDispatcher:
@@ -102,6 +139,8 @@ class BoundedPacketDispatcher:
         self._start_lock = threading.Lock()
         self._workers = []
         self._closed = threading.Event()
+        self._observation_lock = threading.Lock()
+        self._latest_observations = OrderedDict()
 
     def _start_workers(self):
         with self._start_lock:
@@ -133,8 +172,23 @@ class BoundedPacketDispatcher:
             target_queue = self._peer_queue
         else:
             target_queue = self._message_queue
+        observation_sequence = time.monotonic_ns()
+        peer_id = str(envelope.get("sender_peer_id") or "")
+        path_fingerprint = str(getattr(ingress_path, "path_fingerprint", "") or "")
+        observation_key = (peer_id, path_fingerprint) if peer_id and path_fingerprint else None
+        prior_observation_sequence = 0
+        if observation_key is not None:
+            with self._observation_lock:
+                prior_observation_sequence = int(self._latest_observations.get(observation_key, 0))
+                if (packet_type in ("peer.hello", "chat.message", "chat.fragment")
+                        and observation_sequence > prior_observation_sequence):
+                    self._latest_observations[observation_key] = observation_sequence
+                    self._latest_observations.move_to_end(observation_key)
+                    while len(self._latest_observations) > 4096:
+                        self._latest_observations.popitem(last=False)
         try:
-            target_queue.put_nowait((DispatchedPacket(envelope, ingress_path), sock, addr))
+            target_queue.put_nowait((DispatchedPacket(envelope, ingress_path,
+                observation_sequence, prior_observation_sequence, sock), sock, addr))
             return True
         except queue.Full:
             return False
@@ -147,6 +201,8 @@ class BoundedPacketDispatcher:
                 continue
             try:
                 envelope, sock, addr = item
+                if isinstance(envelope, DispatchedPacket) and not envelope.is_listener_current(sock):
+                    continue
                 self._handler(envelope, sock, addr)
             except Exception as exc:
                 if self._on_error is not None:
@@ -203,13 +259,13 @@ def _validate_peer_route_schema_layout(conn, identity_columns):
         "receiver_scope", "peer_id", "path_fingerprint", "interface_name",
         "interface_index", "local_address", "prefix_length", "endpoint_ip",
         "endpoint_port", "status", "last_seen_at", "last_verified_at",
-        "lease_expires_at", "route_version",
+        "lease_expires_at", "route_version", "last_observation_sequence",
     }
     expected_challenges = {
         "receiver_scope", "nonce", "expected_peer_id", "expected_ip",
         "expected_port", "expected_path_fingerprint", "expected_interface_name",
         "expected_interface_index", "expected_local_address",
-        "expected_prefix_length", "expires_at",
+        "expected_prefix_length", "expires_at", "candidate_observation_sequence",
     }
 
     def validate_columns(table, expected, defaults):
@@ -235,12 +291,14 @@ def _validate_peer_route_schema_layout(conn, identity_columns):
     validate_columns("lan_peer_routes", expected_routes, {
         "status": "'suspect'", "last_seen_at": "0", "last_verified_at": "0",
         "lease_expires_at": "0", "route_version": "1",
+        "last_observation_sequence": "0",
     })
     if _sqlite_primary_key(conn, "lan_peer_routes") != (
             "receiver_scope", "peer_id", "path_fingerprint"):
         raise LanP2PStorageError("lan_peer_routes primary key is not Peer×Path")
     validate_columns("lan_peer_challenges", expected_challenges, {
         "expected_peer_id": "''", "expected_ip": "''", "expected_port": "0",
+        "candidate_observation_sequence": "0",
     })
     if _sqlite_primary_key(conn, "lan_peer_challenges") != ("receiver_scope", "nonce"):
         raise LanP2PStorageError("lan_peer_challenges primary key is invalid")
@@ -309,8 +367,14 @@ def _ensure_peer_route_schema(db_path):
             conn.execute("""CREATE TABLE IF NOT EXISTS lan_p2p_schema_meta (
                 schema_name TEXT PRIMARY KEY NOT NULL,
                 schema_version INTEGER NOT NULL,
-                updated_at REAL NOT NULL
+                updated_at REAL NOT NULL,
+                boot_id TEXT NOT NULL DEFAULT ''
             )""")
+            meta_columns = {
+                row[1] for row in conn.execute("PRAGMA table_info(lan_p2p_schema_meta)")
+            }
+            if "boot_id" not in meta_columns:
+                conn.execute("ALTER TABLE lan_p2p_schema_meta ADD COLUMN boot_id TEXT NOT NULL DEFAULT ''")
             version_row = conn.execute(
                 "SELECT schema_version FROM lan_p2p_schema_meta WHERE schema_name='peer_path_routes'"
             ).fetchone()
@@ -398,6 +462,7 @@ def _ensure_peer_route_schema(db_path):
                     last_verified_at REAL NOT NULL DEFAULT 0,
                     lease_expires_at REAL NOT NULL DEFAULT 0,
                     route_version INTEGER NOT NULL DEFAULT 1 CHECK(route_version > 0),
+                    last_observation_sequence INTEGER NOT NULL DEFAULT 0 CHECK(last_observation_sequence >= 0),
                     PRIMARY KEY(receiver_scope, peer_id, path_fingerprint)
                 )""")
                 conn.execute("""CREATE INDEX IF NOT EXISTS idx_lan_peer_routes_active
@@ -434,6 +499,7 @@ def _ensure_peer_route_schema(db_path):
                     expected_local_address TEXT NOT NULL,
                     expected_prefix_length INTEGER NOT NULL,
                     expires_at REAL NOT NULL,
+                    candidate_observation_sequence INTEGER NOT NULL DEFAULT 0 CHECK(candidate_observation_sequence >= 0),
                     PRIMARY KEY(receiver_scope, nonce)
                 )""")
                 target_exists = conn.execute(
@@ -489,6 +555,18 @@ def _ensure_peer_route_schema(db_path):
                         if column not in target_columns:
                             conn.execute("ALTER TABLE lan_outbox_targets ADD COLUMN " +
                                          column + " " + declaration)
+            # Schema v2 adds receive-order tokens without discarding existing route data.
+            route_columns_now = {row[1] for row in conn.execute("PRAGMA table_info(lan_peer_routes)")}
+            if "last_observation_sequence" not in route_columns_now:
+                conn.execute("ALTER TABLE lan_peer_routes ADD COLUMN last_observation_sequence INTEGER NOT NULL DEFAULT 0")
+            challenge_columns_now = {row[1] for row in conn.execute("PRAGMA table_info(lan_peer_challenges)")}
+            if "candidate_observation_sequence" not in challenge_columns_now:
+                conn.execute("ALTER TABLE lan_peer_challenges ADD COLUMN candidate_observation_sequence INTEGER NOT NULL DEFAULT 0")
+            conn.execute("""INSERT INTO lan_p2p_schema_meta
+                (schema_name,schema_version,updated_at) VALUES('peer_path_routes',?,?)
+                ON CONFLICT(schema_name) DO UPDATE SET
+                    schema_version=excluded.schema_version,updated_at=excluded.updated_at""",
+                (_PEER_ROUTE_SCHEMA_VERSION, time.time()))
             # Indexes are part of the bounded query contract; restore absent indexes
             # before validating the complete versioned layout.
             conn.execute("""CREATE INDEX IF NOT EXISTS idx_lan_peer_routes_active
@@ -496,6 +574,20 @@ def _ensure_peer_route_schema(db_path):
             conn.execute("""CREATE INDEX IF NOT EXISTS idx_lan_peer_routes_peer
                 ON lan_peer_routes(receiver_scope,peer_id,status,last_seen_at)""")
             _validate_peer_route_schema_layout(conn, identity_columns)
+            # Monotonic receive tokens survive process restarts within one OS boot.
+            # Only an actual boot-identity change invalidates old watermarks/challenges.
+            current_boot_id = _read_system_boot_id()
+            stored_boot_row = conn.execute(
+                "SELECT boot_id FROM lan_p2p_schema_meta WHERE schema_name='peer_path_routes'"
+            ).fetchone()
+            stored_boot_id = str(stored_boot_row[0] or "") if stored_boot_row else ""
+            if current_boot_id and current_boot_id != stored_boot_id:
+                conn.execute("UPDATE lan_peer_routes SET last_observation_sequence=0")
+                conn.execute("DELETE FROM lan_peer_challenges")
+                conn.execute(
+                    "UPDATE lan_p2p_schema_meta SET boot_id=?,updated_at=? "
+                    "WHERE schema_name='peer_path_routes'",
+                    (current_boot_id, time.time()))
             conn.commit()
             _PEER_ROUTE_SCHEMA_READY.add(key)
             return True
@@ -539,7 +631,8 @@ def _route_path_fields(ingress_path):
 
 
 def record_peer(db_path, receiver_scope, peer_id, peer_type, service_id,
-                endpoint_ip, endpoint_port, status="suspect", ingress_path=None):
+                endpoint_ip, endpoint_port, status="suspect", ingress_path=None,
+                observation_sequence=None):
     """Persist Peer identity and a suspect observation on one exact local Path.
 
     This function never activates or renews a route. Only a matching nonce challenge
@@ -550,20 +643,13 @@ def record_peer(db_path, receiver_scope, peer_id, peer_type, service_id,
     try:
         _ensure_peer_route_schema(db_path)
         now = time.time()
+        observation_sequence = int(observation_sequence or time.monotonic_ns())
+        if observation_sequence < 0:
+            return False
         conn = sqlite3.connect(db_path, timeout=10)
         try:
             conn.execute("PRAGMA busy_timeout=10000")
             conn.execute("BEGIN IMMEDIATE")
-            conn.execute("""INSERT INTO lan_peers
-                (receiver_scope,peer_id,peer_type,service_id,protocol_version,
-                 first_seen_at,last_seen_at)
-                VALUES(?,?,?,?,2,?,?)
-                ON CONFLICT(receiver_scope,peer_id) DO UPDATE SET
-                    peer_type=excluded.peer_type,
-                    service_id=excluded.service_id,
-                    last_seen_at=excluded.last_seen_at""",
-                (receiver_scope, str(peer_id), peer_type or "unknown",
-                 service_id or "", now, now))
             path = _route_path_fields(ingress_path)
             try:
                 endpoint_ip = str(ipaddress.IPv4Address(endpoint_ip))
@@ -572,7 +658,8 @@ def record_peer(db_path, receiver_scope, peer_id, peer_type, service_id,
                 path = None
             if path is not None and endpoint_port in (8887, 8888, 8889, 8890):
                 row = conn.execute("""SELECT endpoint_ip,endpoint_port,status,
-                        interface_name,interface_index,local_address,prefix_length,route_version
+                        interface_name,interface_index,local_address,prefix_length,route_version,
+                        last_observation_sequence
                     FROM lan_peer_routes
                     WHERE receiver_scope=? AND peer_id=? AND path_fingerprint=?""",
                     (receiver_scope, str(peer_id), path["path_fingerprint"])).fetchone()
@@ -580,12 +667,19 @@ def record_peer(db_path, receiver_scope, peer_id, peer_type, service_id,
                     conn.execute("""INSERT INTO lan_peer_routes
                         (receiver_scope,peer_id,path_fingerprint,interface_name,interface_index,
                          local_address,prefix_length,endpoint_ip,endpoint_port,status,
-                         last_seen_at,last_verified_at,lease_expires_at,route_version)
-                        VALUES(?,?,?,?,?,?,?,?,?,'suspect',?,0,0,1)""",
+                         last_seen_at,last_verified_at,lease_expires_at,route_version,
+                         last_observation_sequence)
+                        VALUES(?,?,?,?,?,?,?,?,?,'suspect',?,0,0,1,?)""",
                         (receiver_scope, str(peer_id), path["path_fingerprint"],
                          path["interface_name"], path["interface_index"], path["local_address"],
-                         path["prefix_length"], endpoint_ip, endpoint_port, now))
+                         path["prefix_length"], endpoint_ip, endpoint_port, now,
+                         observation_sequence))
                 else:
+                    # Dispatcher lanes can finish out of receive order. Reject stale
+                    # observations before they mutate endpoint or trust state.
+                    if observation_sequence <= int(row[8]):
+                        conn.commit()
+                        return False
                     binding_changed = (
                         str(row[0]) != endpoint_ip or int(row[1]) != endpoint_port
                         or str(row[3]) != path["interface_name"]
@@ -599,17 +693,28 @@ def record_peer(db_path, receiver_scope, peer_id, peer_type, service_id,
                             interface_name=?,interface_index=?,local_address=?,prefix_length=?,
                             endpoint_ip=?,endpoint_port=?,status='suspect',
                             last_seen_at=?,last_verified_at=0,lease_expires_at=0,
-                            route_version=route_version+1
+                            route_version=route_version+1,last_observation_sequence=?
                             WHERE receiver_scope=? AND peer_id=? AND path_fingerprint=?""",
                             (path["interface_name"], path["interface_index"], path["local_address"],
                              path["prefix_length"], endpoint_ip, endpoint_port, now,
-                             receiver_scope, str(peer_id), path["path_fingerprint"]))
+                             observation_sequence, receiver_scope, str(peer_id), path["path_fingerprint"]))
                     else:
                         # Same-endpoint HELLO/message observations refresh only last_seen.
                         # They cannot extend a lease or turn suspect into active.
-                        conn.execute("""UPDATE lan_peer_routes SET last_seen_at=?
+                        conn.execute("""UPDATE lan_peer_routes SET last_seen_at=?,
+                                last_observation_sequence=?
                             WHERE receiver_scope=? AND peer_id=? AND path_fingerprint=?""",
-                            (now, receiver_scope, str(peer_id), path["path_fingerprint"]))
+                            (now, observation_sequence, receiver_scope, str(peer_id), path["path_fingerprint"]))
+            conn.execute("""INSERT INTO lan_peers
+                (receiver_scope,peer_id,peer_type,service_id,protocol_version,
+                 first_seen_at,last_seen_at)
+                VALUES(?,?,?,?,2,?,?)
+                ON CONFLICT(receiver_scope,peer_id) DO UPDATE SET
+                    peer_type=excluded.peer_type,
+                    service_id=excluded.service_id,
+                    last_seen_at=excluded.last_seen_at""",
+                (receiver_scope, str(peer_id), peer_type or "unknown",
+                 service_id or "", now, now))
             conn.commit()
             return True
         finally:
@@ -2100,16 +2205,23 @@ def remember_peer_challenge(db_path, receiver_scope, nonce, expected_peer_id="",
         try:
             conn.execute("PRAGMA busy_timeout=10000")
             conn.execute("DELETE FROM lan_peer_challenges WHERE expires_at<=?", (now,))
+            candidate_sequence = 0
+            if expected_peer_id:
+                candidate = conn.execute("""SELECT last_observation_sequence
+                    FROM lan_peer_routes WHERE receiver_scope=? AND peer_id=?
+                    AND path_fingerprint=?""",
+                    (receiver_scope, str(expected_peer_id), path["path_fingerprint"])).fetchone()
+                candidate_sequence = int(candidate[0]) if candidate else 0
             conn.execute("""INSERT OR REPLACE INTO lan_peer_challenges
                 (receiver_scope,nonce,expected_peer_id,expected_ip,expected_port,
                  expected_path_fingerprint,expected_interface_name,expected_interface_index,
-                 expected_local_address,expected_prefix_length,expires_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                 expected_local_address,expected_prefix_length,expires_at,candidate_observation_sequence)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (receiver_scope, str(nonce), str(expected_peer_id or ""),
                  str(expected_ip or ""), int(expected_port or 0),
                  path["path_fingerprint"], path["interface_name"], path["interface_index"],
                  path["local_address"], path["prefix_length"],
-                 now + max(1.0, min(30.0, float(ttl_seconds)))))
+                 now + max(1.0, min(30.0, float(ttl_seconds))), candidate_sequence))
             conn.commit()
             return True
         finally:
@@ -2120,7 +2232,8 @@ def remember_peer_challenge(db_path, receiver_scope, nonce, expected_peer_id="",
 
 def complete_peer_challenge(db_path, receiver_scope, nonce, peer_id,
                             endpoint_ip, endpoint_port, peer_type="unknown",
-                            service_id="", ingress_path=None, lease_seconds=120):
+                            service_id="", ingress_path=None, lease_seconds=120,
+                            prior_observation_sequence=0, observation_sequence=0):
     """Activate/renew exactly one Peer×Path route after a matching challenge response."""
     if not db_path or not receiver_scope or not nonce or not peer_id:
         return False
@@ -2140,7 +2253,8 @@ def complete_peer_challenge(db_path, receiver_scope, nonce, peer_id,
             conn.execute("BEGIN IMMEDIATE")
             challenge = conn.execute("""SELECT expected_peer_id,expected_ip,expected_port,
                     expected_path_fingerprint,expected_interface_name,expected_interface_index,
-                    expected_local_address,expected_prefix_length,expires_at
+                    expected_local_address,expected_prefix_length,expires_at,
+                    candidate_observation_sequence
                 FROM lan_peer_challenges WHERE receiver_scope=? AND nonce=?""",
                 (receiver_scope, str(nonce))).fetchone()
             if challenge is None or float(challenge[8]) <= now:
@@ -2156,6 +2270,16 @@ def complete_peer_challenge(db_path, receiver_scope, nonce, peer_id,
                     or int(challenge[5]) != path["interface_index"]
                     or challenge[6] != path["local_address"]
                     or int(challenge[7]) != path["prefix_length"]):
+                _safe_rollback(conn)
+                return False
+            current_observation = conn.execute("""SELECT last_observation_sequence
+                FROM lan_peer_routes WHERE receiver_scope=? AND peer_id=?
+                AND path_fingerprint=?""",
+                (receiver_scope, str(peer_id), path["path_fingerprint"])).fetchone()
+            newest_candidate = max(
+                int(current_observation[0]) if current_observation else 0,
+                int(prior_observation_sequence or 0))
+            if newest_candidate > int(challenge[9]):
                 _safe_rollback(conn)
                 return False
             conn.execute("""INSERT INTO lan_peers
@@ -2174,8 +2298,8 @@ def complete_peer_challenge(db_path, receiver_scope, nonce, peer_id,
             conn.execute("""INSERT INTO lan_peer_routes
                 (receiver_scope,peer_id,path_fingerprint,interface_name,interface_index,
                  local_address,prefix_length,endpoint_ip,endpoint_port,status,last_seen_at,
-                 last_verified_at,lease_expires_at,route_version)
-                VALUES(?,?,?,?,?,?,?,?,?,'active',?,?,?,?)
+                 last_verified_at,lease_expires_at,route_version,last_observation_sequence)
+                VALUES(?,?,?,?,?,?,?,?,?,'active',?,?,?,?,?)
                 ON CONFLICT(receiver_scope,peer_id,path_fingerprint) DO UPDATE SET
                     interface_name=excluded.interface_name,
                     interface_index=excluded.interface_index,
@@ -2185,11 +2309,13 @@ def complete_peer_challenge(db_path, receiver_scope, nonce, peer_id,
                     status='active',last_seen_at=excluded.last_seen_at,
                     last_verified_at=excluded.last_verified_at,
                     lease_expires_at=excluded.lease_expires_at,
-                    route_version=excluded.route_version""",
+                    route_version=excluded.route_version,
+                    last_observation_sequence=excluded.last_observation_sequence""",
                 (receiver_scope, str(peer_id), path["path_fingerprint"],
                  path["interface_name"], path["interface_index"], path["local_address"],
                  path["prefix_length"], endpoint_ip, endpoint_port, now, now,
-                 now + max(5.0, min(600.0, float(lease_seconds))), next_version))
+                 now + max(5.0, min(600.0, float(lease_seconds))), next_version,
+                 max(int(challenge[9]), int(observation_sequence or time.monotonic_ns()))))
             # A broadcast nonce can collect multiple peers on the same Path. Directed
             # challenges are bound to one identity and are single-use.
             if challenge[0]:

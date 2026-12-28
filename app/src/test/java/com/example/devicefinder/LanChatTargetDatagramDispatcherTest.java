@@ -324,14 +324,15 @@ public class LanChatTargetDatagramDispatcherTest {
         LanDispatchGate gate = new LanDispatchGate("target-binding-replacement-epoch");
         LanChatPathDatagramSender sender = new LanChatPathDatagramSender(gate, lifecycle);
         long now = android.os.SystemClock.elapsedRealtime();
+        long observationSequence = android.os.SystemClock.elapsedRealtimeNanos();
         InetSocketAddress a = new InetSocketAddress(InetAddress.getByName("192.168.50.31"), 8888);
         InetSocketAddress b = new InetSocketAddress(InetAddress.getByName("192.168.50.32"), 8888);
         try {
             assertNotNull(context);
-            registry.recordVerifiedPeer("peer-a", "udp-target-binding-path", a, now, now + 60_000L, socket, lease.generation);
+            registry.recordVerifiedPeer("peer-a", "udp-target-binding-path", a, now, now + 60_000L, socket, lease.generation, observationSequence);
             LanChatPathRegistry.RouteBinding old = registry.getFreshPeerRouteBinding("peer-a", "udp-target-binding-path", now + 1L);
             assertNotNull(old);
-            registry.recordVerifiedPeer("peer-a", "udp-target-binding-path", b, now + 2L, now + 60_002L, socket, lease.generation);
+            registry.recordVerifiedPeer("peer-a", "udp-target-binding-path", b, now + 2L, now + 60_002L, socket, lease.generation, observationSequence + 1L);
             assertTargetSendRejected(sender, context, socket, registry, old, "peer-a", a);
             LanChatPathRegistry.RouteBinding current = registry.getFreshPeerRouteBinding("peer-a", "udp-target-binding-path", now + 3L);
             assertNotNull(current);
@@ -362,18 +363,19 @@ public class LanChatTargetDatagramDispatcherTest {
         LanDispatchGate gate = new LanDispatchGate("target-binding-expiry-epoch");
         LanChatPathDatagramSender sender = new LanChatPathDatagramSender(gate, lifecycle);
         long now = android.os.SystemClock.elapsedRealtime();
+        long observationSequence = android.os.SystemClock.elapsedRealtimeNanos();
         InetSocketAddress endpoint = new InetSocketAddress(InetAddress.getByName("192.168.50.33"), 8888);
         try {
             assertNotNull(context);
             registry.recordVerifiedPeer("peer-a", "udp-target-expiry-path", endpoint,
-                    now - 2_000L, now - 1_000L, socket, lease.generation);
+                    now - 2_000L, now - 1_000L, socket, lease.generation, observationSequence);
             LanChatPathRegistry.RouteBinding expired = registry.findCurrentPeerRouteBinding(
                     "peer-a", "udp-target-expiry-path", socket, lease.generation, endpoint, now - 1_500L);
             assertNotNull(expired);
             assertTargetSendRejected(sender, context, socket, registry, expired, "peer-a", endpoint);
             long fresh = android.os.SystemClock.elapsedRealtime();
             registry.recordVerifiedPeer("peer-a", "udp-target-expiry-path", endpoint,
-                    fresh, fresh + 60_000L, socket, lease.generation);
+                    fresh, fresh + 60_000L, socket, lease.generation, observationSequence + 1L);
             LanChatPathRegistry.RouteBinding suppressed = registry.getFreshPeerRouteBinding(
                     "peer-a", "udp-target-expiry-path", fresh + 1L);
             assertNotNull(suppressed);
@@ -407,7 +409,8 @@ public class LanChatTargetDatagramDispatcherTest {
         CountDownLatch updateStarted = new CountDownLatch(1), updateFinished = new CountDownLatch(1);
         try {
             assertNotNull(context);
-            registry.recordVerifiedPeer("peer-a", "udp-target-gate-race-path", a, now, now + 60_000L, socket, lease.generation);
+            long observationSequence = android.os.SystemClock.elapsedRealtimeNanos();
+            registry.recordVerifiedPeer("peer-a", "udp-target-gate-race-path", a, now, now + 60_000L, socket, lease.generation, observationSequence);
             LanChatPathRegistry.RouteBinding old = registry.getFreshPeerRouteBinding("peer-a", "udp-target-gate-race-path", now + 1L);
             assertNotNull(old);
             socket.sendEntered = entered;
@@ -425,7 +428,8 @@ public class LanChatTargetDatagramDispatcherTest {
                     gate.withPathWrite(path.identity(), () -> registry.recordVerifiedPeer(
                             "peer-a", "udp-target-gate-race-path", b,
                             android.os.SystemClock.elapsedRealtime(),
-                            android.os.SystemClock.elapsedRealtime() + 60_000L, socket, lease.generation));
+                            android.os.SystemClock.elapsedRealtime() + 60_000L, socket, lease.generation,
+                            observationSequence + 1L));
                 } finally { updateFinished.countDown(); }
                 return null;
             });
@@ -468,6 +472,7 @@ public class LanChatTargetDatagramDispatcherTest {
         LanDispatchGate gate = new LanDispatchGate("target-binding-update-wins-epoch");
         LanChatPathDatagramSender sender = new LanChatPathDatagramSender(gate, lifecycle);
         long now = android.os.SystemClock.elapsedRealtime();
+        long observationSequence = android.os.SystemClock.elapsedRealtimeNanos();
         InetSocketAddress a = new InetSocketAddress(InetAddress.getByName("192.168.50.36"), 8888);
         InetSocketAddress b = new InetSocketAddress(InetAddress.getByName("192.168.50.37"), 8888);
         CountDownLatch updateCommitted = new CountDownLatch(1);
@@ -479,7 +484,7 @@ public class LanChatTargetDatagramDispatcherTest {
         try {
             assertNotNull(context);
             registry.recordVerifiedPeer("peer-a", "udp-target-update-wins-path",
-                    a, now, now + 60_000L, socket, lease.generation);
+                    a, now, now + 60_000L, socket, lease.generation, observationSequence);
             LanChatPathRegistry.RouteBinding old = registry.getFreshPeerRouteBinding(
                     "peer-a", "udp-target-update-wins-path", now + 1L);
             assertNotNull(old);
@@ -489,7 +494,7 @@ public class LanChatTargetDatagramDispatcherTest {
                     registry.recordVerifiedPeer("peer-a", "udp-target-update-wins-path",
                             b, android.os.SystemClock.elapsedRealtime(),
                             android.os.SystemClock.elapsedRealtime() + 60_000L,
-                            socket, lease.generation);
+                            socket, lease.generation, observationSequence + 1L);
                     updateCommitted.countDown();
                     try {
                         if (!releaseUpdate.await(5, TimeUnit.SECONDS))

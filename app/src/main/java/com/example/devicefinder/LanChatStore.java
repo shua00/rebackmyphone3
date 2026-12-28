@@ -6,6 +6,10 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 
+import java.io.BufferedReader;
+import java.io.FileReader;
+import java.io.IOException;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -24,7 +28,7 @@ public final class LanChatStore extends SQLiteOpenHelper {
     public static final long FIRST_DISCOVERY_WINDOW_MS = LanChatRetryPolicy.FIRST_DISCOVERY_WINDOW_MS;
     private static final String DB_NAME = "lan_p2p_delivery.db";
     // v15 separates durable ACK verification from successful path-registry admission.
-    private static final int DB_VERSION = 15;
+    private static final int DB_VERSION = 17;
     // Durable partial long-chat receive cache: strict per-message, session and global bounds.
     public static final long FRAGMENT_SESSION_TTL_MS = 30L * 60L * 1000L;
     public static final int MAX_FRAGMENT_SESSIONS = 32;
@@ -158,6 +162,32 @@ public final class LanChatStore extends SQLiteOpenHelper {
         }
     }
 
+    /**
+     * Stable across Service/process restarts and different processes in one OS boot.
+     * Linux boot_id is preferred; /proc/stat btime is the compatibility fallback.
+     */
+    public static String readDeviceBootEpoch() {
+        try (BufferedReader reader = new BufferedReader(
+                new FileReader("/proc/sys/kernel/random/boot_id"))) {
+            String value = reader.readLine();
+            if (value != null && !value.trim().isEmpty()) return value.trim();
+        } catch (IOException ignored) {
+            // Fall through to the kernel boot-time field available on supported Android kernels.
+        }
+        try (BufferedReader reader = new BufferedReader(new FileReader("/proc/stat"))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.startsWith("btime ")) {
+                    String value = line.substring("btime ".length()).trim();
+                    if (!value.isEmpty()) return "btime:" + value;
+                }
+            }
+        } catch (IOException ignored) {
+            // An unavailable kernel boot identity must fail closed below.
+        }
+        throw new IllegalStateException("OS boot identity is unavailable");
+    }
+
     public LanChatStore(Context context) {
         super(context.getApplicationContext(), DB_NAME, null, DB_VERSION);
         setWriteAheadLoggingEnabled(true);
@@ -182,6 +212,8 @@ public final class LanChatStore extends SQLiteOpenHelper {
                 "network_scope TEXT NOT NULL DEFAULT ''," +
                 "endpoint_ip TEXT NOT NULL DEFAULT ''," +
                 "endpoint_port INTEGER NOT NULL DEFAULT 0," +
+                "observation_epoch TEXT NOT NULL DEFAULT ''," +
+                "observation_sequence INTEGER NOT NULL DEFAULT 0," +
                 "last_seen_at INTEGER NOT NULL DEFAULT 0," +
                 "last_verified_at INTEGER NOT NULL DEFAULT 0," +
                 "lease_expires_at INTEGER NOT NULL DEFAULT 0," +
@@ -424,6 +456,14 @@ public final class LanChatStore extends SQLiteOpenHelper {
         if (oldVersion < 15 && hasTable(db, "lan_peers")
                 && !hasColumn(db, "lan_peers", "verified_route_admitted")) {
             db.execSQL("ALTER TABLE lan_peers ADD COLUMN verified_route_admitted INTEGER NOT NULL DEFAULT 0");
+        }
+        if (oldVersion < 16 && hasTable(db, "lan_peers")
+                && !hasColumn(db, "lan_peers", "observation_sequence")) {
+            db.execSQL("ALTER TABLE lan_peers ADD COLUMN observation_sequence INTEGER NOT NULL DEFAULT 0");
+        }
+        if (oldVersion < 17 && hasTable(db, "lan_peers")
+                && !hasColumn(db, "lan_peers", "observation_epoch")) {
+            db.execSQL("ALTER TABLE lan_peers ADD COLUMN observation_epoch TEXT NOT NULL DEFAULT ''");
         }
         if (oldVersion < 12 && hasTable(db, "lan_outbox")) {
             if (!hasColumn(db, "lan_outbox", "expires_at_ms")) {
@@ -2265,6 +2305,20 @@ public final class LanChatStore extends SQLiteOpenHelper {
      */
     public boolean observePeer(String peerId, String peerType, String serviceId, String networkScope,
                                String ip, int port, long now, long leaseExpiresAt) {
+        return observePeer(peerId, peerType, serviceId, networkScope, ip, port, now,
+                leaseExpiresAt, android.os.SystemClock.elapsedRealtimeNanos(), "");
+    }
+
+    public boolean observePeer(String peerId, String peerType, String serviceId, String networkScope,
+                               String ip, int port, long now, long leaseExpiresAt,
+                               long observationSequence) {
+        return observePeer(peerId, peerType, serviceId, networkScope, ip, port, now,
+                leaseExpiresAt, observationSequence, "");
+    }
+
+    public boolean observePeer(String peerId, String peerType, String serviceId, String networkScope,
+                               String ip, int port, long now, long leaseExpiresAt,
+                               long observationSequence, String observationEpoch) {
         if (peerId == null || peerId.length() == 0 || ip == null || ip.length() == 0
                 || port <= 0 || port > 65535) return false;
         SQLiteDatabase db = getWritableDatabase();
@@ -2280,10 +2334,12 @@ public final class LanChatStore extends SQLiteOpenHelper {
             long oldVerifiedListenerGeneration = -1L;
             String oldVerifiedListenerInstanceId = "";
             int oldVerifiedRouteAdmitted = 0;
+            long oldObservationSequence = 0L;
+            String oldObservationEpoch = "";
             Cursor c = db.rawQuery(
                     "SELECT endpoint_ip,endpoint_port,last_verified_at,status,lease_expires_at,"
                     + "network_scope,verified_path_fingerprint,verified_listener_generation,"
-                    + "verified_listener_instance_id,verified_route_admitted "
+                    + "verified_listener_instance_id,verified_route_admitted,observation_epoch,observation_sequence "
                     + "FROM lan_peers WHERE peer_id=?",
                     new String[]{peerId});
             try {
@@ -2298,8 +2354,12 @@ public final class LanChatStore extends SQLiteOpenHelper {
                     oldVerifiedListenerGeneration = c.getLong(7);
                     oldVerifiedListenerInstanceId = c.getString(8);
                     oldVerifiedRouteAdmitted = c.getInt(9);
+                    oldObservationEpoch = c.getString(10);
+                    oldObservationSequence = c.getLong(11);
                 }
             } finally { c.close(); }
+            if ((observationEpoch == null ? "" : observationEpoch).equals(oldObservationEpoch)
+                    && observationSequence <= oldObservationSequence) return false;
 
             boolean sameRoute = ip.equals(oldIp) && port == oldPort
                     && (networkScope == null ? "" : networkScope).equals(oldNetworkScope);
@@ -2310,6 +2370,8 @@ public final class LanChatStore extends SQLiteOpenHelper {
             v.put("network_scope", networkScope == null ? "" : networkScope);
             v.put("endpoint_ip", ip);
             v.put("endpoint_port", port);
+            v.put("observation_epoch", observationEpoch == null ? "" : observationEpoch);
+            v.put("observation_sequence", observationSequence);
             v.put("last_seen_at", now);
             v.put("last_verified_at", sameRoute ? oldVerifiedAt : 0L);
             // HELLO is discovery evidence, not a route challenge. It must never
@@ -2397,6 +2459,26 @@ public final class LanChatStore extends SQLiteOpenHelper {
                               String ip, int port, long now, long leaseExpiresAt,
                               String verifiedPathFingerprint, long verifiedListenerGeneration,
                               String verifiedListenerInstanceId) {
+        return upsertPeer(peerId, peerType, serviceId, networkScope, ip, port, now,
+                leaseExpiresAt, verifiedPathFingerprint, verifiedListenerGeneration,
+                verifiedListenerInstanceId, android.os.SystemClock.elapsedRealtimeNanos(), Long.MAX_VALUE, "");
+    }
+
+    public boolean upsertPeer(String peerId, String peerType, String serviceId, String networkScope,
+                              String ip, int port, long now, long leaseExpiresAt,
+                              String verifiedPathFingerprint, long verifiedListenerGeneration,
+                              String verifiedListenerInstanceId, long observationSequence,
+                              long challengeBaselineSequence) {
+        return upsertPeer(peerId, peerType, serviceId, networkScope, ip, port, now,
+                leaseExpiresAt, verifiedPathFingerprint, verifiedListenerGeneration,
+                verifiedListenerInstanceId, observationSequence, challengeBaselineSequence, "");
+    }
+
+    public boolean upsertPeer(String peerId, String peerType, String serviceId, String networkScope,
+                              String ip, int port, long now, long leaseExpiresAt,
+                              String verifiedPathFingerprint, long verifiedListenerGeneration,
+                              String verifiedListenerInstanceId, long observationSequence,
+                              long challengeBaselineSequence, String observationEpoch) {
         if (peerId == null || peerId.length() == 0 || ip == null || ip.length() == 0
                 || port <= 0 || port > 65535
                 || verifiedPathFingerprint == null || verifiedPathFingerprint.isEmpty()
@@ -2405,6 +2487,21 @@ public final class LanChatStore extends SQLiteOpenHelper {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
+            Cursor existing = db.rawQuery(
+                    "SELECT observation_epoch,observation_sequence FROM lan_peers WHERE peer_id=?",
+                    new String[]{peerId});
+            long previousObservationSequence = 0L;
+            String previousObservationEpoch = "";
+            try {
+                if (existing.moveToFirst()) {
+                    previousObservationEpoch = existing.getString(0);
+                    previousObservationSequence = existing.getLong(1);
+                }
+            } finally { existing.close(); }
+            String currentObservationEpoch = observationEpoch == null ? "" : observationEpoch;
+            if (currentObservationEpoch.equals(previousObservationEpoch)
+                    && (previousObservationSequence > challengeBaselineSequence
+                    || observationSequence <= previousObservationSequence)) return false;
             ContentValues v = new ContentValues();
             v.put("peer_id", peerId);
             v.put("peer_type", peerType == null ? "unknown" : peerType);
@@ -2413,6 +2510,8 @@ public final class LanChatStore extends SQLiteOpenHelper {
             v.put("network_scope", networkScope == null ? "" : networkScope);
             v.put("endpoint_ip", ip);
             v.put("endpoint_port", port);
+            v.put("observation_epoch", currentObservationEpoch);
+            v.put("observation_sequence", observationSequence);
             v.put("last_seen_at", now);
             v.put("last_verified_at", now);
             v.put("lease_expires_at", leaseExpiresAt);

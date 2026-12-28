@@ -1,6 +1,9 @@
 package com.example.devicefinder;
 
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.util.List;
@@ -13,6 +16,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.Assert.*;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 28)
 public class LanChatListenerRuntimeTest {
     private static DatagramSocket socket() throws Exception {
         return new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));

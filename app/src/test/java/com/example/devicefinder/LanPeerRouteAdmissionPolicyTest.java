@@ -46,7 +46,8 @@ public class LanPeerRouteAdmissionPolicyTest {
 
             assertTrue(store.upsertPeer("peer", "android", "android-main", "sta",
                     staEndpoint.getAddress().getHostAddress(), staEndpoint.getPort(),
-                    NOW, NOW + 120_000L, staPath, 41L, SERVICE_EPOCH));
+                    NOW, NOW + 120_000L, staPath, 41L, SERVICE_EPOCH,
+                    100L, 0L, SERVICE_EPOCH));
             registry.recordVerifiedPeer("peer", staPath, staEndpoint,
                     NOW, NOW + 120_000L, sta, 41L);
             LanChatPathRegistry.RouteBinding staBinding =
@@ -58,7 +59,8 @@ public class LanPeerRouteAdmissionPolicyTest {
             // A concurrent peer.hello through AP replaces the single peer-wide SQLite row.
             assertTrue(store.upsertPeer("peer", "android", "android-main", "ap",
                     apEndpoint.getAddress().getHostAddress(), apEndpoint.getPort(),
-                    NOW + 1L, NOW + 120_001L, apPath, 42L, SERVICE_EPOCH));
+                    NOW + 1L, NOW + 120_001L, apPath, 42L, SERVICE_EPOCH,
+                    200L, 100L, SERVICE_EPOCH));
             registry.recordVerifiedPeer("peer", apPath, apEndpoint,
                     NOW + 1L, NOW + 120_001L, ap, 42L);
 

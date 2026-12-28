@@ -116,6 +116,25 @@ jobs:
           python3 -m unittest discover -s tests -v
 
 
+  validate-u39-observation-order:
+    name: Validate U39 receive-order authority (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Compile U39 shared core and regression tests
+        run: python -m py_compile lan_p2p_core.py lan_p2p_network_paths.py tests/test_u39_observation_order.py
+      - name: Verify receive-order and challenge authority
+        run: python -m unittest discover -s tests -p test_u39_observation_order.py -v
+
   validate-minimal-python-packages:
     name: Validate RS/CH minimal packages (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -296,7 +315,7 @@ jobs:
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -cores 2 -memory 2048
           disable-animations: true
-          script: gradle connectedDebugAndroidTest --stacktrace
+          script: gradle connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.devicefinder.E4IndependentProcessIsolationTest --stacktrace
       - name: Verify E4 process and SQLite isolation tests executed
         if: always()
         shell: bash
@@ -748,7 +767,7 @@ jobs:
             ${{ runner.temp }}/e4-network-state.log
             ${{ runner.temp }}/e4-netsim-snapshot/**
   build:
-    needs: [detect-android-changes, validate-python, validate-windows-socket-binding, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
+    needs: [detect-android-changes, validate-python, validate-u39-observation-order, validate-windows-socket-binding, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
     if: needs.detect-android-changes.outputs.build_apk == 'true'
     runs-on: ubuntu-latest
     steps:

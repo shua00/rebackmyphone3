@@ -1,12 +1,17 @@
 package com.example.devicefinder;
 
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.List;
 import static org.junit.Assert.*;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 28)
 public class LanAdaptiveRouteSelectorTest {
     private static final long NOW = 2_000_000L;
     private static DatagramSocket socket() throws Exception {

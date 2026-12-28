@@ -740,7 +740,7 @@ class LanP2PCoreTests(unittest.TestCase):
     def test_android_outbox_persists_per_recipient_fragment_ack_bitmap(self):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
-        self.assertIn("private static final int DB_VERSION = 15;", source)
+        self.assertIn("private static final int DB_VERSION = 17;", source)
         self.assertIn('"fragment_count INTEGER NOT NULL DEFAULT 0,"', source)
         self.assertIn('"fragment_ack_bitmap TEXT NOT NULL DEFAULT \'\',"', source)
         self.assertIn('if (oldVersion < 11)', source)
@@ -2316,7 +2316,7 @@ class LanP2PCoreTests(unittest.TestCase):
         store = (
             repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java"
         ).read_text(encoding="utf-8")
-        self.assertIn("DB_VERSION = 15", store)
+        self.assertIn("DB_VERSION = 17", store)
         self.assertIn("retry_attempt_count INTEGER NOT NULL DEFAULT 0", store)
         self.assertIn("state='retry_paused'", store)
         self.assertIn("'retry_paused' ELSE state", store)
@@ -2401,9 +2401,9 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("SUM(CASE WHEN status!='acked'", progress)
         self.assertIn("retry_attempt_count<?", attempt)
         self.assertIn("last_recovery_at_ms INTEGER NOT NULL DEFAULT 0", store)
-        self.assertIn("DB_VERSION = 15", store)
+        self.assertIn("DB_VERSION = 17", store)
         self.assertIn("idx_lan_targets_retry", store)
-        self.assertIn("DB_VERSION = 15", store)
+        self.assertIn("DB_VERSION = 17", store)
         self.assertIn("retry_attempt_count=0,last_retry_at_ms=0", store)
         ack = extract_java_method(store, "public boolean acknowledge(")
         self.assertIn('hasRetryBudget ? "pending" : "retry_paused"', ack)
@@ -3249,7 +3249,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn("if (!persisted)", handler)
         self.assertNotIn("store.addDiscoveryPeerToOpenMessages(senderId)", handler)
         store_source = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
-        upsert = extract_java_method(store_source, "public boolean upsertPeer(")
+        upsert = extract_java_method(store_source, "public boolean upsertPeer(String peerId, String peerType, String serviceId, String networkScope,\n                              String ip, int port, long now, long leaseExpiresAt,\n                              String verifiedPathFingerprint, long verifiedListenerGeneration,\n                              String verifiedListenerInstanceId, long observationSequence,\n                              long challengeBaselineSequence, String observationEpoch) {")
         self.assertNotIn("addDiscoveryPeerToOpenMessages(db, peerId, now)", upsert)
         self.assertIn('v.put("verified_route_admitted", 0)', upsert)
         self.assertIn("db.beginTransaction()", upsert)
@@ -5089,11 +5089,22 @@ class AndroidFixedTargetImmediateDispatchTests(unittest.TestCase):
 
 
 
+
 class AndroidLanInstantRouteRecoveryTests(unittest.TestCase):
+
+    def test_android_observation_watermark_eviction_invalidates_pending_challenges(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        service = (repo_root / "app/src/main/java/com/example/devicefinder/TrackingService.java").read_text(encoding="utf-8")
+        registry = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatPathRegistry.java").read_text(encoding="utf-8")
+        handler = extract_java_method(service, "private boolean handleAuthenticatedLanPacket(")
+        self.assertIn("pendingPeerChallengeObservationGenerations.put", service)
+        self.assertIn("challengeObservationEvictionGeneration.longValue()", handler)
+        self.assertIn("getObservationEvictionGeneration()", handler)
+        self.assertIn("observationEvictionGeneration++", registry)
     def test_verified_peer_route_refreshes_pending_target_candidates_without_rewriting_ack_evidence(self):
         repo_root = Path(__file__).resolve().parents[1]
         source = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
-        upsert = extract_java_method(source, "public boolean upsertPeer(")
+        upsert = extract_java_method(source, "public boolean upsertPeer(String peerId, String peerType, String serviceId, String networkScope,\n                              String ip, int port, long now, long leaseExpiresAt,\n                              String verifiedPathFingerprint, long verifiedListenerGeneration,\n                              String verifiedListenerInstanceId, long observationSequence,\n                              long challengeBaselineSequence, String observationEpoch) {")
         self.assertIn("db.beginTransaction()", upsert)
         self.assertIn('targetRoute.put("last_endpoint", ip + ":" + port)', upsert)
         self.assertIn("UPDATE", upsert.upper())
@@ -6896,7 +6907,7 @@ class LongChatFragmentProtocolTests(unittest.TestCase):
     def test_android_fragment_receive_cache_is_durable_bounded_and_separate_from_final_ack(self):
         repo_root = Path(__file__).resolve().parents[1]
         store = (repo_root / "app/src/main/java/com/example/devicefinder/LanChatStore.java").read_text(encoding="utf-8")
-        self.assertIn("DB_VERSION = 15", store)
+        self.assertIn("DB_VERSION = 17", store)
         self.assertIn("CREATE TABLE IF NOT EXISTS lan_chat_fragment_sessions", store)
         self.assertIn("CREATE TABLE IF NOT EXISTS lan_chat_fragments", store)
         self.assertIn("FRAGMENT_SESSION_TTL_MS = 30L * 60L * 1000L", store)
@@ -9318,3 +9329,75 @@ while True:
                 db, "rescue2", "peer-c", "storage-reasons", now_ms=1007))
             self.assertEqual([], reasons)
 
+
+
+class U39ReceiveOrderAuthorityTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.db_path = os.path.join(self.temp_dir.name, "u39.sqlite")
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_late_old_observation_cannot_replace_newer_endpoint(self):
+        from lan_p2p_core import record_peer as persist_peer
+        self.assertTrue(persist_peer(
+            self.db_path, "server2", "peer-u39", "android", "service",
+            "192.0.2.10", 8888, ingress_path=_TEST_INGRESS_PATH,
+            observation_sequence=200))
+        self.assertFalse(persist_peer(
+            self.db_path, "server2", "peer-u39", "android", "service",
+            "192.0.2.9", 8888, ingress_path=_TEST_INGRESS_PATH,
+            observation_sequence=100))
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute("""SELECT endpoint_ip,last_observation_sequence
+                FROM lan_peer_routes WHERE receiver_scope='server2' AND peer_id='peer-u39'""").fetchone()
+        self.assertEqual(row, ("192.0.2.10", 200))
+
+    def test_new_observation_invalidates_older_pending_challenge(self):
+        from lan_p2p_core import (record_peer as persist_peer,
+                                  remember_peer_challenge as remember_challenge,
+                                  complete_peer_challenge as complete_challenge)
+        self.assertTrue(persist_peer(
+            self.db_path, "server2", "peer-u39", "android", "service",
+            "192.0.2.10", 8888, ingress_path=_TEST_INGRESS_PATH,
+            observation_sequence=300))
+        self.assertTrue(remember_challenge(
+            self.db_path, "server2", "u39-old-challenge", "peer-u39",
+            "192.0.2.10", 8888, expected_path=_TEST_INGRESS_PATH))
+        self.assertTrue(persist_peer(
+            self.db_path, "server2", "peer-u39", "android", "service",
+            "192.0.2.11", 8888, ingress_path=_TEST_INGRESS_PATH,
+            observation_sequence=301))
+        self.assertFalse(complete_challenge(
+            self.db_path, "server2", "u39-old-challenge", "peer-u39",
+            "192.0.2.10", 8888, "android", "service",
+            ingress_path=_TEST_INGRESS_PATH))
+
+    def test_observation_order_is_isolated_per_peer_path(self):
+        from lan_p2p_core import record_peer as persist_peer
+        self.assertTrue(persist_peer(
+            self.db_path, "server2", "peer-u39", "android", "service",
+            "192.0.2.10", 8888, ingress_path=_TEST_INGRESS_PATH,
+            observation_sequence=500))
+        self.assertTrue(persist_peer(
+            self.db_path, "server2", "peer-u39", "android", "service",
+            "198.51.100.10", 8888, ingress_path=_TEST_INGRESS_PATH_B,
+            observation_sequence=10))
+        with sqlite3.connect(self.db_path) as conn:
+            rows = conn.execute("""SELECT path_fingerprint,endpoint_ip,last_observation_sequence
+                FROM lan_peer_routes WHERE receiver_scope='server2' AND peer_id='peer-u39'
+                ORDER BY path_fingerprint""").fetchall()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual({row[2] for row in rows}, {10, 500})
+
+    def test_pending_newer_receive_observation_invalidates_challenge_before_db_commit(self):
+        from lan_p2p_core import remember_peer_challenge as remember_challenge
+        from lan_p2p_core import complete_peer_challenge as complete_challenge
+        self.assertTrue(remember_challenge(
+            self.db_path, "server2", "u39-queued-observation",
+            "peer-u39", "192.0.2.10", 8888, expected_path=_TEST_INGRESS_PATH))
+        self.assertFalse(complete_challenge(
+            self.db_path, "server2", "u39-queued-observation",
+            "peer-u39", "192.0.2.10", 8888, "android", "service",
+            ingress_path=_TEST_INGRESS_PATH, prior_observation_sequence=999999))

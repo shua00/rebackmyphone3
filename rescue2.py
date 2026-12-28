@@ -890,6 +890,9 @@ def _start_v2_recovery_retry_worker():
 
 
 def _handle_authenticated_v2_packet(envelope, sock, addr):
+    listener_guard = getattr(envelope, "is_listener_current", None)
+    if callable(listener_guard) and not listener_guard(sock):
+        return
     ingress_path = getattr(envelope, "ingress_path", None)
     packet_type = envelope.get("type")
     sender = str(envelope.get("sender_peer_id") or "")
@@ -911,7 +914,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
         # our own nonce-bound challenge receives a matching peer.ack.
         if not record_peer(_CHAT_DEDUP_DB, "rescue2", sender,
                            envelope.get("sender_peer_type", "unknown"),
-                           envelope.get("service_id", ""), addr[0], addr[1], "suspect", ingress_path=ingress_path):
+                           envelope.get("service_id", ""), addr[0], addr[1], "suspect", ingress_path=ingress_path, observation_sequence=getattr(envelope, "observation_sequence", None)):
             _diag_event("peer_hello_persist_failed", logging.ERROR, peer_id=sender,
                         source_ip=addr[0], source_port=addr[1])
             print(f"⚠️ rescue2 peer HELLO persistence failed; withholding peer.ack")
@@ -941,7 +944,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
         challenge_ok = bool(reply_nonce) and complete_peer_challenge(
             _CHAT_DEDUP_DB, "rescue2", reply_nonce, sender, addr[0], addr[1],
             envelope.get("sender_peer_type", "unknown"),
-            envelope.get("service_id", ""), ingress_path=ingress_path)
+            envelope.get("service_id", ""), ingress_path=ingress_path, prior_observation_sequence=getattr(envelope, "prior_observation_sequence", 0), observation_sequence=getattr(envelope, "observation_sequence", 0))
         _diag_event("peer_challenge_result", peer_id=sender,
                     source_ip=addr[0], source_port=addr[1],
                     nonce_present=bool(reply_nonce), verified=bool(challenge_ok))
@@ -1079,7 +1082,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                     result="inserted" if claim_result else "duplicate")
         record_peer(_CHAT_DEDUP_DB, "rescue2", sender,
                     envelope.get("sender_peer_type", "unknown"),
-                    envelope.get("service_id", ""), addr[0], addr[1], "suspect", ingress_path=ingress_path)
+                    envelope.get("service_id", ""), addr[0], addr[1], "suspect", ingress_path=ingress_path, observation_sequence=getattr(envelope, "observation_sequence", None))
         final_ack = {"type": "chat.ack", "sender_peer_id": PEER_NODE_ID,
                      "sender_peer_type": "rescue2", "service_id": PEER_NODE_ID,
                      "target_peer_id": sender, "message_id": message_id, "status": "stored"}
@@ -1122,7 +1125,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
     _diag_event("chat_message_persisted", peer_id=sender, message_id=message_id,
                 is_new=bool(claim_result), source_ip=addr[0], source_port=addr[1])
     record_peer(_CHAT_DEDUP_DB, "rescue2", sender, envelope.get("sender_peer_type", "unknown"),
-                envelope.get("service_id", ""), addr[0], addr[1], "suspect", ingress_path=ingress_path)
+                envelope.get("service_id", ""), addr[0], addr[1], "suspect", ingress_path=ingress_path, observation_sequence=getattr(envelope, "observation_sequence", None))
     ack_packet = {"type": "chat.ack", "sender_peer_id": PEER_NODE_ID,
                   "sender_peer_type": "rescue2", "service_id": PEER_NODE_ID,
                   "target_peer_id": sender, "message_id": message_id, "status": "stored"}

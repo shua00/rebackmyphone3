@@ -1503,4 +1503,65 @@ public class LanChatStorePersistenceTest {
         assertEquals(1, probes.get());
     }
 
+
+    @Test
+    public void stalePeerObservationCannotOverwriteNewerEndpoint() {
+        assertTrue(store.observePeer("u39-peer", "android", "svc", "wifi",
+                "192.0.2.10", 8888, 100L, 0L, 200L));
+        assertFalse(store.observePeer("u39-peer", "android", "svc", "wifi",
+                "192.0.2.9", 8888, 90L, 0L, 100L));
+        Cursor c = store.getReadableDatabase().rawQuery(
+                "SELECT endpoint_ip,observation_sequence FROM lan_peers WHERE peer_id=?",
+                new String[]{"u39-peer"});
+        try {
+            assertTrue(c.moveToFirst());
+            assertEquals("192.0.2.10", c.getString(0));
+            assertEquals(200L, c.getLong(1));
+        } finally { c.close(); }
+    }
+
+    @Test
+    public void olderChallengeCannotCommitAfterNewerPeerObservation() {
+        assertTrue(store.observePeer("u39-peer", "android", "svc", "wifi",
+                "192.0.2.10", 8888, 100L, 0L, 300L));
+        assertTrue(store.observePeer("u39-peer", "android", "svc", "wifi",
+                "192.0.2.11", 8888, 110L, 0L, 301L));
+        assertFalse(store.upsertPeer("u39-peer", "android", "svc", "wifi",
+                "192.0.2.10", 8888, 120L, 120_000L, "u39-path", 77L,
+                "u39-listener", 400L, 250L));
+    }
+
+    @Test
+    public void serviceRestartWithinSameBootCannotRestartObservationSequence() {
+        assertTrue(store.observePeer("u39-epoch-peer", "android", "svc", "wifi",
+                "192.0.2.10", 8888, 100L, 0L, 900L, "boot-a"));
+        assertFalse(store.observePeer("u39-epoch-peer", "android", "svc", "wifi",
+                "192.0.2.11", 8888, 110L, 0L, 10L, "boot-a"));
+        Cursor c = store.getReadableDatabase().rawQuery(
+                "SELECT endpoint_ip,observation_epoch,observation_sequence FROM lan_peers WHERE peer_id=?",
+                new String[]{"u39-epoch-peer"});
+        try {
+            assertTrue(c.moveToFirst());
+            assertEquals("192.0.2.10", c.getString(0));
+            assertEquals("boot-a", c.getString(1));
+            assertEquals(900L, c.getLong(2));
+        } finally { c.close(); }
+    }
+
+    @Test
+    public void actualDeviceRebootAllowsObservationSequenceToRestart() {
+        assertTrue(store.observePeer("u39-reboot-peer", "android", "svc", "wifi",
+                "192.0.2.10", 8888, 100L, 0L, 900L, "boot-a"));
+        assertTrue(store.observePeer("u39-reboot-peer", "android", "svc", "wifi",
+                "192.0.2.11", 8888, 110L, 0L, 10L, "boot-b"));
+        Cursor c = store.getReadableDatabase().rawQuery(
+                "SELECT endpoint_ip,observation_epoch,observation_sequence FROM lan_peers WHERE peer_id=?",
+                new String[]{"u39-reboot-peer"});
+        try {
+            assertTrue(c.moveToFirst());
+            assertEquals("192.0.2.11", c.getString(0));
+            assertEquals("boot-b", c.getString(1));
+            assertEquals(10L, c.getLong(2));
+        } finally { c.close(); }
+    }
 }
