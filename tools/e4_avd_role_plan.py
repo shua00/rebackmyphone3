@@ -35,11 +35,11 @@ SCENARIOS = {
             "per_role_diagnostics", "bounded_cleanup",
         }),
     },
-    "three_peer_isolation": {
+    "three_role_lifecycle": {
         "required_roles": frozenset({"sender", "receiver", "observer"}),
         "required_capabilities": frozenset({
             "avd_boot", "guest_network_preflight", "per_role_diagnostics",
-            "bounded_cleanup", "three_peer_route_ack_isolation",
+            "bounded_cleanup",
         }),
     },
 }

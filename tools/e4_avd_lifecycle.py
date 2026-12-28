@@ -270,7 +270,7 @@ class AvdLifecycle:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", required=True)
-    parser.add_argument("--scenario", default="three_peer_isolation")
+    parser.add_argument("--scenario", default="three_role_lifecycle")
     parser.add_argument("--timeout-scale", type=float, default=1.0)
     args = parser.parse_args(argv)
     if args.timeout_scale <= 0:

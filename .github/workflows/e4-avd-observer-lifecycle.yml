@@ -36,7 +36,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 tools/e4_avd_role_plan.py --plan tools/e4_avd_three_role_roles.json --scenario three_peer_isolation --format json
+          python3 tools/e4_avd_role_plan.py --plan tools/e4_avd_three_role_roles.json --scenario three_role_lifecycle --format json
           python3 -m unittest discover -s tests -p 'test_e4_avd_*.py' -v
 
       - name: Enable KVM group permissions
@@ -80,7 +80,7 @@ jobs:
           set -euo pipefail
           python3 tools/e4_avd_lifecycle.py \
             --plan tools/e4_avd_three_role_roles.json \
-            --scenario three_peer_isolation
+            --scenario three_role_lifecycle
 
       - name: Publish lifecycle summary
         if: always()

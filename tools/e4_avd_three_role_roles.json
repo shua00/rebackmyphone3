@@ -10,8 +10,7 @@
     "gate2_file_transfer",
     "process_restart_recovery",
     "per_role_diagnostics",
-    "bounded_cleanup",
-    "three_peer_route_ack_isolation"
+    "bounded_cleanup"
   ],
   "roles": {
     "sender": {

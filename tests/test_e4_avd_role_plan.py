@@ -32,8 +32,7 @@ class E4AvdRolePlanTests(unittest.TestCase):
             "receiver": plan["roles"]["receiver"],
             "sender": plan["roles"]["sender"],
         }
-        plan["capabilities"].append("three_peer_route_ack_isolation")
-        result = resolve_role_plan(plan, "three_peer_isolation")
+        result = resolve_role_plan(plan, "three_role_lifecycle")
         self.assertEqual(list(result["roles"]), ["observer", "receiver", "sender"])
         self.assertEqual(result["roles"]["observer"]["adb_serial"], "emulator-5558")
 
@@ -51,7 +50,16 @@ class E4AvdRolePlanTests(unittest.TestCase):
 
     def test_missing_observer_is_rejected_before_launch(self):
         with self.assertRaisesRegex(RolePlanError, "missing roles"):
-            resolve_role_plan(self.plan, "three_peer_isolation")
+            resolve_role_plan(self.plan, "three_role_lifecycle")
+
+    def test_three_peer_protocol_profile_is_not_exposed_before_stage_d(self):
+        plan = copy.deepcopy(self.plan)
+        plan["roles"]["observer"] = {
+            "avd_name": "e4_gate1_observer",
+            "console_port": 5558,
+        }
+        with self.assertRaisesRegex(RolePlanError, "unknown scenario"):
+            resolve_role_plan(plan, "three_peer_isolation")
 
     def test_invalid_console_ports_are_rejected(self):
         for port in (5553, 5555, 5684, True, "5558"):
