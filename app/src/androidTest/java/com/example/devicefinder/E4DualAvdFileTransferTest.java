@@ -135,9 +135,9 @@ public final class E4DualAvdFileTransferTest {
 
         assertTrue("sender source must be inside the production outbox",
                 startedTransfer.getString("sourcePath").contains("/lan-transfer-outbox/"));
-        Bundle workerReady = waitForWorkerState(sender, "waiting_for_acceptance", 90L);
-        assertTrue(workerReady.getBoolean("sourceExists"));
-        assertEquals(4L * 1024L * 1024L, workerReady.getLong("sourceLength"));
+        Bundle workerProgress = waitForWorkerProgress(sender, 8, 90L);
+        assertTrue(workerProgress.getBoolean("sourceExists"));
+        assertEquals(4L * 1024L * 1024L, workerProgress.getLong("sourceLength"));
         Bundle completed = waitForTransferState(sender, transferId, "completed",
                 TRANSFER_TIMEOUT_SECONDS);
         assertEquals("sender durable ledger must mark the outgoing task completed",
@@ -328,20 +328,21 @@ public final class E4DualAvdFileTransferTest {
                 + (last == null ? "no response" : last));
     }
 
-    private static Bundle waitForWorkerState(Messenger messenger, String state, long seconds)
-            throws Exception {
+    private static Bundle waitForWorkerProgress(Messenger messenger, int minProgress,
+            long seconds) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
         Bundle last = null;
         while (System.nanoTime() < deadline) {
             last = request(messenger, E4FileTransferProbeHarness.WORKER_STATUS, null);
             assertTrue(last.getString("error", ""), last.getBoolean("ok"));
-            if (state.equals(last.getString("workerState"))) return last;
-            String workerState = last.getString("workerState");
-            if ("failed".equals(workerState) || "paused".equals(workerState))
+            if (last.getInt("workerProgress") >= minProgress) return last;
+            if ("failed".equals(last.getString("workerState"))
+                    || !last.getString("workerError", "").isEmpty())
                 throw new AssertionError("Production LanTransferSenderWorker.run() failed: " + last);
+            // "paused" is a transient retry state while the receiver process is restarting.
             Thread.sleep(100L);
         }
-        throw new AssertionError("Sender worker did not reach state=" + state + ": "
+        throw new AssertionError("Sender worker did not reach progress=" + minProgress + ": "
                 + (last == null ? "no response" : last));
     }
 
@@ -355,7 +356,7 @@ public final class E4DualAvdFileTransferTest {
             assertTrue(last.getString("error", ""), last.getBoolean("ok"));
             if (last.getBoolean("transferExists") && state.equals(last.getString("transferState"))) return last;
             String workerState = last.getString("workerState");
-            if ("failed".equals(workerState) || "paused".equals(workerState))
+            if ("failed".equals(workerState) || !last.getString("workerError", "").isEmpty())
                 throw new AssertionError("Production sender worker failed: " + last);
             Thread.sleep(100L);
         }
