@@ -1573,14 +1573,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **状态：** AVD_TOPIC_PAUSED / E1_COMPLETE / E2_HOST_INFRA_PARTIAL / GUEST_ETHERNET_AND_UDP_UNPROVEN / THREE_AVD_DEFERRED。
 
 
-## 1346. 双 Android TV Guest TAP Ethernet 与双向 UDP 验收通过，待选择性吸收（2026-12-28）
+
+## 1346. 双 Android TV Guest TAP Ethernet 与双向 UDP 验收通过并已吸收到集成分支（2026-12-28）
 
 - **主记录：** `docs/repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md` §15.26。
-- **实验分支：** `experiment/avd-tv-single-guest-20261228`，最终被测 SHA `c0c96408496a28aa8e58e3c32997ebbd26540b2b`；从集成分支基点 `bfe6ecdd4f4de22e7fb926de51797c5e5da3a6f5` 派生，尚未吸收。
-- **CI：** Run [#52188141823](https://github.com/shua00/rebackmyphone3/actions/runs/52188141823) completed/success，唯一 Job success，所有步骤成功；Artifact ID `18008060475`，71,368 bytes，SHA-256 `1cd045f8b6d28933388441aed652b22f0d5d2278cbec87c9e689dde753358a4f`。
-- **验证结果：** 两台 Android TV API36 Guest 通过独立 TAP NIC 获得 DHCP `.111/.112`；两端均注册 eth1 的非受限 Ethernet Network，Network.bindSocket 成功；Sender/Receiver instrumentation 各 `OK (1 test)`；PING/PONG/REVERSE/FINAL 四个 UDP payload 双向交换成功；Host tcpdump 捕获 8 帧、0 dropped，624-byte PCAP 离线解码包含四个 payload 与两端地址；`TV_DUAL_GUEST_UDP_GATE=PASS`。
-- **结论：** 单 Guest Ethernet 与双 Guest 网络基座已在当前 disposable Android TV API36 AVD 环境跑通；双 Guest IPv4 UDP 单播及 TAP 抓包有独立证据。不能扩张为 Device Finder 生产协议、广播/组播发现、ACK/分片/重试、OEM 真机或能耗验收通过。
-- **失败轮次校准：** 先前 tcpdump “filter hits > 0 / captured=0”属于抓包保存证据缺口；最终 Run 增加 AF_PACKET 排空等待后取得非空 PCAP。中间版本 Run #52155660042 不作为最终证据。
-- **选择性吸收计划：** 29 个提交不整支合并。待审查并吸收的功能切片为：单 Guest workflow、双 Guest workflow、两个 androidTest instrumentation 源文件、Debug-only `CHANGE_NETWORK_STATE`。主 Manifest/Release Manifest/runtime 不改；排除实验过程中的中间失败修复提交与过时诊断逻辑。吸收后在集成分支精确 SHA 重跑 CI 和双 Guest gate。
-- **状态：** `ISOLATED_VERIFIED / INTEGRATION_ABSORPTION_PENDING`；AVD E2 双 Guest 网络基座 `PROVEN_ON_ANDROID_TV_API36`；3 AVD `DEFERRED`。
-- **资源/能耗：** 一次性 CI tcpdump/dnsmasq/AVD 生命周期；2 秒排空等待仅为抓包收尾，不是 app polling。无新增手机常驻扫描、轮询、listener/multicast lock；无 idle CPU/wakeup/traffic/电池测量，不宣称 near-zero energy。无 Production runtime、真机、Armbian、部署或服务重启操作。
+- **实验验证：** 分支 `experiment/avd-tv-single-guest-20261228`，SHA `c0c96408496a28aa8e58e3c32997ebbd26540b2b`；Run [#52188141823](https://github.com/shua00/rebackmyphone3/actions/runs/52188141823) completed/success；Artifact #18008060475，71,368 bytes，SHA-256 `1cd045f8b6d28933388441aed652b22f0d5d2278cbec87c9e689dde753358a4f`。
+- **选择性吸收：** PR [#23](https://github.com/shua00/rebackmyphone3/pull/23) 已 squash merged；集成分支代码合并 SHA `061400695ee9d9a58b36532c1deb2aad30d1abf4`。仅吸收 3 个文件：`.github/workflows/avd-tv-dual-guest-udp.yml`、`AndroidTvDualGuestUdpTest.java`、`app/src/debug/AndroidManifest.xml`。29 个实验分支提交未整体合并；没有修改主/Release Manifest、生产 runtime、依赖或协议。
+- **合并后精确 CI：** Run [#52193892794](https://github.com/shua00/rebackmyphone3/actions/runs/52193892794)，被测 SHA `061400695ee9d9a58b36532c1deb2aad30d1abf4`，completed/success，唯一 Job 全部步骤成功。Artifact #18008579377，69,861 bytes，SHA-256 `2fe76ad4157b7262e138443a43ec6cf5cc3455d79fe036d12b1f5b44728bcfa9`。Artifact 再次确认 DHCP `.111/.112`、两端 instrumentation `OK (1 test)`、624-byte SLL2 PCAP、8 packets captured / 0 dropped、四个 UDP payload，packet list 记录 `tapdftv0` / `tapdftv1` 接口标签，`TV_DUAL_GUEST_UDP_GATE=PASS`。
+- **单 Guest 独立 gate：** 未吸收 `avd-tv-single-guest-probe.yml` 与 `AndroidTvEthernetProbeTest.java`。PR 阶段两次单 Guest Job 均未进入 instrumentation：ADB transport 未就绪、TAP NO-CARRIER、DHCP bind 失败；首次 Artifact 明确记录 QEMU 打开 `/dev/net/tun` 返回 `Operation not permitted`。分类为 `ENVIRONMENT / HARNESS-PREFLIGHT`，不是 Android 测试断言失败。双 Guest 测试已在两个 Guest 分别验证 Ethernet Network 与 `Network.bindSocket()`，故本批不重复吸收单 Guest gate；其独立模块保留在实验分支，待平台问题有明确修复证据后再单独评估。
+- **结论：** `INTEGRATION_ABSORBED / INTEGRATION_CI_PASSED`；AVD E2 双 Guest Ethernet 与 IPv4 UDP 单播在 Android TV API36 disposable AVD 环境得到验证。该证据不等同 Device Finder 生产发现/广播/组播/ACK/分片/重试、OEM 真机或真实能耗验收。
+- **资源/能耗：** 双 Guest instrumentation 使用 NetworkCallback/CountDownLatch 保持 Network；CI 中一次性启动/终止 tcpdump、dnsmasq 与两个 disposable AVD。没有新增手机常驻扫描、轮询、listener/multicast lock；没有 idle CPU/wakeup/traffic/电池测量，不宣称 near-zero energy。无 Production runtime、真机、Armbian、部署或服务重启操作。
+- **SHA 绑定说明：** Run #52193892794 绑定代码合并 SHA `0614006...`。本条和平台文档 §15.26 是后续 docs-only 提交；未改变上述三个代码文件。不能把该 Run 改写为测试了后续文档提交 SHA。
