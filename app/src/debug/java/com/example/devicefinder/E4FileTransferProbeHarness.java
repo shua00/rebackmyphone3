@@ -264,8 +264,8 @@ final class E4FileTransferProbeHarness {
         Context app = service.getBaseContext().getApplicationContext();
         result.putString("e4RoleDeviceId", service.e4DeviceId());
         result.putString("e4RolePeerId", service.e4PeerId());
-        result.putString("serviceContextDeviceId", safeDeviceId(service.getApplicationContext()));
-        result.putString("applicationContextDeviceId", safeDeviceId(app));
+        result.putString("serviceContextDeviceId", savedDeviceId(service.getApplicationContext()));
+        result.putString("applicationContextDeviceId", savedDeviceId(app));
         result.putBoolean("serviceContextFeatureEnabled", LanTransferFeature.isEnabled(service));
         result.putBoolean("applicationContextFeatureEnabled", LanTransferFeature.isEnabled(app));
         result.putString("serviceContextFilesDir", safeFilesDir(service.getApplicationContext()));
@@ -330,9 +330,14 @@ final class E4FileTransferProbeHarness {
         }
     }
 
-    private static String safeDeviceId(Context context) {
-        try { return TrackingService.getUniqueDeviceId(context); }
-        catch (Exception failure) { return "ERROR:" + failure.getClass().getSimpleName(); }
+    private static String savedDeviceId(Context context) {
+        try {
+            String value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getString("saved_device_id", null);
+            return value == null ? "<missing>" : value;
+        } catch (Exception failure) {
+            return "ERROR:" + failure.getClass().getSimpleName();
+        }
     }
 
     private static String safeFilesDir(Context context) {
@@ -345,14 +350,10 @@ final class E4FileTransferProbeHarness {
     }
 
     private static String safeTransferDbPath(Context context) {
-        LanTransferStore store = null;
         try {
-            store = new LanTransferStore(context);
-            return store.getWritableDatabase().getPath();
+            return context.getDatabasePath("lan_p2p_transfer.db").getAbsolutePath();
         } catch (Exception failure) {
             return "ERROR:" + failure.getClass().getSimpleName() + ":" + failure.getMessage();
-        } finally {
-            if (store != null) store.closeStore();
         }
     }
 
