@@ -25,6 +25,7 @@ abstract class E4ProcessProbeService extends TrackingService {
     private SharedPreferences identityPreferences;
     private Messenger probeMessenger;
     private E4CrossProcessSessionHarness sessionHarness;
+    private E4FileTransferProbeHarness transferHarness;
     private HandlerThread probeThread;
 
     protected abstract String databasePrefix();
@@ -69,6 +70,7 @@ abstract class E4ProcessProbeService extends TrackingService {
         identityPreferences.edit().putString("saved_device_id", deviceId()).commit();
         super.onCreate();
         sessionHarness = new E4CrossProcessSessionHarness(this);
+        transferHarness = new E4FileTransferProbeHarness(this);
         probeThread = new HandlerThread("E4-Debug-Probe");
         probeThread.start();
         probeMessenger = new Messenger(new Handler(probeThread.getLooper()) {
@@ -83,7 +85,9 @@ abstract class E4ProcessProbeService extends TrackingService {
         Bundle data = message.getData() == null ? new Bundle() : message.getData();
         Bundle result = new Bundle();
         try {
-            if (what >= E4CrossProcessSessionHarness.CONFIGURE_RECEIVER) {
+            if (what >= E4FileTransferProbeHarness.ENABLE) {
+                transferHarness.handle(what, data, result);
+            } else if (what >= E4CrossProcessSessionHarness.CONFIGURE_RECEIVER) {
                 sessionHarness.handle(what, data, result);
             } else {
                 LanChatStore store = currentStore();
@@ -116,6 +120,7 @@ abstract class E4ProcessProbeService extends TrackingService {
     }
 
     @Override public void onDestroy() {
+        if (transferHarness != null) transferHarness.close();
         if (sessionHarness != null) sessionHarness.close();
         if (probeThread != null) {
             probeThread.quitSafely();

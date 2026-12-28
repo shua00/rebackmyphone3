@@ -1,4 +1,4 @@
-name: E4 Gate 1 Dual-AVD Production Delivery
+name: E4 Dual-AVD Production Transport Gates 1+2
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
       - integration/device-finder-mainline
     paths:
       - "app/src/main/java/com/example/devicefinder/TrackingService.java"
+      - "app/src/main/java/com/example/devicefinder/LanTransfer*.java"
       - "app/src/main/java/com/example/devicefinder/LanChat*.java"
       - "app/src/main/java/com/example/devicefinder/LanPath*.java"
       - "app/src/main/java/com/example/devicefinder/LanPeer*.java"
@@ -16,8 +17,11 @@ on:
       - "app/src/main/AndroidManifest.xml"
       - "app/src/androidTest/java/com/example/devicefinder/E4DualAvdUdpTopologySmokeTest.java"
       - "app/src/androidTest/java/com/example/devicefinder/E4DualAvdProductionDeliveryTest.java"
+      - "app/src/androidTest/java/com/example/devicefinder/E4DualAvdFileTransferTest.java"
       - "app/src/androidTest/java/com/example/devicefinder/E4NetworkSwitchIntegrationTest.java"
       - "app/src/debug/java/com/example/devicefinder/E4CrossProcessSessionHarness.java"
+      - "app/src/debug/java/com/example/devicefinder/E4ProcessProbeService.java"
+      - "app/src/debug/java/com/example/devicefinder/E4FileTransferProbeHarness.java"
       - "app/src/debug/java/com/example/devicefinder/E4LocalProcessService.java"
       - "app/src/debug/java/com/example/devicefinder/E4RemoteProcessService.java"
       - "app/build.gradle"
@@ -31,6 +35,7 @@ on:
       - integration/device-finder-mainline
     paths:
       - "app/src/main/java/com/example/devicefinder/TrackingService.java"
+      - "app/src/main/java/com/example/devicefinder/LanTransfer*.java"
       - "app/src/main/java/com/example/devicefinder/LanChat*.java"
       - "app/src/main/java/com/example/devicefinder/LanPath*.java"
       - "app/src/main/java/com/example/devicefinder/LanPeer*.java"
@@ -41,8 +46,11 @@ on:
       - "app/src/main/AndroidManifest.xml"
       - "app/src/androidTest/java/com/example/devicefinder/E4DualAvdUdpTopologySmokeTest.java"
       - "app/src/androidTest/java/com/example/devicefinder/E4DualAvdProductionDeliveryTest.java"
+      - "app/src/androidTest/java/com/example/devicefinder/E4DualAvdFileTransferTest.java"
       - "app/src/androidTest/java/com/example/devicefinder/E4NetworkSwitchIntegrationTest.java"
       - "app/src/debug/java/com/example/devicefinder/E4CrossProcessSessionHarness.java"
+      - "app/src/debug/java/com/example/devicefinder/E4ProcessProbeService.java"
+      - "app/src/debug/java/com/example/devicefinder/E4FileTransferProbeHarness.java"
       - "app/src/debug/java/com/example/devicefinder/E4LocalProcessService.java"
       - "app/src/debug/java/com/example/devicefinder/E4RemoteProcessService.java"
       - "app/build.gradle"
@@ -62,14 +70,15 @@ on:
           - smoke
           - delivery
           - network
+          - transfer
           - full
 
 permissions:
   contents: read
 
 jobs:
-  android-e4-gate1-dual-avd:
-    name: Android E4 Gate 1 production UDP delivery across two AVDs
+  android-e4-dual-avd-production-transport:
+    name: Android E4 Gate 1+2 production Chat and File Transfer across two AVDs
     runs-on: ubuntu-22.04
     timeout-minutes: 35
     env:
@@ -85,7 +94,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$E4_PROFILE" in
-            smoke|delivery|network|full) ;;
+            smoke|delivery|network|transfer|full) ;;
             *) echo "Unsupported E4 profile: $E4_PROFILE" >&2; exit 2 ;;
           esac
           {
@@ -158,7 +167,7 @@ jobs:
 
       - name: Run production UDP delivery between independent AVD guests
         shell: bash
-        timeout-minutes: 25
+        timeout-minutes: 40
         run: |
           set -euo pipefail
           export ANDROID_AVD_HOME="$RUNNER_TEMP/e4-gate1-avds"
@@ -170,8 +179,8 @@ jobs:
           TOPOLOGY_RECEIVER_PID=""
           NONCE="g1-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           TOPOLOGY_NONCE="g0-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          PHASE_TIMINGS="$RUNNER_TEMP/e4-gate1-phase-timings.tsv"
-          SCENARIO_RESULTS="$RUNNER_TEMP/e4-gate1-scenario-results.tsv"
+          PHASE_TIMINGS="$RUNNER_TEMP/e4-dual-avd-phase-timings.tsv"
+          SCENARIO_RESULTS="$RUNNER_TEMP/e4-dual-avd-scenario-results.tsv"
           printf 'phase\tstarted_utc\tended_utc\tduration_ms\tresult\n' > "$PHASE_TIMINGS"
           printf 'scenario\tstatus\treason\n' > "$SCENARIO_RESULTS"
           record_scenario() {
@@ -917,13 +926,97 @@ jobs:
             record_scenario "n2-callback-burst" "skipped" "profile=$E4_PROFILE does not select network"
           fi
 
+
+          if [[ "$E4_PROFILE" == "transfer" || "$E4_PROFILE" == "full" ]]; then
+          phase_start "g2-independent-file-transfer-e2e"
+          G2_NONCE="g2-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          G2_TRANSFER_ID="e4g2-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          G2_TEST_CLASS="com.example.devicefinder.E4DualAvdFileTransferTest#fileTransferDiscoveryPairingTcpRestartAndChatIsolationAcrossIndependentAvds"
+
+          setsid timeout --signal=TERM --kill-after=5s 600 "$ADB" -s emulator-5556 shell am instrument -w -r \
+            -e class "$G2_TEST_CLASS" -e e4Role receiver -e e4Nonce "$G2_NONCE" \
+            -e e4TransferId "$G2_TRANSFER_ID" -e e4OwnIp "$RECEIVER_IP" \
+            -e e4PeerIp "$SENDER_IP" "$PACKAGE" \
+            > "$RUNNER_TEMP/e4-gate2-receiver-instrumentation.log" 2>&1 &
+          RECEIVER_TEST_PID=$!
+
+          G2_READY=0
+          for _ in $(seq 1 120); do
+            if bounded_logcat emulator-5556 -s E4Gate2:I \
+                | grep -F "ROLE_READY role=receiver nonce=$G2_NONCE" >/dev/null; then
+              G2_READY=1
+              break
+            fi
+            if ! kill -0 "$RECEIVER_TEST_PID" 2>/dev/null; then
+              cat "$RUNNER_TEMP/e4-gate2-receiver-instrumentation.log"
+              exit 1
+            fi
+            sleep 1
+          done
+          if [[ "$G2_READY" != "1" ]]; then
+            echo "Gate 2 receiver did not publish File Transfer resource readiness."
+            cat "$RUNNER_TEMP/e4-gate2-receiver-instrumentation.log"
+            bounded_logcat emulator-5556 -s E4Gate2:I TrackingService:D LanTransfer*:D
+            stop_receiver_instrumentation
+            exit 1
+          fi
+
+          set +e
+          timeout --signal=TERM --kill-after=5s 600 "$ADB" -s emulator-5554 shell am instrument -w -r \
+            -e class "$G2_TEST_CLASS" -e e4Role sender -e e4Nonce "$G2_NONCE" \
+            -e e4TransferId "$G2_TRANSFER_ID" -e e4OwnIp "$SENDER_IP" \
+            -e e4PeerIp "$RECEIVER_IP" "$PACKAGE" \
+            | tee "$RUNNER_TEMP/e4-gate2-sender-instrumentation.log"
+          G2_SENDER_STATUS=${PIPESTATUS[0]}
+          set -e
+          if [[ "$G2_SENDER_STATUS" -ne 0 ]] || \
+             ! grep -Fq "OK (1 test)" "$RUNNER_TEMP/e4-gate2-sender-instrumentation.log" || \
+             grep -Fq "FAILURES!!!" "$RUNNER_TEMP/e4-gate2-sender-instrumentation.log"; then
+            echo "Gate 2 sender File Transfer E2E failed."
+            bounded_logcat emulator-5554 -s E4Gate2:I TrackingService:D LanTransfer*:D \
+              > "$RUNNER_TEMP/e4-gate2-sender-logcat.txt" || true
+            bounded_logcat emulator-5556 -s E4Gate2:I TrackingService:D LanTransfer*:D \
+              > "$RUNNER_TEMP/e4-gate2-receiver-logcat.txt" || true
+            capture_network_state emulator-5554 "$SENDER_IP" "$RECEIVER_IP" "$RUNNER_TEMP/e4-gate2-sender-network-failure.txt"
+            capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate2-receiver-network-failure.txt"
+            cat "$RUNNER_TEMP/e4-gate2-sender-logcat.txt" || true
+            cat "$RUNNER_TEMP/e4-gate2-receiver-logcat.txt" || true
+            cat "$RUNNER_TEMP/e4-gate2-receiver-instrumentation.log"
+            stop_receiver_instrumentation
+            exit 1
+          fi
+
+          set +e
+          wait "$RECEIVER_TEST_PID"
+          G2_RECEIVER_STATUS=$?
+          set -e
+          RECEIVER_TEST_PID=""
+          if [[ "$G2_RECEIVER_STATUS" -ne 0 ]] || \
+             ! grep -Fq "OK (1 test)" "$RUNNER_TEMP/e4-gate2-receiver-instrumentation.log" || \
+             grep -Fq "FAILURES!!!" "$RUNNER_TEMP/e4-gate2-receiver-instrumentation.log"; then
+            echo "Gate 2 receiver File Transfer E2E failed."
+            bounded_logcat emulator-5556 -s E4Gate2:I TrackingService:D LanTransfer*:D \
+              > "$RUNNER_TEMP/e4-gate2-receiver-logcat.txt" || true
+            capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate2-receiver-network-failure.txt"
+            cat "$RUNNER_TEMP/e4-gate2-receiver-logcat.txt" || true
+            cat "$RUNNER_TEMP/e4-gate2-receiver-instrumentation.log"
+            exit 1
+          fi
+          bounded_logcat emulator-5554 -s E4Gate2:I > "$RUNNER_TEMP/e4-gate2-sender-logcat.txt" || true
+          bounded_logcat emulator-5556 -s E4Gate2:I > "$RUNNER_TEMP/e4-gate2-receiver-logcat.txt" || true
+          phase_end "success"
+          record_scenario "g2-production-file-transfer" "passed" "independent discovery, authenticated pairing, TCP chunks, receiver process restart recovery, resource teardown and Chat-after-OFF completed"
+          else
+            record_scenario "g2-production-file-transfer" "skipped" "profile=$E4_PROFILE does not select transfer"
+          fi
+
       - name: Publish selected scenario summary
         if: always()
         shell: bash
         run: |
-          result_file="$RUNNER_TEMP/e4-gate1-scenario-results.tsv"
+          result_file="$RUNNER_TEMP/e4-dual-avd-scenario-results.tsv"
           {
-            echo "## E4 scenario results"
+            echo "## E4 dual-AVD scenario results"
             echo
             echo "- Profile: $E4_PROFILE"
             echo "- Dependency expansion: g0-topology is always required by every E4 profile."
@@ -939,13 +1032,13 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Publish Gate 1 phase timing summary
+      - name: Publish dual-AVD phase timing summary
         if: always()
         shell: bash
         run: |
-          timing_file="$RUNNER_TEMP/e4-gate1-phase-timings.tsv"
+          timing_file="$RUNNER_TEMP/e4-dual-avd-phase-timings.tsv"
           {
-            echo "## E4 Gate 1 phase timings"
+            echo "## E4 dual-AVD phase timings"
             echo
             if [[ -f "$timing_file" ]]; then
               echo "| Phase | Start UTC | End UTC | Duration (ms) | Result |"
@@ -958,18 +1051,21 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Gate 1 diagnostics
+      - name: Upload dual-AVD diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e4-gate1-dual-avd-diagnostics
+          name: e4-dual-avd-production-transport-diagnostics
           if-no-files-found: warn
           path: |
             ${{ runner.temp }}/e4-gate1-*-emulator.log
             ${{ runner.temp }}/e4-gate1-*-instrumentation.log
+            ${{ runner.temp }}/e4-gate2-*-instrumentation.log
+            ${{ runner.temp }}/e4-gate2-*-logcat.txt
             ${{ runner.temp }}/e4-gate1-*-network*.txt
+            ${{ runner.temp }}/e4-gate2-*-network*.txt
             ${{ runner.temp }}/e4-gate1-*-peer-route-failure.txt
             ${{ runner.temp }}/e4-gate1-network-switch-*.txt
             ${{ runner.temp }}/e4-gate1-network-storm-*.txt
             ${{ runner.temp }}/e4-gate1-*-process-baseline.txt
-            ${{ runner.temp }}/e4-gate1-phase-timings.tsv
+            ${{ runner.temp }}/e4-dual-avd-phase-timings.tsv
