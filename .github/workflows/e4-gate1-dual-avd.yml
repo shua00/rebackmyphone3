@@ -307,11 +307,11 @@ jobs:
           trap cleanup EXIT
 
           phase_start "avd_boot_and_guest_ready"
-          setsid "$EMULATOR" -avd ${E4_SENDER_AVD} -port 5554 -no-window -no-audio -no-boot-anim \
+          setsid "$EMULATOR" -avd ${E4_SENDER_AVD} -port ${E4_SENDER_PORT} -no-window -no-audio -no-boot-anim \
             -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect \
             -cores 2 -memory 1536 > "$RUNNER_TEMP/e4-gate1-sender-emulator.log" 2>&1 &
           SENDER_PID=$!
-          setsid "$EMULATOR" -avd ${E4_RECEIVER_AVD} -port 5556 -no-window -no-audio -no-boot-anim \
+          setsid "$EMULATOR" -avd ${E4_RECEIVER_AVD} -port ${E4_RECEIVER_PORT} -no-window -no-audio -no-boot-anim \
             -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect \
             -cores 2 -memory 1536 > "$RUNNER_TEMP/e4-gate1-receiver-emulator.log" 2>&1 &
           RECEIVER_PID=$!
