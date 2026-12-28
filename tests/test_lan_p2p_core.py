@@ -7870,7 +7870,7 @@ sock.close()
 """
 
         sender_code = """
-import socket, sys
+import select, socket, sys
 from lan_p2p_core import (
     persist_outgoing_message, fragment_chat_message,
     send_outgoing_fragment_window, decode_packet,
@@ -7888,7 +7888,6 @@ assert persist_outgoing_message(db, scope, sender_id, message_id,
                                 body, [receiver_id], created)
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 sock.bind(('127.0.0.1', 0))
-sock.settimeout(8)
 endpoint = ('127.0.0.1', int(port))
 expected = len(fragment_chat_message(message_id, receiver_id, body, created))
 sent = send_outgoing_fragment_window(
@@ -7897,9 +7896,14 @@ sent = send_outgoing_fragment_window(
     mark_attempt=True, allow_fast_retry=True)
 assert sent == expected and 0 < sent <= 8, (sent, expected)
 print('SENDER_SENT fragments={}'.format(sent), flush=True)
+def receive_datagram():
+    readable, _, _ = select.select([sock], [], [], 8.0)
+    if not readable:
+        raise TimeoutError("timed out waiting for cross-service UDP ACK")
+    return sock.recvfrom(1200)
 acked = set()
 while len(acked) < sent:
-    raw, source = sock.recvfrom(1200)
+    raw, source = receive_datagram()
     packet = decode_packet(raw, secret)
     print('SENDER_GOT type={} index={}'.format(
         packet.get('type'), packet.get('fragment_index')), flush=True)
@@ -7912,11 +7916,11 @@ while len(acked) < sent:
         db, scope, message_id, receiver_id, packet['fragment_index'],
         source[0], source[1], ingress_path=ingress) is not None
     acked.add(packet['fragment_index'])
-raw, source = sock.recvfrom(1200)
+raw, source = receive_datagram()
 final = decode_packet(raw, secret)
 while (final['type'] != 'chat.ack'
        or not packet_service_identity_matches(final, receiver_id)):
-    raw, source = sock.recvfrom(1200)
+    raw, source = receive_datagram()
     final = decode_packet(raw, secret)
 assert final['target_peer_id'] == sender_id and final['message_id'] == message_id
 assert acknowledge_outgoing_message(
