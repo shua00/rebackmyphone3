@@ -153,5 +153,39 @@ class LanPeerPathIdentityTests(unittest.TestCase):
             receiver.close()
             sender.close()
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows wildcard UDP packet-info smoke test")
+    def test_windows_wildcard_udp_receive_with_listener_socket_options(self):
+        interfaces = dict(socket.if_nameindex())
+        loopback_index = next(
+            (index for index, name in interfaces.items()
+             if "loopback" in name.casefold()), None)
+        if loopback_index is None:
+            self.skipTest("Windows loopback interface is unavailable")
+        loopback_name = socket.if_indextoname(loopback_index)
+        loopback = IPv4InterfacePath(
+            loopback_name, "127.0.0.1", 8, "127.255.255.255", loopback_index)
+        receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            receiver.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            receiver.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            receiver.bind(("0.0.0.0", 0))
+            receiver.settimeout(3)
+            sender.bind(("127.0.0.1", 0))
+            self.assertTrue(enable_packet_info(receiver))
+            self.assertTrue(enable_packet_info(sender))
+            send_datagram_on_path(
+                sender, b"wildcard-path-bound-udp",
+                ("127.0.0.1", receiver.getsockname()[1]), loopback)
+            payload, remote, ingress = recv_datagram_with_path(
+                receiver, 4096, paths=(loopback,))
+            self.assertEqual(b"wildcard-path-bound-udp", payload)
+            self.assertEqual("127.0.0.1", remote[0])
+            self.assertIsNotNone(ingress)
+            self.assertEqual(loopback.path_fingerprint, ingress.path_fingerprint)
+        finally:
+            receiver.close()
+            sender.close()
+
 if __name__ == "__main__":
     unittest.main()
