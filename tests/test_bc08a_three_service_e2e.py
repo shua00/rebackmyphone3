@@ -41,18 +41,24 @@ def configure_common(module):
     module.directed_broadcast_addresses = lambda *args, **kwargs: ()
     original_ack = getattr(module, "record_outgoing_fragment_ack", None)
     if original_ack is not None:
-        rejected_ack_count = [0]
+        ack_stats = {"accepted": 0, "rejected": 0}
         def traced_ack(*args, **kwargs):
             result = original_ack(*args, **kwargs)
-            if result is None and rejected_ack_count[0] < 12:
-                rejected_ack_count[0] += 1
-                print("BC08A_ACK_REJECTED peer={} message={} index={} endpoint={}:{} path={}".format(
-                    args[3] if len(args) > 3 else "?",
-                    args[2] if len(args) > 2 else "?",
-                    args[4] if len(args) > 4 else "?",
-                    args[5] if len(args) > 5 else "?",
-                    args[6] if len(args) > 6 else "?",
-                    kwargs.get("ingress_path")), flush=True)
+            if result is None:
+                ack_stats["rejected"] += 1
+                if ack_stats["rejected"] <= 12:
+                    print("BC08A_ACK_REJECTED peer={} message={} index={} endpoint={}:{} path={}".format(
+                        args[3] if len(args) > 3 else "?",
+                        args[2] if len(args) > 2 else "?",
+                        args[4] if len(args) > 4 else "?",
+                        args[5] if len(args) > 5 else "?",
+                        args[6] if len(args) > 6 else "?",
+                        kwargs.get("ingress_path")), flush=True)
+            else:
+                ack_stats["accepted"] += 1
+                if ack_stats["accepted"] % 32 == 0:
+                    print("BC08A_ACK_ACCEPTED total={} acked={} of {}".format(
+                        ack_stats["accepted"], result.count("1"), len(result)), flush=True)
             return result
         module.record_outgoing_fragment_ack = traced_ack
     original_identity = getattr(module, "packet_service_identity_matches", None)
@@ -308,6 +314,29 @@ class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
         finally:
             conn.close()
 
+    def _wait_peer_acked(self, db_path, message_id, peer_id, fragment_count, timeout=240):
+        last_report = [0.0]
+        latest = [None]
+        def complete():
+            rows = self._target_rows(db_path, message_id)
+            row = next((item for item in rows if item[0] == peer_id), None)
+            latest[0] = row
+            now = time.monotonic()
+            if now - last_report[0] >= 15:
+                last_report[0] = now
+                if row:
+                    bitmap = row[3] or ""
+                    print("BC08A_PROGRESS peer={} status={} fragments={}/{}".format(
+                        peer_id, row[1], bitmap.count("1"), fragment_count), flush=True)
+            return row if row and row[1] == "acked" else None
+        try:
+            return _wait_for(complete, timeout, "peer " + peer_id + " ACK " + message_id)
+        except AssertionError as exc:
+            row = latest[0]
+            progress = None if row is None else (
+                row[0], row[1], row[2], (row[3] or "").count("1"), len(row[3] or ""))
+            raise AssertionError(str(exc) + " peer_progress=" + repr(progress)) from exc
+
     def _wait_acked(self, db_path, message_id, expected_peers, timeout=240):
         def complete():
             rows = self._target_rows(db_path, message_id)
@@ -361,10 +390,8 @@ class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
                 body_378 = "A" * (378 * 300)
                 message_378 = "bc08a-378-fragment-offline-sender-restart"
                 self._send(command, result, message_378, body_378)
-                _wait_for(
-                    lambda: any(row[0] == _CHAT_ID and row[1] == "acked"
-                                for row in self._target_rows(shared_db, message_378)),
-                    240, "online chat.py recipient ACK for 378-fragment message")
+                self._wait_peer_acked(
+                    shared_db, message_378, _CHAT_ID, 378, timeout=240)
                 rows = self._target_rows(shared_db, message_378)
                 self.assertEqual(expected_peers, {row[0] for row in rows})
                 self.assertTrue(any(row[0] == _SERVER_ID and row[1] != "acked"
