@@ -7884,16 +7884,20 @@ created = 123456
 ingress = make_test_loopback_ingress()
 assert record_verified_peer(db, scope, receiver_id, 'python', receiver_id,
                             '127.0.0.1', int(port))
+print('SENDER_PEER_READY', flush=True)
 assert persist_outgoing_message(db, scope, sender_id, message_id,
                                 body, [receiver_id], created)
+print('SENDER_OUTBOX_READY', flush=True)
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 sock.bind(('127.0.0.1', 0))
 endpoint = ('127.0.0.1', int(port))
 expected = len(fragment_chat_message(message_id, receiver_id, body, created))
+print('SENDER_BEFORE_DISPATCH', flush=True)
 sent = send_outgoing_fragment_window(
     sock, db, scope, message_id, receiver_id, body, created,
     endpoint, sender_id, sender_type, sender_id, secret,
     mark_attempt=True, allow_fast_retry=True)
+print('SENDER_AFTER_DISPATCH sent={}'.format(sent), flush=True)
 assert sent == expected and 0 < sent <= 8, (sent, expected)
 print('SENDER_SENT fragments={}'.format(sent), flush=True)
 def receive_datagram():
