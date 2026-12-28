@@ -39,6 +39,14 @@ def configure_common(module):
     module.send_startup_peer_beacon = lambda *args, **kwargs: False
     module.enumerate_ipv4_paths = lambda *args, **kwargs: (path,)
     module.directed_broadcast_addresses = lambda *args, **kwargs: ()
+    dispatcher = getattr(module, "_V2_PACKET_DISPATCHER", None)
+    if dispatcher is not None:
+        original_handler = dispatcher._handler
+        def traced_handler(packet, sock, addr):
+            print("BC08A_RX type={} message={} from={}".format(
+                packet.get("type"), packet.get("message_id"), addr), flush=True)
+            return original_handler(packet, sock, addr)
+        dispatcher._handler = traced_handler
 
 def load(name, filename):
     spec = importlib.util.spec_from_file_location(name, os.path.join(repo, filename))
@@ -104,9 +112,20 @@ try:
                     class FixedUUID:
                         hex = request["message_id"]
                     module.uuid.uuid4 = lambda: FixedUUID()
+                    peer_snapshot = module.list_known_peer_snapshot(shared_db, "rescue2")
                     accepted = module.send_chat_v2(request["body"], request["target_ips"])
+                    import sqlite3
+                    with sqlite3.connect(shared_db, timeout=5) as conn:
+                        target_rows = conn.execute(
+                            "SELECT peer_id,status,fragment_count,fragment_ack_bitmap "
+                            "FROM lan_outbox_targets WHERE message_id=? ORDER BY peer_id",
+                            (request["message_id"],)).fetchall()
+                    print("BC08A_PEERS " + json.dumps(peer_snapshot), flush=True)
+                    print("BC08A_TARGETS " + json.dumps(target_rows), flush=True)
                     write_marker(result, json.dumps({"accepted": bool(accepted),
-                                                     "message_id": request["message_id"]}))
+                                                     "message_id": request["message_id"],
+                                                     "peers": peer_snapshot,
+                                                     "targets": target_rows}))
                 time.sleep(0.02)
         else:
             while True:
@@ -120,15 +139,19 @@ try:
         module.UDP_LISTEN_PORT = 18887
         threading.Thread(target=module.start_server, daemon=True).start()
         deadline = time.monotonic() + 20
+        last_error = None
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         while time.monotonic() < deadline:
             try:
-                urllib.request.urlopen(server_url + "/api/chat_history", timeout=0.5).read()
+                opener.open(server_url + "/api/chat_history", timeout=0.5).read()
                 write_marker(ready, "http-ready")
                 break
-            except Exception:
+            except Exception as exc:
+                last_error = repr(exc)
                 time.sleep(0.05)
         else:
-            raise RuntimeError("server2 HTTP endpoint did not become ready")
+            raise RuntimeError("server2 HTTP endpoint did not become ready: " + str(server_url)
+                               + " last_error=" + str(last_error))
         while True:
             time.sleep(1)
     else:
@@ -206,6 +229,8 @@ class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
                              str(_REPO_ROOT) + os.pathsep + env.get("PYTHONPATH", ""))
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
+        env["NO_PROXY"] = "127.0.0.1,localhost"
+        env["no_proxy"] = "127.0.0.1,localhost"
         process = subprocess.Popen(
             [sys.executable, "-u", "-c", _PROCESS, role, str(_REPO_ROOT),
              os.path.join(temp_dir, "shared.sqlite3"),
@@ -244,6 +269,11 @@ class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
             20, "Rescue2 production send entrypoint")
         self.assertTrue(value["accepted"], value)
         self.assertEqual(message_id, value["message_id"])
+        self.assertEqual({_SERVER_ID, _CHAT_ID},
+                         {peer["peer_id"] for peer in value["peers"]
+                          if peer.get("endpoint_ip") == "127.0.0.1"}, value["peers"])
+        self.assertEqual({_SERVER_ID, _CHAT_ID},
+                         {row[0] for row in value["targets"]}, value["targets"])
 
     @staticmethod
     def _target_rows(db_path, message_id):
