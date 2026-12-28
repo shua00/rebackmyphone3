@@ -202,16 +202,16 @@ m.SERVICE_STOP_EVENT = ControlledStopEvent()
 if mode in ("race", "generation"):
     original_claim = m._claim_chat_message
     def blocked_claim(*a, **k):
-        value = original_claim(*a, **k)
         target_message = "race-message" if mode == "race" else "generation-a"
         if len(a) > 1 and a[1] == target_message:
-            with open(marker + ".claim", "w") as f: f.write("persisted")
+            # Hold the real handler inside its claim seam, before durable write.
+            with open(marker + ".claim", "w") as f: f.write("entered")
             deadline = rt.time() + 15
             while not os.path.exists(release + ".claim") and rt.time() < deadline:
                 rt.sleep(0.01)
             if not os.path.exists(release + ".claim"):
                 raise RuntimeError("claim barrier was not released")
-        return value
+        return original_claim(*a, **k)
     m._claim_chat_message = blocked_claim
 if mode == "generation":
     original_submit = m._V2_PACKET_DISPATCHER.submit
@@ -592,7 +592,18 @@ while True:rt.sleep(1)
                         except sqlite3.Error:pass
                         if count>=2:break
                         time.sleep(0.03)
-                    self.assertEqual(count,2,"old Message-lane tasks did not both finish durable claims")
+                    self.assertEqual(count,1,
+                        "the admitted in-flight Message-lane task did not finish its durable claim after rebind")
+                    conn=sqlite3.connect(db,timeout=1)
+                    try:
+                        keys={row[0] for row in conn.execute(
+                            "SELECT message_key FROM received_chat_messages WHERE receiver_scope=?",
+                            (scope,)).fetchall()}
+                    finally:
+                        conn.close()
+                    self.assertIn("generation-a",keys)
+                    self.assertNotIn("generation-b",keys,
+                        "queued work from the retired Listener Socket must not enter its handler after rebind")
                     closed_send= os.path.exists(result+".closed-send")
                     self.assertTrue(closed_send,
                         "test did not observe old task attempting ACK through its closed Listener Socket")
