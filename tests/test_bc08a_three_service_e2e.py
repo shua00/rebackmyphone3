@@ -27,12 +27,12 @@ _LATE_ID = "bc08a-late-joiner"
 _ACTIVE_LOG_PATHS = []
 
 _PROCESS = r"""
-import importlib.util, json, os, socket, sys, threading, time, traceback
+import importlib.util, json, os, socket, sys, threading, time, traceback, urllib.request
 role, repo, shared_db, chat_db, peer_id, secret, ready, command, result, server_url, tcp_port = sys.argv[1:]
 sys.path.insert(0, os.path.join(repo, "tests"))
 sys.path.insert(0, repo)
-from lan_p2p_test_support import make_test_loopback_path
-path = make_test_loopback_path()
+from lan_p2p_test_support import install_test_loopback_enumerator
+path = install_test_loopback_enumerator()
 
 def configure_common(module):
     module.RESCUE_SECRET = secret
