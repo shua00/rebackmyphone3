@@ -69,8 +69,9 @@ class PythonRealServiceP0IngressLeaseAuditTests(unittest.TestCase):
                 conn = sqlite3.connect(db_path, timeout=1)
                 try:
                     row = conn.execute(
-                        "SELECT endpoint_ip,endpoint_port,status FROM lan_peers "
-                        "WHERE receiver_scope=? AND peer_id=?",
+                        "SELECT endpoint_ip,endpoint_port,status FROM lan_peer_routes "
+                        "WHERE receiver_scope=? AND peer_id=? "
+                        "ORDER BY last_seen_at DESC LIMIT 1",
                         (scope, peer_id)).fetchone()
                 finally:
                     conn.close()
