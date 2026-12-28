@@ -72,3 +72,16 @@ The runtime implementation was one logical commit. Four follow-up commits correc
 - No idle CPU, wakeup, network-traffic or battery measurements were taken. **No near-zero-energy claim is made.**
 
 Stage-0 remains IN_PROGRESS / NOT EXIT; WS-ARCH remains paused.
+
+## 2026-12-29 Gate 2 foreground SenderService queue follow-on
+
+The earlier boundary above is superseded by the dedicated Gate 2 follow-on: exact Integration code SHA 21bdb8000a408b23d07fe4e1f9547377efcf2585; Build APK Run #4943 / ID 52372796170 24/24 success; Gate 1+2 Run #230 / ID 52372796484 1/1 success.
+
+- Gate 2 now drives the production foreground LanTransferSenderService enqueue/queue lifecycle in addition to the Worker data path: persisted one-item queue, second simultaneous enqueue rejected, foreground state asserted while active, terminal ledger completion, queue clear and Service stop.
+- Two independent AVDs transferred 64 MiB over production TCP using 256 × 256 KiB chunks. Receiver persisted 8 chunks, restarted from PID 6416 to 6557 under a new process/service epoch, restored the durable state, completed 256 chunks and verified the published-file hash against source SHA-256 601fc533f64b11042a9ae821c272064871306a99496652afb5758c8979d8834d.
+- File Transfer OFF released TCP/Pairing/Discovery/initiator resources; Chat configured afterward and delivered/committed successfully.
+- Gate 2 sender/receiver instrumentation each passed 1/1; phase 45.677 s. Build Python 722/3 skipped; Android unit 747/0 skipped. E4 process/SQLite separate job 2 passed / 1 skipped.
+- Code delta from a2d37e0 to final SHA: five test/harness/workflow paths +207/-134 (net +73); production source delta 0. The Debug-only sender-role service isolates credential refresh within the Gate 2 sender process.
+- E4 is now evidence for both shared per-attempt NetworkSnapshot use and the production foreground enqueue/queue completion path. It still does not prove UI file-picker behavior or failure-injected production retry scheduler semantics.
+- Keep the E4 modules, per-role diagnostics, timing, artifact and cleanup contracts. Host orchestration remains two fixed AVD serials; 3-AVD Observer role and dynamic role-to-serial mapping remain future work, not claimed complete.
+- Full run and artifact IDs are recorded in DEVICE_FINDER_DUAL_AVD_FILE_TRANSFER_GATE2_20261228.md. Stage-0 remains IN_PROGRESS / NOT EXIT; no Production, deployment, real-device or Armbian side effects.
