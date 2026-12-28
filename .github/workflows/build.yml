@@ -266,6 +266,7 @@ jobs:
 
   validate-windows-socket-binding:
     runs-on: windows-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4

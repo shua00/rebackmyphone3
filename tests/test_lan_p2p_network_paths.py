@@ -1,3 +1,4 @@
+import select
 import socket
 import sys
 import unittest
@@ -15,6 +16,17 @@ from lan_p2p_network_paths import (
     resolve_windows_ingress_path,
     send_datagram_on_path,
 )
+
+
+def _recv_datagram_with_path_when_readable(sock, *, timeout, paths):
+    """Bound the wait before entering the platform-specific receive adapter."""
+    readable, _writable, exceptional = select.select([sock], [], [sock], timeout)
+    if exceptional:
+        raise AssertionError("UDP receiver entered an exceptional state")
+    if not readable:
+        raise AssertionError(
+            "UDP datagram was not readable within {:.3f}s".format(timeout))
+    return recv_datagram_with_path(sock, 4096, paths=paths)
 
 
 class LanNetworkPathEnumerationTests(unittest.TestCase):
@@ -63,6 +75,16 @@ class LanNetworkPathEnumerationTests(unittest.TestCase):
 
 
 class LanPeerPathIdentityTests(unittest.TestCase):
+    def test_udp_receive_wait_helper_fails_within_deadline_when_no_datagram_arrives(self):
+        receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            receiver.bind(("127.0.0.1", 0))
+            with self.assertRaisesRegex(AssertionError, "not readable within"):
+                _recv_datagram_with_path_when_readable(
+                    receiver, timeout=0.05, paths=())
+        finally:
+            receiver.close()
+
     def setUp(self):
         self.path_a = IPv4InterfacePath(
             "eth-test-a", "192.168.10.2", 24, "192.168.10.255", 7)
@@ -143,8 +165,8 @@ class LanPeerPathIdentityTests(unittest.TestCase):
             self.assertTrue(enable_packet_info(sender))
             send_datagram_on_path(
                 sender, b"path-bound-udp", receiver.getsockname(), loopback)
-            payload, remote, ingress = recv_datagram_with_path(
-                receiver, 4096, paths=(loopback,))
+            payload, remote, ingress = _recv_datagram_with_path_when_readable(
+                receiver, timeout=3.0, paths=(loopback,))
             self.assertEqual(b"path-bound-udp", payload)
             self.assertEqual("127.0.0.1", remote[0])
             self.assertIsNotNone(ingress)
@@ -177,8 +199,8 @@ class LanPeerPathIdentityTests(unittest.TestCase):
             send_datagram_on_path(
                 sender, b"wildcard-path-bound-udp",
                 ("127.0.0.1", receiver.getsockname()[1]), loopback)
-            payload, remote, ingress = recv_datagram_with_path(
-                receiver, 4096, paths=(loopback,))
+            payload, remote, ingress = _recv_datagram_with_path_when_readable(
+                receiver, timeout=3.0, paths=(loopback,))
             self.assertEqual(b"wildcard-path-bound-udp", payload)
             self.assertEqual("127.0.0.1", remote[0])
             self.assertIsNotNone(ingress)
