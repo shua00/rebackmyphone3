@@ -177,8 +177,30 @@ final class E4FileTransferProbeHarness {
         result.putInt("tcpListenerCount", map("lanTransferTcpListeners").size());
         result.putBoolean("tcpListenerRunning", running);
         result.putInt("tcpListenerPort", port);
+        boolean defaultTrackingServiceRunning = false;
+        ActivityManager manager = (ActivityManager) service.getSystemService(Context.ACTIVITY_SERVICE);
+        if (manager != null) {
+            List<ActivityManager.RunningServiceInfo> services = manager.getRunningServices(256);
+            if (services != null) for (ActivityManager.RunningServiceInfo info : services) {
+                if (info.service != null
+                        && TrackingService.class.getName().equals(info.service.getClassName())
+                        && service.getPackageName().equals(info.process)) {
+                    defaultTrackingServiceRunning = true;
+                    break;
+                }
+            }
+        }
+        result.putBoolean("defaultTrackingServiceRunning", defaultTrackingServiceRunning);
+        String logs = FileLogger.getMemoryLogs();
+        String logTail = logs.length() <= 3000 ? logs : logs.substring(logs.length() - 3000);
+        result.putString("transferRuntimeLogs", logTail);
         if (!isPeerTrusted()) throw new SecurityException("Peer credentials are not committed");
-        if (!running) throw new IllegalStateException("Production TCP file listener did not start after pairing");
+        if (service.e4IsSender() && defaultTrackingServiceRunning)
+            throw new IllegalStateException("Default-process TrackingService started alongside Gate 2 sender role; "
+                    + "this can contend for the File Transfer TCP port. " + logTail);
+        if (!running)
+            throw new IllegalStateException("Production TCP file listener did not start after pairing; "
+                    + "tcpListenerCount=" + map("lanTransferTcpListeners").size() + " " + logTail);
     }
 
     private void startSenderService(Bundle data, Bundle result) throws Exception {
