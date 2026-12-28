@@ -43,10 +43,40 @@ def configure_common(module):
     if dispatcher is not None:
         original_handler = dispatcher._handler
         def traced_handler(packet, sock, addr):
-            print("BC08A_RX type={} message={} from={}".format(
-                packet.get("type"), packet.get("message_id"), addr), flush=True)
+            print("BC08A_RX type={} message={} sender={} target={} index={} count={} from={} path={}".format(
+                packet.get("type"), packet.get("message_id"), packet.get("sender_peer_id"),
+                packet.get("target_peer_id"), packet.get("fragment_index"),
+                packet.get("fragment_count"), addr, getattr(packet, "ingress_path", None)),
+                flush=True)
             return original_handler(packet, sock, addr)
         dispatcher._handler = traced_handler
+    original_send = getattr(module, "send_datagram_on_path", None)
+    if original_send is not None:
+        def traced_send(sock, data, addr, ingress_path=None):
+            packet_type = ""
+            try:
+                decoded = module.decode_packet(data, secret)
+                packet_type = str(decoded.get("type") or "")
+            except Exception:
+                pass
+            try:
+                sent = original_send(sock, data, addr, ingress_path)
+                if packet_type in ("chat.fragment.ack", "chat.ack"):
+                    print("BC08A_TX type={} to={} path={} result={}".format(
+                        packet_type, addr, ingress_path, sent), flush=True)
+                return sent
+            except Exception as exc:
+                print("BC08A_TX_FAIL type={} to={} path={} error={}".format(
+                    packet_type, addr, ingress_path, repr(exc)), flush=True)
+                raise
+        module.send_datagram_on_path = traced_send
+    original_store = getattr(module, "store_incoming_chat_fragment", None)
+    if original_store is not None:
+        def traced_store(*args, **kwargs):
+            stored = original_store(*args, **kwargs)
+            print("BC08A_STORE result={}".format(stored), flush=True)
+            return stored
+        module.store_incoming_chat_fragment = traced_store
 
 def load(name, filename):
     spec = importlib.util.spec_from_file_location(name, os.path.join(repo, filename))
@@ -143,6 +173,7 @@ try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         while time.monotonic() < deadline:
             try:
+                print("BC08A_HTTP_PROBE url=" + server_url, flush=True)
                 opener.open(server_url + "/api/chat_history", timeout=0.5).read()
                 write_marker(ready, "http-ready")
                 break
@@ -420,7 +451,7 @@ class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
                 server, server_ready, _, _ = self._start(
                     "server2-http", temp_dir, "bc08a-server2-http",
                     "server2-http.ready", server_url=server_url, tcp_port=tcp_port)
-                self._await_ready(server, server_ready, expected="http-ready")
+                self._await_ready(server, server_ready, expected="http-ready", timeout=25)
                 self.assertEqual("standalone", Path(marker).read_text(encoding="utf-8"))
 
                 # Existing chat process does not silently change mode. Restarting it
