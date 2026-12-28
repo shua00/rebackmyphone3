@@ -148,3 +148,15 @@
 - Code cost from 2bf2475 to a2d37e0: production source +82/-94 (net -12); tests/Harness/contracts +199/-15 (net +184); total +281/-109. The adapter wrapper remains for now pending full production reference audit and migration of its 12-test suite to neutral PathSet.
 - E4/Gate2 enhancements remain. Multi-path snapshot preservation is unit-tested; 3-AVD is not executed. Existing Sender/Receiver/Observer platform model remains the foundation; host serial-role orchestration is future work. See repair-reviews/DEVICE_FINDER_SENDER_NETWORK_SNAPSHOT_REUSE_20261228.md.
 
+
+### 2026-12-29 — Dual-AVD Gate 2 foreground SenderService queue E2E complete
+
+- Exact tested Integration SHA: `21bdb8000a408b23d07fe4e1f9547377efcf2585`.
+- Build APK Run #4943 / ID `52372796170`: 24/24 jobs success; Python 722 tests / 3 skipped; Android unit tests 747 / 0 skipped; Debug and Slim Release APKs built. Gate 1+2 Run #230 / ID `52372796484`: 1/1 success. Direct dual-AVD UDP topology smoke passed; E4 process/SQLite report 2 passed / 1 skipped.
+- Gate 2 now covers production foreground SenderService enqueue/queue, not just Worker.run(): one durable active queue item, second simultaneous job rejected, foreground service active, 64 MiB TCP transfer / 256 × 256 KiB production chunks, terminal queue clear and Service stop.
+- Receiver restarted after 8 durable chunks (PID 6416 → 6557), restored state, completed 256 chunks and verified final file SHA-256 against source. File Transfer OFF released Transfer-owned resources; Chat configured afterward and succeeded.
+- Gate 1 retained: production Chat durable ACK, receiver restart/fragment recovery, Wi-Fi loss/recovery and callback-burst/listener boundedness all passed. Detailed evidence and artifacts are in `repair-reviews/DEVICE_FINDER_DUAL_AVD_FILE_TRANSFER_GATE2_20261228.md`.
+- Gate 2 E2E duration 45.677 s. The full build and all applicable CI jobs are terminal success. No production runtime changes were required for the harness corrections.
+- AVD platform value: retain reusable two-role process harness, scenario selection, diagnostics and cleanup. This is a base for a future Observer/third role, not a completed 3-AVD host orchestrator; role-to-serial mapping and Observer contract remain future work. Do not add a third Guest without a distinct scenario not coverable by two.
+- Code cost from a2d37e0 to tested SHA: 5 test/harness/workflow files +207/-134 (net +73); production source delta 0. No new production polling/timers/scans/threads/sockets/listeners/locks. No power measurements or near-zero-energy claim.
+- No Production changes, merge, deployment, APK installation, service restart, Armbian or physical-device operation. Stage-0/R2 remains IN_PROGRESS / NOT EXIT; WS-ARCH remains paused.

@@ -285,3 +285,16 @@ This is a separate Integration architecture batch after the Cross-Callback maint
 - Boundary: Gate2 exercises production Worker and E4 provider, not the full foreground SenderService queue/retry scheduler. No OEM/physical-radio or idle-power measurements; no near-zero-energy claim. Stage-0 remains IN_PROGRESS / NOT EXIT; WS-ARCH paused.
 - Detailed report: repair-reviews/DEVICE_FINDER_SENDER_NETWORK_SNAPSHOT_REUSE_20261228.md.
 
+
+## 2026-12-29 follow-on — Gate 2 full foreground SenderService queue E2E passed
+
+- Exact tested Integration SHA: `21bdb8000a408b23d07fe4e1f9547377efcf2585`.
+- Build APK Run #4943 / ID `52372796170`: 24/24 Jobs success; Python 722 / 3 skipped; Android unit tests 747 / 0 skipped; Debug and Slim Release APKs built. Gate 1+2 Run #230 / ID `52372796484`: 1/1 success. Direct dual-AVD UDP topology smoke passed.
+- Gate 2 now exercises the production foreground SenderService enqueue/queue lifecycle, not just Worker.run(): durable single active job, second simultaneous job rejected, foreground Service active during transfer, 64 MiB payload using 256 × 256 KiB production chunks, sender terminal ledger, queue clear and foreground Service stop.
+- Receiver persisted 8 chunks, restarted from PID 6416 to 6557 with a new process/service epoch, restored the durable state, completed all 256 chunks and verified the published file hash against the source.
+- File Transfer OFF released Transfer-owned resources on both roles. Chat was configured only afterward and completed final ACK/inbox commit.
+- Same-run Gate 1 retained production Chat durable delivery, receiver restart/fragment recovery, Wi-Fi loss/recovery and callback-burst/listener boundedness. Gate 2 phase 45.677 s; sender/receiver instrumentation each passed 1/1.
+- Earlier Gate2 failures were harness-specific and retained in the report: sender-role TCP listener readiness; old 16 KiB fixture against 256 KiB production default; stale 4 MiB receiver-size assertion. Final exact-SHA Gate 1+2 run passed. No production runtime patch was used to make these assertions pass.
+- Code cost from `a2d37e0e` to final SHA: +207/-134 across test/harness/workflow (net +73); production source 0. No production recurring work or resource lifetime change. No power measurements.
+- Keep E4 role harness, scenario modules, diagnostics and cleanup for future 3-AVD work. The host currently has two fixed AVD serials; Observer role, role-to-serial map and third-Guest orchestration remain future scope. This is a reusable foundation, not 3-AVD completion.
+- Detailed report and artifacts: `repair-reviews/DEVICE_FINDER_DUAL_AVD_FILE_TRANSFER_GATE2_20261228.md`. Stage-0/R2 remains IN_PROGRESS / NOT EXIT; WS-ARCH paused. No Production/deployment/device/Armbian side effects.

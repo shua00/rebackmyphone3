@@ -102,3 +102,50 @@ The agreed lightweight code-cost review is complete; see `DEVICE_FINDER_SHARED_P
 - Build APK Run #52319211280 passed 24/24 jobs; Python 722/3 skipped; Android unit tests 747/0 skipped. Detailed implementation/cost/boundaries: DEVICE_FINDER_SENDER_NETWORK_SNAPSHOT_REUSE_20261228.md.
 - **Remaining boundary:** Gate 2 still starts production LanTransferSenderWorker.run() from the E4 harness; it does not exercise full UI/foreground SenderService enqueue/queue orchestration or its production retry scheduler. This remains explicit, not claimed covered.
 
+
+## 2026-12-29 follow-on — production foreground SenderService queue E2E
+
+This section supersedes the earlier scope caveat above that Gate 2 only entered `LanTransferSenderWorker.run()`. The earlier 4 MiB / 16 KiB Worker-level Gate 2 remains a valid historical test layer; this follow-on adds the full production foreground SenderService queue lifecycle.
+
+### Exact evidence
+
+- Tested Integration code SHA: `21bdb8000a408b23d07fe4e1f9547377efcf2585`.
+- Build APK Run #4943 / ID `52372796170`: completed/success, 24/24 Jobs success. Python 722 tests / 3 skipped; Android unit tests 747 / 0 skipped. Debug and Slim Release APK builds succeeded.
+- E4 Gate 1+2 Run #230 / ID `52372796484`: completed/success, 1/1 Job success. The dedicated Gate 2 sender and receiver instrumentation each report `OK (1 test)`. Separate E4 process/SQLite CI report: 2 passed / 1 skipped. Dual-AVD direct UDP topology smoke passed.
+- Gate 2 diagnostics Artifact `18081234434` (246,948 bytes); Android unit report `18082573214` (264,491 bytes); E4 process/SQLite report `18082716643` (18,012 bytes); APKs `18083960028` (944,524 bytes); dual-AVD topology diagnostics `18083106543` (106,165 bytes).
+
+### Sender queue and foreground lifecycle
+
+- Two independent cold-boot AVDs completed Transfer Discovery, authenticated Pairing and production TCP listener readiness.
+- The E4 harness invokes the production SenderService enqueue entry. The source is created inside the production `lan-transfer-outbox` directory.
+- Production default chunk size is 256 KiB. The fixture is 64 MiB, exactly 256 chunks. Source SHA-256: `601fc533f64b11042a9ae821c272064871306a99496652afb5758c8979d8834d`.
+- Assertions: one active job is persisted before enqueue returns; a second simultaneous job is rejected; sender Service is foreground while active; the sender ledger reaches `completed`; the persisted queue item is cleared and foreground Service stops after terminal completion.
+- Sender log confirms `bytes=67108864 chunks=256 queuePersisted=true` and `queueCleared=true serviceStopped=true`.
+
+### Receiver restart and Chat independence
+
+- Receiver persisted 8 chunks before process termination. PID 6416 was replaced by PID 6557; a new service epoch reopened the same durable transfer state and restored all 8 committed chunks.
+- Receiver completed all 256 chunks and published the file with `sha256Verified=true`. The final published-file hash was compared to the sender source hash by the test.
+- File Transfer OFF released the sender/receiver Transfer-owned TCP, Pairing, Discovery and initiator resources. Chat was configured only after OFF; sender received final ACK and receiver committed the Chat message.
+- Gate 2 sender instrumentation: 1 test passed, 43.843 s. Receiver instrumentation: 1 test passed, 44.853 s. Overall Gate 2 phase: 45.677 s.
+
+### Same-run Gate 1 and phase timing
+
+- Two independent AVDs booted and became ready (41.636 s); network/route ready (24.834 s); APK install (3.354 s); direct UDP topology preflight (4.534 s).
+- Production Chat receiver startup/role ready (3.501 s); sender delivery + durable ACK (21.626 s); receiver role total (25.937 s).
+- Receiver process restart restored 8 durable Chat fragments under a new PID/service epoch. AVD-N1 Wi-Fi loss/recovery passed (6.747 s). AVD-N2 callback-burst/listener boundedness passed (30.131 s).
+- Gate 2 full file transfer/queue/restart/Chat-after-OFF passed (45.677 s). Cleanup was best-effort (4.021 s).
+
+### Failed attempts and diagnosis
+
+- Run `52324555460` failed at production TCP listener readiness after pairing. The E4 sender role was isolated so credential-refresh handling remains inside that role process rather than starting a competing default-process TrackingService.
+- Run `52327217965` exposed a fixture mismatch: expected 256 chunks but production used 256 KiB chunks, so a 4 MiB file correctly produced 16 chunks. The test fixture was changed to 64 MiB / 256 production-sized chunks; production chunk configuration was not changed.
+- Run `52328727496` then exposed one stale 4 MiB assertion for the receiver's published file. The assertion was updated to 64 MiB. No production behavior or test coverage was weakened.
+- Final exact-SHA Run #230 above passed all Gate 1+2 phases.
+
+### Code cost, energy and future AVD reuse
+
+- From Sender snapshot baseline `a2d37e0e7f96250ea624b26b5e3a5e4ebc793693` to tested SHA: 5 test/harness/workflow paths, +207/-134 (net +73); production main-source delta 0. Added/changed scope is instrumentation, Debug-only manifest/harness and E4 workflow. The five test/harness commits are `8e8bb721`, `df891c33`, `fdd91d53`, `abb16c56` and `21bdb800`; the multiple commits reflect CI-driven harness corrections, not five production changes.
+- No new production polling, recurring timer, scan, thread, socket, listener, multicast lock or wake lock. Bounded state polling and short waits are instrumentation orchestration only. No idle CPU/wakeup/network/battery measurements; no near-zero-energy claim.
+- Preserve E4 role separation, scenario selection, per-phase diagnostics, artifacts and cleanup for later reuse. Current host orchestration still uses two fixed AVD serials. A future 3-AVD batch needs role-to-serial mapping, dynamic role lifecycle/diagnostics and an explicit Observer scenario. This run does not claim 3-AVD execution or readiness.
+- No Production branch/docs, merge, deployment, APK installation, service restart, Armbian or physical-device operation. Stage-0/R2 remains `IN_PROGRESS / NOT EXIT`; WS-ARCH remains paused.
