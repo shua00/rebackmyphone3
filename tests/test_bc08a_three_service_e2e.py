@@ -39,6 +39,29 @@ def configure_common(module):
     module.send_startup_peer_beacon = lambda *args, **kwargs: False
     module.enumerate_ipv4_paths = lambda *args, **kwargs: (path,)
     module.directed_broadcast_addresses = lambda *args, **kwargs: ()
+    original_diag_exception = getattr(module, "_diag_exception", None)
+    if original_diag_exception is not None:
+        def traced_diag_exception(event, *args, **kwargs):
+            if event in ("udp_listener_failed", "udp_packet_info_unavailable",
+                         "chat_fragment_ack_persist_failed", "chat_recovery_retry_scan_failed",
+                         "chat_fragment_window_send_failed", "chat_recovery_send_failed"):
+                print("BC08A_DIAG_EXCEPTION event={} fields={}".format(event, kwargs), flush=True)
+            return original_diag_exception(event, *args, **kwargs)
+        module._diag_exception = traced_diag_exception
+    original_diag_event = getattr(module, "_diag_event", None)
+    if original_diag_event is not None:
+        event_counts = {}
+        progress_events = {"chat_fragment_ack_persisted", "chat_fragment_ack_sent",
+                           "chat_fragment_session_progress", "chat_fragment_window_advanced",
+                           "chat_final_ack_sent", "chat_message_persisted"}
+        def traced_diag_event(event, *args, **kwargs):
+            if event in progress_events:
+                event_counts[event] = event_counts.get(event, 0) + 1
+                if event_counts[event] <= 3 or event_counts[event] % 32 == 0:
+                    print("BC08A_EVENT event={} count={} fields={}".format(
+                        event, event_counts[event], kwargs), flush=True)
+            return original_diag_event(event, *args, **kwargs)
+        module._diag_event = traced_diag_event
     original_ack = getattr(module, "record_outgoing_fragment_ack", None)
     if original_ack is not None:
         ack_stats = {"accepted": 0, "rejected": 0}
