@@ -109,6 +109,9 @@ abstract class E4ProcessProbeService extends TrackingService {
             result.putInt("pid", Process.myPid());
             result.putString("databasePath", currentStore().getWritableDatabase().getPath());
             result.putString("serviceEpoch", currentServiceEpoch());
+            result.putString("e4DeviceId", deviceId());
+            result.putString("e4PeerId", peerId());
+            result.putBoolean("e4IsSender", isSender());
         } catch (Throwable failure) {
             result.putBoolean("ok", false);
             result.putString("error", failure.toString());

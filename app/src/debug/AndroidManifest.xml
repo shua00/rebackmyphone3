@@ -20,6 +20,12 @@
             android:exported="false"
             android:process=":e4_remote"
             android:foregroundServiceType="location|dataSync" />
+        <service
+            android:name=".E4ObserverProcessService"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":e4_observer"
+            android:foregroundServiceType="location|dataSync" />
             <!-- Keep the production sender service beside the E4 sender role for shared test identity/ledger. -->
         <service
             android:name=".LanTransferSenderService"

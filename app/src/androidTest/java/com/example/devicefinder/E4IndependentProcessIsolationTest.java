@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.*;
 
-/** Proves two Debug TrackingService instances have distinct Linux PIDs and SQLite files. */
+/** Proves three Debug TrackingService roles have distinct Linux PIDs and SQLite files. */
 @RunWith(AndroidJUnit4.class)
 public final class E4IndependentProcessIsolationTest {
     private static final long TIMEOUT_SECONDS = 60L;
@@ -32,36 +32,84 @@ public final class E4IndependentProcessIsolationTest {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         BoundService local = bind(context, E4LocalProcessService.class);
         BoundService remote = bind(context, E4RemoteProcessService.class);
+        BoundService observer = bind(context, E4ObserverProcessService.class);
         try {
             Bundle localInfo = request(local.currentMessenger(), 1, null);
             Bundle remoteInfo = request(remote.currentMessenger(), 1, null);
+            Bundle observerInfo = request(observer.currentMessenger(), 1, null);
             assertTrue(localInfo.getString("error", ""), localInfo.getBoolean("ok"));
             assertTrue(remoteInfo.getString("error", ""), remoteInfo.getBoolean("ok"));
-            assertNotEquals("Debug services must have different Linux PIDs",
-                    localInfo.getInt("pid"), remoteInfo.getInt("pid"));
-            assertNotEquals("each Service must own a distinct SQLite file",
-                    localInfo.getString("databasePath"), remoteInfo.getString("databasePath"));
+            assertTrue(observerInfo.getString("error", ""), observerInfo.getBoolean("ok"));
 
-            Bundle write = new Bundle();
-            write.putString("key", "e4-process-isolation-marker");
-            write.putString("value", "local-only");
-            assertTrue(request(local.currentMessenger(), 2, write).getBoolean("ok"));
+            assertEquals("sender role identity", "e4_sender", localInfo.getString("e4DeviceId"));
+            assertEquals("receiver role identity", "e4_receiver", remoteInfo.getString("e4DeviceId"));
+            assertEquals("observer role identity", "e4_observer", observerInfo.getString("e4DeviceId"));
+            assertEquals("sender role must target receiver", "e4_receiver", localInfo.getString("e4PeerId"));
+            assertEquals("receiver role must target sender", "e4_sender", remoteInfo.getString("e4PeerId"));
+            assertEquals("observer role must target sender", "e4_sender", observerInfo.getString("e4PeerId"));
+            assertTrue(localInfo.getBoolean("e4IsSender"));
+            assertFalse(remoteInfo.getBoolean("e4IsSender"));
+            assertFalse(observerInfo.getBoolean("e4IsSender"));
 
-            Bundle remoteRead = request(remote.currentMessenger(), 3, write);
-            assertTrue(remoteRead.getBoolean("ok"));
-            assertFalse("a write in the local process must not appear in remote SQLite",
-                    remoteRead.getBoolean("present"));
+            int localPid = localInfo.getInt("pid");
+            int remotePid = remoteInfo.getInt("pid");
+            int observerPid = observerInfo.getInt("pid");
+            assertNotEquals("Sender and Receiver must be different Linux processes", localPid, remotePid);
+            assertNotEquals("Sender and Observer must be different Linux processes", localPid, observerPid);
+            assertNotEquals("Receiver and Observer must be different Linux processes", remotePid, observerPid);
 
-            Bundle localRead = request(local.currentMessenger(), 3, write);
-            assertTrue(localRead.getBoolean("ok"));
-            assertTrue("the local ledger must retain its own committed marker",
-                    localRead.getBoolean("present"));
-            assertEquals("local-only", localRead.getString("value"));
+            String localDb = localInfo.getString("databasePath");
+            String remoteDb = remoteInfo.getString("databasePath");
+            String observerDb = observerInfo.getString("databasePath");
+            assertNotEquals("Sender and Receiver must own distinct SQLite files", localDb, remoteDb);
+            assertNotEquals("Sender and Observer must own distinct SQLite files", localDb, observerDb);
+            assertNotEquals("Receiver and Observer must own distinct SQLite files", remoteDb, observerDb);
+            assertTrue("Observer database must use its own namespace", observerDb.contains("e4_observer_"));
+            assertFalse("all roles must publish a Service Epoch", localInfo.getString("serviceEpoch", "").isEmpty());
+            assertFalse("all roles must publish a Service Epoch", remoteInfo.getString("serviceEpoch", "").isEmpty());
+            assertFalse("all roles must publish a Service Epoch", observerInfo.getString("serviceEpoch", "").isEmpty());
+
+            Bundle localWrite = new Bundle();
+            localWrite.putString("key", "e4-three-role-local-marker");
+            localWrite.putString("value", "local-only");
+            assertTrue(request(local.currentMessenger(), 2, localWrite).getBoolean("ok"));
+
+            Bundle remoteWrite = new Bundle();
+            remoteWrite.putString("key", "e4-three-role-remote-marker");
+            remoteWrite.putString("value", "remote-only");
+            assertTrue(request(remote.currentMessenger(), 2, remoteWrite).getBoolean("ok"));
+
+            Bundle observerWrite = new Bundle();
+            observerWrite.putString("key", "e4-three-role-observer-marker");
+            observerWrite.putString("value", "observer-only");
+            assertTrue(request(observer.currentMessenger(), 2, observerWrite).getBoolean("ok"));
+
+            assertFalse("Sender marker must not leak into Receiver SQLite",
+                    request(remote.currentMessenger(), 3, localWrite).getBoolean("present"));
+            assertFalse("Sender marker must not leak into Observer SQLite",
+                    request(observer.currentMessenger(), 3, localWrite).getBoolean("present"));
+            assertFalse("Receiver marker must not leak into Sender SQLite",
+                    request(local.currentMessenger(), 3, remoteWrite).getBoolean("present"));
+            assertFalse("Receiver marker must not leak into Observer SQLite",
+                    request(observer.currentMessenger(), 3, remoteWrite).getBoolean("present"));
+            assertFalse("Observer marker must not leak into Sender SQLite",
+                    request(local.currentMessenger(), 3, observerWrite).getBoolean("present"));
+            assertFalse("Observer marker must not leak into Receiver SQLite",
+                    request(remote.currentMessenger(), 3, observerWrite).getBoolean("present"));
+
+            assertEquals("Sender must retain its own marker", "local-only",
+                    request(local.currentMessenger(), 3, localWrite).getString("value"));
+            assertEquals("Receiver must retain its own marker", "remote-only",
+                    request(remote.currentMessenger(), 3, remoteWrite).getString("value"));
+            assertEquals("Observer must retain its own marker", "observer-only",
+                    request(observer.currentMessenger(), 3, observerWrite).getString("value"));
         } finally {
             context.unbindService(local.connection);
             context.unbindService(remote.connection);
+            context.unbindService(observer.connection);
             context.stopService(new Intent(context, E4LocalProcessService.class));
             context.stopService(new Intent(context, E4RemoteProcessService.class));
+            context.stopService(new Intent(context, E4ObserverProcessService.class));
         }
     }
 
