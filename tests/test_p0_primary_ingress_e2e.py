@@ -224,19 +224,6 @@ if mode == "race":
         with open(result + ".race.diag", "a", encoding="utf-8") as stream:
             stream.write(json.dumps({"stage": stage, "fields": fields,
                                      "at": rt.time()}, sort_keys=True) + "\n")
-    original_decode = m.decode_packet
-    def observed_race_decode(data, secret):
-        race_diag("decode_enter", bytes=len(data))
-        try:
-            value = original_decode(data, secret)
-        except Exception as exc:
-            race_diag("decode_error", error_type=type(exc).__name__, error=str(exc))
-            raise
-        race_diag("decode_ok", packet_type=value.get("type") if isinstance(value, dict) else None,
-                  sender=value.get("sender_peer_id") if isinstance(value, dict) else None,
-                  message_id=value.get("message_id") if isinstance(value, dict) else None)
-        return value
-    m.decode_packet = observed_race_decode
     dispatcher = m._V2_PACKET_DISPATCHER
     original_handler = dispatcher._handler
     def observed_race_handler(envelope, sock, addr):
