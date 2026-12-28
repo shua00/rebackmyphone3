@@ -76,9 +76,9 @@ public final class E4DualAvdFileTransferTest {
                     + " discoveries=" + enabled.getInt("discoveryCount"));
 
             if ("sender".equals(role)) {
-                runSender(bound.messenger, nonce, transferId);
+                runSender(bound.messenger, peerIp, ownIp, nonce, transferId);
             } else {
-                bound = runReceiver(context, bound, peerIp, nonce, transferId);
+                bound = runReceiver(context, bound, peerIp, ownIp, nonce, transferId);
             }
             Log.i(TAG, "ROLE_DONE role=" + role + " nonce=" + nonce);
         } finally {
@@ -89,7 +89,8 @@ public final class E4DualAvdFileTransferTest {
         }
     }
 
-    private static void runSender(Messenger sender, String nonce, String transferId)
+    private static void runSender(Messenger sender, String peerIp, String ownIp,
+            String nonce, String transferId)
             throws Exception {
         Bundle candidate = waitForCandidate(sender, 45L, true);
         assertTrue("File Transfer candidate must expose a pairing endpoint",
@@ -180,7 +181,7 @@ public final class E4DualAvdFileTransferTest {
     }
 
     private static Bound runReceiver(Context context, Bound receiver, String peerIp,
-            String nonce, String transferId) throws Exception {
+            String ownIp, String nonce, String transferId) throws Exception {
         Messenger active = receiver.messenger;
         Bundle pairing = waitForPairingRequest(active, 45L);
         assertEquals("responder", pairing.getString("pairingRole"));
