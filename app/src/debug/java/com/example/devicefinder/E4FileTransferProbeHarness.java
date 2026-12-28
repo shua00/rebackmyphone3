@@ -10,6 +10,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.InvocationTargetException;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,6 +35,7 @@ final class E4FileTransferProbeHarness {
     private volatile Thread workerThread;
     private volatile String workerState = "not_started";
     private volatile int workerProgress;
+    private volatile String workerError = "";
     private volatile List<LanNetworkPath> latestPaths = java.util.Collections.emptyList();
     private File sourceFile;
     private LanTransferStore senderStore;
@@ -239,7 +241,20 @@ final class E4FileTransferProbeHarness {
                         catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
                     }
                 });
-        workerThread = new Thread(worker, "E4-Gate2-Production-Transfer-Worker");
+        workerThread = new Thread(() -> {
+            try {
+                Method execute = LanTransferSenderWorker.class.getDeclaredMethod("execute");
+                execute.setAccessible(true);
+                execute.invoke(worker);
+            } catch (InvocationTargetException wrapped) {
+                Throwable cause = wrapped.getCause() == null ? wrapped : wrapped.getCause();
+                workerError = cause.getClass().getSimpleName() + ": " + String.valueOf(cause.getMessage());
+                workerState = "failed";
+            } catch (Throwable failure) {
+                workerError = failure.getClass().getSimpleName() + ": " + String.valueOf(failure.getMessage());
+                workerState = "failed";
+            }
+        }, "E4-Gate2-Production-Transfer-Worker");
         workerThread.setDaemon(true);
         workerThread.start();
         result.putString("transferId", transferId);
@@ -277,8 +292,15 @@ final class E4FileTransferProbeHarness {
             }
         } finally { store.closeStore(); }
         result.putString("workerState", workerState);
+        result.putString("workerError", workerError);
         result.putInt("workerProgress", workerProgress);
         result.putBoolean("workerAlive", workerThread != null && workerThread.isAlive());
+        result.putBoolean("sourceExists", sourceFile != null && sourceFile.isFile());
+        result.putLong("sourceLength", sourceFile != null && sourceFile.isFile() ? sourceFile.length() : -1L);
+        if (senderStore != null) {
+            result.putString("senderStorePath", senderStore.getWritableDatabase().getPath());
+            result.putBoolean("senderStoreTransferExists", senderStore.getTransfer(transferId) != null);
+        }
     }
 
     private void accept(Bundle data, Bundle result) throws Exception {

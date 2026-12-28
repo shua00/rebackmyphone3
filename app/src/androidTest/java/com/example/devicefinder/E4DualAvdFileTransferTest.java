@@ -126,6 +126,8 @@ public final class E4DualAvdFileTransferTest {
         Bundle startedTransfer = request(sender, E4FileTransferProbeHarness.START_TRANSFER, start);
         assertTrue(startedTransfer.getString("error", ""), startedTransfer.getBoolean("ok"));
         assertEquals(256, startedTransfer.getInt("expectedChunks"));
+        assertTrue("sender must capture a current common LAN Path Set",
+                startedTransfer.getInt("initialPathCount") > 0);
         Log.i(TAG, "TRANSFER_STARTED id=" + transferId
                 + " bytes=" + startedTransfer.getLong("sourceSize")
                 + " chunks=" + startedTransfer.getInt("expectedChunks")
@@ -333,6 +335,8 @@ public final class E4DualAvdFileTransferTest {
             last = request(messenger, E4FileTransferProbeHarness.STATUS, query);
             assertTrue(last.getString("error", ""), last.getBoolean("ok"));
             if (last.getBoolean("transferExists") && state.equals(last.getString("transferState"))) return last;
+            if ("failed".equals(last.getString("workerState")))
+                throw new AssertionError("Production sender worker failed: " + last);
             Thread.sleep(100L);
         }
         throw new AssertionError("Transfer did not reach state=" + state + ": "
