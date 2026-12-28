@@ -1,8 +1,8 @@
 package com.example.devicefinder;
 
+import android.app.ActivityManager;
 import android.content.Context;
 import android.net.ConnectivityManager;
-import android.net.Network;
 import android.os.Bundle;
 
 import java.io.File;
@@ -22,22 +22,15 @@ import java.util.Map;
  */
 final class E4FileTransferProbeHarness {
     static final int ENABLE = 30, ANNOUNCE = 31, PAIR_START = 32, PAIR_STATUS = 33,
-            PAIR_CONFIRM = 34, REFRESH = 35, START_TRANSFER = 36, STATUS = 37,
-            ACCEPT = 38, FEATURE_OFF = 39, WORKER_STATUS = 41;
+            PAIR_CONFIRM = 34, REFRESH = 35, STATUS = 37, ACCEPT = 38,
+            FEATURE_OFF = 39, START_SENDER_SERVICE = 42, CANCEL_SENDER_SERVICE = 43;
     private static final String PREFS = "device_finder_prefs";
     private static final String FEATURE_KEY = "lan_file_transfer_enabled";
     private static final int CHUNK_SIZE = 16 * 1024;
     private static final long SOURCE_SIZE = 4L * 1024L * 1024L;
 
     private final E4ProcessProbeService service;
-    private volatile LanTransferSenderWorker worker;
-    private volatile Thread workerThread;
-    private volatile String workerState = "not_started";
-    private volatile int workerProgress;
-    private volatile int workerNetworkSnapshotCaptures;
-    private volatile List<LanNetworkPath> latestPaths = java.util.Collections.emptyList();
     private File sourceFile;
-    private LanTransferStore senderStore;
 
     E4FileTransferProbeHarness(E4ProcessProbeService service) { this.service = service; }
 
@@ -49,9 +42,9 @@ final class E4FileTransferProbeHarness {
             case PAIR_STATUS: pairingStatus(result); break;
             case PAIR_CONFIRM: confirmPairing(result); break;
             case REFRESH: refresh(result); break;
-            case START_TRANSFER: startTransfer(data, result); break;
+            case START_SENDER_SERVICE: startSenderService(data, result); break;
+            case CANCEL_SENDER_SERVICE: cancelSenderService(result); break;
             case STATUS: transferStatus(data, result); break;
-            case WORKER_STATUS: workerStatus(result); break;
             case ACCEPT: accept(data, result); break;
             case FEATURE_OFF: disableAndVerify(result); break;
             default: throw new IllegalArgumentException("Unknown E4 Gate 2 command " + what);
@@ -188,14 +181,14 @@ final class E4FileTransferProbeHarness {
         if (!running) throw new IllegalStateException("Production TCP file listener did not start after pairing");
     }
 
-    private void startTransfer(Bundle data, Bundle result) throws Exception {
-        if (!service.e4IsSender()) throw new IllegalStateException("Only E4 sender may start a transfer");
+    private void startSenderService(Bundle data, Bundle result) throws Exception {
+        if (!service.e4IsSender()) throw new IllegalStateException("Only E4 sender may enqueue a foreground transfer");
         String transferId = data == null ? null : data.getString("transferId");
         if (transferId == null || !transferId.matches("[A-Za-z0-9._:-]{1,128}"))
             throw new IllegalArgumentException("A valid transferId is required");
-        if (!isPeerTrusted()) throw new SecurityException("Cannot start transfer before authenticated pairing");
-        if (workerThread != null && workerThread.isAlive())
-            throw new IllegalStateException("A Gate 2 sender worker is already running");
+        if (!isPeerTrusted()) throw new SecurityException("Cannot enqueue before authenticated pairing");
+        if (!LanTransferFeature.isEnabled(service))
+            throw new SecurityException("File Transfer feature must be enabled before enqueue");
 
         File outbox = new File(service.getFilesDir(), "lan-transfer-outbox");
         if (!outbox.isDirectory() && !outbox.mkdirs())
@@ -205,65 +198,24 @@ final class E4FileTransferProbeHarness {
         LanTransferStore.Offer offer = new LanTransferStore.Offer(transferId,
                 service.e4DeviceId(), service.e4PeerId(), "e4-gate2-" + transferId + ".bin",
                 SOURCE_SIZE, wholeHash, System.currentTimeMillis(), "application/octet-stream");
-        LanTransferCredentials.Value credentials = LanTransferCredentials.load(service);
-        if (credentials == null) throw new SecurityException("Committed peer credentials are unavailable");
-        senderStore = new LanTransferStore(service);
         List<LanNetworkPath> initialPaths = currentPaths();
-        latestPaths = initialPaths;
-        LanTransferSenderWorker.NetworkProvider networks = new LanTransferSenderWorker.NetworkProvider() {
-            @Override public Network currentWifiNetwork() throws IOException {
-                throw new IOException("Worker must use the single per-attempt NetworkSnapshot");
-            }
-            @Override public LanNetworkPath currentLanNetworkPath() throws IOException {
-                throw new IOException("Worker must use the single per-attempt NetworkSnapshot");
-            }
-            @Override public List<LanNetworkPath> currentLanNetworkPaths() throws IOException {
-                throw new IOException("Worker must use the single per-attempt NetworkSnapshot");
-            }
-            @Override public LanTransferSenderWorker.NetworkSnapshot currentNetworkSnapshot()
-                    throws IOException {
-                workerNetworkSnapshotCaptures++;
-                return new LanTransferSenderWorker.NetworkSnapshot(currentPaths());
-            }
-        };
-        LanTransferSenderWorker.EndpointProvider endpoints = new LanTransferSenderWorker.EndpointProvider() {
-            @Override public LanTransferSenderWorker.Endpoint currentEndpoint() throws IOException {
-                List<LanTransferSenderWorker.Endpoint> all = currentEndpoints();
-                return all.isEmpty() ? null : all.get(0);
-            }
-            @Override public List<LanTransferSenderWorker.Endpoint> currentEndpoints() throws IOException {
-                List<LanNetworkPath> paths = latestPaths.isEmpty() ? currentPaths() : latestPaths;
-                List<LanTransferSenderWorker.Endpoint> found = new ArrayList<>();
-                for (LanTransferPeerDirectory.Candidate candidate :
-                        LanTransferPeerDirectory.findCurrentAll(service, service.e4PeerId(),
-                                System.currentTimeMillis())) {
-                    if (!candidate.isConnectable()) continue;
-                    for (LanNetworkPath path : paths) {
-                        if (candidate.networkFingerprint.equals(path.diagnosticFingerprint())) {
-                            found.add(new LanTransferSenderWorker.Endpoint(candidate.host,
-                                    candidate.port, candidate.networkFingerprint));
-                            break;
-                        }
-                    }
-                }
-                return found;
-            }
-        };
-        workerState = "starting";
-        workerProgress = 0;
-        worker = new LanTransferSenderWorker(senderStore, credentials, networks, sourceFile,
-                offer, service.e4DeviceId(), endpoints, CHUNK_SIZE, 60, 120_000L,
-                new LanTransferSenderWorker.Listener() {
-                    @Override public void onState(String state) { workerState = state; }
-                    @Override public void onProgress(int sent, int batch) {
-                        workerProgress++;
-                        try { Thread.sleep(25L); }
-                        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
-                    }
-                });
-        workerThread = new Thread(worker, "E4-Gate2-Production-Transfer-Worker");
-        workerThread.setDaemon(true);
-        workerThread.start();
+        if (initialPaths.isEmpty()) throw new IOException("E4 sender has no complete shared LAN Path Set");
+
+        // Exercise the production public API, persisted one-job queue and foreground start.
+        LanTransferSenderService.enqueue(service, offer, sourceFile.getAbsolutePath());
+        boolean queuePersisted = LanTransferSenderService.hasPendingJob(service);
+        if (!queuePersisted)
+            throw new IllegalStateException("Production SenderService queue was not persisted");
+
+        boolean duplicateQueueRejected = false;
+        try {
+            LanTransferSenderService.enqueue(service, offer, sourceFile.getAbsolutePath());
+        } catch (IllegalStateException expected) {
+            duplicateQueueRejected = true;
+        }
+        if (!duplicateQueueRejected)
+            throw new IllegalStateException("Production SenderService accepted a second simultaneous queue item");
+
         result.putString("transferId", transferId);
         result.putString("sourcePath", sourceFile.getAbsolutePath());
         result.putLong("sourceSize", SOURCE_SIZE);
@@ -271,18 +223,43 @@ final class E4FileTransferProbeHarness {
         result.putInt("chunkSizeBytes", CHUNK_SIZE);
         result.putInt("expectedChunks", (int) ((SOURCE_SIZE + CHUNK_SIZE - 1) / CHUNK_SIZE));
         result.putInt("initialPathCount", initialPaths.size());
-        result.putInt("workerNetworkSnapshotCaptures", workerNetworkSnapshotCaptures);
+        result.putBoolean("queuePersisted", queuePersisted);
+        result.putBoolean("duplicateQueueRejected", duplicateQueueRejected);
+        publishSenderServiceStatus(result);
     }
 
-    private void workerStatus(Bundle result) {
-        result.putString("workerState", workerState);
-        result.putString("workerError", worker == null ? "" : worker.lastFailureDiagnostic());
-        result.putInt("workerProgress", workerProgress);
-        result.putInt("workerNetworkSnapshotCaptures", workerNetworkSnapshotCaptures);
-        result.putBoolean("workerAlive", workerThread != null && workerThread.isAlive());
-        result.putBoolean("sourceExists", sourceFile != null && sourceFile.isFile());
-        result.putLong("sourceLength", sourceFile != null && sourceFile.isFile()
-                ? sourceFile.length() : -1L);
+    private void cancelSenderService(Bundle result) {
+        if (LanTransferSenderService.hasPendingJob(service))
+            LanTransferSenderService.cancelLocal(service);
+        publishSenderServiceStatus(result);
+    }
+
+    private void publishSenderServiceStatus(Bundle result) {
+        result.putBoolean("senderQueuePending", LanTransferSenderService.hasPendingJob(service));
+        boolean running = false;
+        boolean foreground = false;
+        int pid = -1;
+        String process = "";
+        ActivityManager manager = (ActivityManager) service.getSystemService(Context.ACTIVITY_SERVICE);
+        if (manager != null) {
+            List<ActivityManager.RunningServiceInfo> services = manager.getRunningServices(256);
+            if (services != null) {
+                for (ActivityManager.RunningServiceInfo info : services) {
+                    if (info.service != null
+                            && LanTransferSenderService.class.getName().equals(info.service.getClassName())) {
+                        running = true;
+                        foreground = info.foreground;
+                        pid = info.pid;
+                        process = info.process == null ? "" : info.process;
+                        break;
+                    }
+                }
+            }
+        }
+        result.putBoolean("senderServiceRunning", running);
+        result.putBoolean("senderServiceForeground", foreground);
+        result.putInt("senderServicePid", pid);
+        result.putString("senderServiceProcess", process);
     }
 
     private void transferStatus(Bundle data, Bundle result) throws Exception {
@@ -310,13 +287,11 @@ final class E4FileTransferProbeHarness {
                         ? published.length() : -1L);
             }
         } finally { store.closeStore(); }
-        result.putString("workerState", workerState);
-        result.putString("workerError", worker == null ? "" : worker.lastFailureDiagnostic());
-        result.putInt("workerProgress", workerProgress);
-        result.putInt("workerNetworkSnapshotCaptures", workerNetworkSnapshotCaptures);
-        result.putBoolean("workerAlive", workerThread != null && workerThread.isAlive());
         result.putBoolean("sourceExists", sourceFile != null && sourceFile.isFile());
         result.putLong("sourceLength", sourceFile != null && sourceFile.isFile() ? sourceFile.length() : -1L);
+        publishSenderServiceStatus(result);
+        String logs = FileLogger.getMemoryLogs();
+        result.putString("senderServiceLogs", logs.length() <= 4000 ? logs : logs.substring(logs.length() - 4000));
     }
 
     private void accept(Bundle data, Bundle result) throws Exception {
@@ -378,8 +353,7 @@ final class E4FileTransferProbeHarness {
             LanPathSet paths = (LanPathSet) invoke("currentLanPathSet",
                     new Class<?>[]{ConnectivityManager.class}, cm);
             List<LanNetworkPath> captured = new ArrayList<>(paths.paths());
-            latestPaths = java.util.Collections.unmodifiableList(captured);
-            return latestPaths;
+            return java.util.Collections.unmodifiableList(captured);
         } catch (IOException failure) { throw failure; }
         catch (Exception failure) {
             throw new IOException("Unable to capture current shared LAN Path Set", failure);
@@ -453,17 +427,7 @@ final class E4FileTransferProbeHarness {
     }
 
     void close() {
-        LanTransferSenderWorker current = worker;
-        if (current != null) current.cancel();
-        Thread thread = workerThread;
-        if (thread != null && thread != Thread.currentThread()) {
-            try { thread.join(3000L); }
-            catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
-        }
-        if (senderStore != null) {
-            try { senderStore.closeStore(); } catch (Exception ignored) { }
-            senderStore = null;
-        }
+        // The instrumentation finally block cancels the production foreground service.
         if (sourceFile != null && sourceFile.exists()) sourceFile.delete();
         sourceFile = null;
     }

@@ -76,12 +76,16 @@ public final class E4DualAvdFileTransferTest {
                     + " discoveries=" + enabled.getInt("discoveryCount"));
 
             if ("sender".equals(role)) {
-                runSender(bound.messenger, peerIp, ownIp, nonce, transferId);
+                runSender(bound.messenger, peerIp, ownIp, nonce, transferId, enabled.getInt("pid"));
             } else {
                 bound = runReceiver(context, bound, peerIp, ownIp, nonce, transferId);
             }
             Log.i(TAG, "ROLE_DONE role=" + role + " nonce=" + nonce);
         } finally {
+            if ("sender".equals(role)) {
+                try { request(bound.messenger, E4FileTransferProbeHarness.CANCEL_SENDER_SERVICE, null); }
+                catch (Exception ignored) { }
+            }
             try { request(bound.messenger, E4CrossProcessSessionHarness.STOP_SESSION, null); }
             catch (Exception ignored) { }
             try { context.unbindService(bound.connection); } catch (Exception ignored) { }
@@ -90,7 +94,7 @@ public final class E4DualAvdFileTransferTest {
     }
 
     private static void runSender(Messenger sender, String peerIp, String ownIp,
-            String nonce, String transferId)
+            String nonce, String transferId, int senderRolePid)
             throws Exception {
         Bundle candidate = waitForCandidate(sender, 45L, true);
         assertTrue("File Transfer candidate must expose a pairing endpoint",
@@ -123,33 +127,41 @@ public final class E4DualAvdFileTransferTest {
 
         Bundle start = new Bundle();
         start.putString("transferId", transferId);
-        Bundle startedTransfer = request(sender, E4FileTransferProbeHarness.START_TRANSFER, start);
+        Bundle startedTransfer = request(sender, E4FileTransferProbeHarness.START_SENDER_SERVICE, start);
         assertTrue(startedTransfer.getString("error", ""), startedTransfer.getBoolean("ok"));
         assertEquals(256, startedTransfer.getInt("expectedChunks"));
         assertTrue("sender must capture a current common LAN Path Set",
                 startedTransfer.getInt("initialPathCount") > 0);
-        Log.i(TAG, "TRANSFER_STARTED id=" + transferId
+        assertTrue("production enqueue must persist the single active job before returning",
+                startedTransfer.getBoolean("queuePersisted"));
+        assertTrue("production queue must reject a second simultaneous job",
+                startedTransfer.getBoolean("duplicateQueueRejected"));
+        Log.i(TAG, "FOREGROUND_SENDER_ENQUEUED id=" + transferId
                 + " bytes=" + startedTransfer.getLong("sourceSize")
                 + " chunks=" + startedTransfer.getInt("expectedChunks")
-                + " sha256=" + startedTransfer.getString("sourceSha256"));
+                + " sha256=" + startedTransfer.getString("sourceSha256")
+                + " queuePersisted=" + startedTransfer.getBoolean("queuePersisted"));
 
         assertTrue("sender source must be inside the production outbox",
                 startedTransfer.getString("sourcePath").contains("/lan-transfer-outbox/"));
-        Bundle workerProgress = waitForWorkerProgress(sender, 8, 90L);
-        assertTrue(workerProgress.getBoolean("sourceExists"));
-        assertEquals(4L * 1024L * 1024L, workerProgress.getLong("sourceLength"));
-        assertTrue("Gate 2 Worker must obtain its network state through the per-attempt snapshot API",
-                workerProgress.getInt("workerNetworkSnapshotCaptures") > 0);
+        Bundle serviceActive = waitForSenderServiceActive(sender, transferId, senderRolePid, 90L);
+        assertTrue(serviceActive.getBoolean("sourceExists"));
+        assertEquals(4L * 1024L * 1024L, serviceActive.getLong("sourceLength"));
+        assertTrue("production SenderService must be a foreground service while the job is active",
+                serviceActive.getBoolean("senderServiceForeground"));
         Bundle completed = waitForTransferState(sender, transferId, "completed",
                 TRANSFER_TIMEOUT_SECONDS);
         assertEquals("sender durable ledger must mark the outgoing task completed",
                 "completed", completed.getString("transferState"));
         assertEquals(256, completed.getInt("totalChunks"));
-        assertEquals("worker must terminate after remote durable completion",
-                "completed", completed.getString("workerState"));
-        Log.i(TAG, "SENDER_TRANSFER_COMPLETED id=" + transferId
-                + " workerProgress=" + completed.getInt("workerProgress")
-                + " networkSnapshots=" + workerProgress.getInt("workerNetworkSnapshotCaptures"));
+        Bundle serviceStopped = waitForSenderServiceStopped(sender, transferId, 30L);
+        assertFalse("terminal completion must clear the persisted active queue item",
+                serviceStopped.getBoolean("senderQueuePending"));
+        assertFalse("production foreground SenderService must stop after terminal completion",
+                serviceStopped.getBoolean("senderServiceRunning"));
+        Log.i(TAG, "FOREGROUND_SENDER_COMPLETED id=" + transferId
+                + " queueCleared=" + !serviceStopped.getBoolean("senderQueuePending")
+                + " serviceStopped=" + !serviceStopped.getBoolean("senderServiceRunning"));
 
         Bundle disabled = request(sender, E4FileTransferProbeHarness.FEATURE_OFF, null);
         assertTrue(disabled.getString("error", ""), disabled.getBoolean("ok"));
@@ -331,21 +343,42 @@ public final class E4DualAvdFileTransferTest {
                 + (last == null ? "no response" : last));
     }
 
-    private static Bundle waitForWorkerProgress(Messenger messenger, int minProgress,
+    private static Bundle waitForSenderServiceActive(Messenger messenger, String id,
+            int expectedPid, long seconds) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+        Bundle last = null;
+        while (System.nanoTime() < deadline) {
+            last = request(messenger, E4FileTransferProbeHarness.STATUS, transferId(id));
+            assertTrue(last.getString("error", ""), last.getBoolean("ok"));
+            if (last.getBoolean("transferExists") && last.getBoolean("senderQueuePending")
+                    && last.getBoolean("senderServiceRunning")) {
+                assertEquals("SenderService must run in the same E4 sender process as its durable identity",
+                        expectedPid, last.getInt("senderServicePid"));
+                assertTrue("SenderService must be hosted in the E4 sender role process",
+                        last.getString("senderServiceProcess", "").endsWith(":e4_local"));
+                return last;
+            }
+            if ("failed".equals(last.getString("transferState"))
+                    || last.getString("senderServiceLogs", "").contains("Sender job failed:"))
+                throw new AssertionError("Production foreground SenderService failed: " + last);
+            Thread.sleep(100L);
+        }
+        throw new AssertionError("Production foreground SenderService did not start its queued job: "
+                + (last == null ? "no response" : last));
+    }
+
+    private static Bundle waitForSenderServiceStopped(Messenger messenger, String id,
             long seconds) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
         Bundle last = null;
         while (System.nanoTime() < deadline) {
-            last = request(messenger, E4FileTransferProbeHarness.WORKER_STATUS, null);
+            last = request(messenger, E4FileTransferProbeHarness.STATUS, transferId(id));
             assertTrue(last.getString("error", ""), last.getBoolean("ok"));
-            if (last.getInt("workerProgress") >= minProgress) return last;
-            if ("failed".equals(last.getString("workerState"))
-                    || !last.getString("workerError", "").isEmpty())
-                throw new AssertionError("Production LanTransferSenderWorker.run() failed: " + last);
-            // "paused" is a transient retry state while the receiver process is restarting.
+            if (!last.getBoolean("senderQueuePending") && !last.getBoolean("senderServiceRunning"))
+                return last;
             Thread.sleep(100L);
         }
-        throw new AssertionError("Sender worker did not reach progress=" + minProgress + ": "
+        throw new AssertionError("Production SenderService did not clear/stop after completion: "
                 + (last == null ? "no response" : last));
     }
 
@@ -358,9 +391,9 @@ public final class E4DualAvdFileTransferTest {
             last = request(messenger, E4FileTransferProbeHarness.STATUS, query);
             assertTrue(last.getString("error", ""), last.getBoolean("ok"));
             if (last.getBoolean("transferExists") && state.equals(last.getString("transferState"))) return last;
-            String workerState = last.getString("workerState");
-            if ("failed".equals(workerState) || !last.getString("workerError", "").isEmpty())
-                throw new AssertionError("Production sender worker failed: " + last);
+            if ("failed".equals(last.getString("transferState"))
+                    || last.getString("senderServiceLogs", "").contains("Sender job failed:"))
+                throw new AssertionError("Production foreground SenderService failed: " + last);
             Thread.sleep(100L);
         }
         throw new AssertionError("Transfer did not reach state=" + state + ": "
