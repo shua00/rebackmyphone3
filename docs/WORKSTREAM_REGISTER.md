@@ -1571,3 +1571,16 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **3 AVD 重新立项条件：** 必须有双 AVD 无法覆盖的明确生产场景及独有证据价值，例如三节点发现/广播、一个发送者双接收者扇出、多发送者并发与重复 ingress/ACK 去重。启动前先证明双 Guest 独立 Android Network、Network.bindSocket、双向 UDP，再证明三 Guest 网络、地址/MAC、ADB 与逐节点诊断稳定；限时 disposable PoC，前置失败即停。
 - **范围/能耗：** 文档更新决策，无 runtime/workflow/Production/真机/Armbian/部署改动，无 CI 触发，无能耗测量。自动化不替代 OEM 无线电、STA/AP/VPN/热点、漫游/RF、后台保活与真实功耗测试。
 - **状态：** AVD_TOPIC_PAUSED / E1_COMPLETE / E2_HOST_INFRA_PARTIAL / GUEST_ETHERNET_AND_UDP_UNPROVEN / THREE_AVD_DEFERRED。
+
+
+## 1346. 双 Android TV Guest TAP Ethernet 与双向 UDP 验收通过，待选择性吸收（2026-12-28）
+
+- **主记录：** `docs/repair-reviews/DEVICE_FINDER_AVD_VALIDATION_PLATFORM_20261227.md` §15.26。
+- **实验分支：** `experiment/avd-tv-single-guest-20261228`，最终被测 SHA `c0c96408496a28aa8e58e3c32997ebbd26540b2b`；从集成分支基点 `bfe6ecdd4f4de22e7fb926de51797c5e5da3a6f5` 派生，尚未吸收。
+- **CI：** Run [#52188141823](https://github.com/shua00/rebackmyphone3/actions/runs/52188141823) completed/success，唯一 Job success，所有步骤成功；Artifact ID `18008060475`，71,368 bytes，SHA-256 `1cd045f8b6d28933388441aed652b22f0d5d2278cbec87c9e689dde753358a4f`。
+- **验证结果：** 两台 Android TV API36 Guest 通过独立 TAP NIC 获得 DHCP `.111/.112`；两端均注册 eth1 的非受限 Ethernet Network，Network.bindSocket 成功；Sender/Receiver instrumentation 各 `OK (1 test)`；PING/PONG/REVERSE/FINAL 四个 UDP payload 双向交换成功；Host tcpdump 捕获 8 帧、0 dropped，624-byte PCAP 离线解码包含四个 payload 与两端地址；`TV_DUAL_GUEST_UDP_GATE=PASS`。
+- **结论：** 单 Guest Ethernet 与双 Guest 网络基座已在当前 disposable Android TV API36 AVD 环境跑通；双 Guest IPv4 UDP 单播及 TAP 抓包有独立证据。不能扩张为 Device Finder 生产协议、广播/组播发现、ACK/分片/重试、OEM 真机或能耗验收通过。
+- **失败轮次校准：** 先前 tcpdump “filter hits > 0 / captured=0”属于抓包保存证据缺口；最终 Run 增加 AF_PACKET 排空等待后取得非空 PCAP。中间版本 Run #52155660042 不作为最终证据。
+- **选择性吸收计划：** 29 个提交不整支合并。待审查并吸收的功能切片为：单 Guest workflow、双 Guest workflow、两个 androidTest instrumentation 源文件、Debug-only `CHANGE_NETWORK_STATE`。主 Manifest/Release Manifest/runtime 不改；排除实验过程中的中间失败修复提交与过时诊断逻辑。吸收后在集成分支精确 SHA 重跑 CI 和双 Guest gate。
+- **状态：** `ISOLATED_VERIFIED / INTEGRATION_ABSORPTION_PENDING`；AVD E2 双 Guest 网络基座 `PROVEN_ON_ANDROID_TV_API36`；3 AVD `DEFERRED`。
+- **资源/能耗：** 一次性 CI tcpdump/dnsmasq/AVD 生命周期；2 秒排空等待仅为抓包收尾，不是 app polling。无新增手机常驻扫描、轮询、listener/multicast lock；无 idle CPU/wakeup/traffic/电池测量，不宣称 near-zero energy。无 Production runtime、真机、Armbian、部署或服务重启操作。
