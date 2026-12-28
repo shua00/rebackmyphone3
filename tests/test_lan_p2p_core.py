@@ -7809,6 +7809,8 @@ completed = False
 while not completed:
     raw, sender_addr = sock.recvfrom(1200)
     packet = decode_packet(raw, secret)
+    print('RECEIVER_GOT type={} index={}'.format(
+        packet.get('type'), packet.get('fragment_index')), flush=True)
     assert packet['type'] == 'chat.fragment', packet
     assert packet['target_peer_id'] == receiver_id, packet
     result = store_incoming_chat_fragment(db, scope, sender_id, packet)
@@ -7837,6 +7839,7 @@ while not completed:
     }, secret)
     sock.sendto(forged_fragment_ack, sender_addr)
     sock.sendto(fragment_ack, sender_addr)
+    print('RECEIVER_ACK_SENT index={}'.format(packet['fragment_index']), flush=True)
     if result == 'completed':
         cached = load_incoming_chat_fragments(
             db, scope, sender_id, packet['message_id'])
@@ -7893,10 +7896,13 @@ sent = send_outgoing_fragment_window(
     endpoint, sender_id, sender_type, sender_id, secret,
     mark_attempt=True, allow_fast_retry=True)
 assert sent == expected and 0 < sent <= 8, (sent, expected)
+print('SENDER_SENT fragments={}'.format(sent), flush=True)
 acked = set()
 while len(acked) < sent:
     raw, source = sock.recvfrom(1200)
     packet = decode_packet(raw, secret)
+    print('SENDER_GOT type={} index={}'.format(
+        packet.get('type'), packet.get('fragment_index')), flush=True)
     assert packet['type'] == 'chat.fragment.ack', packet
     if not packet_service_identity_matches(packet, receiver_id):
         continue
@@ -7944,13 +7950,21 @@ sock.close()
                         self.assertTrue(os.path.exists(ready),
                                         "receiver process failed to bind: " +
                                         (receiver.stderr.read() if receiver.poll() is not None else "timeout"))
-                        sender = subprocess.run(
-                            [sys.executable, "-c", sender_code, sender_db,
-                             sender_type, sender_id, sender_type, receiver_id,
-                             receiver_type, "process-cross-service-secret",
-                             str(port), message_id],
-                            cwd=str(repo_root), env=env, capture_output=True,
-                            text=True, encoding="utf-8", timeout=20)
+                        try:
+                            sender = subprocess.run(
+                                [sys.executable, "-c", sender_code, sender_db,
+                                 sender_type, sender_id, sender_type, receiver_id,
+                                 receiver_type, "process-cross-service-secret",
+                                 str(port), message_id],
+                                cwd=str(repo_root), env=env, capture_output=True,
+                                text=True, encoding="utf-8", timeout=20)
+                        except subprocess.TimeoutExpired as exc:
+                            receiver.terminate()
+                            receiver_stdout, receiver_stderr = receiver.communicate(timeout=5)
+                            self.fail(
+                                "sender subprocess timed out; sender_stdout={!r}; "
+                                "sender_stderr={!r}; receiver_stdout={!r}; receiver_stderr={!r}".format(
+                                    exc.stdout, exc.stderr, receiver_stdout, receiver_stderr))
                         self.assertEqual(0, sender.returncode, sender.stderr)
                         self.assertIn("SENDER_OK:", sender.stdout)
                         receiver_stdout, receiver_stderr = receiver.communicate(timeout=10)
