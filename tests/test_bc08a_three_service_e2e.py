@@ -24,6 +24,7 @@ _SENDER_ID = "bc08a-rescue2-sender"
 _SERVER_ID = "bc08a-server2-receiver"
 _CHAT_ID = "bc08a-chat-receiver"
 _LATE_ID = "bc08a-late-joiner"
+_ACTIVE_LOG_PATHS = []
 
 _PROCESS = r"""
 import importlib.util, json, os, socket, sys, threading, time, traceback
@@ -148,7 +149,15 @@ def _wait_for(predicate, timeout, description, interval=0.05):
         except (OSError, sqlite3.Error):
             pass
         time.sleep(interval)
-    raise AssertionError("timed out waiting for " + description + "; last=" + repr(last))
+    tails = []
+    for log_path in _ACTIVE_LOG_PATHS[-8:]:
+        try:
+            tails.append("\\n--- " + log_path + " ---\\n" +
+                         Path(log_path).read_text(encoding="utf-8", errors="replace")[-7000:])
+        except OSError:
+            pass
+    raise AssertionError("timed out waiting for " + description + "; last=" +
+                         repr(last) + "".join(tails))
 
 
 def _stop_process(process):
@@ -182,6 +191,9 @@ def _remove_sqlite_artifacts(directory):
 class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
     maxDiff = None
 
+    def setUp(self):
+        _ACTIVE_LOG_PATHS.clear()
+
     def _start(self, role, temp_dir, peer_id, ready_name, command_name="command.json",
                result_name="result.json", server_url="", tcp_port=0):
         ready = os.path.join(temp_dir, ready_name)
@@ -202,6 +214,7 @@ class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
             cwd=temp_dir, env=env, stdout=log, stderr=subprocess.STDOUT)
         process._bc08a_log_path = log_path
         process._bc08a_log_handle = log
+        _ACTIVE_LOG_PATHS.append(log_path)
         return process, ready, command, result
 
     def _await_ready(self, process, marker, expected="ready", timeout=15):
