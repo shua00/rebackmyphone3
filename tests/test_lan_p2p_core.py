@@ -7871,6 +7871,7 @@ sock.close()
 
         sender_code = """
 import select, socket, sys
+from lan_p2p_network_paths import enable_packet_info
 from lan_p2p_core import (
     persist_outgoing_message, fragment_chat_message,
     send_outgoing_fragment_window, decode_packet,
@@ -7890,6 +7891,7 @@ assert persist_outgoing_message(db, scope, sender_id, message_id,
 print('SENDER_OUTBOX_READY', flush=True)
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 sock.bind(('127.0.0.1', 0))
+assert enable_packet_info(sock)
 endpoint = ('127.0.0.1', int(port))
 expected = len(fragment_chat_message(message_id, receiver_id, body, created))
 print('SENDER_BEFORE_DISPATCH', flush=True)
