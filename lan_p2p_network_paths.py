@@ -337,11 +337,6 @@ def enable_packet_info(sock) -> bool:
         sock.setsockopt(socket.IPPROTO_IP, option, 1)
         return True
     if sys.platform == "win32":
-        # Windows reports ICMP Port Unreachable asynchronously on the same UDP
-        # socket that sent to an offline peer. Do not let that one datagram tear
-        # down the long-lived packet-info listener.
-        udp_connreset = getattr(socket, "SIO_UDP_CONNRESET", 0x9800000C)
-        sock.ioctl(udp_connreset, False)
         sock.setsockopt(socket.IPPROTO_IP, 19, 1)
         with _WINDOWS_ADAPTER_LOCK:
             _WINDOWS_ADAPTERS[sock] = _WindowsPacketInfoAdapter(sock)
