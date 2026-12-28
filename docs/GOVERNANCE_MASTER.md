@@ -1741,3 +1741,13 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - **资源与能耗审查：** `SIO_UDP_CONNRESET` 是每个 path-aware UDP socket 初始化时的一次性配置，不新增 idle polling、timer、扫描、线程、socket、Listener、MulticastLock 或 WakeLock；没有扩大 Listener 生命周期。无 CPU/wakeup/battery 实测，不宣称 near-zero energy。离线端点产生的 ICMP reset 不再导致 Listener 重建/10 秒恢复循环，减少异常重启与 ACK 接收中断；该效果由 Windows E2E 通过提供行为证据，尚无功耗量化。
 - **范围边界：** BC-08A 仅完成三服务进程/发送/ACK/fragment/restart 这一批。DB topology/scope 的更广并发与崩溃矩阵、完整 challenge/endpoint 负向矩阵、显式短消息尺寸边界、三服务完整 graceful shutdown/HTTP drain/DB close/逐服务 port release、Armbian systemd/installed-version、真实 LAN/OEM/现场和能耗测量仍未全部通过。Stage-0 六条审计线及 R2 保持 `IN_PROGRESS / NOT EXIT`。
 - **授权/副作用：** 仅 Integration branch 提交；Production authoritative branch 未修改，无 PR merge、部署、APK 安装、服务重启、Armbian 或真机操作。BC-08B 仍是独立下一批。
+### 3.71 Windows Socket Binding / Network Paths 测试等待保护补强（2026-12-28）
+
+- **批次状态：** COMPLETE / INTEGRATION VERIFIED / PRODUCTION UNCHANGED。Integration 精确代码 SHA：540d671211432b67d3ec3173c01549a92721bd40；Actions Run #4883，ID 52242830133，20/20 Jobs completed / success，包含 Android Build。
+- **Workflow 总时限：** .github/workflows/build.yml 的 validate-windows-socket-binding Job 增加 timeout-minutes: 10，避免该 Job 中测试异常阻塞时无限占用 Runner。
+- **UDP 接收等待：** tests/test_lan_p2p_network_paths.py 新增 _recv_datagram_with_path_when_readable()，通过 select.select() 在进入平台专用接收适配器前等待可读；异常状态和期限耗尽均明确失败。两个真实 UDP Path 回环用例统一使用 3 秒 deadline。
+- **负向回归：** 新增 test_udp_receive_wait_helper_fails_within_deadline_when_no_datagram_arrives，验证无数据报时在 50ms 测试期限内明确失败并在 finally 关闭 Socket。
+- **Windows 精确 CI：** validate-windows-socket-binding Job success；test_lan_p2p_socket_binding.py 14 tests / 1 platform skip；test_lan_p2p_network_paths.py 12 tests / 0 skipped。新增负向等待测试、Windows wildcard UDP PacketInfo、真实 UDP loopback Path 均实际执行并通过。
+- **历史轮次处置：** BC-08A 期间旧 Run #4875（52231453338）、#4876（52232400487）、#4877（52232576717）由用户手动取消，均记录为 cancelled，不计成功；其中 BC-08A 失败证据保留。后续 Run #4882 是 BC-08A 修复验证，Run #4883 则是本测试等待保护补强的精确 SHA 验证，两者不可混淆。
+- **资源/能耗：** 变更只涉及 CI Job 时限与测试等待逻辑，不改生产网络代码；不增加生产线程、timer、扫描、socket、Listener、MulticastLock/WakeLock 或空闲网络活动。测试等待有界且 Socket 在 finally 清理。无 CPU/wakeup/battery 实测，不宣称近零能耗。
+- **范围/授权：** 仅 Integration 的 workflow 与测试文件变更；Production authoritative branch 未修改，无 PR merge、部署、APK 安装、服务重启、Armbian 或真机操作。BC-08B 仍为独立后续批次，Stage-0/R2 不得标记 Exit。
