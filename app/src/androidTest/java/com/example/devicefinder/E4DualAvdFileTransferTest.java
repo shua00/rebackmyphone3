@@ -134,6 +134,10 @@ public final class E4DualAvdFileTransferTest {
         Bundle startedTransfer = request(sender, E4FileTransferProbeHarness.START_SENDER_SERVICE, start);
         assertTrue(startedTransfer.getString("error", ""), startedTransfer.getBoolean("ok"));
         assertEquals(256, startedTransfer.getInt("expectedChunks"));
+        assertEquals("Gate 2 must use the production SenderService default chunk size",
+                LanTransferStore.DEFAULT_CHUNK_SIZE, startedTransfer.getInt("chunkSizeBytes"));
+        assertEquals("256 production-sized chunks must retain the prior restart/ACK coverage",
+                64L * 1024L * 1024L, startedTransfer.getLong("sourceSize"));
         assertTrue("sender must capture a current common LAN Path Set",
                 startedTransfer.getInt("initialPathCount") > 0);
         assertTrue("production enqueue must persist the single active job before returning",
@@ -150,7 +154,8 @@ public final class E4DualAvdFileTransferTest {
                 startedTransfer.getString("sourcePath").contains("/lan-transfer-outbox/"));
         Bundle serviceActive = waitForSenderServiceActive(sender, transferId, senderRolePid, 90L);
         assertTrue(serviceActive.getBoolean("sourceExists"));
-        assertEquals(4L * 1024L * 1024L, serviceActive.getLong("sourceLength"));
+        assertEquals(startedTransfer.getLong("sourceSize"), serviceActive.getLong("sourceLength"));
+        assertEquals(LanTransferStore.DEFAULT_CHUNK_SIZE, serviceActive.getInt("chunkSizeBytes"));
         assertTrue("production SenderService must be a foreground service while the job is active",
                 serviceActive.getBoolean("senderServiceForeground"));
         Bundle completed = waitForTransferState(sender, transferId, "completed",

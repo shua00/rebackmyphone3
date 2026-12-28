@@ -26,8 +26,9 @@ final class E4FileTransferProbeHarness {
             FEATURE_OFF = 39, START_SENDER_SERVICE = 42, CANCEL_SENDER_SERVICE = 43;
     private static final String PREFS = "device_finder_prefs";
     private static final String FEATURE_KEY = "lan_file_transfer_enabled";
-    private static final int CHUNK_SIZE = 16 * 1024;
-    private static final long SOURCE_SIZE = 4L * 1024L * 1024L;
+    private static final int CHUNK_COUNT = 256;
+    private static final int CHUNK_SIZE = LanTransferStore.DEFAULT_CHUNK_SIZE;
+    private static final long SOURCE_SIZE = (long) CHUNK_SIZE * CHUNK_COUNT;
 
     private final E4ProcessProbeService service;
     private File sourceFile;
