@@ -272,7 +272,7 @@ public final class E4DualAvdFileTransferTest {
         assertTrue("receiver must atomically publish the whole-file verified payload",
                 completed.getBoolean("publishedFileExists")
                         && completed.getBoolean("publishedFileHashMatches"));
-        assertEquals(4L * 1024L * 1024L, completed.getLong("publishedFileSize"));
+        assertEquals(64L * 1024L * 1024L, completed.getLong("publishedFileSize"));
         Log.i(TAG, "RECEIVER_TRANSFER_COMPLETED id=" + transferId
                 + " chunks=" + completed.getInt("durableChunkCount")
                 + " sha256Verified=" + completed.getBoolean("publishedFileHashMatches"));
