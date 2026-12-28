@@ -1394,7 +1394,11 @@ def udp_listener():
         except Exception as listener_error:
             UDP_OK = False
             _diag_exception("udp_listener_failed", bind="0.0.0.0", port=UDP_PORT,
-                            error_type=type(listener_error).__name__, retry_delay_seconds=10)
+                            error_type=type(listener_error).__name__,
+                            error=str(listener_error),
+                            errno=getattr(listener_error, "errno", None),
+                            winerror=getattr(listener_error, "winerror", None),
+                            retry_delay_seconds=10)
             time.sleep(10)
         finally:
             if UDP_LISTENER_SOCKET is sock:
