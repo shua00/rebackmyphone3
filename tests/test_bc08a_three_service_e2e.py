@@ -133,19 +133,23 @@ try:
                     with open(command, "r", encoding="utf-8") as stream:
                         request = json.load(stream)
                     os.remove(command)
-                    class FixedUUID:
-                        hex = request["message_id"]
-                    module.uuid.uuid4 = lambda: FixedUUID()
                     peer_snapshot = module.list_known_peer_snapshot(shared_db, "rescue2")
+                    started_at_ms = int(time.time() * 1000)
                     accepted = module.send_chat_v2(request["body"], request["target_ips"])
                     import sqlite3
                     with sqlite3.connect(shared_db, timeout=5) as conn:
+                        message_row = conn.execute(
+                            "SELECT message_id FROM lan_outbox WHERE sender_scope='rescue2' "
+                            "AND created_at_ms>=? ORDER BY created_at_ms DESC LIMIT 1",
+                            (started_at_ms,)).fetchone()
+                        actual_message_id = message_row[0] if message_row else ""
                         target_rows = conn.execute(
                             "SELECT peer_id,status,fragment_count,fragment_ack_bitmap "
                             "FROM lan_outbox_targets WHERE message_id=? ORDER BY peer_id",
-                            (request["message_id"],)).fetchall()
+                            (actual_message_id,)).fetchall() if actual_message_id else []
                     write_marker(result, json.dumps({"accepted": bool(accepted),
-                                                     "message_id": request["message_id"],
+                                                     "message_id": actual_message_id,
+                                                     "test_label": request["message_id"],
                                                      "peers": peer_snapshot,
                                                      "targets": target_rows}))
                 time.sleep(0.02)
@@ -294,12 +298,14 @@ class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
             if os.path.exists(result) else None,
             20, "Rescue2 production send entrypoint")
         self.assertTrue(value["accepted"], value)
-        self.assertEqual(message_id, value["message_id"])
+        self.assertTrue(value["message_id"], value)
+        self.assertEqual(message_id, value["test_label"])
         self.assertEqual({_SERVER_ID, _CHAT_ID},
                          {peer["peer_id"] for peer in value["peers"]
                           if peer.get("endpoint_ip") == "127.0.0.1"}, value["peers"])
         self.assertEqual({_SERVER_ID, _CHAT_ID},
                          {row[0] for row in value["targets"]}, value["targets"])
+        return value["message_id"]
 
     @staticmethod
     def _target_rows(db_path, message_id):
@@ -389,7 +395,7 @@ class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
                 # Rescue2 must freeze both recipients and retain server2's target.
                 body_378 = "A" * (378 * 300)
                 message_378 = "bc08a-378-fragment-offline-sender-restart"
-                self._send(command, result, message_378, body_378)
+                message_378 = self._send(command, result, message_378, body_378)
                 self._wait_peer_acked(
                     shared_db, message_378, _CHAT_ID, 378, timeout=240)
                 rows = self._target_rows(shared_db, message_378)
@@ -426,7 +432,7 @@ class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
                 # Second message exercises 517 fragments and receiver restart.
                 body_517 = "B" * (517 * 300)
                 message_517 = "bc08a-517-fragment-receiver-restart"
-                self._send(command, result, message_517, body_517)
+                message_517 = self._send(command, result, message_517, body_517)
 
                 def partial_chat_receive():
                     if not os.path.exists(chat_db):
