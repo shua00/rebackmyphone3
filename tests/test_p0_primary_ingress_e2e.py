@@ -335,7 +335,7 @@ while True:
                     b=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); b.bind(("127.0.0.1",8888))
                     a.sendto(encode_packet({"type":"chat.message","sender_peer_id":"race-peer",
                         "sender_peer_type":"python","service_id":"race","target_peer_id":"local-"+kind,
-                        "message_id":"race-message","created_at_ms":int(rt.time() * 1000),
+                        "message_id":"race-message","created_at_ms":int(time.time() * 1000),
                         "display_name":"audit","body":"claim before route write"},"p0-audit-secret"),
                         ("127.0.0.1",port))
                     self._wait_file(marker,proc)
