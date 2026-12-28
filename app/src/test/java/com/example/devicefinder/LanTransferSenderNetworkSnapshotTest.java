@@ -91,7 +91,7 @@ public final class LanTransferSenderNetworkSnapshotTest {
         assertSame(wifi, snapshot.wifiNetwork());
     }
 
-    @Test public void legacyWifiOnlyProviderIsPreservedWhenNoLanPathExists() {
+    @Test public void legacyWifiOnlyProviderIsPreservedWhenNoLanPathExists() throws Exception {
         Network wifi = ShadowNetwork.newInstance(7103);
         final int[] pathReads = {0};
         final int[] wifiReads = {0};
