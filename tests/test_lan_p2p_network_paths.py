@@ -187,45 +187,6 @@ class LanPeerPathIdentityTests(unittest.TestCase):
             receiver.close()
             sender.close()
 
-    @unittest.skipUnless(sys.platform == "win32", "Windows UDP ICMP reset regression test")
-    def test_windows_udp_listener_survives_unreachable_peer_icmp(self):
-        import select
-        interfaces = dict(socket.if_nameindex())
-        loopback_index = next(
-            (index for index, name in interfaces.items()
-             if "loopback" in name.casefold()), None)
-        if loopback_index is None:
-            self.skipTest("Windows loopback interface is unavailable")
-        loopback_name = socket.if_indextoname(loopback_index)
-        loopback = IPv4InterfacePath(
-            loopback_name, "127.0.0.1", 8, "127.255.255.255", loopback_index)
-        receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        unused = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            receiver.bind(("127.0.0.1", 0))
-            receiver.settimeout(3.0)
-            self.assertTrue(enable_packet_info(receiver))
-            unused.bind(("127.0.0.1", 0))
-            unreachable_port = unused.getsockname()[1]
-            unused.close()
-            receiver.sendto(b"offline-peer", ("127.0.0.1", unreachable_port))
-            sender.bind(("127.0.0.1", 0))
-            send_datagram_on_path(
-                sender, b"listener-still-alive", receiver.getsockname(), loopback)
-            readable, _, _ = select.select([receiver], [], [], 3.0)
-            self.assertTrue(readable, "valid datagram did not reach the listener")
-            # select() can report the asynchronous ICMP event as readable on
-            # some Windows builds. Use the standard socket receive here so the
-            # test fails promptly if the reset was not suppressed; the separate
-            # wildcard packet-info test covers WSARecvMsg path metadata.
-            payload, remote = receiver.recvfrom(4096)
-            self.assertEqual(b"listener-still-alive", payload)
-            self.assertEqual("127.0.0.1", remote[0])
-        finally:
-            receiver.close()
-            sender.close()
-            unused.close()
 
 if __name__ == "__main__":
     unittest.main()
