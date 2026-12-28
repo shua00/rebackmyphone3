@@ -204,6 +204,7 @@ class LanPeerPathIdentityTests(unittest.TestCase):
         unused = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             receiver.bind(("127.0.0.1", 0))
+            receiver.settimeout(3.0)
             self.assertTrue(enable_packet_info(receiver))
             unused.bind(("127.0.0.1", 0))
             unreachable_port = unused.getsockname()[1]
