@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "capabilities": [
+    "avd_boot",
+    "guest_network_preflight",
+    "gate0_udp_topology",
+    "gate1_chat_delivery",
+    "network_loss_recovery",
+    "callback_burst",
+    "gate2_file_transfer",
+    "process_restart_recovery",
+    "per_role_diagnostics",
+    "bounded_cleanup"
+  ],
+  "roles": {
+    "sender": {
+      "avd_name": "e4_gate1_sender",
+      "console_port": 5554
+    },
+    "receiver": {
+      "avd_name": "e4_gate1_receiver",
+      "console_port": 5556
+    }
+  }
+}
