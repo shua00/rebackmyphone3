@@ -30,6 +30,7 @@ class PythonRealServiceP0IngressLeaseAuditTests(unittest.TestCase):
         env = os.environ.copy()
         env["PYTHONPATH"] = str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
         env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
         return env
 
     @staticmethod
