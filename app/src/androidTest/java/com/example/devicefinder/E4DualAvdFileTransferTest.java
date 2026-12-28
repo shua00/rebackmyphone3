@@ -57,7 +57,7 @@ public final class E4DualAvdFileTransferTest {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         assertAndroidNetworkSnapshot(context, ownIp);
         Class<?> serviceClass = "sender".equals(role)
-                ? E4LocalProcessService.class : E4RemoteProcessService.class;
+                ? E4ForegroundSenderProcessService.class : E4RemoteProcessService.class;
         Bound bound = bind(context, serviceClass);
         try {
             Bundle enabled = request(bound.messenger, E4FileTransferProbeHarness.ENABLE, null);
@@ -83,8 +83,12 @@ public final class E4DualAvdFileTransferTest {
             Log.i(TAG, "ROLE_DONE role=" + role + " nonce=" + nonce);
         } finally {
             if ("sender".equals(role)) {
-                try { request(bound.messenger, E4FileTransferProbeHarness.CANCEL_SENDER_SERVICE, null); }
-                catch (Exception ignored) { }
+                try {
+                    Bundle cleanup = request(bound.messenger,
+                            E4FileTransferProbeHarness.CANCEL_SENDER_SERVICE, null);
+                    if (cleanup.getBoolean("senderQueuePending") || cleanup.getBoolean("senderServiceRunning"))
+                        waitForSenderServiceStopped(bound.messenger, transferId, 30L);
+                } catch (Exception ignored) { }
             }
             try { request(bound.messenger, E4CrossProcessSessionHarness.STOP_SESSION, null); }
             catch (Exception ignored) { }
@@ -355,7 +359,7 @@ public final class E4DualAvdFileTransferTest {
                 assertEquals("SenderService must run in the same E4 sender process as its durable identity",
                         expectedPid, last.getInt("senderServicePid"));
                 assertTrue("SenderService must be hosted in the E4 sender role process",
-                        last.getString("senderServiceProcess", "").endsWith(":e4_local"));
+                        last.getString("senderServiceProcess", "").endsWith(":e4_sender_foreground"));
                 return last;
             }
             if ("failed".equals(last.getString("transferState"))
