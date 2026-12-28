@@ -3,7 +3,7 @@
 Date: 2026-12-29  
 Target branch: `integration/device-finder-mainline`  
 Design baseline: `d0016b65db972a6ada3ac46fdaceb6373716254d`  
-Status: **DESIGN BASELINE — no 3-AVD execution claimed**
+Status: **STAGES A–C VERIFIED / STAGE D PROTOCOL E2E NOT IMPLEMENTED**
 
 ## 1. Purpose and non-goals
 
@@ -38,7 +38,8 @@ Each selected scenario declares its required roles and capability modules. Examp
 - `gate0_topology`: sender + receiver.
 - `gate1_chat`: sender + receiver.
 - `gate2_transfer`: sender + receiver.
-- `three_peer_isolation`: sender + receiver + observer.
+- `three_role_lifecycle`: sender + receiver + observer; Guest lifecycle only, with protocol assertions explicitly NOT RUN.
+- `three_peer_isolation`: reserved and not exposed until Stage D implements and validates the production protocol scenario.
 
 The Observer is an actual independent Guest and process identity. It is not a host-side packet sniffer, a second process on another Guest, or a fake peer.
 
@@ -83,6 +84,8 @@ Every Guest follows the same independently tracked lifecycle:
 A role may fail at any stage without preventing cleanup of already-started roles. The orchestrator installs its EXIT cleanup trap before launching the first Guest. It records each launched process immediately, not after all launches succeed.
 
 All host-side ADB calls use the role map. Readiness checks are bounded and stage-specific: ADB transport, boot, package/process and network readiness are separate results. A generic “device connected” check is not sufficient evidence of guest network readiness.
+
+Stage C's generic lifecycle profile intentionally stops at ADB/boot/Android ID/wlan0 IPv4 readiness; it does not claim app package/process readiness. Stage D must add role-specific production service readiness before protocol actions.
 
 Cleanup is per-role and best-effort but bounded:
 - stop only processes/services owned by this run;
@@ -190,12 +193,95 @@ Three AVDs consume more host CPU/RAM and lengthen CI. Therefore:
 - record per-role boot time, scenario time, cleanup time and peak resource observations where available;
 - do not claim near-zero energy or physical-device behavior from emulator results.
 
-## 12. Current status and next action
+## 12. Verified execution status
 
-At this design baseline:
-- existing dual-AVD Gate 0/1/2 is accepted and must remain intact;
-- role-specific Debug services, artifacts and bounded cleanup already exist;
-- host orchestration is still fixed to two AVDs;
-- the 3-AVD role map, lifecycle manager and Observer scenario are not implemented.
+### Stage A — role plan and validator
 
-Next implementation unit is Stage A: add and test the role-plan validator without touching the production app or rewriting the 62 KB workflow. Only after that validator is green should Stage B migrate the existing workflow in one controlled batch.
+- Code: `48e13d05f2a6a310caf714341161393f057b5524`.
+- Added `tools/e4_avd_role_plan.py`, two-role default plan, three-role plan, and role-plan unit tests.
+- Build APK Run #52378180699: 24/24 jobs success.
+- The default sender/receiver mapping remains `e4_gate1_sender/emulator-5554` and `e4_gate1_receiver/emulator-5556`; Observer is optional and uses its own AVD/port.
+
+### Stage B — existing dual-AVD workflow role mapping
+
+- The existing dual-AVD workflow now resolves sender/receiver AVD names, serials and console ports from the validated role plan. Role identities are not inferred from list position or fixed serial literals.
+- The workflow's original Gate 0/1/2 command sequence and assertions remain the daily two-Guest path.
+- The migration had corrective workflow commits for GitHub Actions environment-variable step scope and shell validation. These were workflow-only corrections; no production Android runtime changes were made.
+- Final exact-code validation is recorded with the Stage C/diagnostic follow-up at SHA `053519a0d4f2fe47d01cc2835e3ca4e8f6b9dd79`: Build APK Run #52411027322, 24/24 jobs success; E4 Gate 1+2 Run #52411027319, 1/1 job success.
+- One intervening Gate 1+2 run (#52408055818) failed at Gate 2 because the foreground SenderService was no longer running when the test timed out; Gate 0, Gate 1 and the preceding network scenarios had passed. The failure did not reproduce in the subsequent read-only diagnostic run. No root cause was established, so retain it as a non-reproduced CI failure rather than deleting it from the history.
+
+### Stage C — optional three-role Guest lifecycle
+
+- Implementation chain: `433b4117ed2d09c23fda42f7fd25784c8b653d77` (lifecycle manager/workflow/tests), `08c39ad76938f54178a6e296a164c66110fa6789` (direct-script import correction), and `96c3c6282d8d1f022b1e172c0d70b37ef1d7dc12` (separate lifecycle profile from future peer isolation).
+- The three-role profile is now `three_role_lifecycle`. The `three_peer_isolation` protocol profile is deliberately unavailable until Stage D exists.
+- E4 Observer lifecycle Run #52408056737: 1/1 job success at SHA `96c3c6282d8d1f022b1e172c0d70b37ef1d7dc12`; artifact `18095854525`.
+- All three Guests reached ADB and Android boot readiness, reported unique Android IDs and unique wlan0 IPv4 addresses, produced per-role diagnostics, and were stopped independently. The report says `protocol_assertions=NOT_RUN`.
+- Guest observations:
+  - Observer: Android ID `e44124abdc4f34b6`, wlan0 `10.0.2.16`.
+  - Receiver: Android ID `4e7acc230f3cbd1b`, wlan0 `10.0.2.17`.
+  - Sender: Android ID `1c296b49c357724b`, wlan0 `10.0.2.18`.
+- Lifecycle timing on the CI runner: Observer boot/readiness 134.5 s; Receiver 155.4 s; Sender 162.9 s; per-role diagnostics about 6 s; all three cleanup operations completed in about 4 s. Guests are launched sequentially and each is configured with one vCPU and 1 GiB guest RAM. Host peak RAM/CPU was not measured.
+- Network observation matters for Stage D: Sender and Receiver reported active default Network 100 on Wi-Fi/wlan0. Observer reported active default Network 101, which is also Wi-Fi/wlan0; it additionally had a connected Cellular Network 100 on eth0. The Cellular Network appeared first in the `dumpsys connectivity` listing, so the parser must match the active-default ID to its NetworkAgentInfo rather than treating the first listed network as default. All three also exposed the same `eth0` address `10.0.2.15`, while their wlan0 addresses were unique. Stage D must explicitly select/bind the Wi-Fi Network and verify the source interface; it must not infer the active transport from list order or use the duplicate eth0 address as peer identity.
+- The per-role `ip -o link show` diagnostic returned Permission denied on the emulator image. Interface addresses, routes, connectivity and Wi-Fi diagnostics were still captured; this is a diagnostic completeness caveat, not a lifecycle pass assertion.
+- The lifecycle readiness polling is CI-host-only, bounded (2-second intervals with stage-specific deadlines). No production polling, scans, timers, sockets, listeners, wake locks or multicast locks were added.
+
+## 13. Stage D production-protocol audit and implementation contract
+
+### 13.1 Read-only production audit at SHA `053519a0d4f2fe47d01cc2835e3ca4e8f6b9dd79`
+
+The production Chat model already has the necessary multi-peer primitives:
+
+- `LanChatPathRegistry` stores routes by Peer × Path; a peer-specific route update does not overwrite another peer's route on the same path.
+- `LanChatStore` stores Outbox targets with composite identity `(message_id, peer_id)`. Final ACK state and fragment ACK bitmaps are peer-scoped.
+- `LanChatAckIngressReceipt` binds ACK evidence to message, peer, endpoint, socket/listener generation and lease identity; a receipt for the wrong peer/endpoint/lease is rejected.
+- `TrackingService` dispatches each pending target independently and acknowledges a target using the authenticated sender Peer ID.
+- Existing tests cover route updates for one Peer without overwriting another, rejection of mismatched ACK receipt identity, and per-target fragment ACK isolation.
+
+The missing proof is in the E4 fixture, not a demonstrated production data-model limitation:
+
+- `E4CrossProcessSessionHarness` still models one `sessionPeerAddress` and one `e4PeerId`.
+- The current long-message helper builds a `Collections.singletonMap(...)` recipient snapshot and asserts one target.
+- Sender status reports one peer's ACK bitmap.
+- Debug E4 process identities currently provide Sender and Receiver, not a third distinct Observer identity/SQLite namespace.
+
+Therefore the existing multi-peer unit tests do not constitute a real three-Guest production UDP/ACK E2E test.
+
+### 13.2 Important Path Generation distinction
+
+A Path Generation is path/listener scoped, not a per-peer generation. If the sender's listener lease or Path Generation on one shared Wi-Fi path changes, every peer binding tied to that listener generation is expected to become stale and reauthenticate. Stage D must not incorrectly assert that a shared listener-generation change revokes only one peer.
+
+Conversely, a peer-specific endpoint/route update or authenticated ACK from Receiver must not overwrite, satisfy or revoke Observer's peer-scoped route/target state while the sender's shared listener generation remains current.
+
+### 13.3 Stage D scenario contract
+
+Use three independent Guest and process identities:
+
+- Sender: `e4_sender`.
+- Receiver: `e4_receiver`.
+- Observer: `e4_observer`, with its own Debug service process and database namespace.
+
+The first genuine scenario should:
+
+1. Boot three cold-boot Guests and verify each role's package/service readiness.
+2. Confirm each Guest has a Wi-Fi Network on `wlan0`; explicitly bind production test sockets to that Wi-Fi Network. Verify Sender↔Receiver and Sender↔Observer UDP reachability in both directions. Do not use host relay, ADB port forwarding, duplicate `eth0` addresses or a default-route assumption.
+3. Establish both peer routes through the production authenticated discovery/ACK flow. Do not pre-seed the production route registry from the test harness.
+4. Freeze one message's recipient snapshot with exactly Receiver and Observer. Temporarily block one peer's inbound production UDP listener at the Guest network boundary; assert the live peer's ACK marks only its own target and the blocked peer remains pending. Remove the fault and verify the pending target retries and completes.
+5. Restart Receiver's app service process while Observer remains live. Verify Observer continues to receive/ACK independently, then verify Receiver reauthenticates and recovers its durable transfer/message state.
+6. Assert per-peer final ACK and fragment ACK bitmaps, durable Inbox state and final payload identity at both recipients.
+7. Capture per-role and per-peer evidence, then independently clean up all three Guests.
+
+The scenario tests Sender↔Receiver and Sender↔Observer. It does not require Receiver↔Observer peer communication unless a later requirement explicitly adds it.
+
+### 13.4 Staged next implementation units
+
+- **D1 — Debug-only third identity and multi-peer harness:** add Observer process/SQLite identity; extend the E4 harness from one peer to an explicit peer map and per-target status. Keep existing dual-AVD commands backward-compatible. No production runtime change.
+- **D2 — reusable three-Guest scenario runner:** compose the validated role plan and lifecycle manager with app install, role-specific instrumentation startup, Wi-Fi Network preflight/binding, per-role diagnostics and bounded cleanup.
+- **D3 — production multi-peer assertions:** natural authenticated discovery, two-recipient target snapshot, isolated ACK/fragment state, one-peer fault injection, Receiver process restart while Observer remains active, durable completion and payload hash.
+- Keep the two-AVD Gate 0/1/2 suite as a separate unchanged default profile. Do not expose `three_peer_isolation` until D3's actual protocol assertions and all applicable CI jobs are terminal success.
+
+### 13.5 Cost and authorization boundary
+
+- Role-plan and three-role lifecycle platform additions: approximately +794/-11 lines across host tools, role configuration, tests and CI workflow (net +783); no production Android source changes.
+- Gate 2 diagnostic follow-up: approximately +140/-13 lines in Debug/test harness only (net +127); no production source change. The final diagnostic reads existing identity preferences without creating an ID and reads the database path without opening the database.
+- Three AVDs increase CI host CPU/RAM and run time; measured boot/readiness/cleanup times are above, but peak host resource use is not measured. No near-zero-energy claim is made from AVD results.
+- Integration only. No Production branch change, merge/promotion, deployment, APK installation, physical-device operation, service restart on a real device or Armbian operation. Stage-0/R2 remains IN_PROGRESS / NOT EXIT; WS-ARCH remains paused.
