@@ -196,7 +196,12 @@ if sys.platform == "win32":
     class _WindowsPacketInfoAdapter:
         def __init__(self, sock):
             self._sock = sock
-            self._dll = ctypes.WinDLL("Ws2_32.dll", use_last_error=True)
+            self._dll = ctypes.WinDLL("Ws2_32.dll")
+            # WSAGetLastError reads Winsock's thread-local error directly. Do not
+            # enable ctypes' use_last_error swap on this DLL, or it can mask the
+            # error just set by WSARecvMsg/WSASendMsg.
+            self._dll.WSAGetLastError.argtypes = []
+            self._dll.WSAGetLastError.restype = ctypes.c_int
             self._recv = self._load_extension(
                 "f689d7c8-6f1f-436b-8a53-e54fe351c322")
             self._send = self._load_extension(
