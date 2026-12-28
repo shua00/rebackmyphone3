@@ -119,21 +119,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          role_env="$RUNNER_TEMP/e4-role-plan.env"
           python3 tools/e4_avd_role_plan.py \
             --plan tools/e4_avd_roles.json \
             --scenario full \
-            --format github-env > "$role_env"
-          while IFS='=' read -r name value; do
-            case "$name" in
-              E4_SENDER_AVD|E4_SENDER_PORT|E4_SENDER_SERIAL|E4_RECEIVER_AVD|E4_RECEIVER_PORT|E4_RECEIVER_SERIAL) ;;
-              *) echo "Unexpected role-plan environment key: $name" >&2; exit 2 ;;
-            esac
-            [[ -n "$value" ]] || { echo "Empty role-plan value for $name" >&2; exit 2; }
-            printf -v "$name" '%s' "$value"
-            export "$name"
-            printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"
-          done < "$role_env"
+            --format github-env >> "$GITHUB_ENV"
+
+      - name: Record validated E4 role assignments
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$E4_SENDER_AVD"
+          test -n "$E4_SENDER_PORT"
+          test -n "$E4_SENDER_SERIAL"
+          test -n "$E4_RECEIVER_AVD"
+          test -n "$E4_RECEIVER_PORT"
+          test -n "$E4_RECEIVER_SERIAL"
           {
             echo "## Validated E4 role assignment"
             echo
