@@ -169,8 +169,13 @@ m.socket = type("SocketNamespace", (), {
 def controlled_sleep(seconds):
     rt.sleep(min(float(seconds), 0.01))
 if mode in ("send", "generation"):
-    # Patch only sleep; retain the real time module API (strftime/localtime/etc.).
-    m.time.sleep = controlled_sleep
+    # Proxy the time module rather than mutating the process-wide module object.
+    # All APIs except sleep remain the real clock; rt.sleep remains unpatched.
+    class TimeNamespace:
+        sleep = staticmethod(controlled_sleep)
+        def __getattr__(self, name):
+            return getattr(rt, name)
+    m.time = TimeNamespace()
 
 real_stop_event = threading.Event()
 class ControlledStopEvent:
