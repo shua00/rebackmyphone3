@@ -1727,4 +1727,17 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - 新 Outbox、认证 Route 激活、Fragment ACK、有效 message ACK 和 Listener bind/rebind 事件唤醒 Worker；三服务均有 Stop Event + Wake Event + Join 入口。完整服务 graceful shutdown 仍归 BC-08B。
 - Python：704 tests / 1 skipped / 0 failures。Windows + Ubuntu Recovery Worker matrix：真实 Worker Stop/Join、chat/Rescue2 process restart、三服务 Listener/ACK/port isolation、Listener restart/durable fragment recovery 全通过。E4 dual-AVD、process/SQLite isolation、APK build 和其余 16 个 required jobs 全通过。
 - 资源边界：无新增 idle periodic polling、扫描、timer、socket、Listener、MulticastLock/WakeLock；异常/不可派发积压保留可中断有界退避。无功耗实测，不宣称近零能耗。
-- Production runtime 未同步；无 PR merge、部署、APK 安装、服务重启、Armbian 或真机操作。下一批按 BC-08A 三服务独立进程 E2E 推进；BC-08B graceful shutdown 单独验收。
+- Production runtime 未同步；无 PR merge、部署、APK 安装、服务重启、Armbian 或真机操作。BC-08A 三服务独立进程 E2E 已在 Integration 完成，证据见 §3.70；下一批 BC-08B graceful shutdown/HTTP drain/DB close/port release 单独验收。
+
+
+### 3.70 BC-08A 三服务独立进程 E2E 在 Integration 完成（2026-12-28）
+
+- **批次状态：** `BC-08A COMPLETE / INTEGRATION VERIFIED / STAGE-0 NOT EXIT`。Integration branch `integration/device-finder-mainline` 的精确测试 SHA 为 `c99073386871df699a4719b9c3d0ebe5dc0a5c46`；Actions Run [#4882](https://github.com/shua00/rebackmyphone3/actions/runs/52235702555)，ID `52235702555`，head SHA 与 tested SHA 一致。19 Jobs 中 18 个适用/required Jobs success，Android Build Job 因变更检测跳过；Workflow 最终 `completed / success`。
+- **BC-08A Windows 主流程：** `test_chat_startup_order_selects_proxy_only_when_server2_preexists` 与 `test_rescue2_active_send_fixed_recipients_offline_and_restart_378_517_fragments` 通过，2 tests / 144.542s。覆盖 chat-first/server2-first、standalone/proxy、Rescue2 生产 `send_chat_v2()` 入口、固定接收者与离线目标、378/517 分片真实 UDP、发送端重启、接收端重启和持久化 ACK/组装。
+- **跨服务 ACK 身份隔离：** `test_rescue_chat_server2_cross_service_udp_delivery_and_ack_isolation` 通过，1 test / 3.116s；Rescue2→chat.py、chat.py→server2、server2→rescue2 三组独立进程配对通过，错误 Service ID 的认证 ACK 不推进发送端 ACK 状态。测试明确验证 server2/Rescue2 共享 DB、chat.py 独立 DB。
+- **平台与回归：** Ubuntu BC-08A job success；Python 全量 707 tests / 2 skipped / 0 failures；Windows wildcard UDP packet-info/Path 测试、Windows socket binding、双 AVD direct UDP topology smoke、Android E4 process/SQLite isolation、U39、BC-06D、Recovery Worker、三节点模拟器、Rescue2 diagnostic model、RS/CH minimal package 等适用 Jobs 全部 success。
+- **Windows 根因与修复：** 诊断确认 `WSAECONNRESET (10054)`：发送到离线 UDP 端点后，Windows 异步上报 ICMP Port Unreachable，打断同一长生命周期 socket 的下一次 `WSARecvMsg`。`lan_p2p_network_paths.py` 在 Windows PacketInfo Adapter 初始化时用 Winsock `WSAIoctl(SIO_UDP_CONNRESET, FALSE)` 禁用该 socket 的异步 reset 通知；不改变 peer/route/ACK 身份规则。另将 Winsock DLL 从 ctypes `use_last_error=True` 改为直接读取 Winsock thread-local error，避免错误码被掩盖。Windows 子进程 sender harness 显式预先 `enable_packet_info()`，并保持 path-bound 发送 socket blocking；接收等待用 select deadline。Rescue2 listener failure 日志补充 `error/errno/winerror`。
+- **测试端口边界：** 仅 E2E harness 使用 Rescue2 `8888`、server2 `8887`、chat `8890`；没有修改设备生产端口默认值。Windows wildcard bind/path metadata 独立回归通过。
+- **资源与能耗审查：** `SIO_UDP_CONNRESET` 是每个 path-aware UDP socket 初始化时的一次性配置，不新增 idle polling、timer、扫描、线程、socket、Listener、MulticastLock 或 WakeLock；没有扩大 Listener 生命周期。无 CPU/wakeup/battery 实测，不宣称 near-zero energy。离线端点产生的 ICMP reset 不再导致 Listener 重建/10 秒恢复循环，减少异常重启与 ACK 接收中断；该效果由 Windows E2E 通过提供行为证据，尚无功耗量化。
+- **范围边界：** BC-08A 仅完成三服务进程/发送/ACK/fragment/restart 这一批。DB topology/scope 的更广并发与崩溃矩阵、完整 challenge/endpoint 负向矩阵、显式短消息尺寸边界、三服务完整 graceful shutdown/HTTP drain/DB close/逐服务 port release、Armbian systemd/installed-version、真实 LAN/OEM/现场和能耗测量仍未全部通过。Stage-0 六条审计线及 R2 保持 `IN_PROGRESS / NOT EXIT`。
+- **授权/副作用：** 仅 Integration branch 提交；Production authoritative branch 未修改，无 PR merge、部署、APK 安装、服务重启、Armbian 或真机操作。BC-08B 仍是独立下一批。

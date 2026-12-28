@@ -38,6 +38,8 @@
 退出条件：必需场景通过；known-bad/fault injection 能红灯；CI required jobs 全部终态；残余边界明确。
 门禁：Stage 0 未 Exit 前不进入 Framework Design Freeze / 大规模生产 runtime patch。
 
+**进度更新（2026-12-28）：** Integration 的 BC-08A 三服务独立进程 E2E 批次已完成：tested SHA `c99073386871df699a4719b9c3d0ebe5dc0a5c46`，Run [#4882](https://github.com/shua00/rebackmyphone3/actions/runs/52235702555) success（18 个适用 Jobs success，Android Build 因无 Android 变更跳过）。Windows/Ubuntu 覆盖真实独立进程、Rescue2 生产发送入口、378/517 分片、固定接收者/离线目标、发送端/接收端重启、跨服务 ACK 身份隔离。此结果只关闭 BC-08A 对应 Integration 子项；DB topology/scope 更广矩阵、challenge/endpoint 负向矩阵、短消息边界、BC-08B shutdown/port release、Armbian systemd 与真实设备/现场仍未关闭，R2/Stage-0 不得标为完成。
+
 ### R3 — 验证体系和自我审计能力
 交付：网络 fault injection、packet/ACK/fragment replay、多进程编排、SQLite contention、Android lifecycle/network simulation、竞态测试。
 退出条件：关键测试有坏版本红灯/修复绿灯；纳入 CI gate；flaky 通过稳定性修复解决，不弱化断言。
@@ -67,6 +69,11 @@
 ## 5. 当前规划边界（2026-12-19）
 - #4029 现场调查优先；等待原始设备及对端/服务端日志。
 - 第三方审计复核和 PAUSE-007 保留，后续恢复。
-- Stage-0 三服务独立进程 E2E 尚未完成。
+- BC-08A Integration 三服务独立进程 E2E 已于 2026-12-28 完成（Run #4882）；R2 全部退出条件仍未满足，BC-08B 与其余 Stage-0 门槛继续开放。
 - R1-R7 是规划，不表示已启动或完成。
 - 未获授权不修改 runtime、测试、workflow、schema、build/deployment，不合并、不安装 APK、不部署/重启 Armbian、不执行真机测试。
+
+
+### 2026-12-28 BC-08A 进度补记
+- Integration BC-08A 已通过完整适用 CI；精确证据与剩余边界见 `GOVERNANCE_MASTER.md §3.70` 和 `WORKSTREAM_REGISTER.md §1348`。
+- 下一批为 BC-08B graceful shutdown/HTTP drain/DB close/port release；不得将 BC-08A 通过推断为 Stage-0 Exit 或 Production runtime 授权。

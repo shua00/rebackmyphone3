@@ -1599,3 +1599,16 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **资源/能耗：** 无新增网络扫描、轮询 timer、socket、Listener、MulticastLock/WakeLock 或 per-peer worker。无待办时 Worker 阻塞等待；deadline 到期/事件时才执行 DB 查询与调度。没有 CPU/wakeup/电池实测，不宣称 near-zero energy。
 - **非动作：** 仅 Integration；Production runtime 未改，PR 未合并，无部署、APK 安装、服务重启、Armbian 或真机操作。
 - **下一步：** BC-08A 三服务独立进程 E2E；BC-08B 再单独验收完整 graceful shutdown/port release。U01 ART 与 OEM/现场/能耗证据仍是独立开放项。
+
+
+## 1348. BC-08A 三服务独立进程 E2E — Integration 完成（2026-12-28）
+
+- **精确证据：** Integration `integration/device-finder-mainline` SHA `c99073386871df699a4719b9c3d0ebe5dc0a5c46`；Actions Run [#4882](https://github.com/shua00/rebackmyphone3/actions/runs/52235702555)，ID `52235702555`，tested SHA 与 HEAD 相同。19 Jobs 中 18 个适用/required Jobs success，Android Build Job 因无 Android 源码变化跳过；Workflow 最终 success。
+- **Windows BC-08A：** 主流程 2 tests / 144.542s 通过，覆盖 chat 启动顺序、proxy/standalone、Rescue2 生产 `send_chat_v2()`、固定接收者、离线目标、378/517 分片真实 UDP、发送端重启、接收端重启和 durable ACK/assembly。另一个交叉服务身份测试 1 test / 3.116s 通过，覆盖 Rescue2→chat.py、chat.py→server2、server2→Rescue2；错误 Service ID ACK 被拒绝，不推进 ACK bitmap。
+- **DB 作用域：** 测试确认 server2/Rescue2 使用共享 DB，chat.py 使用独立 DB。该测试结果不等于完整并发 writer、锁竞争、进程崩溃 DB topology 矩阵全部关闭。
+- **平台证据：** Ubuntu BC-08A success；Python 707 tests / 2 skipped；Windows socket binding/wildcard UDP Path、双 AVD UDP topology、Android process/SQLite isolation 与其余适用 CI Jobs success。
+- **根因：** Windows UDP socket 对离线端点发送后，异步 ICMP Port Unreachable 以 `WSAECONNRESET 10054` 返回并打断 `WSARecvMsg`。Integration 修复在 Windows Adapter 初始化时通过 Winsock `WSAIoctl(SIO_UDP_CONNRESET, FALSE)` 禁用异步 reset 通知；并修正 ctypes `use_last_error` 与 `WSAGetLastError` 的交互，使错误码真实可见。Rescue2 listener failure 日志新增 error/errno/winerror。
+- **测试 harness 修复：** Rescue2 使用独立测试端口 8888（server2 8887、chat 8890）；path-bound sender socket 在 dispatch 前显式 `enable_packet_info()` 并保持 blocking，ACK 等待使用 select deadline。未修改设备默认端口。
+- **资源审计：** 新增的是 socket 初始化时一次性 Winsock 配置与异常诊断字段；没有新增 idle polling/timer/scan/thread/socket/Listener/MulticastLock/WakeLock。无功耗实测，不宣称 near-zero energy。
+- **未关闭项：** Stage-0/R2 仍未 Exit；完整 challenge/endpoint 负向矩阵、短消息边界、DB 并发/崩溃矩阵、BC-08B graceful shutdown/HTTP drain/DB close/逐服务 port release、Armbian systemd、现场 OEM/真实 LAN 与功耗测量仍开放。
+- **授权边界：** 仅 Integration；Production 未同步，无 PR merge、部署、APK 安装、服务重启、Armbian 或真机动作。下一批 BC-08B 单独推进。
