@@ -1718,3 +1718,13 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - U01 ART API30/API35 Run #52090413360 FAILURE，继续 OPEN；STA/AP/VPN/漫游/OEM 与三设备互通待真机验证；ZTE→Rescue2 final ACK UNVERIFIED；idle CPU/wakeup/battery 和 ingress burst CPU 未测量。
 - TrackingService 是生命周期/编排入口，不得成为第二套 Peer×Path route authority；未来只按已审计 seam 渐进提取，不一次性全类拆分。
 - 本批仅权威 Markdown；不修改 runtime/tests/workflow/schema/build，不合并 PR、不部署、不安装 APK、不操作服务或真机。
+
+
+### 3.69 BC-07B Python Recovery Worker lifecycle 在 Integration 完成（2026-12-28）
+
+- Integration tested code SHA：`d4dbaa02ea4887763650e30dbc04146fb5c01305`；Actions Run #4855 / ID `52220156640`，18/18 Jobs terminal SUCCESS。
+- `chat.py`、`rescue2.py`、`server2.py` 复用各自单一进程级 Worker；deadline 查询 `next_outgoing_retry_at_ms()` 依据持久化 Outbox 和 active/verified/unexpired Peer×Path route；空闲时不再每秒轮询。
+- 新 Outbox、认证 Route 激活、Fragment ACK、有效 message ACK 和 Listener bind/rebind 事件唤醒 Worker；三服务均有 Stop Event + Wake Event + Join 入口。完整服务 graceful shutdown 仍归 BC-08B。
+- Python：704 tests / 1 skipped / 0 failures。Windows + Ubuntu Recovery Worker matrix：真实 Worker Stop/Join、chat/Rescue2 process restart、三服务 Listener/ACK/port isolation、Listener restart/durable fragment recovery 全通过。E4 dual-AVD、process/SQLite isolation、APK build 和其余 16 个 required jobs 全通过。
+- 资源边界：无新增 idle periodic polling、扫描、timer、socket、Listener、MulticastLock/WakeLock；异常/不可派发积压保留可中断有界退避。无功耗实测，不宣称近零能耗。
+- Production runtime 未同步；无 PR merge、部署、APK 安装、服务重启、Armbian 或真机操作。下一批按 BC-08A 三服务独立进程 E2E 推进；BC-08B graceful shutdown 单独验收。

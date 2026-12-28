@@ -357,7 +357,7 @@ Do not add a migration framework. Keep the current single atomic schema gate and
 
 BC-06D/E/F must exercise real service entry points, not only helpers. Required coverage includes all three services' short/long initial sends, recovery and continuation; route mutation racing final send; lease expiry after snapshot; endpoint/path/version mismatch; Path A failure followed only by a fresh Path B; ACK arriving during a bounded flight; discovery ACK admission versus fixed-target ACK validation; Windows WSA and Linux IP_PKTINFO source-path behavior; SQLite failure and partial-flight behavior.
 
-No new polling, interface scan, worker, timer, socket, lock or multicast/wake lock is authorized by this calibration. Existing per-datagram interface enumeration is active-burst CPU cost; the one-second recovery Event wait remains BC-07B idle-wakeup work. No CPU/battery measurement is claimed.
+No new polling, interface scan, worker, timer, socket, lock or multicast/wake lock is authorized by this calibration. Existing per-datagram interface enumeration is active-burst CPU cost. The former one-second recovery Event wait was replaced by BC-07B deadline-driven scheduling; with no due Outbox/recovery deadline the Worker blocks without periodic wakeups (see §18). No CPU/battery measurement is claimed.
 
 ### 13.7 Current verification boundary
 
@@ -717,3 +717,16 @@ BC-06 does not overturn the overall architecture. It makes the trusted route and
 
 Any future change to Peer/Path/RouteBinding, Gate, transaction, ACK provenance or resource lifetime must update this contract, the overall network architecture and Workstream Register in the same documentation batch. If TrackingService ownership changes, update its ownership document too. Keep Integration, Production, CI/AVD and OEM/field status distinct.
 
+
+
+## 18. BC-07B Python Recovery Worker lifecycle cross-reference — 2026-12-28
+
+BC-07B is implemented and verified on Integration; this does not change the BC-06 route-authorization contract documented above.
+
+- **Tested code:** `d4dbaa02ea4887763650e30dbc04146fb5c01305`; Actions Run #4855 / ID `52220156640`, all 18 Jobs terminal SUCCESS.
+- All three Python services retain one existing process-level recovery Worker. The shared core query `next_outgoing_retry_at_ms()` computes the next durable retry deadline only from Outbox targets with a currently active, verified and unexpired Peer×Path route.
+- The Worker waits on its existing Event until an event or that deadline. Outbox creation, authenticated route activation, Fragment ACK, accepted message ACK and Listener bind/rebind wake it. No due work means no periodic idle poll.
+- `stop_v2_recovery_retry_worker()` provides an explicit Stop Event + Wake Event + bounded Join seam in each service. Full process shutdown, HTTP drain, DB closure and UDP/HTTP/health port release remain BC-08B.
+- Existing Outbox retry/backoff, final Route token validation, Path-bound send and fragment-flight limits are unchanged. No schema migration, wire protocol change, extra scheduler, per-peer worker, socket, Listener, scan or lock was introduced.
+- Windows + Ubuntu lifecycle/process matrix passed; Python suite 704 tests / 1 skipped. No battery/idle-energy measurement is available, so this is a code-structure/CI resource assessment, not a near-zero-energy claim.
+- Detailed batch evidence and next action are in `docs/WORKSTREAM_REGISTER.md` §1347 and the BC-07 section of the 44-branch completion plan.

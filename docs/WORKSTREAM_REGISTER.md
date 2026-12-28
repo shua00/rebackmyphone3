@@ -1584,3 +1584,18 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **结论：** `INTEGRATION_ABSORBED / INTEGRATION_CI_PASSED`；AVD E2 双 Guest Ethernet 与 IPv4 UDP 单播在 Android TV API36 disposable AVD 环境得到验证。该证据不等同 Device Finder 生产发现/广播/组播/ACK/分片/重试、OEM 真机或真实能耗验收。
 - **资源/能耗：** 双 Guest instrumentation 使用 NetworkCallback/CountDownLatch 保持 Network；CI 中一次性启动/终止 tcpdump、dnsmasq 与两个 disposable AVD。没有新增手机常驻扫描、轮询、listener/multicast lock；没有 idle CPU/wakeup/traffic/电池测量，不宣称 near-zero energy。无 Production runtime、真机、Armbian、部署或服务重启操作。
 - **SHA 绑定说明：** Run #52193892794 绑定代码合并 SHA `0614006...`。本条和平台文档 §15.26 是后续 docs-only 提交；未改变上述三个代码文件。不能把该 Run 改写为测试了后续文档提交 SHA。
+
+
+## 1347. BC-07B Python Recovery Worker lifecycle 完成（2026-12-28）
+
+- **Integration code SHA：** `d4dbaa02ea4887763650e30dbc04146fb5c01305`；[Actions Run #4855](https://github.com/shua00/rebackmyphone3/actions/runs/52220156640)，18/18 Jobs 全部终态 SUCCESS。
+- **实现范围：** `chat.py`、`rescue2.py`、`server2.py` 各保留一个既有进程级 Recovery Worker；没有新建并行调度器、每 Peer 线程或第二份恢复状态。
+- **等待模型：** 新增共享核心 `next_outgoing_retry_at_ms()`，从持久化 Outbox/target 与当前 active、verified、未过期 Peer×Path route 计算最近重试 deadline。Worker 使用 `Event.wait(timeout)`；无 Listener 或没有到期任务时无限期等待，不再每秒空闲轮询。
+- **唤醒闭环：** 持久化新 Outbox、认证 Challenge/Route 激活、Fragment ACK、已接受的 message ACK、Listener bind/rebind 均唤醒既有 Worker。最终发送仍通过原有 Route token、Path、Lease、Outbox/bitmap 校验；未改变 wire protocol、端口或数据库 schema。
+- **停止生命周期：** 三服务均提供 `stop_v2_recovery_retry_worker(timeout=2.0)`，设置 Stop Event + Wake Event 并 Join；Supervisor 在退出时清理 singleton/thread 引用。完整服务 SIGTERM、HTTP drain、DB close 和端口释放仍归 BC-08B，不在本批提前宣称完成。
+- **退避与异常：** 保留既有 Outbox retry backoff；Schema/持久化读取错误使用可被事件打断的 4 秒等待；Supervisor 意外异常使用可被 Stop Event 打断的 1 秒退避；仍到期但暂不可派发的行采用有界 1 秒重试。这些只在错误/积压状态触发，不构成空闲周期轮询。
+- **测试：** Python 全量 704 tests / 1 skipped / 0 failures；新增真实 Thread 的空闲等待→Stop→Join 测试覆盖三个服务。Windows + Ubuntu 专项矩阵均通过 chat/Rescue2 进程重启恢复、三服务 Listener/ACK/端口隔离、Listener 重启和持久化分片恢复。
+- **其余验收：** Android E4 process/SQLite isolation、双 AVD direct UDP topology smoke、Windows socket binding、三节点模拟器、U39 receive-order、BC-06D concurrency、RS/CH packages、Rescue2 diagnostic reference model、APK build 均通过。Artifacts：Android unit reports #18020795677；APK bundle #18019921886；E4 process isolation #18019767447；dual-AVD diagnostics #18019089950。
+- **资源/能耗：** 无新增网络扫描、轮询 timer、socket、Listener、MulticastLock/WakeLock 或 per-peer worker。无待办时 Worker 阻塞等待；deadline 到期/事件时才执行 DB 查询与调度。没有 CPU/wakeup/电池实测，不宣称 near-zero energy。
+- **非动作：** 仅 Integration；Production runtime 未改，PR 未合并，无部署、APK 安装、服务重启、Armbian 或真机操作。
+- **下一步：** BC-08A 三服务独立进程 E2E；BC-08B 再单独验收完整 graceful shutdown/port release。U01 ART 与 OEM/现场/能耗证据仍是独立开放项。

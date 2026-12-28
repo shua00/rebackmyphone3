@@ -161,17 +161,20 @@ This batch has three ordered sub-batches; do not start 7B until 7A's dependency 
 - Keep IP distinct from peer identity.
 
 **BC-07B — Python Recovery Worker lifecycle**
-- Current Integration's `rescue2.py`, `chat.py`, and `server2.py` have periodic 1-second wait/sleep paths in the audit snapshot.
-- Evaluate event wake + deadline wait + Stop Event + interruptible exception backoff; remove idle periodic wakeups only where correctness and bounded recovery are preserved.
-- Keep per-service port/DB/log isolation and lifecycle ownership explicit.
-- Do not copy whole candidate files. A remaining `time.sleep(1.0)` exception path must be made interruptible if the worker design is adopted.
-- **ID collision warning:** do not reuse F62/F63 for this work. Integration's closed F62 and F63 identify different Peer×Path feature slices. Use the descriptive name “Python Recovery Worker lifecycle” until a unique feature ID is allocated in the authoritative ledger.
+- **Status: COMPLETE on Integration only.** Tested code SHA `d4dbaa02ea4887763650e30dbc04146fb5c01305`; Actions Run #4855 / ID `52220156640`, 18/18 Jobs terminal SUCCESS.
+- Three services retain one process-level Worker each. Shared `next_outgoing_retry_at_ms()` derives the next deadline from durable Outbox/target state and the currently active, verified, unexpired Peer×Path route. `Event.wait(timeout)` replaces idle 1-second polling; no due work/Listener means indefinite wait.
+- Wake sources are durable Outbox creation, authenticated route activation, Fragment ACK, accepted message ACK and Listener bind/rebind. Existing Route token/Path/Lease/Outbox/bitmap final send authorization remains unchanged.
+- Each service exposes `stop_v2_recovery_retry_worker(timeout=2.0)` using Stop Event + Wake Event + Join. This is a Worker stop seam, not complete process graceful shutdown; HTTP drain, DB close and all port release remain BC-08B.
+- Existing retry backoff is preserved. Storage/schema errors use interruptible 4-second retry wait; Supervisor exceptions use interruptible 1-second backoff; overdue-but-not-dispatchable work uses a bounded 1-second retry. These are failure/backlog-only, not idle periodic polling.
+- Windows + Ubuntu matrix passed real idle Worker Stop/Join, chat/Rescue2 process restart recovery, three-service Listener/ACK/port isolation, and Listener restart/durable fragment recovery. Python full suite: 704 tests / 1 skipped / 0 failures.
+- **ID collision warning:** do not reuse F62/F63; this slice keeps the descriptive name “Python Recovery Worker lifecycle”.
 
 **BC-07 exit**
-- U39 has deterministic out-of-order observation tests and explicit provenance rules.
-- Worker waits are event/deadline/stop-driven, no unnecessary periodic wakeups remain on the adopted path, and stop is prompt.
-- No new competing scheduler/worker or duplicate state owner.
-- Include Windows/Linux process tests and relevant service restart/port/DB isolation evidence.
+- U39 observation ordering/provenance and Python Recovery Worker lifecycle are both COMPLETE on Integration.
+- No competing scheduler/worker or duplicate state owner; no idle periodic polling on the adopted path.
+- Windows/Linux process, restart, Listener, ACK, port and DB-isolation evidence passed on the exact tested code SHA.
+- Full Actions Run #4855 completed 18/18 SUCCESS, including Android E4 process/SQLite isolation, dual-AVD direct UDP smoke and APK build.
+- No measured battery/idle-energy claim; OEM/field/ART evidence remains separate.
 
 ### BC-08 — Cross-Platform Stage-0 E2E and shutdown acceptance
 
@@ -376,10 +379,8 @@ This is a required downstream quality-closure phase before claiming the broader 
 - Canonical design: `docs/repair-reviews/DEVICE_FINDER_PEER_PATH_RECOVERY_ARCHITECTURE_20261227.md`.
 - **BC-06A CLOSED:** architecture decisions and migration/race matrix documented.
 - **BC-06B CLOSED:** Linux IP_PKTINFO recvmsg/sendmsg + Windows WSARecvMsg/WSASendMsg Path adapter; all three Python receive services propagate ingress metadata through existing dispatcher. Exact SHA `e31c0a6423422168d6803ca9d4433a7a388f0852`; Actions Run #4731 / ID `52028335664`; all applicable jobs terminal SUCCESS. Ubuntu 669 tests/1 skipped; Windows WSA loopback 10/10; packages/simulators/reference models, Android E4 and dual-AVD pass. Android build skipped because no Android source changed.
-- **BC-06C NEXT:** atomic schema-version migration; rebuild Peer identity table; create Peer×Path route table; tombstone/version rules; challenge-bound activation and renewal. Preserve all business message/ACK/Inbox/Outbox state. No old endpoint promoted to verified route.
-- **BC-06D:** immutable RecoverySnapshot, CAS and final path-bound dispatch; all unicast/fragment sender paths audited.
-- **BC-06E:** Android exact target RouteBinding guard inside Path Gate.
-- **BC-06F:** race matrix, mixed-version basic LAN smoke, cross-platform CI and audit/field issue mapping.
-- Resource guardrails: no polling/new timers/workers/listeners/sockets/MulticastLock/WakeLock. Existing sockets use packet metadata. Path enumeration is local-only on ingress events; measure active traffic cost; no near-zero-energy claim without measurements/proxies.
-- BC-07A U39, BC-07B worker lifecycle, U08 and BC-08 remain separate. No issue auto-closes.
-- Production unchanged; PR #17/#19 remain Draft/Open/Unmerged; no merge/close, deployment, install, restart or physical-device operation. U28 remains OPEN until BC-06F.
+- **BC-06A–F COMPLETE on Integration**; U28 is closed at the code/CI authorization layer on Integration. Separate ZTE→Rescue2 field ACK evidence remains unverified.
+- **BC-07A U39 COMPLETE** and **BC-07B Python Recovery Worker lifecycle COMPLETE** on Integration; exact BC-07B tested code SHA `d4dbaa02ea4887763650e30dbc04146fb5c01305`, Run #4855 / ID `52220156640`, 18/18 SUCCESS.
+- U01 ART API30/API35 parity and remaining codec edge cases remain OPEN; U08 ACK Peer-type handling and BC-08 Stage-0 E2E/shutdown remain separate.
+- Resource guardrails: no idle polling, duplicate worker/scheduler, new socket/Listener/MulticastLock/WakeLock; no near-zero-energy claim without measurements/proxies.
+- Production unchanged; PR #17/#19 remain Draft/Open/Unmerged; no merge/close, deployment, install, restart or physical-device operation.
