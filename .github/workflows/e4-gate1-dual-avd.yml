@@ -32,6 +32,9 @@ on:
       - "gradle.properties"
       - "gradle/**"
       - ".github/workflows/e4-gate1-dual-avd.yml"
+      - "tools/e4_avd_role_plan.py"
+      - "tools/e4_avd_roles.json"
+      - "tests/test_e4_avd_role_plan.py"
   pull_request:
     branches:
       - integration/device-finder-mainline
@@ -63,6 +66,9 @@ on:
       - "gradle.properties"
       - "gradle/**"
       - ".github/workflows/e4-gate1-dual-avd.yml"
+      - "tools/e4_avd_role_plan.py"
+      - "tools/e4_avd_roles.json"
+      - "tests/test_e4_avd_role_plan.py"
   workflow_dispatch:
     inputs:
       profile:
@@ -108,6 +114,24 @@ jobs:
             echo "- Profile: $E4_PROFILE"
             echo "- Push/PR events always resolve to full; selection applies only to manual dispatch."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Resolve and validate E4 role assignments before Guest creation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/e4_avd_role_plan.py \
+            --plan tools/e4_avd_roles.json \
+            --scenario full \
+            --format github-env >> "$GITHUB_ENV"
+          {
+            echo "## Validated E4 role assignment"
+            echo
+            echo "- Sender: $E4_SENDER_AVD / $E4_SENDER_SERIAL"
+            echo "- Receiver: $E4_RECEIVER_AVD / $E4_RECEIVER_SERIAL"
+            echo "- Scenario: full (two-role compatibility profile)"
+            echo "- Observer is not provisioned by this workflow."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "E4_ROLE_PLAN_VALIDATED sender=$E4_SENDER_SERIAL receiver=$E4_RECEIVER_SERIAL"
 
       - name: Enable KVM group permissions
         run: |
@@ -164,10 +188,10 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           AVDMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
           IMAGE="system-images;android-30;google_apis;x86_64"
-          printf 'no\n' | "$AVDMANAGER" create avd --name e4_gate1_sender --package "$IMAGE" --device pixel_2 --force
-          printf 'no\n' | "$AVDMANAGER" create avd --name e4_gate1_receiver --package "$IMAGE" --device pixel_2 --force
-          test -f "$ANDROID_AVD_HOME/e4_gate1_sender.avd/config.ini"
-          test -f "$ANDROID_AVD_HOME/e4_gate1_receiver.avd/config.ini"
+          printf 'no\n' | "$AVDMANAGER" create avd --name ${E4_SENDER_AVD} --package "$IMAGE" --device pixel_2 --force
+          printf 'no\n' | "$AVDMANAGER" create avd --name ${E4_RECEIVER_AVD} --package "$IMAGE" --device pixel_2 --force
+          test -f "$ANDROID_AVD_HOME/${E4_SENDER_AVD}.avd/config.ini"
+          test -f "$ANDROID_AVD_HOME/${E4_RECEIVER_AVD}.avd/config.ini"
 
       - name: Run production UDP delivery between independent AVD guests
         shell: bash
@@ -241,8 +265,8 @@ jobs:
             if [[ -n "$RECEIVER_TEST_PID" ]]; then
               # Bound remote force-stop calls, then terminate the complete local ADB
               # process group. Never wait indefinitely for an ADB child.
-              timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell am force-stop com.example.devicefinder.test >/dev/null 2>&1 || true
-              timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell am force-stop com.example.devicefinder >/dev/null 2>&1 || true
+              timeout --signal=TERM --kill-after=3s 8 "$ADB" -s ${E4_RECEIVER_SERIAL} shell am force-stop com.example.devicefinder.test >/dev/null 2>&1 || true
+              timeout --signal=TERM --kill-after=3s 8 "$ADB" -s ${E4_RECEIVER_SERIAL} shell am force-stop com.example.devicefinder >/dev/null 2>&1 || true
               terminate_process_group "$RECEIVER_TEST_PID"
               RECEIVER_TEST_PID=""
             fi
@@ -271,8 +295,8 @@ jobs:
             if [[ -n "$CURRENT_PHASE" ]]; then phase_end "interrupted"; fi
             phase_start "cleanup"
             stop_receiver_instrumentation
-            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5554 emu kill >/dev/null 2>&1 || true
-            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 emu kill >/dev/null 2>&1 || true
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s ${E4_SENDER_SERIAL} emu kill >/dev/null 2>&1 || true
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s ${E4_RECEIVER_SERIAL} emu kill >/dev/null 2>&1 || true
             terminate_process_group "$SENDER_PID"
             terminate_process_group "$RECEIVER_PID"
             SENDER_PID=""
@@ -283,17 +307,17 @@ jobs:
           trap cleanup EXIT
 
           phase_start "avd_boot_and_guest_ready"
-          setsid "$EMULATOR" -avd e4_gate1_sender -port 5554 -no-window -no-audio -no-boot-anim \
+          setsid "$EMULATOR" -avd ${E4_SENDER_AVD} -port 5554 -no-window -no-audio -no-boot-anim \
             -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect \
             -cores 2 -memory 1536 > "$RUNNER_TEMP/e4-gate1-sender-emulator.log" 2>&1 &
           SENDER_PID=$!
-          setsid "$EMULATOR" -avd e4_gate1_receiver -port 5556 -no-window -no-audio -no-boot-anim \
+          setsid "$EMULATOR" -avd ${E4_RECEIVER_AVD} -port 5556 -no-window -no-audio -no-boot-anim \
             -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect \
             -cores 2 -memory 1536 > "$RUNNER_TEMP/e4-gate1-receiver-emulator.log" 2>&1 &
           RECEIVER_PID=$!
 
-          timeout --signal=TERM --kill-after=5s 300 "$ADB" -s emulator-5554 wait-for-device
-          timeout --signal=TERM --kill-after=5s 300 "$ADB" -s emulator-5556 wait-for-device
+          timeout --signal=TERM --kill-after=5s 300 "$ADB" -s ${E4_SENDER_SERIAL} wait-for-device
+          timeout --signal=TERM --kill-after=5s 300 "$ADB" -s ${E4_RECEIVER_SERIAL} wait-for-device
           wait_boot() {
             local serial="$1" deadline=$((SECONDS + 300))
             while (( SECONDS < deadline )); do
@@ -306,8 +330,8 @@ jobs:
             echo "Timed out waiting for $serial boot" >&2
             return 1
           }
-          wait_boot emulator-5554
-          wait_boot emulator-5556
+          wait_boot ${E4_SENDER_SERIAL}
+          wait_boot ${E4_RECEIVER_SERIAL}
           phase_end "success"
 
           phase_start "guest_network_and_route_ready"
@@ -347,13 +371,13 @@ jobs:
             cat "$RUNNER_TEMP/e4-gate1-${label}-network-readiness-failure.txt" >&2
             return 1
           }
-          SENDER_IP="$(wait_wlan_ip emulator-5554)"
-          RECEIVER_IP="$(wait_wlan_ip emulator-5556)"
-          echo "Gate1 sender: emulator-5554 wlan0=$SENDER_IP"
-          echo "Gate1 receiver: emulator-5556 wlan0=$RECEIVER_IP"
+          SENDER_IP="$(wait_wlan_ip ${E4_SENDER_SERIAL})"
+          RECEIVER_IP="$(wait_wlan_ip ${E4_RECEIVER_SERIAL})"
+          echo "Gate1 sender: ${E4_SENDER_SERIAL} wlan0=$SENDER_IP"
+          echo "Gate1 receiver: ${E4_RECEIVER_SERIAL} wlan0=$RECEIVER_IP"
           if [[ "$SENDER_IP" == "$RECEIVER_IP" ]]; then
             echo "FATAL_TOPOLOGY: both AVD guests expose the same wlan0 IPv4 address: $SENDER_IP"
-            for serial in emulator-5554 emulator-5556; do
+            for serial in ${E4_SENDER_SERIAL} ${E4_RECEIVER_SERIAL}; do
               {
                 echo "=== $serial ip -4 addr ==="
                 timeout --signal=TERM --kill-after=5s 12 "$ADB" -s "$serial" shell ip -4 addr || true
@@ -365,8 +389,8 @@ jobs:
                 timeout --signal=TERM --kill-after=5s 12 "$ADB" -s "$serial" shell dumpsys connectivity || true
               } > "$RUNNER_TEMP/e4-gate1-$serial-network.txt" 2>&1
             done
-            cat "$RUNNER_TEMP/e4-gate1-emulator-5554-network.txt"
-            cat "$RUNNER_TEMP/e4-gate1-emulator-5556-network.txt"
+            cat "$RUNNER_TEMP/e4-gate1-${E4_SENDER_SERIAL}-network.txt"
+            cat "$RUNNER_TEMP/e4-gate1-${E4_RECEIVER_SERIAL}-network.txt"
             exit 1
           fi
           SENDER_SUBNET="$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]+"/24").network)' "$SENDER_IP")"
@@ -376,7 +400,7 @@ jobs:
           # Phase E E1: capture the Guest's untouched Wi-Fi + cellular state before
           # the established Wi-Fi-only E4 isolation disables eth0. This is diagnostic
           # evidence only; it does not change network state or relax G0/G1 assertions.
-          for serial in emulator-5554 emulator-5556; do
+          for serial in ${E4_SENDER_SERIAL} ${E4_RECEIVER_SERIAL}; do
             inventory="$RUNNER_TEMP/e4-gate1-$serial-pre-isolation-network.txt"
             {
               echo "=== E1 pre-isolation network inventory serial=$serial ==="
@@ -451,7 +475,7 @@ jobs:
           # exposes a cellular eth0 on the same 10.0.2.0/24 as wlan0, and both guests
           # receive the same eth0 address. Remove that competing guest interface so
           # production wildcard listener sockets cannot advertise the duplicate .15.
-          for serial in emulator-5554 emulator-5556; do
+          for serial in ${E4_SENDER_SERIAL} ${E4_RECEIVER_SERIAL}; do
             # adb root restarts adbd. A cold-boot guest can briefly close the
             # client channel while the daemon restarts; verify reconnection and
             # root identity rather than aborting on that transient client error.
@@ -489,7 +513,7 @@ jobs:
             local serial="$1"
             local peer_subnet="$2"
             local own_ip peer_ip snapshot active active_line route_table
-            if [[ "$serial" == "emulator-5554" ]]; then own_ip="$SENDER_IP"; peer_ip="$RECEIVER_IP"; else own_ip="$RECEIVER_IP"; peer_ip="$SENDER_IP"; fi
+            if [[ "$serial" == "${E4_SENDER_SERIAL}" ]]; then own_ip="$SENDER_IP"; peer_ip="$RECEIVER_IP"; else own_ip="$RECEIVER_IP"; peer_ip="$SENDER_IP"; fi
             for _ in $(seq 1 60); do
               snapshot="$("$ADB" -s "$serial" shell dumpsys connectivity | tr -d '\r')"
               active="$(awk '/Active default network:/ {print $4; exit}' <<< "$snapshot")"
@@ -518,13 +542,13 @@ jobs:
           # route table populated while the Wi-Fi Network's policy table lacks
           # its IPv4 route. Give the framework one bounded re-registration chance;
           # never synthesize routes or relax the kernel data-plane gate.
-          if ! wait_wifi_peer_route emulator-5554 "$RECEIVER_SUBNET" || \
-             ! wait_wifi_peer_route emulator-5556 "$SENDER_SUBNET"; then
+          if ! wait_wifi_peer_route ${E4_SENDER_SERIAL} "$RECEIVER_SUBNET" || \
+             ! wait_wifi_peer_route ${E4_RECEIVER_SERIAL} "$SENDER_SUBNET"; then
             echo "WARN: peer IPv4 policy route missing; performing one bounded Wi-Fi re-registration on both guests."
-            for serial in emulator-5554 emulator-5556; do
+            for serial in ${E4_SENDER_SERIAL} ${E4_RECEIVER_SERIAL}; do
               timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell svc wifi disable
             done
-            for serial in emulator-5554 emulator-5556; do
+            for serial in ${E4_SENDER_SERIAL} ${E4_RECEIVER_SERIAL}; do
               wifi_down=0
               for _ in $(seq 1 20); do
                 if ! "$ADB" -s "$serial" shell ip -4 addr show dev wlan0 2>/dev/null | grep -q 'inet '; then
@@ -539,13 +563,13 @@ jobs:
               fi
             done
             sleep 2
-            for serial in emulator-5554 emulator-5556; do
+            for serial in ${E4_SENDER_SERIAL} ${E4_RECEIVER_SERIAL}; do
               timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell svc wifi enable
             done
-            SENDER_IP="$(wait_wlan_ip emulator-5554)"
-            RECEIVER_IP="$(wait_wlan_ip emulator-5556)"
-            echo "Gate1 re-registered sender: emulator-5554 wlan0=$SENDER_IP"
-            echo "Gate1 re-registered receiver: emulator-5556 wlan0=$RECEIVER_IP"
+            SENDER_IP="$(wait_wlan_ip ${E4_SENDER_SERIAL})"
+            RECEIVER_IP="$(wait_wlan_ip ${E4_RECEIVER_SERIAL})"
+            echo "Gate1 re-registered sender: ${E4_SENDER_SERIAL} wlan0=$SENDER_IP"
+            echo "Gate1 re-registered receiver: ${E4_RECEIVER_SERIAL} wlan0=$RECEIVER_IP"
             if [[ "$SENDER_IP" == "$RECEIVER_IP" ]]; then
               echo "FATAL_TOPOLOGY: Wi-Fi re-registration produced duplicate guest IPv4 address $SENDER_IP" >&2
               exit 1
@@ -556,17 +580,17 @@ jobs:
               echo "FATAL_TOPOLOGY: Wi-Fi re-registration moved AVD guests to different IPv4 subnets: sender=$SENDER_SUBNET receiver=$RECEIVER_SUBNET" >&2
               exit 1
             fi
-            wait_wifi_peer_route emulator-5554 "$RECEIVER_SUBNET"
-            wait_wifi_peer_route emulator-5556 "$SENDER_SUBNET"
+            wait_wifi_peer_route ${E4_SENDER_SERIAL} "$RECEIVER_SUBNET"
+            wait_wifi_peer_route ${E4_RECEIVER_SERIAL} "$SENDER_SUBNET"
           fi
           phase_end "success"
-          capture_network_state emulator-5554 "$SENDER_IP" "$RECEIVER_IP" "$RUNNER_TEMP/e4-gate1-sender-network.txt"
-          capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-receiver-network.txt"
+          capture_network_state ${E4_SENDER_SERIAL} "$SENDER_IP" "$RECEIVER_IP" "$RUNNER_TEMP/e4-gate1-sender-network.txt"
+          capture_network_state ${E4_RECEIVER_SERIAL} "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-receiver-network.txt"
           # Android policy routing may return ENETUNREACH for an unmarked root
           # ip-route-get query even when Network.bindSocket() selects the Wi-Fi
           # Network correctly. Record this query as diagnostic only: Gate 0's
           # bidirectional guest UDP exchange is the authoritative path proof.
-          for spec in "emulator-5554 $SENDER_IP $RECEIVER_IP" "emulator-5556 $RECEIVER_IP $SENDER_IP"; do
+          for spec in "${E4_SENDER_SERIAL} $SENDER_IP $RECEIVER_IP" "${E4_RECEIVER_SERIAL} $RECEIVER_IP $SENDER_IP"; do
             read -r serial own_ip peer_ip <<< "$spec"
             route="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell ip route get "$peer_ip" from "$own_ip" 2>&1 | tr -d '\r' || true)"
             echo "$serial unmarked peer-route diagnostic (not a Gate 0 assertion): $route"
@@ -575,7 +599,7 @@ jobs:
           # Keep the real TrackingService test roles off the remote control plane.
           # Only same-subnet guest traffic is allowed; this prevents unrelated queued
           # HTTP commands (for example restart_udp) from revoking the test ACK lease.
-          for serial in emulator-5554 emulator-5556; do
+          for serial in ${E4_SENDER_SERIAL} ${E4_RECEIVER_SERIAL}; do
             timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell iptables -I OUTPUT 1 -d "$SENDER_SUBNET" -j ACCEPT
             timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell iptables -I OUTPUT 2 -j REJECT
             timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell ip6tables -I OUTPUT 1 -j REJECT
@@ -585,13 +609,13 @@ jobs:
           # Count only the production protocol's peer-to-peer UDP directions. These
           # ACCEPT rules preserve the intended guest-only traffic policy while proving
           # whether datagrams leave each sender and reach the peer guest's kernel.
-          "$ADB" -s emulator-5554 shell iptables -I OUTPUT 1 -p udp -d "$RECEIVER_IP" --dport 8888 -j ACCEPT
-          "$ADB" -s emulator-5554 shell iptables -I INPUT 1 -p udp -s "$RECEIVER_IP" --dport 8887 -j ACCEPT
-          "$ADB" -s emulator-5556 shell iptables -I INPUT 1 -p udp -s "$SENDER_IP" --dport 8888 -j ACCEPT
-          "$ADB" -s emulator-5556 shell iptables -I OUTPUT 1 -p udp -d "$SENDER_IP" --dport 8887 -j ACCEPT
+          "$ADB" -s ${E4_SENDER_SERIAL} shell iptables -I OUTPUT 1 -p udp -d "$RECEIVER_IP" --dport 8888 -j ACCEPT
+          "$ADB" -s ${E4_SENDER_SERIAL} shell iptables -I INPUT 1 -p udp -s "$RECEIVER_IP" --dport 8887 -j ACCEPT
+          "$ADB" -s ${E4_RECEIVER_SERIAL} shell iptables -I INPUT 1 -p udp -s "$SENDER_IP" --dport 8888 -j ACCEPT
+          "$ADB" -s ${E4_RECEIVER_SERIAL} shell iptables -I OUTPUT 1 -p udp -d "$SENDER_IP" --dport 8887 -j ACCEPT
 
           phase_start "apk_install_on_both_guests"
-          for serial in emulator-5554 emulator-5556; do
+          for serial in ${E4_SENDER_SERIAL} ${E4_RECEIVER_SERIAL}; do
             "$ADB" -s "$serial" install -r app/build/outputs/apk/debug/app-debug.apk
             "$ADB" -s "$serial" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             "$ADB" -s "$serial" logcat -c
@@ -601,14 +625,14 @@ jobs:
           phase_start "gate0_guest_udp_topology_preflight"
           # Fast same-runner guest-to-guest UDP preflight. This reuses Gate 0's exact
           # Wi-Fi Network + wlan0 source binding, and must pass before production roles start.
-          setsid timeout --signal=TERM --kill-after=3s 60 "$ADB" -s emulator-5556 shell am instrument -w -r \
+          setsid timeout --signal=TERM --kill-after=3s 60 "$ADB" -s ${E4_RECEIVER_SERIAL} shell am instrument -w -r \
             -e class "$TOPOLOGY_TEST_CLASS" -e e4Role receiver -e e4Nonce "$TOPOLOGY_NONCE" \
             -e e4OwnIp "$RECEIVER_IP" -e e4ExpectedPeerIp "$SENDER_IP" "$PACKAGE" \
             > "$RUNNER_TEMP/e4-gate1-topology-receiver-instrumentation.log" 2>&1 &
           TOPOLOGY_RECEIVER_PID=$!
           TOPOLOGY_READY=0
           for _ in $(seq 1 30); do
-            if bounded_logcat emulator-5556 -s E4DualAvdUdpSmoke:I \
+            if bounded_logcat ${E4_RECEIVER_SERIAL} -s E4DualAvdUdpSmoke:I \
                 | grep -F "READY nonce=$TOPOLOGY_NONCE" >/dev/null; then TOPOLOGY_READY=1; break; fi
             if ! kill -0 "$TOPOLOGY_RECEIVER_PID" 2>/dev/null; then
               cat "$RUNNER_TEMP/e4-gate1-topology-receiver-instrumentation.log"
@@ -622,7 +646,7 @@ jobs:
             exit 1
           fi
           set +e
-          timeout --signal=TERM --kill-after=3s 30 "$ADB" -s emulator-5554 shell am instrument -w -r \
+          timeout --signal=TERM --kill-after=3s 30 "$ADB" -s ${E4_SENDER_SERIAL} shell am instrument -w -r \
             -e class "$TOPOLOGY_TEST_CLASS" -e e4Role sender -e e4Nonce "$TOPOLOGY_NONCE" \
             -e e4OwnIp "$SENDER_IP" -e e4ReceiverIp "$RECEIVER_IP" "$PACKAGE" \
             | tee "$RUNNER_TEMP/e4-gate1-topology-sender-instrumentation.log"
@@ -652,7 +676,7 @@ jobs:
 
           # Gate0 may cause Android's connectivity stack to recreate the cellular
           # NetworkAgent. Reassert Wi-Fi-only topology before production roles start.
-          for serial in emulator-5554 emulator-5556; do
+          for serial in ${E4_SENDER_SERIAL} ${E4_RECEIVER_SERIAL}; do
             timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell svc data disable || true
             timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell settings put global mobile_data 0 || true
             timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell ip link set dev eth0 down
@@ -681,7 +705,7 @@ jobs:
             } > "$output" 2>&1
             cat "$output"
           }
-          for serial in emulator-5554 emulator-5556; do
+          for serial in ${E4_SENDER_SERIAL} ${E4_RECEIVER_SERIAL}; do
             snapshot_e4_processes "$serial" "${serial}-before-cleanup"
             # Force-stop both packages to kill every process from the previous
             # Gate0 instrumentation/app lifecycle, then let Gate1 create its role.
@@ -699,7 +723,7 @@ jobs:
           phase_start "production_receiver_startup_and_role_ready"
           RECEIVER_ROLE_START_NS="$(date +%s%N)"
           RECEIVER_ROLE_START_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          setsid timeout --signal=TERM --kill-after=5s 360 "$ADB" -s emulator-5556 shell am instrument -w -r \
+          setsid timeout --signal=TERM --kill-after=5s 360 "$ADB" -s ${E4_RECEIVER_SERIAL} shell am instrument -w -r \
             -e class "$TEST_CLASS" -e e4Role receiver -e e4Nonce "$NONCE" \
             -e e4OwnIp "$RECEIVER_IP" -e e4PeerIp "$SENDER_IP" "$PACKAGE" \
             > "$RUNNER_TEMP/e4-gate1-receiver-instrumentation.log" 2>&1 &
@@ -707,7 +731,7 @@ jobs:
 
           READY=0
           for _ in $(seq 1 120); do
-            if bounded_logcat emulator-5556 -s E4Gate1:I \
+            if bounded_logcat ${E4_RECEIVER_SERIAL} -s E4Gate1:I \
                 | grep -F "ROLE_READY role=receiver nonce=$NONCE" >/dev/null; then READY=1; break; fi
             if ! kill -0 "$RECEIVER_TEST_PID" 2>/dev/null; then
               cat "$RUNNER_TEMP/e4-gate1-receiver-instrumentation.log"
@@ -718,21 +742,21 @@ jobs:
           if [[ "$READY" != "1" ]]; then
             echo "Receiver did not publish production-listener readiness."
             cat "$RUNNER_TEMP/e4-gate1-receiver-instrumentation.log"
-            bounded_logcat emulator-5556 -s E4Gate1:I
+            bounded_logcat ${E4_RECEIVER_SERIAL} -s E4Gate1:I
             stop_receiver_instrumentation
             exit 1
           fi
-          bounded_logcat emulator-5556 -s E4Gate1:I
+          bounded_logcat ${E4_RECEIVER_SERIAL} -s E4Gate1:I
           phase_end "success"
 
           # The production Service must not silently bring the duplicate cellular
           # interface back while acquiring its Wi-Fi listener lease.
-          for serial in emulator-5554 emulator-5556; do
+          for serial in ${E4_SENDER_SERIAL} ${E4_RECEIVER_SERIAL}; do
             link_state="$(timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell ip -o link show dev eth0 | tr -d '\r')"
             if grep -Eq '<[^>]*UP[,>]|state UP' <<< "$link_state"; then
               echo "FATAL_TOPOLOGY: $serial eth0 became UP during production role startup: $link_state" >&2
-              capture_network_state emulator-5554 "$SENDER_IP" "$RECEIVER_IP" "$RUNNER_TEMP/e4-gate1-sender-network-failure.txt"
-              capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-receiver-network-failure.txt"
+              capture_network_state ${E4_SENDER_SERIAL} "$SENDER_IP" "$RECEIVER_IP" "$RUNNER_TEMP/e4-gate1-sender-network-failure.txt"
+              capture_network_state ${E4_RECEIVER_SERIAL} "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-receiver-network-failure.txt"
               stop_receiver_instrumentation
               exit 1
             fi
@@ -741,8 +765,8 @@ jobs:
           # Four independent RETURN-only observers separate forward data delivery
           # from reverse ACK delivery. Each counter is attached to one exact guest
           # direction; RETURN preserves the existing Android firewall traversal.
-          for spec in "emulator-5554 E4_G1_S_OUT" "emulator-5556 E4_G1_R_IN" "emulator-5556 E4_G1_R_OUT" "emulator-5554 E4_G1_S_IN" \
-                      "emulator-5554 E4_G1_S_FRAG_OUT" "emulator-5556 E4_G1_R_FRAG_IN"; do
+          for spec in "${E4_SENDER_SERIAL} E4_G1_S_OUT" "${E4_RECEIVER_SERIAL} E4_G1_R_IN" "${E4_RECEIVER_SERIAL} E4_G1_R_OUT" "${E4_SENDER_SERIAL} E4_G1_S_IN" \
+                      "${E4_SENDER_SERIAL} E4_G1_S_FRAG_OUT" "${E4_RECEIVER_SERIAL} E4_G1_R_FRAG_IN"; do
             read -r serial chain <<< "$spec"
             timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell iptables -N "$chain" 2>/dev/null || true
             timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" shell iptables -F "$chain"
@@ -751,18 +775,18 @@ jobs:
           # RouteBinding may select either the primary 8888 socket or ACK ingress 8887.
           # Count both source ports so control traffic cannot masquerade as fragment delivery.
           for source_port in 8888 8887; do
-            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5554 shell iptables -I OUTPUT 1 -o wlan0 -p udp -s "$SENDER_IP" --sport "$source_port" -d "$RECEIVER_IP" --dport 8888 -j E4_G1_S_OUT
-            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell iptables -I INPUT 1 -i wlan0 -p udp -s "$SENDER_IP" --sport "$source_port" -d "$RECEIVER_IP" --dport 8888 -j E4_G1_R_IN
-            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell iptables -I OUTPUT 1 -o wlan0 -p udp -s "$RECEIVER_IP" --sport "$source_port" -d "$SENDER_IP" --dport 8887 -j E4_G1_R_OUT
-            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5554 shell iptables -I INPUT 1 -i wlan0 -p udp -s "$RECEIVER_IP" --sport "$source_port" -d "$SENDER_IP" --dport 8887 -j E4_G1_S_IN
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s ${E4_SENDER_SERIAL} shell iptables -I OUTPUT 1 -o wlan0 -p udp -s "$SENDER_IP" --sport "$source_port" -d "$RECEIVER_IP" --dport 8888 -j E4_G1_S_OUT
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s ${E4_RECEIVER_SERIAL} shell iptables -I INPUT 1 -i wlan0 -p udp -s "$SENDER_IP" --sport "$source_port" -d "$RECEIVER_IP" --dport 8888 -j E4_G1_R_IN
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s ${E4_RECEIVER_SERIAL} shell iptables -I OUTPUT 1 -o wlan0 -p udp -s "$RECEIVER_IP" --sport "$source_port" -d "$SENDER_IP" --dport 8887 -j E4_G1_R_OUT
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s ${E4_SENDER_SERIAL} shell iptables -I INPUT 1 -i wlan0 -p udp -s "$RECEIVER_IP" --sport "$source_port" -d "$SENDER_IP" --dport 8887 -j E4_G1_S_IN
           done
           # Each production fragment is 846 UDP payload bytes. For the IPv4
           # endpoint used by this test, the corresponding IP packet is 874 bytes
           # (20-byte IPv4 + 8-byte UDP + 846-byte payload). These two additional
           # RETURN-only counters isolate that exact packet size on forward egress
           # and receiver INPUT without changing firewall verdicts.
-          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5554 shell iptables -I OUTPUT 1 -o wlan0 -p udp -s "$SENDER_IP" --sport 8887 -d "$RECEIVER_IP" --dport 8888 -m length --length 874:874 -j E4_G1_S_FRAG_OUT
-          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5556 shell iptables -I INPUT 1 -i wlan0 -p udp -s "$SENDER_IP" --sport 8887 -d "$RECEIVER_IP" --dport 8888 -m length --length 874:874 -j E4_G1_R_FRAG_IN
+          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s ${E4_SENDER_SERIAL} shell iptables -I OUTPUT 1 -o wlan0 -p udp -s "$SENDER_IP" --sport 8887 -d "$RECEIVER_IP" --dport 8888 -m length --length 874:874 -j E4_G1_S_FRAG_OUT
+          timeout --signal=TERM --kill-after=3s 8 "$ADB" -s ${E4_RECEIVER_SERIAL} shell iptables -I INPUT 1 -i wlan0 -p udp -s "$SENDER_IP" --sport 8887 -d "$RECEIVER_IP" --dport 8888 -m length --length 874:874 -j E4_G1_R_FRAG_IN
 
           dump_traffic_counters() {
             local serial="$1" chain="$2"
@@ -771,12 +795,12 @@ jobs:
           }
           {
             echo "E4 Gate 1 four-direction RETURN-only UDP counter baseline; sender=$SENDER_IP:8887 receiver=$RECEIVER_IP:8888"
-            dump_traffic_counters emulator-5554 E4_G1_S_OUT
-            dump_traffic_counters emulator-5556 E4_G1_R_IN
-            dump_traffic_counters emulator-5554 E4_G1_S_FRAG_OUT
-            dump_traffic_counters emulator-5556 E4_G1_R_FRAG_IN
-            dump_traffic_counters emulator-5556 E4_G1_R_OUT
-            dump_traffic_counters emulator-5554 E4_G1_S_IN
+            dump_traffic_counters ${E4_SENDER_SERIAL} E4_G1_S_OUT
+            dump_traffic_counters ${E4_RECEIVER_SERIAL} E4_G1_R_IN
+            dump_traffic_counters ${E4_SENDER_SERIAL} E4_G1_S_FRAG_OUT
+            dump_traffic_counters ${E4_RECEIVER_SERIAL} E4_G1_R_FRAG_IN
+            dump_traffic_counters ${E4_RECEIVER_SERIAL} E4_G1_R_OUT
+            dump_traffic_counters ${E4_SENDER_SERIAL} E4_G1_S_IN
           } > "$RUNNER_TEMP/e4-gate1-traffic-baseline-network.txt" 2>&1
 
           TRAFFIC_POLL_PID=""
@@ -790,12 +814,12 @@ jobs:
           (
             for sample in $(seq 1 180); do
               echo "===== sample=$sample utc=$(date -u +%Y-%m-%dT%H:%M:%SZ) ====="
-              dump_traffic_counters emulator-5554 E4_G1_S_OUT
-              dump_traffic_counters emulator-5556 E4_G1_R_IN
-              dump_traffic_counters emulator-5554 E4_G1_S_FRAG_OUT
-              dump_traffic_counters emulator-5556 E4_G1_R_FRAG_IN
-              dump_traffic_counters emulator-5556 E4_G1_R_OUT
-              dump_traffic_counters emulator-5554 E4_G1_S_IN
+              dump_traffic_counters ${E4_SENDER_SERIAL} E4_G1_S_OUT
+              dump_traffic_counters ${E4_RECEIVER_SERIAL} E4_G1_R_IN
+              dump_traffic_counters ${E4_SENDER_SERIAL} E4_G1_S_FRAG_OUT
+              dump_traffic_counters ${E4_RECEIVER_SERIAL} E4_G1_R_FRAG_IN
+              dump_traffic_counters ${E4_RECEIVER_SERIAL} E4_G1_R_OUT
+              dump_traffic_counters ${E4_SENDER_SERIAL} E4_G1_S_IN
               sleep 1
             done
           ) > "$RUNNER_TEMP/e4-gate1-traffic-live-network.txt" 2>&1 &
@@ -806,7 +830,7 @@ jobs:
           # adb shell command itself exits zero. Preserve the real process status,
           # then independently validate the instrumentation result markers.
           set +e
-          timeout --signal=TERM --kill-after=5s 300 "$ADB" -s emulator-5554 shell am instrument -w -r \
+          timeout --signal=TERM --kill-after=5s 300 "$ADB" -s ${E4_SENDER_SERIAL} shell am instrument -w -r \
             -e class "$TEST_CLASS" -e e4Role sender -e e4Nonce "$NONCE" \
             -e e4OwnIp "$SENDER_IP" -e e4PeerIp "$RECEIVER_IP" "$PACKAGE" \
             | tee "$RUNNER_TEMP/e4-gate1-sender-instrumentation.log"
@@ -821,12 +845,12 @@ jobs:
           if [[ "$SENDER_INSTRUMENTATION_PASS" != "1" ]]; then
             stop_traffic_counter_poll
             echo "Sender instrumentation failed (adb_status=$SENDER_INSTRUMENTATION_STATUS); capturing failure-time evidence before remote teardown."
-            bounded_logcat emulator-5554 -s E4Gate1:I
-            bounded_logcat emulator-5554 -s TrackingService:D LanChat*:D
-            bounded_logcat emulator-5556 -s E4Gate1:I
-            bounded_logcat emulator-5556 -s TrackingService:D LanChat*:D
-            capture_network_state emulator-5554 "$SENDER_IP" "$RECEIVER_IP" "$RUNNER_TEMP/e4-gate1-sender-network-failure.txt"
-            capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-receiver-network-failure.txt"
+            bounded_logcat ${E4_SENDER_SERIAL} -s E4Gate1:I
+            bounded_logcat ${E4_SENDER_SERIAL} -s TrackingService:D LanChat*:D
+            bounded_logcat ${E4_RECEIVER_SERIAL} -s E4Gate1:I
+            bounded_logcat ${E4_RECEIVER_SERIAL} -s TrackingService:D LanChat*:D
+            capture_network_state ${E4_SENDER_SERIAL} "$SENDER_IP" "$RECEIVER_IP" "$RUNNER_TEMP/e4-gate1-sender-network-failure.txt"
+            capture_network_state ${E4_RECEIVER_SERIAL} "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-receiver-network-failure.txt"
             cat "$RUNNER_TEMP/e4-gate1-receiver-instrumentation.log"
             echo "Stopping remote receiver role only after diagnostics are preserved."
             stop_receiver_instrumentation
@@ -848,12 +872,12 @@ jobs:
           fi
           if [[ "$RECEIVER_INSTRUMENTATION_PASS" != "1" ]]; then
             echo "Receiver instrumentation failed (adb_status=$RECEIVER_INSTRUMENTATION_STATUS); capturing live socket ownership before remote teardown."
-            capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-receiver-network-failure.txt"
-            capture_network_state emulator-5554 "$SENDER_IP" "$RECEIVER_IP" "$RUNNER_TEMP/e4-gate1-sender-network-failure.txt"
+            capture_network_state ${E4_RECEIVER_SERIAL} "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-receiver-network-failure.txt"
+            capture_network_state ${E4_SENDER_SERIAL} "$SENDER_IP" "$RECEIVER_IP" "$RUNNER_TEMP/e4-gate1-sender-network-failure.txt"
             stop_receiver_instrumentation
             cat "$RUNNER_TEMP/e4-gate1-receiver-instrumentation.log"
-            bounded_logcat emulator-5556 -s E4Gate1:I
-            bounded_logcat emulator-5556 -s TrackingService:D LanChat*:D
+            bounded_logcat ${E4_RECEIVER_SERIAL} -s E4Gate1:I
+            bounded_logcat ${E4_RECEIVER_SERIAL} -s TrackingService:D LanChat*:D
             exit 1
           fi
           RECEIVER_TEST_PID=""
@@ -861,8 +885,8 @@ jobs:
           RECEIVER_ROLE_START_NS=""
           RECEIVER_ROLE_START_UTC=""
           phase_end "success"
-          bounded_logcat emulator-5554 -s E4Gate1:I
-          bounded_logcat emulator-5556 -s E4Gate1:I
+          bounded_logcat ${E4_SENDER_SERIAL} -s E4Gate1:I
+          bounded_logcat ${E4_RECEIVER_SERIAL} -s E4Gate1:I
           record_scenario "g1-production-delivery" "passed" "production TrackingService long-message delivery scenario completed"
           else
             record_scenario "g1-production-delivery" "skipped" "profile=$E4_PROFILE does not select delivery"
@@ -872,10 +896,10 @@ jobs:
           phase_start "avd_n1_wifi_loss_and_recovery"
           # AVD-N1 runs after Gate 1 delivery on the same isolated dual-AVD Wi-Fi
           # topology. It toggles only the receiver guest while the sender stays online.
-          capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-network-switch-before.txt"
-          "$ADB" -s emulator-5556 logcat -c
+          capture_network_state ${E4_RECEIVER_SERIAL} "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-network-switch-before.txt"
+          "$ADB" -s ${E4_RECEIVER_SERIAL} logcat -c
           set +e
-          timeout --signal=TERM --kill-after=5s 240 "$ADB" -s emulator-5556 shell am instrument -w -r \
+          timeout --signal=TERM --kill-after=5s 240 "$ADB" -s ${E4_RECEIVER_SERIAL} shell am instrument -w -r \
             -e class "com.example.devicefinder.E4NetworkSwitchIntegrationTest#wifiLossAndRecoveryAdvanceProductionNetworkAndPathLifecycle" \
             -e e4PeerIp "$SENDER_IP" "$PACKAGE" \
             | tee "$RUNNER_TEMP/e4-gate1-network-switch-instrumentation.log"
@@ -885,15 +909,15 @@ jobs:
              ! grep -Fq "OK (1 test)" "$RUNNER_TEMP/e4-gate1-network-switch-instrumentation.log" || \
              grep -Fq "FAILURES!!!" "$RUNNER_TEMP/e4-gate1-network-switch-instrumentation.log"; then
             echo "AVD-N1 production Wi-Fi loss/recovery integration test failed."
-            bounded_logcat emulator-5556 -s E4NetworkSwitch:I TrackingService:D LanChat*:D \
+            bounded_logcat ${E4_RECEIVER_SERIAL} -s E4NetworkSwitch:I TrackingService:D LanChat*:D \
               > "$RUNNER_TEMP/e4-gate1-network-switch-logcat.txt" || true
-            capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-network-switch-failure.txt"
+            capture_network_state ${E4_RECEIVER_SERIAL} "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-network-switch-failure.txt"
             cat "$RUNNER_TEMP/e4-gate1-network-switch-logcat.txt" || true
             exit 1
           fi
-          bounded_logcat emulator-5556 -s E4NetworkSwitch:I TrackingService:D LanChat*:D \
+          bounded_logcat ${E4_RECEIVER_SERIAL} -s E4NetworkSwitch:I TrackingService:D LanChat*:D \
             > "$RUNNER_TEMP/e4-gate1-network-switch-logcat.txt" || true
-          capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-network-switch-after.txt"
+          capture_network_state ${E4_RECEIVER_SERIAL} "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-network-switch-after.txt"
           phase_end "success"
           record_scenario "n1-wifi-recovery" "passed" "production Wi-Fi loss and recovery scenario completed"
 
@@ -901,10 +925,10 @@ jobs:
           # AVD-N2: three real Wi-Fi Network replacement epochs. Each enable
           # emits a framework callback burst; assert stable Path/Listener state
           # after those callbacks and maintenance work have drained.
-          capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-network-storm-before.txt"
-          "$ADB" -s emulator-5556 logcat -c
+          capture_network_state ${E4_RECEIVER_SERIAL} "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-network-storm-before.txt"
+          "$ADB" -s ${E4_RECEIVER_SERIAL} logcat -c
           set +e
-          timeout --signal=TERM --kill-after=5s 360 "$ADB" -s emulator-5556 shell am instrument -w -r \
+          timeout --signal=TERM --kill-after=5s 360 "$ADB" -s ${E4_RECEIVER_SERIAL} shell am instrument -w -r \
             -e class "com.example.devicefinder.E4NetworkSwitchIntegrationTest#wifiCallbackBurstsKeepListenerStateBounded" \
             -e e4PeerIp "$SENDER_IP" "$PACKAGE" \
             | tee "$RUNNER_TEMP/e4-gate1-network-storm-instrumentation.log"
@@ -914,15 +938,15 @@ jobs:
              ! grep -Fq "OK (1 test)" "$RUNNER_TEMP/e4-gate1-network-storm-instrumentation.log" || \
              grep -Fq "FAILURES!!!" "$RUNNER_TEMP/e4-gate1-network-storm-instrumentation.log"; then
             echo "AVD-N2 real NetworkCallback burst/Listener stability test failed."
-            bounded_logcat emulator-5556 -s E4NetworkSwitch:I TrackingService:D LanChat*:D \
+            bounded_logcat ${E4_RECEIVER_SERIAL} -s E4NetworkSwitch:I TrackingService:D LanChat*:D \
               > "$RUNNER_TEMP/e4-gate1-network-storm-logcat.txt" || true
-            capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-network-storm-failure.txt"
+            capture_network_state ${E4_RECEIVER_SERIAL} "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-network-storm-failure.txt"
             cat "$RUNNER_TEMP/e4-gate1-network-storm-logcat.txt" || true
             exit 1
           fi
-          bounded_logcat emulator-5556 -s E4NetworkSwitch:I TrackingService:D LanChat*:D \
+          bounded_logcat ${E4_RECEIVER_SERIAL} -s E4NetworkSwitch:I TrackingService:D LanChat*:D \
             > "$RUNNER_TEMP/e4-gate1-network-storm-logcat.txt" || true
-          capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-network-storm-after.txt"
+          capture_network_state ${E4_RECEIVER_SERIAL} "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate1-network-storm-after.txt"
           phase_end "success"
           record_scenario "n2-callback-burst" "passed" "bounded listener state under repeated NetworkCallback bursts"
           else
@@ -937,7 +961,7 @@ jobs:
           G2_TRANSFER_ID="e4g2-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           G2_TEST_CLASS="com.example.devicefinder.E4DualAvdFileTransferTest#fileTransferDiscoveryPairingTcpRestartAndChatIsolationAcrossIndependentAvds"
 
-          setsid timeout --signal=TERM --kill-after=5s 600 "$ADB" -s emulator-5556 shell am instrument -w -r \
+          setsid timeout --signal=TERM --kill-after=5s 600 "$ADB" -s ${E4_RECEIVER_SERIAL} shell am instrument -w -r \
             -e class "$G2_TEST_CLASS" -e e4Role receiver -e e4Nonce "$G2_NONCE" \
             -e e4TransferId "$G2_TRANSFER_ID" -e e4OwnIp "$RECEIVER_IP" \
             -e e4PeerIp "$SENDER_IP" "$PACKAGE" \
@@ -946,7 +970,7 @@ jobs:
 
           G2_READY=0
           for _ in $(seq 1 120); do
-            if bounded_logcat emulator-5556 -s E4Gate2:I \
+            if bounded_logcat ${E4_RECEIVER_SERIAL} -s E4Gate2:I \
                 | grep -F "ROLE_READY role=receiver nonce=$G2_NONCE" >/dev/null; then
               G2_READY=1
               break
@@ -960,13 +984,13 @@ jobs:
           if [[ "$G2_READY" != "1" ]]; then
             echo "Gate 2 receiver did not publish File Transfer resource readiness."
             cat "$RUNNER_TEMP/e4-gate2-receiver-instrumentation.log"
-            bounded_logcat emulator-5556 -s E4Gate2:I TrackingService:D LanTransfer*:D
+            bounded_logcat ${E4_RECEIVER_SERIAL} -s E4Gate2:I TrackingService:D LanTransfer*:D
             stop_receiver_instrumentation
             exit 1
           fi
 
           set +e
-          timeout --signal=TERM --kill-after=5s 600 "$ADB" -s emulator-5554 shell am instrument -w -r \
+          timeout --signal=TERM --kill-after=5s 600 "$ADB" -s ${E4_SENDER_SERIAL} shell am instrument -w -r \
             -e class "$G2_TEST_CLASS" -e e4Role sender -e e4Nonce "$G2_NONCE" \
             -e e4TransferId "$G2_TRANSFER_ID" -e e4OwnIp "$SENDER_IP" \
             -e e4PeerIp "$RECEIVER_IP" "$PACKAGE" \
@@ -977,12 +1001,12 @@ jobs:
              ! grep -Fq "OK (1 test)" "$RUNNER_TEMP/e4-gate2-sender-instrumentation.log" || \
              grep -Fq "FAILURES!!!" "$RUNNER_TEMP/e4-gate2-sender-instrumentation.log"; then
             echo "Gate 2 sender File Transfer E2E failed."
-            bounded_logcat emulator-5554 -s E4Gate2:I TrackingService:D LanTransfer*:D \
+            bounded_logcat ${E4_SENDER_SERIAL} -s E4Gate2:I TrackingService:D LanTransfer*:D \
               > "$RUNNER_TEMP/e4-gate2-sender-logcat.txt" || true
-            bounded_logcat emulator-5556 -s E4Gate2:I TrackingService:D LanTransfer*:D \
+            bounded_logcat ${E4_RECEIVER_SERIAL} -s E4Gate2:I TrackingService:D LanTransfer*:D \
               > "$RUNNER_TEMP/e4-gate2-receiver-logcat.txt" || true
-            capture_network_state emulator-5554 "$SENDER_IP" "$RECEIVER_IP" "$RUNNER_TEMP/e4-gate2-sender-network-failure.txt"
-            capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate2-receiver-network-failure.txt"
+            capture_network_state ${E4_SENDER_SERIAL} "$SENDER_IP" "$RECEIVER_IP" "$RUNNER_TEMP/e4-gate2-sender-network-failure.txt"
+            capture_network_state ${E4_RECEIVER_SERIAL} "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate2-receiver-network-failure.txt"
             cat "$RUNNER_TEMP/e4-gate2-sender-logcat.txt" || true
             cat "$RUNNER_TEMP/e4-gate2-receiver-logcat.txt" || true
             cat "$RUNNER_TEMP/e4-gate2-receiver-instrumentation.log"
@@ -999,15 +1023,15 @@ jobs:
              ! grep -Fq "OK (1 test)" "$RUNNER_TEMP/e4-gate2-receiver-instrumentation.log" || \
              grep -Fq "FAILURES!!!" "$RUNNER_TEMP/e4-gate2-receiver-instrumentation.log"; then
             echo "Gate 2 receiver File Transfer E2E failed."
-            bounded_logcat emulator-5556 -s E4Gate2:I TrackingService:D LanTransfer*:D \
+            bounded_logcat ${E4_RECEIVER_SERIAL} -s E4Gate2:I TrackingService:D LanTransfer*:D \
               > "$RUNNER_TEMP/e4-gate2-receiver-logcat.txt" || true
-            capture_network_state emulator-5556 "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate2-receiver-network-failure.txt"
+            capture_network_state ${E4_RECEIVER_SERIAL} "$RECEIVER_IP" "$SENDER_IP" "$RUNNER_TEMP/e4-gate2-receiver-network-failure.txt"
             cat "$RUNNER_TEMP/e4-gate2-receiver-logcat.txt" || true
             cat "$RUNNER_TEMP/e4-gate2-receiver-instrumentation.log"
             exit 1
           fi
-          bounded_logcat emulator-5554 -s E4Gate2:I > "$RUNNER_TEMP/e4-gate2-sender-logcat.txt" || true
-          bounded_logcat emulator-5556 -s E4Gate2:I > "$RUNNER_TEMP/e4-gate2-receiver-logcat.txt" || true
+          bounded_logcat ${E4_SENDER_SERIAL} -s E4Gate2:I > "$RUNNER_TEMP/e4-gate2-sender-logcat.txt" || true
+          bounded_logcat ${E4_RECEIVER_SERIAL} -s E4Gate2:I > "$RUNNER_TEMP/e4-gate2-receiver-logcat.txt" || true
           phase_end "success"
           record_scenario "g2-production-file-transfer" "passed" "independent discovery, authenticated pairing, TCP chunks, receiver process restart recovery, resource teardown and Chat-after-OFF completed"
           else
