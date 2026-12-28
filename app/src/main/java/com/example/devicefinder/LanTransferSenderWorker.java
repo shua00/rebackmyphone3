@@ -19,6 +19,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class LanTransferSenderWorker implements Runnable {
     public interface NetworkProvider {
         Network currentWifiNetwork() throws IOException;
+        /** One immutable path observation for a single Offer or TCP-session attempt. */
+        default NetworkSnapshot currentNetworkSnapshot() throws IOException {
+            List<LanNetworkPath> paths = currentLanNetworkPaths();
+            NetworkSnapshot snapshot = new NetworkSnapshot(paths);
+            if (snapshot.wifiNetwork() == null && snapshot.paths().isEmpty())
+                return new NetworkSnapshot(paths, currentWifiNetwork());
+            return snapshot;
+        }
         /** Complete immutable production path; null is retained only for legacy protocol tests. */
         default LanNetworkPath currentLanNetworkPath() throws IOException { return null; }
         /** All currently usable paths; legacy providers remain single-path by default. */
@@ -28,6 +36,36 @@ public final class LanTransferSenderWorker implements Runnable {
                     : java.util.Collections.singletonList(path);
         }
     }
+    /** One immutable topology observation consumed by one Worker network attempt. */
+    public static final class NetworkSnapshot {
+        private final List<LanNetworkPath> paths;
+        private final Network wifiNetwork;
+
+        public NetworkSnapshot(List<LanNetworkPath> paths) {
+            this(paths, null);
+        }
+
+        public NetworkSnapshot(List<LanNetworkPath> paths, Network fallbackWifiNetwork) {
+            List<LanNetworkPath> copy = paths == null
+                    ? java.util.Collections.<LanNetworkPath>emptyList()
+                    : new java.util.ArrayList<>(paths);
+            this.paths = java.util.Collections.unmodifiableList(copy);
+            Network selected = null;
+            for (LanNetworkPath path : copy) {
+                if (path != null && path.network != null) {
+                    selected = path.network;
+                    break;
+                }
+            }
+            this.wifiNetwork = selected == null && copy.isEmpty()
+                    ? fallbackWifiNetwork : selected;
+        }
+
+        public List<LanNetworkPath> paths() { return paths; }
+        public Network wifiNetwork() { return wifiNetwork; }
+        public LanNetworkPath firstPath() { return paths.isEmpty() ? null : paths.get(0); }
+    }
+
     public interface Listener {
         void onState(String state);
         void onProgress(int sentInBatch, int batchSize);
@@ -136,7 +174,8 @@ public final class LanTransferSenderWorker implements Runnable {
     }
 
     private LanNetworkPath pathFor(Endpoint endpoint, List<LanNetworkPath> paths) throws IOException {
-        if (endpoint.networkFingerprint == null) return networks.currentLanNetworkPath();
+        if (endpoint.networkFingerprint == null)
+            return paths == null || paths.isEmpty() ? null : paths.get(0);
         for (LanNetworkPath path : paths)
             if (endpoint.networkFingerprint.equals(path.diagnosticFingerprint())) return path;
         throw new IOException("Discovered endpoint path is no longer active");
@@ -144,14 +183,15 @@ public final class LanTransferSenderWorker implements Runnable {
 
     private JSONObject sendOfferAcrossCurrentPaths() throws IOException, GeneralSecurityException {
         Exception last = null;
-        List<LanNetworkPath> paths = networks.currentLanNetworkPaths();
+        NetworkSnapshot networkSnapshot = networks.currentNetworkSnapshot();
+        List<LanNetworkPath> paths = networkSnapshot.paths();
         for (Endpoint endpoint : currentEndpoints()) {
             try {
                 LanNetworkPath path = pathFor(endpoint, paths);
                 if (path != null) return LanTransferTcpClient.sendOffer(path, endpoint.host, endpoint.port,
                         source, offer, localPeerId, offer.targetPeerId, requirePeerSecret(),
                         chunkSizeBytes, 1024 * 1024, (int) CONNECT_TIMEOUT_MS);
-                Network network = networks.currentWifiNetwork();
+                Network network = networkSnapshot.wifiNetwork();
                 if (network == null) throw new IOException("No selected Wi-Fi LAN network");
                 return LanTransferTcpClient.sendOffer(network, endpoint.host, endpoint.port,
                         source, offer, localPeerId, offer.targetPeerId, requirePeerSecret(),
@@ -164,7 +204,8 @@ public final class LanTransferSenderWorker implements Runnable {
 
     private List<Integer> connectAndSendAcrossCurrentPaths() throws IOException, GeneralSecurityException {
         Exception last = null;
-        List<LanNetworkPath> paths = networks.currentLanNetworkPaths();
+        NetworkSnapshot networkSnapshot = networks.currentNetworkSnapshot();
+        List<LanNetworkPath> paths = networkSnapshot.paths();
         for (Endpoint endpoint : currentEndpoints()) {
             try {
                 LanNetworkPath path = pathFor(endpoint, paths);
@@ -175,7 +216,7 @@ public final class LanTransferSenderWorker implements Runnable {
                         source, offer, localPeerId, offer.targetPeerId, requirePeerSecret(),
                         chunkSizeBytes, LanTransferTcpClient.DEFAULT_CHUNKS_PER_SESSION,
                         1024 * 1024, (int) CONNECT_TIMEOUT_MS, progress);
-                Network network = networks.currentWifiNetwork();
+                Network network = networkSnapshot.wifiNetwork();
                 if (network == null) throw new IOException("No selected Wi-Fi LAN network");
                 return LanTransferTcpClient.connectAndSend(network, endpoint.host, endpoint.port,
                         source, offer, localPeerId, offer.targetPeerId, requirePeerSecret(),

@@ -1,5 +1,6 @@
 package com.example.devicefinder;
 
+import android.net.ConnectivityManager;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
@@ -44,9 +45,31 @@ public final class LanPathReconcileSnapshot {
         this.ambiguousWifiSelection = ambiguousWifiSelection;
     }
 
+    /** Android adapter shared by TrackingService and the foreground sender. */
+    public static LanPathReconcileSnapshot capture(ConnectivityManager manager, int sdkInt)
+            throws IOException {
+        if (manager == null) throw new IOException("ConnectivityManager unavailable");
+        return capture(new NetworkReader() {
+            @Override public int sdkInt() { return sdkInt; }
+            @Override public Network[] allNetworks() { return manager.getAllNetworks(); }
+            @Override public Network activeNetwork() {
+                return sdkInt >= 23 ? manager.getActiveNetwork() : null;
+            }
+            @Override public NetworkCapabilities capabilities(Network network) {
+                return manager.getNetworkCapabilities(network);
+            }
+            @Override public LinkProperties linkProperties(Network network) {
+                return manager.getLinkProperties(network);
+            }
+            @Override public List<LanNetworkPath> localInterfaceCandidates() throws Exception {
+                return LanNetworkPath.enumerateLocalInterfaceCandidates();
+            }
+        });
+    }
+
     public static LanPathReconcileSnapshot capture(NetworkReader reader) throws IOException {
         if (reader == null) throw new IOException("Network reader unavailable");
-        if (reader.sdkInt() < 23) throw new IOException("LAN Network binding requires API 23+");
+        if (reader.sdkInt() < 21) throw new IOException("LAN Network binding requires API 21+");
 
         try {
             Network[] networks = reader.allNetworks();
@@ -108,7 +131,9 @@ public final class LanPathReconcileSnapshot {
             if (incomplete)
                 throw new IOException("Incomplete Network topology; refusing partial LAN Path Set");
 
-            Network active = reader.activeNetwork();
+            // ConnectivityManager.getActiveNetwork() is API 23+. On API 21/22, only
+            // a single observed Wi-Fi Network is eligible for deterministic selection.
+            Network active = reader.sdkInt() >= 23 ? reader.activeNetwork() : null;
             Network preferred = null;
             boolean ambiguous = false;
             if (!wifiNetworks.isEmpty()) {

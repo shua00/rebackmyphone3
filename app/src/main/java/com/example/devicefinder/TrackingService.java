@@ -2989,21 +2989,7 @@ public class TrackingService extends Service implements LocationListener {
      */
     private LanPathReconcileSnapshot captureLanPathReconcileSnapshot(ConnectivityManager cm)
             throws java.io.IOException {
-        if (cm == null) throw new java.io.IOException("ConnectivityManager unavailable");
-        return LanPathReconcileSnapshot.capture(new LanPathReconcileSnapshot.NetworkReader() {
-            @Override public int sdkInt() { return Build.VERSION.SDK_INT; }
-            @Override public Network[] allNetworks() { return cm.getAllNetworks(); }
-            @Override public Network activeNetwork() { return cm.getActiveNetwork(); }
-            @Override public NetworkCapabilities capabilities(Network network) {
-                return cm.getNetworkCapabilities(network);
-            }
-            @Override public LinkProperties linkProperties(Network network) {
-                return cm.getLinkProperties(network);
-            }
-            @Override public List<LanNetworkPath> localInterfaceCandidates() throws Exception {
-                return LanNetworkPath.enumerateLocalInterfaceCandidates();
-            }
-        });
+        return LanPathReconcileSnapshot.capture(cm, Build.VERSION.SDK_INT);
     }
 
     private LanPathSet currentLanPathSet(ConnectivityManager cm) throws java.io.IOException {

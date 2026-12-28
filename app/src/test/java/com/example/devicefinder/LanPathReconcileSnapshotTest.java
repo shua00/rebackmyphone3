@@ -30,6 +30,7 @@ public class LanPathReconcileSnapshotTest {
         final Map<Network, NetworkCapabilities> capabilities = new HashMap<>();
         final Map<Network, LinkProperties> links = new HashMap<>();
         final List<LanNetworkPath> localCandidates;
+        int sdk = 34;
         int allNetworksCalls;
         int activeCalls;
         int capabilitiesCalls;
@@ -44,7 +45,7 @@ public class LanPathReconcileSnapshotTest {
             this.localCandidates = localCandidates;
         }
 
-        @Override public int sdkInt() { return 34; }
+        @Override public int sdkInt() { return sdk; }
         @Override public Network[] allNetworks() {
             allNetworksCalls++;
             return allNetworksCalls == 1 ? firstNetworks : laterNetworks;
@@ -142,6 +143,55 @@ public class LanPathReconcileSnapshotTest {
             for (LanNetworkPath transferPath : transfer.paths()) shared |= path == transferPath;
             assertTrue("Chat and Transfer must consume the same immutable path objects", shared);
         }
+    }
+
+    @Test public void api21SingleWifiUsesUniqueObservedNetworkWithoutCallingActiveNetwork()
+            throws Exception {
+        Network wifi = ShadowNetwork.newInstance(3501);
+        FakeReader reader = new FakeReader(new Network[] { wifi }, new Network[0], null,
+                Collections.<LanNetworkPath>emptyList());
+        reader.sdk = 21;
+        reader.capabilities.put(wifi, caps(NetworkCapabilities.TRANSPORT_WIFI));
+        reader.links.put(wifi, links("wlan0", "192.168.50.2"));
+        LanPathReconcileSnapshot snapshot = LanPathReconcileSnapshot.capture(reader);
+        assertEquals(1, snapshot.pathSet().size());
+        assertSame(wifi, snapshot.preferredWifiNetwork());
+        assertFalse(snapshot.hasAmbiguousWifiSelection());
+        assertEquals(0, reader.activeCalls);
+        assertEquals(1, reader.allNetworksCalls);
+        assertEquals(1, reader.localCandidatesCalls);
+    }
+
+    @Test public void api22MultipleWifiNetworksRemainAmbiguousWithoutGuessing()
+            throws Exception {
+        Network first = ShadowNetwork.newInstance(3601);
+        Network second = ShadowNetwork.newInstance(3602);
+        FakeReader reader = new FakeReader(new Network[] { first, second }, new Network[0], null,
+                Collections.<LanNetworkPath>emptyList());
+        reader.sdk = 22;
+        reader.capabilities.put(first, caps(NetworkCapabilities.TRANSPORT_WIFI));
+        reader.capabilities.put(second, caps(NetworkCapabilities.TRANSPORT_WIFI));
+        reader.links.put(first, links("wlan0", "192.168.51.2"));
+        reader.links.put(second, links("wlan1", "192.168.52.2"));
+        LanPathReconcileSnapshot snapshot = LanPathReconcileSnapshot.capture(reader);
+        assertEquals(2, snapshot.pathSet().size());
+        assertTrue(snapshot.hasAmbiguousWifiSelection());
+        assertNull(snapshot.preferredWifiNetwork());
+        assertEquals("UNAVAILABLE", snapshot.wifiFingerprint());
+        assertEquals(0, reader.activeCalls);
+    }
+
+    @Test public void api20IsRejectedBeforeAnyNetworkRead() throws Exception {
+        FakeReader reader = new FakeReader(new Network[0], new Network[0], null,
+                Collections.<LanNetworkPath>emptyList());
+        reader.sdk = 20;
+        try {
+            LanPathReconcileSnapshot.capture(reader);
+            fail("API below 21 cannot provide the complete Network observation contract");
+        } catch (java.io.IOException expected) {
+            assertTrue(expected.getMessage().contains("API 21+"));
+        }
+        assertEquals(0, reader.allNetworksCalls);
     }
 
     @Test public void apOnlySnapshotIsCompleteAndDoesNotInventWifiFingerprint() throws Exception {

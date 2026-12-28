@@ -34,6 +34,7 @@ final class E4FileTransferProbeHarness {
     private volatile Thread workerThread;
     private volatile String workerState = "not_started";
     private volatile int workerProgress;
+    private volatile int workerNetworkSnapshotCaptures;
     private volatile List<LanNetworkPath> latestPaths = java.util.Collections.emptyList();
     private File sourceFile;
     private LanTransferStore senderStore;
@@ -211,16 +212,18 @@ final class E4FileTransferProbeHarness {
         latestPaths = initialPaths;
         LanTransferSenderWorker.NetworkProvider networks = new LanTransferSenderWorker.NetworkProvider() {
             @Override public Network currentWifiNetwork() throws IOException {
-                List<LanNetworkPath> paths = latestPaths.isEmpty() ? currentPaths() : latestPaths;
-                for (LanNetworkPath path : paths) if (path.network != null) return path.network;
-                return null;
+                throw new IOException("Worker must use the single per-attempt NetworkSnapshot");
             }
             @Override public LanNetworkPath currentLanNetworkPath() throws IOException {
-                List<LanNetworkPath> paths = latestPaths.isEmpty() ? currentPaths() : latestPaths;
-                return paths.isEmpty() ? null : paths.get(0);
+                throw new IOException("Worker must use the single per-attempt NetworkSnapshot");
             }
             @Override public List<LanNetworkPath> currentLanNetworkPaths() throws IOException {
-                return currentPaths();
+                throw new IOException("Worker must use the single per-attempt NetworkSnapshot");
+            }
+            @Override public LanTransferSenderWorker.NetworkSnapshot currentNetworkSnapshot()
+                    throws IOException {
+                workerNetworkSnapshotCaptures++;
+                return new LanTransferSenderWorker.NetworkSnapshot(currentPaths());
             }
         };
         LanTransferSenderWorker.EndpointProvider endpoints = new LanTransferSenderWorker.EndpointProvider() {
@@ -268,12 +271,14 @@ final class E4FileTransferProbeHarness {
         result.putInt("chunkSizeBytes", CHUNK_SIZE);
         result.putInt("expectedChunks", (int) ((SOURCE_SIZE + CHUNK_SIZE - 1) / CHUNK_SIZE));
         result.putInt("initialPathCount", initialPaths.size());
+        result.putInt("workerNetworkSnapshotCaptures", workerNetworkSnapshotCaptures);
     }
 
     private void workerStatus(Bundle result) {
         result.putString("workerState", workerState);
         result.putString("workerError", worker == null ? "" : worker.lastFailureDiagnostic());
         result.putInt("workerProgress", workerProgress);
+        result.putInt("workerNetworkSnapshotCaptures", workerNetworkSnapshotCaptures);
         result.putBoolean("workerAlive", workerThread != null && workerThread.isAlive());
         result.putBoolean("sourceExists", sourceFile != null && sourceFile.isFile());
         result.putLong("sourceLength", sourceFile != null && sourceFile.isFile()
@@ -308,6 +313,7 @@ final class E4FileTransferProbeHarness {
         result.putString("workerState", workerState);
         result.putString("workerError", worker == null ? "" : worker.lastFailureDiagnostic());
         result.putInt("workerProgress", workerProgress);
+        result.putInt("workerNetworkSnapshotCaptures", workerNetworkSnapshotCaptures);
         result.putBoolean("workerAlive", workerThread != null && workerThread.isAlive());
         result.putBoolean("sourceExists", sourceFile != null && sourceFile.isFile());
         result.putLong("sourceLength", sourceFile != null && sourceFile.isFile() ? sourceFile.length() : -1L);

@@ -138,6 +138,8 @@ public final class E4DualAvdFileTransferTest {
         Bundle workerProgress = waitForWorkerProgress(sender, 8, 90L);
         assertTrue(workerProgress.getBoolean("sourceExists"));
         assertEquals(4L * 1024L * 1024L, workerProgress.getLong("sourceLength"));
+        assertTrue("Gate 2 Worker must obtain its network state through the per-attempt snapshot API",
+                workerProgress.getInt("workerNetworkSnapshotCaptures") > 0);
         Bundle completed = waitForTransferState(sender, transferId, "completed",
                 TRANSFER_TIMEOUT_SECONDS);
         assertEquals("sender durable ledger must mark the outgoing task completed",
@@ -146,7 +148,8 @@ public final class E4DualAvdFileTransferTest {
         assertEquals("worker must terminate after remote durable completion",
                 "completed", completed.getString("workerState"));
         Log.i(TAG, "SENDER_TRANSFER_COMPLETED id=" + transferId
-                + " workerProgress=" + completed.getInt("workerProgress"));
+                + " workerProgress=" + completed.getInt("workerProgress")
+                + " networkSnapshots=" + workerProgress.getInt("workerNetworkSnapshotCaptures"));
 
         Bundle disabled = request(sender, E4FileTransferProbeHarness.FEATURE_OFF, null);
         assertTrue(disabled.getString("error", ""), disabled.getBoolean("ok"));

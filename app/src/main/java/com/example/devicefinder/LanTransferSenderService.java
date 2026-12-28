@@ -9,16 +9,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.Network;
-import android.net.NetworkCapabilities;
-import android.net.LinkProperties;
-import android.net.LinkAddress;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.Handler;
 import android.os.Looper;
 import org.json.JSONObject;
 import java.io.File;
-import java.net.Inet4Address;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -178,16 +174,15 @@ public final class LanTransferSenderService extends Service {
             store=new LanTransferStore(this);
             LanTransferSenderWorker.NetworkProvider pathProvider = new LanTransferSenderWorker.NetworkProvider() {
                 @Override public Network currentWifiNetwork() throws java.io.IOException {
-                    for (LanNetworkPath path : currentLanNetworkPaths())
-                        if (path.network != null) return path.network;
-                    return null;
+                    return currentNetworkSnapshot().wifiNetwork();
                 }
-                @Override public LanNetworkPath currentLanNetworkPath() throws java.io.IOException {
-                    List<LanNetworkPath> paths = currentLanNetworkPaths();
-                    return paths.isEmpty() ? null : paths.get(0);
-                }
-                @Override public List<LanNetworkPath> currentLanNetworkPaths() throws java.io.IOException {
-                    return LanTransferSenderService.this.currentLanNetworkPaths();
+                @Override public LanTransferSenderWorker.NetworkSnapshot currentNetworkSnapshot()
+                        throws java.io.IOException {
+                    ConnectivityManager cm = (ConnectivityManager)
+                            getSystemService(Context.CONNECTIVITY_SERVICE);
+                    LanPathReconcileSnapshot snapshot =
+                            LanPathReconcileSnapshot.capture(cm, Build.VERSION.SDK_INT);
+                    return new LanTransferSenderWorker.NetworkSnapshot(snapshot.pathSet().paths());
                 }
             };
             LanTransferSenderWorker worker=new LanTransferSenderWorker(store,credentials,pathProvider,
@@ -291,65 +286,6 @@ public final class LanTransferSenderService extends Service {
         }
     }
 
-
-    /** Enumerate every usable STA Network plus one unrepresented AP interface candidate. */
-    private List<LanNetworkPath> currentLanNetworkPaths() throws java.io.IOException {
-        ConnectivityManager cm=(ConnectivityManager)getSystemService(Context.CONNECTIVITY_SERVICE);
-        if(cm==null) throw new java.io.IOException("ConnectivityManager unavailable");
-        List<LanNetworkPath> wifi=new ArrayList<>();
-        List<LanNetworkPath> localCandidates;
-        java.util.Set<String> excludedInterfaces=new java.util.HashSet<>();
-        boolean incomplete=false;
-        try {
-            for(Network network:cm.getAllNetworks()) {
-                NetworkCapabilities caps=cm.getNetworkCapabilities(network);
-                if(caps==null) { incomplete=true; continue; }
-                LinkProperties links=cm.getLinkProperties(network);
-                if(caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
-                    if(links==null || links.getInterfaceName()==null || links.getInterfaceName().isEmpty())
-                        incomplete=true;
-                    else excludedInterfaces.add(links.getInterfaceName());
-                    continue;
-                }
-                if(!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue;
-                if(links==null || links.getInterfaceName()==null || links.getInterfaceName().isEmpty()
-                        || links.getLinkAddresses()==null) { incomplete=true; continue; }
-                boolean found=false;
-                for(LinkAddress item:links.getLinkAddresses()) {
-                    if(!(item.getAddress() instanceof Inet4Address)) continue;
-                    Inet4Address address=(Inet4Address)item.getAddress();
-                    int prefix=item.getPrefixLength();
-                    if(!LanNetworkPath.isUsableLanIpv4(address)||prefix<1||prefix>32) continue;
-                    wifi.add(LanNetworkPath.fromAndroidNetwork(network,links.getInterfaceName(),
-                            address,prefix,LanTransferIpv4Subnet.directedBroadcast(address,prefix)));
-                    found=true;
-                }
-                if(!found) incomplete=true;
-            }
-            if(incomplete) throw new java.io.IOException("Incomplete Wi-Fi Network snapshot; refusing partial path set");
-            localCandidates=LanNetworkPath.enumerateLocalInterfaceCandidates();
-            LanTransferPathSet selected=LanTransferPathSet.select(wifi,localCandidates,excludedInterfaces);
-            return selected.paths();
-        } catch(java.io.IOException failure) { throw failure; }
-        catch(Exception failure) { throw new java.io.IOException("Unable to enumerate active LAN paths",failure); }
-    }
-
-    private Network selectWifiNetwork() throws java.io.IOException {
-        ConnectivityManager cm=(ConnectivityManager)getSystemService(Context.CONNECTIVITY_SERVICE);
-        if(cm==null) throw new java.io.IOException("ConnectivityManager unavailable");
-        List<Network> wifi=new ArrayList<>();boolean incomplete=false;
-        for(Network n:cm.getAllNetworks()) {
-            NetworkCapabilities c=cm.getNetworkCapabilities(n);
-            if(c==null){incomplete=true;continue;}
-            if(c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) wifi.add(n);
-        }
-        if(wifi.isEmpty()) { if(incomplete)throw new java.io.IOException("Wi-Fi snapshot incomplete");return null; }
-        Network active=cm.getActiveNetwork();
-        if(active!=null && wifi.contains(active)) return active;
-        if(wifi.size()==1)return wifi.get(0);
-        throw new java.io.IOException("Multiple non-default Wi-Fi networks; refusing ambiguous route");
-    }
 
     private void createChannel() {
         if(Build.VERSION.SDK_INT>=26) {
