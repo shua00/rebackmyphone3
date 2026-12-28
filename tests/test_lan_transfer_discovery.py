@@ -111,12 +111,21 @@ class LanTransferDiscoveryIsolationTests(unittest.TestCase):
         worker = self.read("LanTransferSenderWorker.java")
         self.assertIn("LanTransferPeerDirectory.findCurrentAll", service)
         self.assertIn("candidate.networkFingerprint", service)
-        self.assertIn("currentLanNetworkPaths()", service)
-        self.assertIn("LanTransferPathSet.select(wifi,localCandidates,excludedInterfaces)", service)
-        self.assertIn("TRANSPORT_CELLULAR", service)
-        self.assertIn("TRANSPORT_VPN", service)
-        self.assertIn("currentLanNetworkPaths()", worker)
+        self.assertIn("LanPathReconcileSnapshot.capture(cm, Build.VERSION.SDK_INT)", service)
+        self.assertIn("new NetworkSnapshot(snapshot.pathSet().paths())", service)
+        # SenderService must not retain a second ConnectivityManager/interface enumerator.
+        for duplicate_reader in (
+                "getAllNetworks()", "getNetworkCapabilities(", "getLinkProperties(",
+                "LanNetworkPath.enumerateLocalInterfaceCandidates()",
+                "LanTransferPathSet.select("):
+            self.assertNotIn(duplicate_reader, service)
+        self.assertEqual(worker.count("networks.currentNetworkSnapshot()"), 2)
+        self.assertNotIn("networks.currentLanNetworkPaths()", worker)
+        self.assertNotIn("networks.currentLanNetworkPath()", worker)
+        self.assertNotIn("networks.currentWifiNetwork()", worker)
         self.assertIn("endpoint.networkFingerprint.equals(path.diagnosticFingerprint())", worker)
+        self.assertIn("networkSnapshot.paths()", worker)
+        self.assertIn("networkSnapshot.wifiNetwork()", worker)
         self.assertIn("sendOfferAcrossCurrentPaths()", worker)
         self.assertIn("connectAndSendAcrossCurrentPaths()", worker)
         self.assertIn("bounded.size() < 4", worker)
