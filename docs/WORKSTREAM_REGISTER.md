@@ -1796,3 +1796,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **Decision:** no immediate runtime cleanup. Next possible separately authorized batch: migrate SenderService to one neutral snapshot per worker network-attempt boundary, preserve API 21/22 fallback, then reassess adapter removal and centralize broadcast calculation if semantics match. Detailed review: `repair-reviews/DEVICE_FINDER_SHARED_PATH_SNAPSHOT_COST_REVIEW_20261228.md`.
 - **Energy:** no runtime change. SenderService repeated captures are per transfer attempt, not idle polling; no CPU/wakeup/battery measurements. No near-zero-energy claim. Stage-0 remains IN_PROGRESS / NOT EXIT; WS-ARCH remains paused.
 
+### §1360 SenderService shared Network Snapshot reuse（2026-12-28）
+
+- **Status:** IMPLEMENTATION + ALL APPLICABLE CI/E4 GATES COMPLETE / INTEGRATION ONLY. Final tested SHA a2d37e0e7f96250ea624b26b5e3a5e4ebc793693.
+- **Implementation:** common Android snapshot adapter now supports API21+. API21/22 does not call getActiveNetwork(); only a unique Wi-Fi Network is selected, multiple Wi-Fi remains ambiguous. SenderService removed its own ConnectivityManager and local-interface enumeration and obtains one neutral snapshot. Worker uses one immutable NetworkSnapshot per Offer/TCP-session attempt; path and socket Network binding derive from the same observation.
+- **Gate2 contract:** E4 Worker provider throws if old currentLanNetworkPaths/currentLanNetworkPath/currentWifiNetwork accessors are used. Gate2 passed, including authenticated discovery/pairing, TCP 256-chunk transfer, durable partial restart, SHA-256 completion, Transfer OFF resource release and Chat-after-OFF.
+- **CI:** Build APK Run #52319211280 24/24 success; Python 722 tests / 3 skipped; Android 747 / 0 skipped; E4 direct dual-AVD UDP and independent process/SQLite jobs passed. Gate2 Run #52316268721 1/1 success.
+- **Cost:** 10 files +281/-109 (net +172); production source +82/-94 (net -12); tests/Harness/contracts net +184. Runtime implementation is one commit; four test-only follow-ups were driven by CI findings.
+- **Adapter:** SenderService's LanTransferPathSet.select() call is gone. Keep LanTransferPathSet and its 12-test compatibility suite until a full production-reference audit and test migration to neutral LanPathSet are complete. LanTransferPathSelector remains for TrackingService single-source socket binding.
+- **AVD/3AVD:** Keep E4 and Gate2 reusable. The multi-path snapshot contract is protected. No 3-AVD execution is claimed; current host workflow still launches two fixed serials. Future Observer role and serial-role orchestration are separately scoped, consistent with the AVD platform plan.
+- **Energy/boundaries:** no new recurring work/resources; no CPU/wakeup/battery measurement. Gate2 does not cover full foreground SenderService queue/retry orchestration. Stage-0 remains IN_PROGRESS / NOT EXIT; WS-ARCH paused.
+

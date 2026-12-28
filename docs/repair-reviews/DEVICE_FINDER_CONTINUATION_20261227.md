@@ -274,3 +274,14 @@ This is a separate Integration architecture batch after the Cross-Callback maint
 - Decision: no immediate cleanup/refactor. If separately authorized, next focused batch should migrate SenderService to one neutral snapshot per worker network-attempt boundary, preserve API 21/22 compatibility, then reassess the adapter and duplicated broadcast helper. `selectWifiNetwork()` in SenderService has no call site within that file; verify test/reflection references before removing.
 - Detailed report: `repair-reviews/DEVICE_FINDER_SHARED_PATH_SNAPSHOT_COST_REVIEW_20261228.md`. Stage-0/R2 remains IN_PROGRESS / NOT EXIT; WS-ARCH remains paused.
 
+## 2026-12-28 follow-on — SenderService shared snapshot reuse complete
+
+- Final tested SHA a2d37e0e7f96250ea624b26b5e3a5e4ebc793693; runtime implementation commit a967f9dee951f5e07df8e087143936c6176265b0.
+- SenderService now consumes the neutral common snapshot and no longer enumerates Networks/Capabilities/LinkProperties/local interfaces itself. Worker uses one immutable NetworkSnapshot per Offer/TCP-session attempt; path and Network binding derive from the same capture.
+- API21/22 behavior: no getActiveNetwork() call; one Wi-Fi path is eligible, multiple Wi-Fi paths remain ambiguous. API20 and lower fail closed.
+- Build APK Run #52319211280: 24/24 jobs success; Python 722 tests / 3 skipped; Android unit tests 747 / 0 skipped. E4 direct dual-AVD UDP and process/SQLite isolation passed. Gate2 Run #52316268721 1/1 success.
+- Production source net -12 lines; tests/Harness/contracts net +184. Full diff: 10 files, +281/-109. Runtime implementation is one commit; four test-only follow-up commits were made from CI findings.
+- E4/Gate2 enhancements remain and the multi-path snapshot is tested. 3-AVD is not executed or claimed ready: the current host workflow remains two fixed serials. Existing Sender/Receiver/Observer platform design remains the base; host role-to-serial mapping and Observer orchestration remain a future task.
+- Boundary: Gate2 exercises production Worker and E4 provider, not the full foreground SenderService queue/retry scheduler. No OEM/physical-radio or idle-power measurements; no near-zero-energy claim. Stage-0 remains IN_PROGRESS / NOT EXIT; WS-ARCH paused.
+- Detailed report: repair-reviews/DEVICE_FINDER_SENDER_NETWORK_SNAPSHOT_REUSE_20261228.md.
+

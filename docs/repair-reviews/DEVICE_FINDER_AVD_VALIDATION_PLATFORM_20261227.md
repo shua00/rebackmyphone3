@@ -888,3 +888,12 @@ AVD Receiver default NIC - tap-receiver+                         isolated netns
 - **代码与安全边界：** 本批仅触及实验分支 workflow、`app/src/androidTest/**` 与 `app/src/debug/AndroidManifest.xml`；主 Manifest、Release Manifest、生产 runtime 未修改。Debug-only 权限只服务 instrumentation NetworkRequest，不随 Release 合并权限。未安装到实体设备、未部署/重启服务、未运行 Armbian/真机验收。
 - **感知/能耗审计：** workflow 在 CI 中一次性启动/终止 tcpdump、dnsmasq 与两个 disposable AVD；2 秒等待仅用于一次性抓包队列排空，不是应用运行时 timer/polling。没有新增手机常驻扫描、网络轮询、listener 或 multicast lock；没有设备 idle CPU/wakeup/traffic 或电池测量，因此不宣称 near-zero energy。
 - **剩余边界：** 当前证明仅覆盖该 API36 Android TV AVD image、该 TAP/bridge/DHCP 拓扑、IPv4 双向 UDP 单播。尚未覆盖 Device Finder 生产发送/接收调用链、广播/组播发现、协议认证/ACK/分片/重试、Wi-Fi STA/AP/VPN/移动数据组合、OEM Android、后台保活、真实 RF 和功耗。
+
+## 15.27 — Sender NetworkSnapshot reuse and 3-AVD extension boundary（2026-12-28）
+
+- The SenderService follow-up now uses the common neutral NetworkSnapshot; Worker retains the complete immutable path list and obtains one snapshot per Offer/TCP-session attempt. A multi-path unit test asserts two independent path candidates survive the projection. This is a reusable data contract for future multi-peer and third-role scenarios.
+- Gate 2 E4 remains a reusable independent-process capability. Its provider uses the per-attempt snapshot interface and fails if Worker regresses to old independent path/Network getters. The E4 harness and artifacts remain in the repository; no AVD test module was removed.
+- The existing platform design's Sender/Receiver/Observer role model remains the intended 3-AVD extension. **3-AVD execution is still deferred and is not claimed complete.** The current host workflow still launches two fixed AVD serials; before a third guest is introduced, host orchestration must move to a role-to-serial map, dynamic per-role setup/cleanup and diagnostics, and a scenario-specific Observer contract.
+- Do not add a third guest merely to raise device count. Require a distinct third-node scenario (e.g. observer/relay/multi-peer route behavior) and prove the dual-AVD gate cannot cover it. Keep each AVD capability as an independently selectable module with common preflight, role contract, diagnostics and cleanup.
+- No physical device, OEM radio or power measurement is implied by this AVD evidence.
+

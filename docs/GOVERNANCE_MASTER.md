@@ -1806,3 +1806,12 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - **Decision:** no immediate class deletion or runtime simplification. If separately authorized, the next focused code batch should migrate SenderService to one neutral snapshot per worker network-attempt boundary, preserve API 21/22 behavior, then reassess the adapter and dead helper. Detailed review: `docs/repair-reviews/DEVICE_FINDER_SHARED_PATH_SNAPSHOT_COST_REVIEW_20261228.md`.
 - **Energy:** read-only review; no runtime delta. Repeated SenderService captures are transfer-attempt work, not idle polling. No power/CPU/wakeup measurements; no near-zero-energy claim. Stage-0/R2 remains IN_PROGRESS / NOT EXIT; WS-ARCH remains paused.
 
+### 3.74 SenderService shared Network Snapshot reuse（2026-12-28）
+
+- **Disposition:** IMPLEMENTATION + TEST GATES COMPLETE / INTEGRATION ONLY. Tested SHA a2d37e0e7f96250ea624b26b5e3a5e4ebc793693; runtime implementation commit a967f9dee951f5e07df8e087143936c6176265b0.
+- **Behavior:** SenderService no longer owns a second Network/Capabilities/LinkProperties/interface enumeration. It uses the neutral LanPathReconcileSnapshot; Worker Offer and each TCP-session attempt use one immutable NetworkSnapshot for path and Network binding. API21/22 avoids getActiveNetwork(); one Wi-Fi path may be selected, multiple remain ambiguous.
+- **Evidence:** Build APK Run #52319211280 24/24 success; Python 722 tests / 3 skipped; Android unit tests 747 / 0 skipped. E4 direct dual-AVD UDP and process/SQLite jobs passed. Gate 2 Run #52316268721 1/1 success. Detailed report: docs/repair-reviews/DEVICE_FINDER_SENDER_NETWORK_SNAPSHOT_REUSE_20261228.md.
+- **Cost:** across 10 files, +281/-109 net +172; production source +82/-94 net -12; tests/Harness/Python contracts net +184.
+- **AVD:** E4/Gate2 enhancements retained. Multi-path snapshot contract now has a two-path regression test. 3-AVD is not executed or claimed ready; current host workflow remains two fixed AVD serials. Existing Sender/Receiver/Observer platform design remains the basis; host serial-role mapping and Observer orchestration are a separate future task.
+- **Boundaries:** Gate2 runs production Worker with E4 provider; it does not cover full foreground SenderService enqueue/queue orchestration or production retry scheduler. No OEM/physical-radio or power measurements. No near-zero-energy claim. Stage-0 remains IN_PROGRESS / NOT EXIT; WS-ARCH paused.
+

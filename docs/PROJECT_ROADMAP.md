@@ -140,3 +140,11 @@
 - Keep Snapshot, PathSet and Validator as distinct responsibilities. The Transfer compatibility adapter remains used by `LanTransferSenderService`; the SenderService still performs its own path enumeration and may recapture during one worker attempt. Snapshot is API 23+, so preserve API 21/22 behavior.
 - No runtime changes made. The next candidate, if separately authorized, is a focused SenderService migration to one neutral snapshot per worker network-attempt boundary, with API 21/22 fallback. Detailed review: `repair-reviews/DEVICE_FINDER_SHARED_PATH_SNAPSHOT_COST_REVIEW_20261228.md`.
 
+### 2026-12-28 — SenderService shared snapshot reuse completed
+
+- Integration runtime change: SenderService now uses the neutral LanPathReconcileSnapshot; no longer performs independent getAllNetworks/Capabilities/LinkProperties/interface enumeration. Worker Offer and TCP-session attempts each use one immutable NetworkSnapshot for both path and Network binding.
+- API21/22 compatibility is retained by not calling getActiveNetwork() below API23; unique Wi-Fi selection is allowed, multiple Wi-Fi remains ambiguous. API below21 fails closed.
+- Build APK Run #52319211280: 24/24 jobs success; Python 722 tests / 3 skipped; Android unit tests 747 / 0 skipped. E4 direct dual-AVD UDP and process/SQLite passed. Gate2 Run #52316268721: 1/1 success.
+- Code cost from 2bf2475 to a2d37e0: production source +82/-94 (net -12); tests/Harness/contracts +199/-15 (net +184); total +281/-109. The adapter wrapper remains for now pending full production reference audit and migration of its 12-test suite to neutral PathSet.
+- E4/Gate2 enhancements remain. Multi-path snapshot preservation is unit-tested; 3-AVD is not executed. Existing Sender/Receiver/Observer platform model remains the foundation; host serial-role orchestration is future work. See repair-reviews/DEVICE_FINDER_SENDER_NETWORK_SNAPSHOT_REUSE_20261228.md.
+

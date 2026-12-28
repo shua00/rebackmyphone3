@@ -78,3 +78,12 @@ Artifacts:
 The agreed lightweight code-cost review is complete; see `DEVICE_FINDER_SHARED_PATH_SNAPSHOT_COST_REVIEW_20261228.md`. No immediate runtime simplification is recommended. The largest remaining reuse gap is the SenderService's independent path enumeration; a future separately authorized batch may migrate it to one neutral snapshot per worker network-attempt boundary while preserving API 21/22 compatibility.
 
 Stage-0 remains `IN_PROGRESS / NOT EXIT`; WS-ARCH remains paused.
+
+## SenderService follow-up completed（2026-12-28）
+
+The previously recorded SenderService enumeration gap is closed for Worker network attempts. SenderService now uses LanPathReconcileSnapshot.capture(); the Worker receives one immutable snapshot per Offer/TCP-session attempt. API21/22 does not call getActiveNetwork(); multiple Wi-Fi networks remain ambiguous. Multi-path retention is explicitly tested.
+
+The SenderService LanTransferPathSet.select() call is removed. Keep the adapter and its compatibility tests until a complete reference audit and test migration to neutral LanPathSet are finished. Gate 2 E4 remains reusable and passed with old independent Worker getters configured to throw.
+
+See DEVICE_FINDER_SENDER_NETWORK_SNAPSHOT_REUSE_20261228.md for full LOC, CI, AVD and remaining boundaries. The full foreground SenderService queue/retry orchestration is not claimed E2E-covered. 3-AVD remains deferred; current host workflow is still two fixed serials.
+

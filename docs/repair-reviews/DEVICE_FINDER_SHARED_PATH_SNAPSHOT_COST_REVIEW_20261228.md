@@ -51,3 +51,14 @@ The private `selectWifiNetwork()` method in that service has no call site within
 No runtime change was made. Shared coordination remains event-driven. SenderService repeated captures occur at transfer/network-attempt boundaries, not as an idle polling loop, but repeated captures within one attempt are avoidable work. No new timer, scan, thread, socket, listener, multicast lock or wake lock is proposed. No CPU/wakeup/battery measurements; no near-zero-energy claim.
 
 Stage-0 remains `IN_PROGRESS / NOT EXIT`; WS-ARCH remains paused. Integration only; no Production change, PR merge, deployment, APK installation, service restart, Armbian or physical-device operation.
+
+## Follow-up result — SenderService migration completed（2026-12-28）
+
+The previously identified largest reuse gap is now closed at the Worker network-attempt boundary:
+
+- SenderService no longer enumerates getAllNetworks(), capabilities, LinkProperties or local interface candidates itself, and no longer calls LanTransferPathSet.select().
+- It obtains one neutral LanPathReconcileSnapshot per Worker network attempt; Worker derives both the path list and socket Network from the same immutable NetworkSnapshot.
+- API21/22 is supported by the common capture adapter without calling getActiveNetwork(); multi-Wi-Fi remains ambiguous rather than guessed.
+- The SenderService production call to LanTransferPathSet has been removed. The adapter and its 12-test compatibility suite remain pending a complete cross-source reference audit and migration of the tests to neutral LanPathSet; it is not deleted in this batch.
+- Exact final verification: Build APK Run #52319211280 24/24 success; Python 722 tests / 3 skipped; Android unit tests 747 / 0 skipped; E4 Gate2 Run #52316268721 1/1 success. Full report: DEVICE_FINDER_SENDER_NETWORK_SNAPSHOT_REUSE_20261228.md.
+

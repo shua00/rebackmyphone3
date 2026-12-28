@@ -93,3 +93,12 @@ Only after these assertions did the test configure Chat sessions. A Chat message
 ## Next step
 
 The agreed lightweight code-cost review is complete; see `DEVICE_FINDER_SHARED_PATH_SNAPSHOT_COST_REVIEW_20261228.md`. No immediate runtime cleanup is recommended. The next possible separately authorized code batch is a focused SenderService snapshot-reuse migration with API 21/22 compatibility preserved. Do not begin that migration without separate scope authorization.
+
+## 2026-12-28 Sender NetworkSnapshot follow-on
+
+- After Gate 2 passed, the foreground SenderService's separate path enumeration was removed. It now calls the neutral LanPathReconcileSnapshot.capture(); Worker Offer and TCP-session attempts consume one immutable NetworkSnapshot.
+- Gate 2 harness was upgraded to the new per-attempt Worker contract. Its provider throws if old independent path/Network getters are called; the Gate 2 run passed with this guard active.
+- API21/22 snapshot behavior is covered by tests: no getActiveNetwork() call; unique Wi-Fi may be selected, multiple Wi-Fi remains ambiguous. Multi-path retention is explicitly tested.
+- Build APK Run #52319211280 passed 24/24 jobs; Python 722/3 skipped; Android unit tests 747/0 skipped. Detailed implementation/cost/boundaries: DEVICE_FINDER_SENDER_NETWORK_SNAPSHOT_REUSE_20261228.md.
+- **Remaining boundary:** Gate 2 still starts production LanTransferSenderWorker.run() from the E4 harness; it does not exercise full UI/foreground SenderService enqueue/queue orchestration or its production retry scheduler. This remains explicit, not claimed covered.
+
