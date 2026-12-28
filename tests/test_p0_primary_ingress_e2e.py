@@ -416,8 +416,16 @@ while True:
                         "sender_peer_type":"python","service_id":"race-peer","nonce":"race-nonce",
                         "listen_port":8888,"challenge_only":True},"p0-audit-secret"),
                         ("127.0.0.1",port))
-                    row_b = self._peer_row(db,scope,"race-peer")
-                    self.assertIsNotNone(row_b,"new HELLO endpoint was not persisted")
+                    row_b = None
+                    hello_deadline = time.time() + 8
+                    while time.time() < hello_deadline:
+                        row_b = self._peer_row(db,scope,"race-peer")
+                        if row_b and row_b[1] == 8888:
+                            break
+                        time.sleep(0.02)
+                    self.assertIsNotNone(row_b,"new HELLO endpoint was not persisted; diagnostics=" +
+                        (open(result+".race.diag",encoding="utf-8").read()
+                         if os.path.exists(result+".race.diag") else "missing"))
                     self.assertEqual(row_b[1],8888)
                     open(release+".claim","w").close()
                     # The delayed Message-lane task carries an older observation
@@ -618,12 +626,16 @@ while True:rt.sleep(1)
                     deadline=time.time()+10
                     count=0
                     while time.time()<deadline:
+                        conn=None
                         try:
                             conn=sqlite3.connect(db,timeout=1)
                             count=conn.execute("SELECT COUNT(*) FROM received_chat_messages WHERE receiver_scope=?",
                                                (scope,)).fetchone()[0]
-                            conn.close()
-                        except sqlite3.Error:pass
+                        except sqlite3.Error:
+                            pass
+                        finally:
+                            if conn is not None:
+                                conn.close()
                         if count>=2:break
                         time.sleep(0.03)
                     self.assertEqual(count,1,
