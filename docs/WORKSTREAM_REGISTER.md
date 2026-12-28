@@ -1620,3 +1620,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **历史 CI 处理：** #4875 / #4876 / #4877（Run IDs 52231453338 / 52232400487 / 52232576717）由用户手动取消，状态保持 cancelled，不得计作成功；原失败证据保留。BC-08A 修复后验证为 #4882；本测试保护补强以 #4883 为精确验证。
 - **资源审计：** 仅测试/CI 层变更，不修改生产网络运行时；不新增生产 idle polling、timer、scan、thread、socket、Listener 或 MulticastLock/WakeLock。无能耗实测，不宣称 near-zero energy。
 - **边界：** 仅 Integration；Production 未同步，无部署、APK 安装、服务重启、Armbian 或真机动作。BC-08B graceful shutdown/HTTP drain/DB close/port release 仍独立开放；Stage-0/R2 未 Exit。
+
+
+## 1350. BC-08B 三服务 graceful shutdown Integration 验收（2026-12-28）
+- **精确 tested HEAD：** ce90801ec6375e4ae984edf3ad9964fae411fc0a；Run [#4900](https://github.com/shua00/rebackmyphone3/actions/runs/52253959356)，ID 52253959356，completed/success，22 Jobs 中 21 success、1 build skipped（无 Android 源码变更）。
+- **BC-08B Windows/Ubuntu：** 两平台各 3 tests 全部通过；Windows 3.953s，Ubuntu 1.559s。覆盖 dispatcher drain 与 submit/close race、三服务独立进程、认证 UDP 消息 durable commit、关闭后 SQLite integrity_check 和 TCP/UDP port release。
+- **Windows accept 唤醒：** 使用主线程非阻塞 socketpair + signal.set_wakeup_fd + select；SIGBREAK handler 设置 Stop Event，wakeup fd 唤醒 select，避免依赖阻塞 Winsock accept 被信号直接中断；无固定间隔 idle polling。
+- **全量 CI：** Python 711 tests / 2 skipped；Windows BC-08A 2 tests / 175.038s 与跨服务 ACK 身份测试通过；Android E4 process/SQLite isolation、双 AVD UDP topology、U39、BC-06D、Recovery Worker、三节点模拟器、socket binding、RS/CH packages、Rescue2 diagnostics 等适用 Jobs success。
+- **边界：** 正常负载下 graceful shutdown/worker drain/端口释放已验证；测试未刻意制造 active HTTP slow-client/straggler。server2 executor.shutdown(wait=True) 不提供硬超时，处理线程卡在非 socket 工作中的故障注入仍开放。不得扩大为“所有 pathological handler 都有硬退出上界”。
+- **能耗：** UDP recvfrom、TCP accept、signal select 均阻塞等待；停止时一次性 wake。Recovery Worker event/deadline-driven；既有 offline detector/command cleaner 使用 300s/3600s Stop Event wait；50ms wait 仅用于 active HTTP shutdown drain（最多 30s）。未做 CPU/wakeup/battery 测量，不宣称 near-zero energy。
+- **成本：** BC-08B 17 commits、7 files、+796/-169（净 +627 行）。本批 Windows 定位期间提交过碎；不重写共享历史，后续批次集中提交。
+- **授权：** Integration only；Production 未同步，无 PR merge、部署、APK 安装、服务重启、Armbian 或真机动作；Stage-0/R2 未 Exit。

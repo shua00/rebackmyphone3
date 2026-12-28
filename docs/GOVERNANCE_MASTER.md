@@ -1751,3 +1751,16 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - **历史轮次处置：** BC-08A 期间旧 Run #4875（52231453338）、#4876（52232400487）、#4877（52232576717）由用户手动取消，均记录为 cancelled，不计成功；其中 BC-08A 失败证据保留。后续 Run #4882 是 BC-08A 修复验证，Run #4883 则是本测试等待保护补强的精确 SHA 验证，两者不可混淆。
 - **资源/能耗：** 变更只涉及 CI Job 时限与测试等待逻辑，不改生产网络代码；不增加生产线程、timer、扫描、socket、Listener、MulticastLock/WakeLock 或空闲网络活动。测试等待有界且 Socket 在 finally 清理。无 CPU/wakeup/battery 实测，不宣称近零能耗。
 - **范围/授权：** 仅 Integration 的 workflow 与测试文件变更；Production authoritative branch 未修改，无 PR merge、部署、APK 安装、服务重启、Armbian 或真机操作。BC-08B 仍为独立后续批次，Stage-0/R2 不得标记 Exit。
+
+
+### 3.71 BC-08B 三服务 graceful shutdown 在 Integration 完成（2026-12-28）
+- **批次状态：** BC-08B NORMAL-PATH COMPLETE / INTEGRATION VERIFIED / ACTIVE HTTP STRAGGLER STRESS NOT COVERED / STAGE-0 NOT EXIT。仅 Integration branch integration/device-finder-mainline；精确 tested HEAD ce90801ec6375e4ae984edf3ad9964fae411fc0a。
+- **最终 CI：** Actions Run [#4900](https://github.com/shua00/rebackmyphone3/actions/runs/52253959356)，ID 52253959356，completed/success；22 Jobs 中 21 success、1 build skipped（无 Android 源码变更），无失败/取消/未终态 Job。
+- **BC-08B 专项：** Windows 3/3 tests success（3.953s），Ubuntu 3/3 tests success（1.559s）。覆盖 dispatcher accepted queue drain、submit/close 并发 race（不遗失已接收包、关闭后拒绝新包）、chat.py/rescue2.py/server2.py 独立进程启动、认证 UDP 消息三服务 durable commit、正常关闭、SQLite integrity check 与 TCP/UDP 监听端口释放。
+- **Windows 关闭根因与修复：** server2.py 的 Winsock accept() 不应依赖待处理信号本身打断阻塞。最终采用 Windows 主线程上的非阻塞 socketpair + signal.set_wakeup_fd()，主线程 select() 无限等待监听 socket 与 signal wakeup socket；SIGBREAK handler 设置 Stop Event，wakeup fd 使 select 立即返回并进入普通 drain 路径。仅在 Windows 主线程启用 wakeup fd，避免 Python signal API 的线程限制。未引入 500ms/固定间隔 idle polling。
+- **跨平台回归：** Python 全量 711 tests / 2 skipped / 0 failures；Windows BC-08A 主流程 2 tests / 175.038s 与跨服务 ACK 身份测试通过；Android E4 process/SQLite isolation、双 AVD UDP topology smoke、U39、BC-06D、Recovery Worker、三节点模拟器、Windows socket binding、RS/CH minimal packages、Rescue2 diagnostics 等适用 Jobs 全部 success。双 AVD 记录 SENDER_ECHO_OK，attempts=1。
+- **资源与关闭次序：** 三服务先停止 admission/Recovery Worker，再 drain dispatcher；阻塞 UDP/health listener 通过一次性本地 wake datagram/connection 退出；server2 跟踪 active HTTP clients，最多等待 30s 后关闭 stragglers，再关闭 executor 并 join 非 daemon worker；chat/rescue2 同样通过 Stop Event、一次性 socket wake 与 Join 收尾。数据库为按操作打开/关闭连接；进程退出后 SQLite integrity_check 与端口复用均通过。
+- **未验证边界：** 当前独立进程测试未刻意制造持续上传/慢速请求等 active HTTP straggler；server2 的 executor.shutdown(wait=True) 本身不是硬超时 API；shutdown 到达 30s HTTP drain deadline 后会对剩余 client socket 执行 shutdown/close，但若 handler 卡在非 socket 工作中，线程仍可能使 executor.shutdown(wait=True) 等待不返回；此类故障注入仍未覆盖。故本节只宣告正常负载 graceful shutdown 已验证，不宣告所有 pathological HTTP handler 均有硬退出上界。
+- **能耗/感知审计：** UDP recvfrom、TCP accept 与 server2 signal select 均为阻塞等待；停止时使用一次性 wake，不增加 listener idle polling。恢复 Worker 由事件/截止时间唤醒；server2 既有 offline detector/command cleaner 分别使用 Stop Event wait（300s/3600s），并非本批新增扫描；50ms sleep 仅出现在有 active HTTP clients 的 shutdown drain 阶段，最多 30s，不是 idle runtime polling。没有 CPU/wakeup/battery 实测，不宣称 near-zero energy。
+- **代码成本与提交治理：** BC-08B 代码范围从 cfc81b4f6d4a 至 ce90801ec637，17 commits、7 files，合计 +796/-169（净 +627 行）。Windows 根因定位经历多轮修复，提交被拆得过细；不重写已共享历史。后续批次恢复“先完成整批实现与自审，再集中一次提交”的要求。
+- **授权/副作用：** 仅 Integration 提交；Production authoritative branch 未修改，无 PR merge、部署、APK 安装、服务重启、Armbian 或真机操作。Stage-0/R2 仍未 Exit。

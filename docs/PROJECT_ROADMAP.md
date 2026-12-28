@@ -77,3 +77,8 @@
 ### 2026-12-28 BC-08A 进度补记
 - Integration BC-08A 已通过完整适用 CI；精确证据与剩余边界见 `GOVERNANCE_MASTER.md §3.70` 和 `WORKSTREAM_REGISTER.md §1348`。
 - 下一批为 BC-08B graceful shutdown/HTTP drain/DB close/port release；不得将 BC-08A 通过推断为 Stage-0 Exit 或 Production runtime 授权。
+
+
+### 2026-12-28 BC-08B 进度补记
+- Integration BC-08B 正常负载三服务 graceful shutdown 已通过 Windows/Ubuntu 专项测试及 Run #4900 全部适用 CI（21 success、Android build 条件跳过）；精确证据与范围边界见 GOVERNANCE_MASTER.md §3.71 和 WORKSTREAM_REGISTER.md §1350。
+- 保留 active HTTP slow-client/straggler fault injection 为明确未覆盖项；不能据此宣称所有 handler 故障下均有硬退出上界。Stage-0/R2 不得标为 Exit，Production runtime 仍无变更授权。
