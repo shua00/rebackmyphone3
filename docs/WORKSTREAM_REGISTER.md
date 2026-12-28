@@ -1662,3 +1662,31 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **能耗/资源：** 本 checkpoint 只读，无代码成本、无 runtime 改动。当前回调驱动；`LanNetworkEventFilter` 的 tracked Network map 有 32 条上限；maintenance executor 单线程、队列上限 8；callback debounce 使用已有 Handler 延迟；无新 idle polling/scan/socket/listener/MulticastLock/WakeLock。未做 CPU/wakeup/battery 实测，不作近零能耗实测声明。
 - **下一步单一动作：** 完成 `TrackingServiceCrossCallbackReconciliationTest` 16 个 source assertions 到当前 Integration tests 的逐项等价矩阵，优先复现/排除“filter 已记账但 maintenance submit 被拒绝”的 callback recovery 交错；只形成测试/证据差距，不在本次 BC-09 文档检查点内改 runtime。
 - **边界：** 仅 Integration 文档；Production 未改，无 runtime/test/workflow 变更，无 PR merge/close、部署、APK 安装、服务重启、Armbian 或真机操作。Stage-0 仍 `IN_PROGRESS / NOT EXIT`。
+
+## 1353. PR #19 Cross-Callback 16-test assertion mapping（2026-12-28）
+
+- **Source test Blob:** `c0a19db39b7b9537037df2c245476b340f5e032f`，760 lines / 16 test methods。当前 Integration 不含该文件；按行为/断言映射，不按文件名判定吸收。
+
+| # | Source test | Current Integration mapping | Disposition |
+|---:|---|---|---|
+| 1 | `snapshotImplementationMethodsRemainPrivateBehindPackageTestSeams` | Old coordinator seams were removed/replaced; current `refreshLanChatListenerPathPlan` and event-filter design use different boundaries. No direct method-visibility equivalent. | `SUPERSEDED / REMAP_REQUIRED` |
+| 2 | `ipv6OnlyLinkPropertiesChangesDoNotChangeIpv4SocketFingerprint` | `LanNetworkEventFilterTest.ipv6OnlyLinkPropertiesChangesAreFilteredForIpv4LanPathReconciliation`. | `COVERED` |
+| 3 | `defaultNetworkGenerationAndWifiMembershipShareOnePathSetCapture` | Network snapshot integration and Wi-Fi membership filter are tested separately; no current test proves one shared capture across both callback domains. | `PARTIAL` |
+| 4 | `vpnDefaultGenerationChangeWithoutWifiMembershipStillReconcilesOnce` | VPN snapshot isolation plus `vpnLinkPropertyChangesAreIgnoredUntilWifiLanMembershipReturns`; no exactly-once Path Set reconciliation assertion. | `PARTIAL` |
+| 5 | `staApMembershipBurstIsDebouncedIntoOneLatestTopologyRead` | 10,000-event stable burst and STA replacement/late-loss are tested; actual latest topology enumeration count across STA+AP callbacks is not asserted. | `PARTIAL` |
+| 6 | `eventsDuringReconcileRequestAtMostOneFollowupCapture` | Runtime `executeCoalescedMaintenance` marks one rerun while a task is active, but no current test directly exercises callback arrival during a blocked reconciliation. | `UNVERIFIED` |
+| 7 | `unchangedDefaultGenerationDoesNotRequestPathSetReconciliation` | Filter suppresses unchanged membership/LinkProperties; no direct assertion that unchanged default Network generation avoids Path Set enumeration. | `PARTIAL` |
+| 8 | `serviceDestroyCancelsPendingDebouncedPathReconcile` | Current teardown removes `networkRefreshRunnable` and calls `maintenanceExecutor.shutdownNow`; generic destroy/lifecycle tests exist, but no direct pending Wi-Fi Path refresh cancellation test. | `PARTIAL` |
+| 9 | `nonEmptyPathSetIsPublishedToChatAndTransferDiscoveryAsOneVersion` | Chat PathLifecycle + immutable listener plan publish under `LanDispatchGate`; Transfer refresh is sequenced under the same reconcile lock, but no current assertion proves Chat/TCP/discovery all consumed the same captured generation and retained all three on incomplete snapshot. | `PARTIAL` |
+| 10 | `oneMaintenanceRejectionRetriesOnceAndThenCompletes` | Current coalesced maintenance does not schedule a self-retry after queue rejection; it resets state and relies on a later callback. This is a changed contract, not an equivalent old retry. | `UNVERIFIED / CONTRACT_CHANGE` |
+| 11 | `callbacksDuringRejectedSubmissionAreMergedIntoSingleRecoveryPass` | No current rejection-point test. Since filter state is updated before submit, identical later callbacks may be suppressed. | `TARGETED_REGRESSION_REQUIRED` |
+| 12 | `repeatedMaintenanceRejectionStopsAtBudgetAndNewEventWakesDirtyState` | Current design has no old bounded retry counter/dirty-reason coordinator; new-event recovery after rejection is not directly proven. | `UNVERIFIED / CONTRACT_CHANGE` |
+| 13 | `serviceDestroyCancelsPendingMaintenanceRejectionRetry` | Current implementation has no scheduled Path-reconcile rejection retry to cancel; executor shutdown is present, but no direct callback/rejection teardown assertion. | `SUPERSEDED / REPLACEMENT_TEST_REQUIRED` |
+| 14 | `pathChangeRetainsPeerEndpointHintsButDoesNotAuthorizeCurrentPathRoute` | `LanChatPathRegistryTest` proves exact Path/Lease/generation authorization and no cross-path route borrowing; it does not prove retention of a separate peer endpoint hint across path change. | `PARTIAL / HINT_SEMANTICS_UNRESOLVED` |
+| 15 | `manualRefreshOnUnchangedWifiPathPreservesPrimaryListenerRetryBudget` | Unchanged fingerprint returns without listener restart; listener seam tests cover same-generation/backoff preservation, but no explicit manual-refresh assertion. | `PARTIAL` |
+| 16 | `incompleteSnapshotKeepsLastCompletePathGenerationAndRevision` | `LanPathLifecycleTest.invalidOrIncompletePlanCannotReplaceLastCompleteSnapshot` plus `TrackingServiceNetworkSnapshotIntegrationTest.incompleteCaptureDoesNotAdvanceGenerationOrChangedAt`. | `COVERED` |
+
+- **映射结论：** 2 项 `COVERED`；7 项 `PARTIAL`；1 项 `SUPERSEDED / REMAP_REQUIRED`；4 项 `UNVERIFIED / CONTRACT_CHANGE` 或 `REPLACEMENT_TEST_REQUIRED`；1 项 `TARGETED_REGRESSION_REQUIRED`；1 项 `PARTIAL / HINT_SEMANTICS_UNRESOLVED`（上述表格是逐项状态，状态类别可能重叠统计，不作为功能数量百分比）。
+- **最关键的当前风险假设：** `executeCoalescedMaintenance()` 在队列拒绝时 state 回到 0，未保存 dirty reason 或内部 retry；`LanNetworkEventFilter` 已先更新 membership/LinkProperties cache。若拒绝期间后续相同事件均被 filter 抑制，Path refresh 可能没有下一次 submit。尚无红灯复现，当前只能列为待验证竞态，不得称为已证实缺陷。
+- **当前下一步：** 设计并执行一个 bounded regression，真实走 `WifiLanNetworkCallback` → `LanNetworkEventFilter` → `executeCoalescedMaintenance`，在维护队列满/拒绝时注入回调，再释放队列并重放相同 callback；断言要么恢复一次 Path refresh，要么明确证明产品契约允许等待下一次真实拓扑变化。需先确认当前测试/运行时代码是否有合适 injection seam；不直接恢复旧 coordinator 或旧 retry timer。
+- **资源边界：** 不新增周期轮询。若最终需要重试，优先保留事件驱动 dirty-state + 有界一次性调度，并验证 Service destroy 取消与队列/计时器生命周期；任何 timer/wakeup 成本须单独评估。

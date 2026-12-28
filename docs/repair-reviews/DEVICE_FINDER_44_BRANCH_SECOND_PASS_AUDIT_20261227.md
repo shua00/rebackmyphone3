@@ -229,3 +229,31 @@ This checkpoint is read-only and changes no runtime behavior. It adds no worker,
 
 ### 8.6 Next single action
 - Map each of the 16 source test methods to exact current Integration tests/assertions, then design one bounded fault-injection test at the real NetworkCallback → LanNetworkEventFilter → executeCoalescedMaintenance boundary. Do not implement a runtime retry policy until the assertion gap and intended recovery contract are established.
+
+## 9. PR #19 Cross-Callback source-test assertion mapping (2026-12-28)
+
+Source file `TrackingServiceCrossCallbackReconciliationTest.java` (Blob `c0a19db39b7b9537037df2c245476b340f5e032f`) has 16 test methods. It is absent from current Integration; use the following behavior-level mapping rather than treating file absence as a feature loss:
+
+| # | Source test | Current Integration mapping | Disposition |
+|---:|---|---|---|
+| 1 | `snapshotImplementationMethodsRemainPrivateBehindPackageTestSeams` | Old coordinator seams were removed/replaced; current `refreshLanChatListenerPathPlan` and event-filter design use different boundaries. No direct method-visibility equivalent. | `SUPERSEDED / REMAP_REQUIRED` |
+| 2 | `ipv6OnlyLinkPropertiesChangesDoNotChangeIpv4SocketFingerprint` | `LanNetworkEventFilterTest.ipv6OnlyLinkPropertiesChangesAreFilteredForIpv4LanPathReconciliation`. | `COVERED` |
+| 3 | `defaultNetworkGenerationAndWifiMembershipShareOnePathSetCapture` | Network snapshot integration and Wi-Fi membership filter are tested separately; no current test proves one shared capture across both callback domains. | `PARTIAL` |
+| 4 | `vpnDefaultGenerationChangeWithoutWifiMembershipStillReconcilesOnce` | VPN snapshot isolation plus `vpnLinkPropertyChangesAreIgnoredUntilWifiLanMembershipReturns`; no exactly-once Path Set reconciliation assertion. | `PARTIAL` |
+| 5 | `staApMembershipBurstIsDebouncedIntoOneLatestTopologyRead` | 10,000-event stable burst and STA replacement/late-loss are tested; actual latest topology enumeration count across STA+AP callbacks is not asserted. | `PARTIAL` |
+| 6 | `eventsDuringReconcileRequestAtMostOneFollowupCapture` | Runtime `executeCoalescedMaintenance` marks one rerun while a task is active, but no current test directly exercises callback arrival during a blocked reconciliation. | `UNVERIFIED` |
+| 7 | `unchangedDefaultGenerationDoesNotRequestPathSetReconciliation` | Filter suppresses unchanged membership/LinkProperties; no direct assertion that unchanged default Network generation avoids Path Set enumeration. | `PARTIAL` |
+| 8 | `serviceDestroyCancelsPendingDebouncedPathReconcile` | Current teardown removes `networkRefreshRunnable` and calls `maintenanceExecutor.shutdownNow`; generic destroy/lifecycle tests exist, but no direct pending Wi-Fi Path refresh cancellation test. | `PARTIAL` |
+| 9 | `nonEmptyPathSetIsPublishedToChatAndTransferDiscoveryAsOneVersion` | Chat PathLifecycle + immutable listener plan publish under `LanDispatchGate`; Transfer refresh is sequenced under the same reconcile lock, but no current assertion proves Chat/TCP/discovery all consumed the same captured generation and retained all three on incomplete snapshot. | `PARTIAL` |
+| 10 | `oneMaintenanceRejectionRetriesOnceAndThenCompletes` | Current coalesced maintenance does not schedule a self-retry after queue rejection; it resets state and relies on a later callback. This is a changed contract, not an equivalent old retry. | `UNVERIFIED / CONTRACT_CHANGE` |
+| 11 | `callbacksDuringRejectedSubmissionAreMergedIntoSingleRecoveryPass` | No current rejection-point test. Since filter state is updated before submit, identical later callbacks may be suppressed. | `TARGETED_REGRESSION_REQUIRED` |
+| 12 | `repeatedMaintenanceRejectionStopsAtBudgetAndNewEventWakesDirtyState` | Current design has no old bounded retry counter/dirty-reason coordinator; new-event recovery after rejection is not directly proven. | `UNVERIFIED / CONTRACT_CHANGE` |
+| 13 | `serviceDestroyCancelsPendingMaintenanceRejectionRetry` | Current implementation has no scheduled Path-reconcile rejection retry to cancel; executor shutdown is present, but no direct callback/rejection teardown assertion. | `SUPERSEDED / REPLACEMENT_TEST_REQUIRED` |
+| 14 | `pathChangeRetainsPeerEndpointHintsButDoesNotAuthorizeCurrentPathRoute` | `LanChatPathRegistryTest` proves exact Path/Lease/generation authorization and no cross-path route borrowing; it does not prove retention of a separate peer endpoint hint across path change. | `PARTIAL / HINT_SEMANTICS_UNRESOLVED` |
+| 15 | `manualRefreshOnUnchangedWifiPathPreservesPrimaryListenerRetryBudget` | Unchanged fingerprint returns without listener restart; listener seam tests cover same-generation/backoff preservation, but no explicit manual-refresh assertion. | `PARTIAL` |
+| 16 | `incompleteSnapshotKeepsLastCompletePathGenerationAndRevision` | `LanPathLifecycleTest.invalidOrIncompletePlanCannotReplaceLastCompleteSnapshot` plus `TrackingServiceNetworkSnapshotIntegrationTest.incompleteCaptureDoesNotAdvanceGenerationOrChangedAt`. | `COVERED` |
+
+- The key unresolved case is maintenance executor rejection after `LanNetworkEventFilter` has recorded a Network membership/LinkProperties baseline. `executeCoalescedMaintenance` resets its state after `RejectedExecutionException` and relies on a later callback; the filter may suppress identical callbacks. This creates a plausible lost-refresh interleaving but is **not yet a reproduced defect**.
+- Existing current tests cover IPv6-only filtering and incomplete-snapshot retention; callback burst and VPN/STA membership are partial replacements; the remaining assertions need either exact equivalent tests or an explicit `SUPERSEDED` decision with a documented replacement contract.
+- Next bounded test must exercise the actual callback → filter → maintenance executor boundary, including rejection, duplicate callback replay, queue recovery and Service destroy. Do not test only the filter or private retry helper. Do not restore the historical coordinator wholesale.
+- PR #19 stays `SELECTIVE_FEATURES_REMAIN`; no PR merge or runtime change is authorized by this audit checkpoint.

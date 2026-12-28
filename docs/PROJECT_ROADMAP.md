@@ -94,3 +94,7 @@
 - 新增 AVD 分支处置：PR #23 已 merged（merge SHA `061400695ee9d9a58b36532c1deb2aad30d1abf4`），双 Guest Ethernet/UDP 的 3 个文件 Blob 与当前 Integration 一致；`integration/avd-tv-ethernet-gates-20261228` 为已吸收后的历史分支。`experiment/avd-tv-single-guest-20261228` 保留 standalone single-Guest workflow/test；其此前未进入 instrumentation 的尝试属环境前置失败，明确 DEFER，不算 Android 断言失败，也未吸收。
 - PR #19 剩余重点为旧 `TrackingServiceCrossCallbackReconciliationTest` 16 个断言与当前 `LanNetworkEventFilter` / coalesced maintenance 实现的逐项映射。发现 maintenance submit rejection 与 callback filter 已更新状态之间存在待验证的恢复竞态；目前列为 `PARTIAL / TARGETED_REGRESSION_REQUIRED`，不是已证实 bug。
 - 本阶段仅文档/只读审计；Stage-0/R2 仍 NOT EXIT；Production runtime 与 Production docs 未改。
+
+### 2026-12-28 PR #19 source-test assertion mapping update
+- 已完成 `TrackingServiceCrossCallbackReconciliationTest` 16 个 source test methods 的第一轮逐项映射。当前 Integration 对 IPv6-only filter 与 incomplete snapshot retention 有直接等价覆盖；callback burst、VPN/STA membership、listener retry budget等有部分替代覆盖；maintenance executor rejection/replay recovery 与 Chat/Transfer 同代发布仍缺直接等价证据。
+- 发现队列拒绝后依赖后续 callback、而 NetworkEventFilter 已更新缓存可能造成重复回调被抑制的待验证交错；尚未复现，不认定为已证实 bug。下一步只做真实 callback→filter→maintenance seam 的 bounded regression 设计/验证，暂不改 runtime。
