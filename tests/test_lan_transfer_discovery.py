@@ -112,7 +112,7 @@ class LanTransferDiscoveryIsolationTests(unittest.TestCase):
         self.assertIn("LanTransferPeerDirectory.findCurrentAll", service)
         self.assertIn("candidate.networkFingerprint", service)
         self.assertIn("LanPathReconcileSnapshot.capture(cm, Build.VERSION.SDK_INT)", service)
-        self.assertIn("new NetworkSnapshot(snapshot.pathSet().paths())", service)
+        self.assertIn("new LanTransferSenderWorker.NetworkSnapshot(snapshot.pathSet().paths())", service)
         # SenderService must not retain a second ConnectivityManager/interface enumerator.
         for duplicate_reader in (
                 "getAllNetworks()", "getNetworkCapabilities(", "getLinkProperties(",
