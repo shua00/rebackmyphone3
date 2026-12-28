@@ -576,9 +576,17 @@ public class TrackingService extends Service implements LocationListener {
     // 与 buildNetworkSnapshot 的关键路径代数对齐；普通 capabilities/link 回调不应清空有效 peer。
     private volatile long lastPeerRouteGeneration = -1L;
 
-    private void refreshPeerRoutesForNetworkChange(String reason) {
+    JSONObject buildNetworkSnapshotForNetworkRefresh() {
+        return buildNetworkSnapshot();
+    }
+
+    private boolean refreshPeerRoutesForNetworkChange(String reason) {
         try {
-            JSONObject snapshot = buildNetworkSnapshot();
+            JSONObject snapshot = buildNetworkSnapshotForNetworkRefresh();
+            if (!NetworkSnapshotProvider.isNetworkSnapshotComplete(snapshot)) {
+                FileLogger.logD("CHAT", "默认网络快照不完整，保留当前 Peer/Path 状态等待下一次系统事件");
+                return false;
+            }
             long generation = snapshot.optLong("network_generation", -1L);
             long previous = lastPeerRouteGeneration;
             lastPeerRouteGeneration = generation;
@@ -601,21 +609,21 @@ public class TrackingService extends Service implements LocationListener {
                             triggerRescueListener();
                         }
                     }
-                    return;
+                    return false;
                 }
-                // The default Internet route can switch between cellular and Wi-Fi while
-                // the underlying Wi-Fi LAN remains reachable. On API 23+, refreshWifiLanTransport
-                // compares the actual socket-bound Wi-Fi interface/address/routes and owns
-                // LAN route invalidation and socket rebind.
-                FileLogger.logD("CHAT", "默认网络路径变化但保留 LAN peer；等待 Wi-Fi LAN 指纹判断，generation="
+                // The default Internet route changed. The coordinator now performs one
+                // complete Wi-Fi LAN Path Set capture after this generation check.
+                FileLogger.logD("CHAT", "默认网络路径代数变化，刷新完整 Wi-Fi LAN Path Set，generation="
                         + previous + "->" + generation + "，回调=" + reason);
-            } else {
-                FileLogger.logD("CHAT", "LAN P2P 保留已验证 peer：默认网络变化未影响 LAN，generation="
-                        + generation + "，回调=" + reason);
+                return true;
             }
+            FileLogger.logD("CHAT", "LAN P2P 保留已验证 peer：默认网络变化未改变路径代数，generation="
+                    + generation + "，回调=" + reason);
+            return false;
         } catch (Exception e) {
-            FileLogger.log(this, "CHAT", "⚠️ 网络回调快照检查失败，保留 LAN peer 等待 Wi-Fi LAN 指纹检查："
+            FileLogger.log(this, "CHAT", "⚠️ 网络回调快照检查失败，保留 LAN peer 等待下一次系统事件："
                     + reason + " / " + e.getMessage());
+            return false;
         }
     }
 
@@ -1745,11 +1753,172 @@ public class TrackingService extends Service implements LocationListener {
         FileLogger.log(this, "WAKE_SOURCE", "🚩 当前服务启动源: " + source);
     }
 
-    // Network callbacks can fire several times for one transition (availability,
-    // capabilities and link-properties). Keep only one queued refresh per category;
-    // if another event arrives while it runs, perform one more fresh-snapshot pass.
-    private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>
-            coalescedMaintenanceStates = new java.util.concurrent.ConcurrentHashMap<>();
+    // Cross-callback Path Set reconciliation: default-route and Wi-Fi callbacks
+    // share one bounded event-driven transaction. Retries exist only after executor
+    // rejection; no periodic polling or additional worker thread is created.
+    static final long LAN_PATH_RECONCILE_DEBOUNCE_MS = 100L;
+    static final int LAN_PATH_RECONCILE_MAX_REJECT_RETRIES = 2;
+    static final long LAN_PATH_RECONCILE_REJECT_RETRY_DELAY_MS = 250L;
+    private final Object lanPathReconcileCoordinatorLock = new Object();
+    private final java.util.Set<String> pendingLanPathReconcileReasons =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    private boolean lanPathReconcileScheduled;
+    private boolean lanPathReconcileRunning;
+    private boolean lanPathReconcileRerunRequested;
+    private boolean pendingDefaultNetworkReconcile;
+    private boolean pendingWifiLanReconcile;
+    private int lanPathReconcileRejectRetryCount;
+    private boolean lanPathReconcileRetryExhausted;
+    private java.util.concurrent.ScheduledFuture<?> lanPathReconcileFuture;
+
+    void requestLanPathReconcile(String reason) {
+        requestLanPathReconcile(reason, false);
+    }
+
+    void requestDefaultNetworkPathReconcile(String reason) {
+        requestLanPathReconcile(reason, true);
+    }
+
+    private void requestLanPathReconcile(String reason, boolean defaultNetworkEvent) {
+        if (serviceDestroyed || reason == null || reason.isEmpty()) return;
+        synchronized (lanPathReconcileCoordinatorLock) {
+            if (serviceDestroyed) return;
+            if (lanPathReconcileRetryExhausted) {
+                // Only a new platform event restarts the finite retry budget after exhaustion.
+                lanPathReconcileRetryExhausted = false;
+                lanPathReconcileRejectRetryCount = 0;
+            }
+            pendingLanPathReconcileReasons.add(reason);
+            pendingDefaultNetworkReconcile |= defaultNetworkEvent;
+            pendingWifiLanReconcile |= !defaultNetworkEvent;
+            if (lanPathReconcileRunning) {
+                lanPathReconcileRerunRequested = true;
+                return;
+            }
+            if (lanPathReconcileScheduled) return;
+            scheduleLanPathReconcileLocked(LAN_PATH_RECONCILE_DEBOUNCE_MS);
+        }
+    }
+
+    private void scheduleLanPathReconcileLocked(long delayMs) {
+        if (serviceDestroyed || lanPathReconcileScheduled || lanPathReconcileRunning) return;
+        lanPathReconcileScheduled = true;
+        try {
+            lanPathReconcileFuture = lanChatScheduler.schedule(
+                    this::dispatchLanPathReconcile, delayMs, TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            lanPathReconcileScheduled = false;
+            lanPathReconcileFuture = null;
+            if (!serviceDestroyed) {
+                // Retain dirty reasons/flags, but do not spin if the scheduler itself is closed.
+                lanPathReconcileRetryExhausted = true;
+                FileLogger.logD("CHAT", "LAN Path Reconcile scheduler rejected; awaiting new event: "
+                        + rejected.getClass().getSimpleName());
+            }
+        }
+    }
+
+    private void dispatchLanPathReconcile() {
+        final java.util.Set<String> reasons;
+        final String reason;
+        final boolean refreshDefaultNetwork;
+        final boolean refreshWifiLan;
+        synchronized (lanPathReconcileCoordinatorLock) {
+            lanPathReconcileScheduled = false;
+            lanPathReconcileFuture = null;
+            if (serviceDestroyed || lanPathReconcileRunning) return;
+            lanPathReconcileRunning = true;
+            reasons = new java.util.HashSet<>(pendingLanPathReconcileReasons);
+            pendingLanPathReconcileReasons.clear();
+            refreshDefaultNetwork = pendingDefaultNetworkReconcile;
+            refreshWifiLan = pendingWifiLanReconcile;
+            pendingDefaultNetworkReconcile = false;
+            pendingWifiLanReconcile = false;
+            reason = reasons.toString();
+        }
+        try {
+            submitLanPathReconcileTask(() -> {
+                try {
+                    runLanPathReconcileRefresh(reason.isEmpty()
+                            ? "coalesced network event" : reason,
+                            refreshDefaultNetwork, refreshWifiLan);
+                } finally {
+                    finishLanPathReconcile();
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            synchronized (lanPathReconcileCoordinatorLock) {
+                lanPathReconcileRunning = false;
+                if (!serviceDestroyed) {
+                    // Restore the dispatched batch and merge events received during submission.
+                    pendingLanPathReconcileReasons.addAll(reasons);
+                    pendingDefaultNetworkReconcile |= refreshDefaultNetwork;
+                    pendingWifiLanReconcile |= refreshWifiLan;
+                    lanPathReconcileRerunRequested = false;
+                    lanPathReconcileRejectRetryCount++;
+                    if (lanPathReconcileRejectRetryCount <= LAN_PATH_RECONCILE_MAX_REJECT_RETRIES) {
+                        scheduleLanPathReconcileLocked(LAN_PATH_RECONCILE_REJECT_RETRY_DELAY_MS);
+                    } else {
+                        lanPathReconcileRetryExhausted = true;
+                        FileLogger.logD("CHAT", "LAN Path Reconcile retry budget exhausted; "
+                                + "preserving dirty reasons until next platform event, retries="
+                                + LAN_PATH_RECONCILE_MAX_REJECT_RETRIES);
+                    }
+                }
+            }
+        }
+    }
+
+    // Package-private seams let service tests inject rejection and observe the real dispatch boundary.
+    void submitLanPathReconcileTask(Runnable task) {
+        maintenanceExecutor.execute(task);
+    }
+
+    void runLanPathReconcileRefresh(String reason, boolean refreshDefaultNetwork,
+            boolean refreshWifiLan) {
+        if (serviceDestroyed) return;
+        boolean refreshPathSet = refreshWifiLan;
+        if (refreshDefaultNetwork) {
+            refreshPathSet |= refreshPeerRoutesForNetworkChange(reason);
+        }
+        if (refreshPathSet && !serviceDestroyed) refreshWifiLanTransport(reason);
+    }
+
+    private void finishLanPathReconcile() {
+        synchronized (lanPathReconcileCoordinatorLock) {
+            lanPathReconcileRunning = false;
+            if (serviceDestroyed) {
+                pendingLanPathReconcileReasons.clear();
+                pendingDefaultNetworkReconcile = false;
+                pendingWifiLanReconcile = false;
+                lanPathReconcileRerunRequested = false;
+                return;
+            }
+            lanPathReconcileRejectRetryCount = 0;
+            lanPathReconcileRetryExhausted = false;
+            if (lanPathReconcileRerunRequested || !pendingLanPathReconcileReasons.isEmpty()
+                    || pendingDefaultNetworkReconcile || pendingWifiLanReconcile) {
+                lanPathReconcileRerunRequested = false;
+                scheduleLanPathReconcileLocked(LAN_PATH_RECONCILE_DEBOUNCE_MS);
+            }
+        }
+    }
+
+    private void cancelLanPathReconcile() {
+        synchronized (lanPathReconcileCoordinatorLock) {
+            if (lanPathReconcileFuture != null) lanPathReconcileFuture.cancel(false);
+            lanPathReconcileFuture = null;
+            lanPathReconcileScheduled = false;
+            lanPathReconcileRerunRequested = false;
+            lanPathReconcileRejectRetryCount = 0;
+            lanPathReconcileRetryExhausted = false;
+            lanPathReconcileRunning = false;
+            pendingDefaultNetworkReconcile = false;
+            pendingWifiLanReconcile = false;
+            pendingLanPathReconcileReasons.clear();
+        }
+    }
 
     private void executeCoalescedMaintenance(String taskName, Runnable task) {
         java.util.concurrent.atomic.AtomicInteger state =
@@ -3026,8 +3195,7 @@ public class TrackingService extends Service implements LocationListener {
             return true;
         }
         if (!known.equals(current)) {
-            executeMaintenance("wifi-lan-refresh",
-                    () -> refreshWifiLanTransport("send-path-validation"));
+            requestLanPathReconcile("send-path-validation");
             return false;
         }
         return true;
@@ -12375,6 +12543,7 @@ public class TrackingService extends Service implements LocationListener {
             }
             revokeAllLanPathResourceOwnersForService();
         });
+        cancelLanPathReconcile();
         synchronized (rescueLock) {
             recordLanListenerStateLocked("DESTROYED", "service-onDestroy");
         }
@@ -12605,7 +12774,7 @@ public class TrackingService extends Service implements LocationListener {
             super.onAvailable(network);
             TrackingService s = serviceRef.get();
             if (s == null || s.serviceDestroyed) return;
-            s.executeMaintenance("peer-route-refresh", () -> s.refreshPeerRoutesForNetworkChange("network available/switch"));
+            s.requestDefaultNetworkPathReconcile("default network available/switch");
             FileLogger.log(s, "NETWORK", "✅ 网络可用/发生切换，刷新默认网络信息");
             s.handler.removeCallbacks(s.networkRefreshRunnable);
             s.handler.postDelayed(s.networkRefreshRunnable, 1200L);
@@ -12615,7 +12784,7 @@ public class TrackingService extends Service implements LocationListener {
             super.onLost(network);
             TrackingService s = serviceRef.get();
             if (s == null || s.serviceDestroyed) return;
-            s.executeMaintenance("peer-route-refresh", () -> s.refreshPeerRoutesForNetworkChange("network lost"));
+            s.requestDefaultNetworkPathReconcile("default network lost");
             FileLogger.log(s, "NETWORK", "ℹ️ 网络链路变化，重新检查当前默认网络");
             s.handler.removeCallbacks(s.networkRefreshRunnable);
             s.handler.postDelayed(s.networkRefreshRunnable, 1500L);
@@ -12624,7 +12793,7 @@ public class TrackingService extends Service implements LocationListener {
             super.onCapabilitiesChanged(network, capabilities);
             TrackingService s = serviceRef.get();
             if (s == null || s.serviceDestroyed) return;
-            s.executeMaintenance("peer-route-refresh", () -> s.refreshPeerRoutesForNetworkChange("network capabilities changed"));
+            s.requestDefaultNetworkPathReconcile("default network capabilities changed");
             s.handler.removeCallbacks(s.networkRefreshRunnable);
             s.handler.postDelayed(s.networkRefreshRunnable, 800L);
         }
@@ -12632,7 +12801,7 @@ public class TrackingService extends Service implements LocationListener {
             super.onLinkPropertiesChanged(network, linkProperties);
             TrackingService s = serviceRef.get();
             if (s == null || s.serviceDestroyed) return;
-            s.executeMaintenance("peer-route-refresh", () -> s.refreshPeerRoutesForNetworkChange("link properties changed"));
+            s.requestDefaultNetworkPathReconcile("default network link properties changed");
             s.handler.removeCallbacks(s.networkRefreshRunnable);
             s.handler.postDelayed(s.networkRefreshRunnable, 800L);
         }
@@ -12645,14 +12814,14 @@ public class TrackingService extends Service implements LocationListener {
             super.onAvailable(network);
             TrackingService s = serviceRef.get();
             if (s != null && !s.serviceDestroyed && s.lanNetworkEventFilter.onAvailable(network)) {
-                s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi available"));
+                s.requestLanPathReconcile("Wi-Fi available");
             }
         }
         @Override public void onLost(Network network) {
             super.onLost(network);
             TrackingService s = serviceRef.get();
             if (s != null && !s.serviceDestroyed && s.lanNetworkEventFilter.onLost(network)) {
-                s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi lost"));
+                s.requestLanPathReconcile("Wi-Fi lost");
             }
         }
         @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
@@ -12660,7 +12829,7 @@ public class TrackingService extends Service implements LocationListener {
             TrackingService s = serviceRef.get();
             if (s != null && !s.serviceDestroyed
                     && s.lanNetworkEventFilter.shouldRefreshForCapabilities(network, capabilities)) {
-                s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi capabilities changed"));
+                s.requestLanPathReconcile("Wi-Fi capabilities changed");
             }
         }
         @Override public void onLinkPropertiesChanged(Network network, LinkProperties linkProperties) {
@@ -12668,7 +12837,7 @@ public class TrackingService extends Service implements LocationListener {
             TrackingService s = serviceRef.get();
             if (s != null && !s.serviceDestroyed
                     && s.lanNetworkEventFilter.shouldRefreshForLinkProperties(network, linkProperties)) {
-                s.executeMaintenance("wifi-lan-refresh", () -> s.refreshWifiLanTransport("Wi-Fi link properties changed"));
+                s.requestLanPathReconcile("Wi-Fi link properties changed");
             }
         }
     }
