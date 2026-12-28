@@ -108,6 +108,19 @@ m.send_startup_peer_beacon = lambda *a, **k: 0
 # packet-info Path metadata so dispatcher observation watermarks are exercised.
 if mode in ("send", "generation"):
     m.enable_packet_info = lambda sock: False
+elif mode == "race":
+    # Keep a stable real local Path on both ingress packets, even on Windows
+    # runners where native UDP packet-info support differs.
+    paths = m.enumerate_ipv4_paths()
+    test_path = next((p for p in paths
+                      if int(getattr(p, "interface_index", 0)) > 0), None)
+    if test_path is None:
+        raise RuntimeError("no usable local Path for P0 observation-order test")
+    m.enable_packet_info = lambda sock: True
+    def receive_with_test_path(sock, size):
+        data, addr = sock.recvfrom(size)
+        return data, addr, test_path
+    m.recv_datagram_with_path = receive_with_test_path
 
 created = []
 class WrappedSocket:
@@ -154,8 +167,8 @@ m.socket = type("SocketNamespace", (), {
 def controlled_sleep(seconds):
     rt.sleep(min(float(seconds), 0.01))
 if mode in ("send", "generation"):
-    m.time = type("TimeNamespace", (), {
-        "sleep": staticmethod(controlled_sleep), "time": staticmethod(rt.time)})
+    # Patch only sleep; retain the real time module API (strftime/localtime/etc.).
+    m.time.sleep = controlled_sleep
 
 real_stop_event = threading.Event()
 class ControlledStopEvent:
@@ -264,9 +277,16 @@ if kind == "rescue2" and mode == "generation":
     dispatcher.submit = observed_submit
 
 if mode == "send":
-    # Keep the real production sender and Listener Socket, but direct its
-    # discovery datagram to a deterministic loopback receiver.
-    m.build_chat_discovery_destinations = lambda *a, **k: [("127.0.0.1", 8888)]
+    # Keep each real production send entry and Listener Socket. Localize only
+    # the final discovery transport to a deterministic loopback UDP receiver.
+    def loopback_discovery_send(sock, db_path, sender_scope, message_id,
+                                packet_bytes, destinations, send_lock=None,
+                                **kwargs):
+        if send_lock is not None:
+            with send_lock:
+                return sock.sendto(packet_bytes, ("127.0.0.1", 8888))
+        return sock.sendto(packet_bytes, ("127.0.0.1", 8888))
+    m.send_discovery_broadcast_with_retries = loopback_discovery_send
 if mode == "health":
     sqlite3.connect("track_history.db").close()
     threading.Thread(target=m.health_server, daemon=True).start()
