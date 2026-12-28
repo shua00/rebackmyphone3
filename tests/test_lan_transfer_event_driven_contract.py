@@ -69,13 +69,29 @@ class LanTransferEventDrivenContractTests(unittest.TestCase):
 
 
     def test_ambiguous_wifi_keeps_transfer_path_set_complete_without_guessing_chat_primary(self):
+        projection = self._method(
+            "private LanChatListenerPathPlan projectLanChatListenerPathPlan(",
+            "private boolean reconcileLanPathSnapshot(",
+        )
+        self.assertIn("snapshot.hasAmbiguousWifiSelection()", projection)
+        self.assertIn("paths.containsIdentity(previousPlan.primary().identity())", projection)
+        self.assertIn("LanChatListenerPathPlan.from(paths, snapshot.preferredWifiNetwork())", projection)
+
+    def test_shared_lifecycle_publication_precedes_best_effort_chat_projection(self):
         reconcile = self._method(
             "private boolean reconcileLanPathSnapshot(",
             "private void reconcileLanChatListenerResources(",
         )
-        self.assertIn("snapshot.hasAmbiguousWifiSelection()", reconcile)
-        self.assertIn("paths.containsIdentity(previousPlan.primary().identity())", reconcile)
-        self.assertIn("LanChatListenerPathPlan.from(paths, snapshot.preferredWifiNetwork())", reconcile)
+        publish_at = reconcile.index("lanPathLifecycle.reconcileCompletePlan(paths.paths())")
+        chat_projection_at = reconcile.index("projectLanChatListenerPathPlan(snapshot, paths)")
+        transfer_refresh_at = reconcile.index("refreshLanTransferResources(snapshot, reason)")
+        self.assertLess(publish_at, chat_projection_at)
+        self.assertLess(chat_projection_at, transfer_refresh_at)
+        projection_failure = reconcile[
+            chat_projection_at:reconcile.index("lanChatListenerPathPlan = nextPlan", chat_projection_at)
+        ]
+        self.assertIn("catch (Exception invalidProjection)", projection_failure)
+        self.assertNotIn("return false", projection_failure)
 
 
     def test_chat_and_transfer_are_independent_consumers_of_the_same_path_set(self):

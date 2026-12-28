@@ -60,7 +60,6 @@ public final class E4DualAvdFileTransferTest {
                 ? E4LocalProcessService.class : E4RemoteProcessService.class;
         Bound bound = bind(context, serviceClass);
         try {
-            configureChat(bound.messenger, role, peerIp, ownIp);
             Bundle enabled = request(bound.messenger, E4FileTransferProbeHarness.ENABLE, null);
             assertTrue(enabled.getString("error", ""), enabled.getBoolean("ok"));
             assertTrue("File Transfer feature must be ON for Gate 2", enabled.getBoolean("featureEnabled"));
@@ -133,6 +132,11 @@ public final class E4DualAvdFileTransferTest {
                 + " chunks=" + startedTransfer.getInt("expectedChunks")
                 + " sha256=" + startedTransfer.getString("sourceSha256"));
 
+        assertTrue("sender source must be inside the production outbox",
+                startedTransfer.getString("sourcePath").contains("/lan-transfer-outbox/"));
+        Bundle workerReady = waitForWorkerState(sender, "waiting_for_acceptance", 90L);
+        assertTrue(workerReady.getBoolean("sourceExists"));
+        assertEquals(4L * 1024L * 1024L, workerReady.getLong("sourceLength"));
         Bundle completed = waitForTransferState(sender, transferId, "completed",
                 TRANSFER_TIMEOUT_SECONDS);
         assertEquals("sender durable ledger must mark the outgoing task completed",
@@ -159,8 +163,8 @@ public final class E4DualAvdFileTransferTest {
                 + " pairing=" + disabled.getInt("pairingBefore")
                 + " discovery=" + disabled.getInt("discoveryBefore"));
 
-        // Receiver rebinds Chat after its intentional process restart. Allow its
-        // production Listener to reacquire before this independent Chat message.
+        configureChat(sender, "sender", peerIp, ownIp);
+        // Chat is configured only after File Transfer has been disabled.
         Thread.sleep(2500L);
         String messageId = "e4-gate2-chat-" + nonce;
         String body = "E4 Gate 2: Chat remains independent while File Transfer is OFF. " + nonce;
@@ -221,10 +225,6 @@ public final class E4DualAvdFileTransferTest {
 
         Bound restarted = bind(context, E4RemoteProcessService.class);
         active = restarted.messenger;
-        Bundle chatConfigure = new Bundle();
-        chatConfigure.putString("e4PeerIp", peerIp);
-        Bundle chatReady = request(active, E4CrossProcessSessionHarness.CONFIGURE_RECEIVER, chatConfigure);
-        assertTrue(chatReady.getString("error", ""), chatReady.getBoolean("ok"));
         Bundle refreshAfterRestart = request(active, E4FileTransferProbeHarness.REFRESH, null);
         assertTrue(refreshAfterRestart.getString("error", ""), refreshAfterRestart.getBoolean("ok"));
         Bundle restored = request(active, E4FileTransferProbeHarness.STATUS, transferId(transferId));
@@ -264,6 +264,7 @@ public final class E4DualAvdFileTransferTest {
         assertEquals(0, disabled.getInt("pairingAfter"));
         assertEquals(0, disabled.getInt("discoveryAfter"));
         assertEquals(0, disabled.getInt("initiatorsAfter"));
+        configureChat(active, "receiver", peerIp, ownIp);
 
         String messageId = "e4-gate2-chat-" + nonce;
         Bundle query = new Bundle();
@@ -326,6 +327,23 @@ public final class E4DualAvdFileTransferTest {
                 + (last == null ? "no response" : last));
     }
 
+    private static Bundle waitForWorkerState(Messenger messenger, String state, long seconds)
+            throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+        Bundle last = null;
+        while (System.nanoTime() < deadline) {
+            last = request(messenger, E4FileTransferProbeHarness.WORKER_STATUS, null);
+            assertTrue(last.getString("error", ""), last.getBoolean("ok"));
+            if (state.equals(last.getString("workerState"))) return last;
+            String workerState = last.getString("workerState");
+            if ("failed".equals(workerState) || "paused".equals(workerState))
+                throw new AssertionError("Production LanTransferSenderWorker.run() failed: " + last);
+            Thread.sleep(100L);
+        }
+        throw new AssertionError("Sender worker did not reach state=" + state + ": "
+                + (last == null ? "no response" : last));
+    }
+
     private static Bundle waitForTransferState(Messenger messenger, String id, String state,
             long seconds) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
@@ -335,7 +353,8 @@ public final class E4DualAvdFileTransferTest {
             last = request(messenger, E4FileTransferProbeHarness.STATUS, query);
             assertTrue(last.getString("error", ""), last.getBoolean("ok"));
             if (last.getBoolean("transferExists") && state.equals(last.getString("transferState"))) return last;
-            if ("failed".equals(last.getString("workerState")))
+            String workerState = last.getString("workerState");
+            if ("failed".equals(workerState) || "paused".equals(workerState))
                 throw new AssertionError("Production sender worker failed: " + last);
             Thread.sleep(100L);
         }

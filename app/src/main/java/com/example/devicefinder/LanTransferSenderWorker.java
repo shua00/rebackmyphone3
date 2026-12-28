@@ -73,6 +73,7 @@ public final class LanTransferSenderWorker implements Runnable {
     private final Listener listener;
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private final AtomicBoolean pauseRequested = new AtomicBoolean(false);
+    private volatile String lastFailureDiagnostic = "";
 
     /** Compatibility constructor for fixed-endpoint protocol tests. */
     public LanTransferSenderWorker(LanTransferStore store,
@@ -192,22 +193,35 @@ public final class LanTransferSenderWorker implements Runnable {
     public void pause() { pauseRequested.set(true); }
 
     @Override public void run() {
+        lastFailureDiagnostic = "";
         try {
             execute();
             if (pauseRequested.get()) notifyPausedAtBoundary();
         } catch (InterruptedException interrupted) {
+            lastFailureDiagnostic = describeFailure(interrupted);
             Thread.currentThread().interrupt();
             notifyPausedAtBoundary();
         } catch (GeneralSecurityException securityFailure) {
+            lastFailureDiagnostic = describeFailure(securityFailure);
             failIfTransferring();
             notifyState("failed");
         } catch (IOException failure) {
+            lastFailureDiagnostic = describeFailure(failure);
             if (pauseRequested.get()) notifyPausedAtBoundary();
             else { pauseIfTransferring(); notifyState("paused"); }
         } catch (RuntimeException invalidTask) {
+            lastFailureDiagnostic = describeFailure(invalidTask);
             failIfTransferring();
             notifyState("failed");
         }
+    }
+
+    String lastFailureDiagnostic() { return lastFailureDiagnostic; }
+
+    private static String describeFailure(Throwable failure) {
+        String message = failure.getMessage();
+        return failure.getClass().getSimpleName()
+                + (message == null || message.isEmpty() ? "" : ": " + message);
     }
 
     private void execute() throws IOException, GeneralSecurityException, InterruptedException {

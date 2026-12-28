@@ -3379,28 +3379,23 @@ public class TrackingService extends Service implements LocationListener {
      * unrepresented local-interface candidates; ambiguity/incomplete snapshots fail closed.
      * Only explicit LOCAL_INTERFACE_CANDIDATE secondary paths may start a separate listener.
      */
+    private LanChatListenerPathPlan projectLanChatListenerPathPlan(
+            LanPathReconcileSnapshot snapshot, LanPathSet paths) {
+        if (paths.size() == 0) return null;
+        if (snapshot.hasAmbiguousWifiSelection()) {
+            LanChatListenerPathPlan previousPlan = lanChatListenerPathPlan;
+            return previousPlan != null
+                    && paths.containsIdentity(previousPlan.primary().identity())
+                    ? LanChatListenerPathPlan.from(paths, previousPlan.primary().identity())
+                    : null;
+        }
+        return LanChatListenerPathPlan.from(paths, snapshot.preferredWifiNetwork());
+    }
+
     private boolean reconcileLanPathSnapshot(LanPathReconcileSnapshot snapshot, String reason) {
         synchronized (lanPathReconcileLock) {
             if (snapshot == null || serviceDestroyed || lanDispatchGate.isServiceClosed()) return false;
             final LanPathSet paths = snapshot.pathSet();
-            final LanChatListenerPathPlan nextPlan;
-            try {
-                if (paths.size() == 0) {
-                    nextPlan = null;
-                } else if (snapshot.hasAmbiguousWifiSelection()) {
-                    LanChatListenerPathPlan previousPlan = lanChatListenerPathPlan;
-                    nextPlan = previousPlan != null
-                            && paths.containsIdentity(previousPlan.primary().identity())
-                            ? LanChatListenerPathPlan.from(paths, previousPlan.primary().identity())
-                            : null;
-                } else {
-                    nextPlan = LanChatListenerPathPlan.from(paths, snapshot.preferredWifiNetwork());
-                }
-            } catch (Exception invalidProjection) {
-                FileLogger.logD("NETWORK", "LAN Chat projection rejected complete snapshot reason="
-                        + reason + " error=" + invalidProjection.getClass().getSimpleName());
-                return false;
-            }
             java.util.LinkedHashSet<LanPathIdentity> affected = new java.util.LinkedHashSet<>();
             LanPathLifecycle.Snapshot previous = lanPathLifecycle.currentSnapshot();
             if (previous != null) for (LanNetworkPath oldPath : previous.paths())
@@ -3414,7 +3409,6 @@ public class TrackingService extends Service implements LocationListener {
                 published = lanDispatchGate.withPathWrites(affected, () -> {
                     update[0] = lanPathLifecycle.reconcileCompletePlan(paths.paths());
                     revokeRetiredLanPathOwnerTokens(update[0].retiredVersions);
-                    lanChatListenerPathPlan = nextPlan;
                 });
             } catch (Exception failure) {
                 FileLogger.logD("NETWORK", "LAN Path snapshot publication failed reason=" + reason
@@ -3423,6 +3417,16 @@ public class TrackingService extends Service implements LocationListener {
             }
             if (!published || update[0] == null) return false;
             lanChatPathPlanReady = true;
+
+            // Chat projection is best-effort after neutral Path Lifecycle publication.
+            LanChatListenerPathPlan nextPlan = null;
+            try {
+                nextPlan = projectLanChatListenerPathPlan(snapshot, paths);
+            } catch (Exception invalidProjection) {
+                FileLogger.logD("CHAT", "LAN Chat projection rejected after shared publication reason="
+                        + reason + " error=" + invalidProjection.getClass().getSimpleName());
+            }
+            lanChatListenerPathPlan = nextPlan;
 
             try { cleanupRetiredLanPathResources(update[0].retiredVersions); }
             catch (Exception failure) {

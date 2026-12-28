@@ -10,7 +10,6 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.lang.reflect.InvocationTargetException;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,7 +23,7 @@ import java.util.Map;
 final class E4FileTransferProbeHarness {
     static final int ENABLE = 30, ANNOUNCE = 31, PAIR_START = 32, PAIR_STATUS = 33,
             PAIR_CONFIRM = 34, REFRESH = 35, START_TRANSFER = 36, STATUS = 37,
-            ACCEPT = 38, FEATURE_OFF = 39;
+            ACCEPT = 38, FEATURE_OFF = 39, WORKER_STATUS = 41;
     private static final String PREFS = "device_finder_prefs";
     private static final String FEATURE_KEY = "lan_file_transfer_enabled";
     private static final int CHUNK_SIZE = 16 * 1024;
@@ -35,7 +34,6 @@ final class E4FileTransferProbeHarness {
     private volatile Thread workerThread;
     private volatile String workerState = "not_started";
     private volatile int workerProgress;
-    private volatile String workerError = "";
     private volatile List<LanNetworkPath> latestPaths = java.util.Collections.emptyList();
     private File sourceFile;
     private LanTransferStore senderStore;
@@ -52,6 +50,7 @@ final class E4FileTransferProbeHarness {
             case REFRESH: refresh(result); break;
             case START_TRANSFER: startTransfer(data, result); break;
             case STATUS: transferStatus(data, result); break;
+            case WORKER_STATUS: workerStatus(result); break;
             case ACCEPT: accept(data, result); break;
             case FEATURE_OFF: disableAndVerify(result); break;
             default: throw new IllegalArgumentException("Unknown E4 Gate 2 command " + what);
@@ -62,6 +61,10 @@ final class E4FileTransferProbeHarness {
     }
 
     private void enable(Bundle result) throws Exception {
+        if (!service.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean(FEATURE_KEY, false).commit())
+            throw new IllegalStateException("Unable to persist Gate 2 feature-off bootstrap");
+        reconcileSharedPathSnapshot("E4 Gate 2 common Path Lifecycle bootstrap");
         LanTransferPeerDirectory.clear(service);
         if (!service.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putBoolean(FEATURE_KEY, true).commit())
@@ -153,9 +156,20 @@ final class E4FileTransferProbeHarness {
         pairingStatus(result);
     }
 
+    private void reconcileSharedPathSnapshot(String reason) throws Exception {
+        ConnectivityManager cm = (ConnectivityManager)
+                service.getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) throw new IOException("ConnectivityManager unavailable");
+        LanPathReconcileSnapshot snapshot = (LanPathReconcileSnapshot) invoke(
+                "captureLanPathReconcileSnapshot", new Class<?>[]{ConnectivityManager.class}, cm);
+        Object published = invoke("reconcileLanPathSnapshot",
+                new Class<?>[]{LanPathReconcileSnapshot.class, String.class}, snapshot, reason);
+        if (!Boolean.TRUE.equals(published))
+            throw new IllegalStateException("Shared Path Lifecycle publication failed: " + reason);
+    }
+
     private void refresh(Bundle result) throws Exception {
-        invoke("refreshLanTransferResourcesFromCurrentSnapshot",
-                new Class<?>[]{String.class}, "E4 Gate 2 post-pair refresh");
+        reconcileSharedPathSnapshot("E4 Gate 2 post-pair shared snapshot refresh");
         boolean running = false;
         int port = -1;
         for (Object value : map("lanTransferTcpListeners").values()) {
@@ -182,7 +196,10 @@ final class E4FileTransferProbeHarness {
         if (workerThread != null && workerThread.isAlive())
             throw new IllegalStateException("A Gate 2 sender worker is already running");
 
-        sourceFile = new File(service.getFilesDir(), "e4-gate2-source-" + transferId + ".bin");
+        File outbox = new File(service.getFilesDir(), "lan-transfer-outbox");
+        if (!outbox.isDirectory() && !outbox.mkdirs())
+            throw new IOException("Unable to create production File Transfer outbox");
+        sourceFile = new File(outbox, "e4-gate2-source-" + transferId + ".bin");
         String wholeHash = createSourceFile(sourceFile, SOURCE_SIZE);
         LanTransferStore.Offer offer = new LanTransferStore.Offer(transferId,
                 service.e4DeviceId(), service.e4PeerId(), "e4-gate2-" + transferId + ".bin",
@@ -241,20 +258,7 @@ final class E4FileTransferProbeHarness {
                         catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
                     }
                 });
-        workerThread = new Thread(() -> {
-            try {
-                Method execute = LanTransferSenderWorker.class.getDeclaredMethod("execute");
-                execute.setAccessible(true);
-                execute.invoke(worker);
-            } catch (InvocationTargetException wrapped) {
-                Throwable cause = wrapped.getCause() == null ? wrapped : wrapped.getCause();
-                workerError = cause.getClass().getSimpleName() + ": " + String.valueOf(cause.getMessage());
-                workerState = "failed";
-            } catch (Throwable failure) {
-                workerError = failure.getClass().getSimpleName() + ": " + String.valueOf(failure.getMessage());
-                workerState = "failed";
-            }
-        }, "E4-Gate2-Production-Transfer-Worker");
+        workerThread = new Thread(worker, "E4-Gate2-Production-Transfer-Worker");
         workerThread.setDaemon(true);
         workerThread.start();
         result.putString("transferId", transferId);
@@ -264,6 +268,16 @@ final class E4FileTransferProbeHarness {
         result.putInt("chunkSizeBytes", CHUNK_SIZE);
         result.putInt("expectedChunks", (int) ((SOURCE_SIZE + CHUNK_SIZE - 1) / CHUNK_SIZE));
         result.putInt("initialPathCount", initialPaths.size());
+    }
+
+    private void workerStatus(Bundle result) {
+        result.putString("workerState", workerState);
+        result.putString("workerError", worker == null ? "" : worker.lastFailureDiagnostic());
+        result.putInt("workerProgress", workerProgress);
+        result.putBoolean("workerAlive", workerThread != null && workerThread.isAlive());
+        result.putBoolean("sourceExists", sourceFile != null && sourceFile.isFile());
+        result.putLong("sourceLength", sourceFile != null && sourceFile.isFile()
+                ? sourceFile.length() : -1L);
     }
 
     private void transferStatus(Bundle data, Bundle result) throws Exception {
@@ -292,15 +306,11 @@ final class E4FileTransferProbeHarness {
             }
         } finally { store.closeStore(); }
         result.putString("workerState", workerState);
-        result.putString("workerError", workerError);
+        result.putString("workerError", worker == null ? "" : worker.lastFailureDiagnostic());
         result.putInt("workerProgress", workerProgress);
         result.putBoolean("workerAlive", workerThread != null && workerThread.isAlive());
         result.putBoolean("sourceExists", sourceFile != null && sourceFile.isFile());
         result.putLong("sourceLength", sourceFile != null && sourceFile.isFile() ? sourceFile.length() : -1L);
-        if (senderStore != null) {
-            result.putString("senderStorePath", senderStore.getWritableDatabase().getPath());
-            result.putBoolean("senderStoreTransferExists", senderStore.getTransfer(transferId) != null);
-        }
     }
 
     private void accept(Bundle data, Bundle result) throws Exception {

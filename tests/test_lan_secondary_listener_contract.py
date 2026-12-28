@@ -486,14 +486,26 @@ class LanSecondaryListenerContractTests(unittest.TestCase):
         self.assertIn("return delegate.paths()", transfer_set)
 
     def test_ambiguous_wifi_does_not_force_chat_primary_selection(self):
+        projection = self._method(
+            "private LanChatListenerPathPlan projectLanChatListenerPathPlan(",
+            "private boolean reconcileLanPathSnapshot(",
+        )
+        self.assertIn("snapshot.hasAmbiguousWifiSelection()", projection)
+        self.assertIn("paths.containsIdentity(previousPlan.primary().identity())", projection)
+        self.assertIn("LanChatListenerPathPlan.from(paths, previousPlan.primary().identity())", projection)
+
+    def test_shared_lifecycle_publication_is_not_vetoed_by_chat_projection(self):
         reconcile = self._method(
             "private boolean reconcileLanPathSnapshot(",
             "private void reconcileLanChatListenerResources(",
         )
-        self.assertIn("snapshot.hasAmbiguousWifiSelection()", reconcile)
-        self.assertIn("paths.containsIdentity(previousPlan.primary().identity())", reconcile)
-        self.assertIn("LanChatListenerPathPlan.from(paths, previousPlan.primary().identity())", reconcile)
-        self.assertIn("refreshLanTransferResources(snapshot, reason)", reconcile)
+        publication = reconcile.index("lanPathLifecycle.reconcileCompletePlan(paths.paths())")
+        projection = reconcile.index("projectLanChatListenerPathPlan(snapshot, paths)")
+        transfer = reconcile.index("refreshLanTransferResources(snapshot, reason)")
+        self.assertLess(publication, projection)
+        self.assertLess(projection, transfer)
+        self.assertIn("catch (Exception invalidProjection)", reconcile)
+        self.assertIn("lanChatListenerPathPlan = nextPlan", reconcile)
 
 if __name__ == "__main__":
     unittest.main()
