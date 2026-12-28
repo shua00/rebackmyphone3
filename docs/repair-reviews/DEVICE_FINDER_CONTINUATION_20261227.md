@@ -252,3 +252,16 @@ This is a separate Integration architecture batch after the Cross-Callback maint
 - Follow-up gap: no new two-AVD end-to-end File Transfer payload test in this batch. Preserve this as a separate E4 Discovery → Pairing → TCP → fragment/ACK/restart validation item.
 - Sensing/energy: one shared event-triggered topology capture; no new polling/recurring timers/scans/threads/sockets/listeners/locks. Transfer OFF closes Transfer-owned resources without extra capture. No power/wakeup measurements; no near-zero-energy claim.
 - No Production, PR merge, deployment, APK installation, service restart, Armbian or physical-device operation. Stage-0/R2 remains IN_PROGRESS / NOT EXIT; WS-ARCH remains paused.
+
+## 2026-12-28 follow-on — dual-AVD File Transfer Gate 2 closed
+
+- Current tested Integration SHA: `e9e795d134568829be139c51507e6a580f44068b`.
+- Build APK Run #4933 / ID `52309899825`: 24/24 jobs success; Python 722 tests / 3 skipped; Android unit tests 739 / 0 skipped. E4 Gate 1 + Gate 2 Run #224 / ID `52309899928`: 1/1 success.
+- Gate 2: 4 MiB, 256 × 16 KiB TCP chunks, SHA-256 `59f41f46fe52079f24edc303087a25634c91bee7491b53d99695c39c4d934696`. Receiver process PID 6516 was killed after 8 durable chunks; PID 6662 restored the durable partial state and completed all 256 chunks. Hash verified.
+- E4 did not configure Chat sessions before Transfer discovery/pairing/payload. File Transfer OFF asserted all Transfer resource maps empty, listeners stopped/terminated and Path Owner tokens inactive; Chat was configured afterward and delivered a message.
+- `TrackingService` now publishes neutral Path Lifecycle before Chat projection; Chat projection is best-effort and cannot veto Transfer refresh. The E4 test uses the production `LanTransferSenderWorker.run()` entry. It does not claim full UI/foreground SenderService enqueue/queue orchestration.
+- Sensing/energy: no new production polling/recurring timers/scans/threads/sockets/listeners/multicast locks/wake locks. Test-only status polling; no power/CPU/wakeup measurements. No near-zero-energy claim.
+- Separate Android E4 process/SQLite CI job had 2 pass / 1 skipped due emulator startup; the dedicated Gate 1 + Gate 2 run passed 1/1. AVD does not prove OEM/radio behavior.
+- Detailed record: `repair-reviews/DEVICE_FINDER_DUAL_AVD_FILE_TRANSFER_GATE2_20261228.md`; register §1358. Stage-0/R2 remains IN_PROGRESS / NOT EXIT; WS-ARCH remains paused. No Production, deployment, APK installation, service restart, Armbian or physical-device operation.
+- Next: lightweight code-cost review as agreed; no further runtime refactor before that review.
+

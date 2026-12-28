@@ -2,13 +2,13 @@
 
 ## Status
 
-**CLOSED_WITH_EVIDENCE / INTEGRATION VERIFIED** for the shared snapshot refactor and its current CI/AVD scope.
+**CLOSED_WITH_EVIDENCE / INTEGRATION VERIFIED** for the shared snapshot refactor and the subsequent dual-AVD File Transfer Gate 2 follow-up.
 
 - Repository: `shua00/rebackmyphone3`
 - Branch: `integration/device-finder-mainline`
-- Exact tested Integration HEAD: `1cb0711927da647474861a0ae82a9ceb9067146f`
-- Parent: `fafa1be2f7f7125fb0e2d4c8e6a8479001e80d13`
-- Code delivery: one logical code commit, 20 changed paths. Subsequent candidate corrections were consolidated into this same branch commit; the branch history contains one code commit for this batch.
+- Original shared-snapshot code SHA: `1cb0711927da647474861a0ae82a9ceb9067146f` (parent `fafa1be2f7f7125fb0e2d4c8e6a8479001e80d13`).
+- Exact tested Integration HEAD after Gate 2 and decoupling corrections: `e9e795d134568829be139c51507e6a580f44068b`.
+- The original refactor was one code commit (20 paths). The subsequent Gate 2 harness and corrections are recorded as a separate logical validation batch in `DEVICE_FINDER_DUAL_AVD_FILE_TRANSFER_GATE2_20261228.md`; that batch required corrective commits after CI/E4 findings.
 - Production branch, PR promotion, deployment, APK installation, service restart, Armbian and physical-device operations: **not performed**.
 
 ## Problem and scope
@@ -62,7 +62,8 @@ Artifacts:
 - All existing Android unit tests passed, including the Transfer discovery, pairing, path selection, TCP listener/session, frame codec and store suites.
 - Existing Python service and source-contract suite passed in full.
 - E4 confirms Chat production UDP/ACK behavior and callback/listener boundedness on independent AVD processes.
-- **Not claimed:** this E4 Gate 1 run is not a new end-to-end File Transfer payload test across two AVDs. Transfer component/lifecycle regression tests passed, but a dedicated cross-AVD Discovery → Pairing → TCP payload transfer with fragment/ACK/restart remains a separate validation item.
+- **Gate 2 follow-up now closed:** a dedicated dual-AVD Discovery → Pairing → TCP payload → 256-chunk completion → receiver process restart after 8 durable chunks → final SHA-256 verification passed. File Transfer OFF resource release and Chat-after-OFF delivery also passed. See `DEVICE_FINDER_DUAL_AVD_FILE_TRANSFER_GATE2_20261228.md`.
+- **Remaining boundary:** the Gate 2 harness drives production `LanTransferSenderWorker.run()` and the production Transfer data path; it does not claim the full UI/foreground `LanTransferSenderService` enqueue/queue orchestration. No OEM/physical STA+AP, multi-Wi-Fi, VPN, hotspot or real-radio behavior is established.
 - No OEM/physical-device STA+AP, multi-Wi-Fi, VPN, hotspot or real-radio behavior is established by AVD evidence.
 
 ## Sensing, resource and energy assessment
@@ -74,6 +75,6 @@ Artifacts:
 
 ## Follow-up
 
-The next focused validation slice should add a dual-AVD File Transfer end-to-end case that drives authenticated discovery → pairing → TCP payload → fragment/ACK completion → receiver restart recovery, while toggling File Transfer OFF/ON and asserting Transfer-owned resource cleanup. Keep it separate from this completed refactor batch.
+The dual-AVD File Transfer Gate 2 follow-up is now closed for the tested Integration scope. The next planned activity is the agreed lightweight code-cost review of the shared snapshot abstractions, Transfer compatibility adapter, `TrackingService` forwarding/state and test fixture reuse. Do not begin another runtime refactor before recording that review.
 
-Stage-0 remains `IN_PROGRESS / NOT EXIT`; this batch does not change that gate.
+Stage-0 remains `IN_PROGRESS / NOT EXIT`; WS-ARCH remains paused.

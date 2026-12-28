@@ -124,3 +124,13 @@
 - Remaining Pass B work: continue assertion-level work on same immutable Path Set generation across Chat/Transfer, VPN + Wi-Fi exactly-once capture, STA/AP latest topology enumeration, pre-dispatch debounce cancellation, endpoint-hint retention, manual-refresh Listener retry-budget preservation. Do not recreate the 173-path PR #19 inventory or merge PR #19 wholesale.
 - Runtime energy review: existing scheduler/executor reused; event-triggered 100ms debounce and at most two 250ms one-shot retries; no idle polling, scans, new worker, socket/listener, multicast lock or wake lock. No power measurements.
 - No Production, Armbian, deployment or real-device operation. Stage-0/R2 remains IN_PROGRESS / NOT EXIT.
+
+### 2026-12-28 Integration evidence — shared Path Snapshot + dual-AVD File Transfer Gate 2
+
+- The transport-neutral shared snapshot refactor is now followed by a dedicated dual-AVD File Transfer E2E Gate 2. Exact tested Integration SHA: `e9e795d134568829be139c51507e6a580f44068b`.
+- Build APK Run #4933 / ID `52309899825`: 24/24 jobs success; Python 722 tests / 3 skipped; Android unit tests 739 / 0 skipped. E4 Gate 1 + Gate 2 Run #224 / ID `52309899928`: 1/1 success.
+- Gate 2 delivered 4 MiB / 256 chunks over TCP, survived receiver process restart after 8 durable chunks, completed and verified SHA-256. File Transfer OFF released Transfer-owned resources; Chat configured only afterward and still delivered a message.
+- The shared coordinator now publishes neutral Path Lifecycle before best-effort Chat projection; Chat projection cannot veto Transfer refresh. E4 roles do not configure Chat sessions before Transfer.
+- Evidence and boundaries: `repair-reviews/DEVICE_FINDER_DUAL_AVD_FILE_TRANSFER_GATE2_20261228.md`. The E4 harness drives production Worker `run()`, not the full UI/foreground SenderService queue. No OEM/physical-radio claims.
+- Next planned work is a lightweight code-cost review; this evidence does not change Stage-0/R2 exit status or authorize Production promotion.
+
