@@ -18,7 +18,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-from tools.e4_avd_role_plan import RolePlanError, load_and_resolve
+try:
+    from tools.e4_avd_role_plan import RolePlanError, load_and_resolve
+except ModuleNotFoundError:
+    # Direct script execution places tools/ rather than the repository root on sys.path.
+    from e4_avd_role_plan import RolePlanError, load_and_resolve
 
 
 class LifecycleError(RuntimeError):

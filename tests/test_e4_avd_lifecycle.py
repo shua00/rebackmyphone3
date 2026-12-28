@@ -1,6 +1,11 @@
+import subprocess
+import sys
 import unittest
 
 from tools.e4_avd_lifecycle import LifecycleError, validate_guest_observations
+
+
+ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
 
 
 class E4AvdLifecycleTests(unittest.TestCase):
@@ -30,6 +35,13 @@ class E4AvdLifecycleTests(unittest.TestCase):
             validate_guest_observations({
                 "observer": {"android_id": "c3", "wlan0_ipv4": ""},
             })
+
+    def test_cli_help_works_when_run_as_script(self):
+        completed = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "e4_avd_lifecycle.py"), "--help"],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertIn("--scenario", completed.stdout)
 
 
 if __name__ == "__main__":
