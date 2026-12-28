@@ -46,6 +46,9 @@ def _build_identity_fields():
         RUNTIME_INSTANCE_ID, fingerprint
     )
 UDP_LISTENER_SOCKET = None
+SERVICE_STOP_EVENT = threading.Event()
+UDP_LISTENER_THREAD = None
+UDP_CHAT_HTTP_SERVER = None
 UDP_CHAT_SEND_LOCK = threading.Lock()
 _V2_RECOVERY_RETRY_PEERS = set()
 _V2_FRAGMENT_WINDOW_PEERS = set()
@@ -797,7 +800,7 @@ _V2_PACKET_DISPATCHER = BoundedPacketDispatcher(
 
 def udp_listener():
     global UDP_LISTENER_SOCKET
-    while True:
+    while not SERVICE_STOP_EVENT.is_set():
         udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -811,6 +814,8 @@ def udp_listener():
             if not packet_info_enabled:
                 print("⚠️ chat.py UDP ingress has no Path metadata; unicast route authorization is disabled")
             UDP_LISTENER_SOCKET = udp_sock
+            if SERVICE_STOP_EVENT.is_set():
+                break
             _start_v2_recovery_retry_worker()
             interface_paths = enumerate_ipv4_paths()
             subnet_broadcasts = list(directed_broadcast_addresses(interface_paths))
@@ -821,12 +826,16 @@ def udp_listener():
             print(f"🎧 UDP 监听已启动 (端口 {UDP_PORT})，等待对讲机消息...")
             print(f"📡 chat.py startup peer beacon sent={announced}")
             while True:
-                # [B2] 1024 → 4096，避免长消息被 UDP 层截断
+                # Blocking receive has no idle polling. Shutdown sends one local
+                # wake datagram after accepted dispatcher work has drained.
                 if packet_info_enabled:
                     data, addr, ingress_path = recv_datagram_with_path(udp_sock, 4096)
                 else:
                     data, addr = udp_sock.recvfrom(4096)
                     ingress_path = None
+                if SERVICE_STOP_EVENT.is_set():
+                    break
+                # [B2] 1024 → 4096，避免长消息被 UDP 层截断
                 if data[:1] == b"{":
                     try: envelope = decode_packet(data, RESCUE_SECRET)
                     except ValueError: envelope = None
@@ -835,20 +844,51 @@ def udp_listener():
                             print("⚠️ chat.py LAN packet queue full; sender retry required: " + str(envelope.get("type")))
                         continue
         except OSError as e:
-            if e.errno in (98, 10048) or "Address already in use" in str(e):
-                print(f"❌ UDP {UDP_PORT} 暂时被占用，10s 后重试: {e}")
-                time.sleep(10)
-            else:
-                print(f"❌ UDP 监听异常，5s 后重试: {e}")
-                time.sleep(5)
+            if SERVICE_STOP_EVENT.is_set():
+                break
+            delay = 10 if (e.errno in (98, 10048) or "Address already in use" in str(e)) else 5
+            print(f"❌ UDP 监听异常，{delay}s 后重试: {e}")
+            SERVICE_STOP_EVENT.wait(delay)
         except Exception as e:
+            if SERVICE_STOP_EVENT.is_set():
+                break
             print(f"❌ UDP 监听异常，5s 后重试: {e}")
-            time.sleep(5)
+            SERVICE_STOP_EVENT.wait(5)
         finally:
             if UDP_LISTENER_SOCKET is udp_sock:
                 UDP_LISTENER_SOCKET = None
             try: udp_sock.close()
             except Exception: pass
+
+
+def shutdown_chat_service(http_server=None, timeout=5.0):
+    """Stop admission first, then drain UDP dispatch/recovery before releasing sockets."""
+    global UDP_LISTENER_SOCKET, UDP_LISTENER_THREAD
+    SERVICE_STOP_EVENT.set()
+    worker_stopped = stop_v2_recovery_retry_worker(timeout=timeout)
+    # Stop admission and drain accepted packets while the listener socket remains
+    # open; only then wake the blocking receive and let its finally close the socket.
+    dispatcher_stopped = _V2_PACKET_DISPATCHER.close(timeout_seconds=timeout)
+    udp_sock = UDP_LISTENER_SOCKET
+    if udp_sock is not None:
+        try:
+            wake = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                wake.sendto(b"", ("127.0.0.1", UDP_PORT))
+            finally:
+                wake.close()
+        except OSError:
+            pass
+    listener = UDP_LISTENER_THREAD
+    if listener is not None and listener is not threading.current_thread():
+        listener.join(max(0.0, float(timeout)))
+    if http_server is not None:
+        try:
+            http_server.server_close()
+        except OSError:
+            pass
+    return bool(worker_stopped and dispatcher_stopped
+                and (listener is None or not listener.is_alive()))
 
 
 class RequestHandler(BaseHTTPRequestHandler):
@@ -961,6 +1001,9 @@ class RequestHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == '__main__':
+    import signal
+    if hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, signal.default_int_handler)
     PROXY_MODE = is_server2_running()
     identity_fields = _build_identity_fields()
     print('Build identity: status={} commit={}'.format(
@@ -978,12 +1021,18 @@ if __name__ == '__main__':
         print(f"   自行监听 UDP {UDP_PORT}，向 8888/8889/8890 发送子网+全局广播")
         subnet = get_subnet_broadcast()
         print(f"   当前子网广播地址: {subnet if subnet != '255.255.255.255' else '(未检测到内网 IP，仅全局广播)'}")
-        threading.Thread(target=udp_listener, daemon=True).start()
+        UDP_LISTENER_THREAD = threading.Thread(target=udp_listener, daemon=False,
+                                               name="chat-udp-listener")
+        UDP_LISTENER_THREAD.start()
     print(f"👉 浏览器访问: http://127.0.0.1:{WEB_PORT}")
     print("=" * 50)
 
     server = HTTPServer(('0.0.0.0', WEB_PORT), RequestHandler)
+    UDP_CHAT_HTTP_SERVER = server
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\n👋 退出。")
+        print("\\n👋 退出。")
+    finally:
+        if not shutdown_chat_service(server):
+            print("⚠️ chat.py shutdown deadline exceeded; inspect active worker/dispatcher threads")

@@ -71,6 +71,8 @@ Termux 运行前强烈建议执行：termux-wake-lock
 """
 
 import socket
+import select
+import signal
 import time
 import sqlite3
 import uuid
@@ -104,13 +106,19 @@ if sys.platform == "win32":
         pass
 
 try:
-    from http.server import ThreadingHTTPServer
+    from http.server import ThreadingHTTPServer as _ThreadingHTTPServer
 except ImportError:
     import socketserver
     from http.server import HTTPServer
-    class ThreadingHTTPServer(socketserver.ThreadingMixIn, HTTPServer):
-        daemon_threads = True
+    class _ThreadingHTTPServer(socketserver.ThreadingMixIn, HTTPServer):
+        daemon_threads = False
+        block_on_close = True
         allow_reuse_address = True
+
+class ThreadingHTTPServer(_ThreadingHTTPServer):
+    # server_close() joins active request threads after HTTP admission is stopped.
+    daemon_threads = False
+    block_on_close = True
 
 # ============================================================
 # 脚本自身元数据 (Script Metadata)
@@ -148,6 +156,10 @@ def _build_identity_fields():
         RUNTIME_INSTANCE_ID, fingerprint
     )
 UDP_LISTENER_SOCKET = None
+SERVICE_STOP_EVENT = threading.Event()
+UDP_LISTENER_THREAD = None
+LOG_RECEIVER_THREAD = None
+LOG_HTTP_SERVER = None
 UDP_CHAT_SEND_LOCK = threading.Lock()
 _V2_RECOVERY_RETRY_PEERS = set()
 _V2_FRAGMENT_WINDOW_PEERS = set()
@@ -625,16 +637,17 @@ class LogReceiver(BaseHTTPRequestHandler):
     def log_message(self, format, *args): pass
 
 def start_log_receiver():
-    global RECEIVER_OK
+    global RECEIVER_OK, LOG_HTTP_SERVER
     try:
         os.makedirs(LOG_DIR, exist_ok=True)
         server = ThreadingHTTPServer(("0.0.0.0", LOG_PORT), LogReceiver)
+        LOG_HTTP_SERVER = server
         RECEIVER_OK = True
         local_ip = get_local_ip()
         _diag_event("http_log_receiver_started", bind="0.0.0.0",
                     port=LOG_PORT, advertised_ip=local_ip)
         print(f"{I.recv} 内置接收端已启动: http://{local_ip}:{LOG_PORT}/")
-        server.serve_forever()
+        server.serve_forever(poll_interval=0.2)
     except Exception as e:
         RECEIVER_OK = False
         _diag_exception("http_log_receiver_failed", port=LOG_PORT,
@@ -1337,7 +1350,7 @@ _V2_PACKET_DISPATCHER = BoundedPacketDispatcher(
 
 def udp_listener():
     global UDP_OK, UDP_LISTENER_SOCKET
-    while True:
+    while not SERVICE_STOP_EVENT.is_set():
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -1352,6 +1365,8 @@ def udp_listener():
                 _diag_event("udp_path_metadata_unavailable", logging.WARNING,
                             route_authorization="disabled")
             UDP_LISTENER_SOCKET = sock
+            if SERVICE_STOP_EVENT.is_set():
+                break
             _start_v2_recovery_retry_worker()
             UDP_OK = True
             _diag_event("udp_listener_bound", bind="0.0.0.0", port=UDP_PORT,
@@ -1368,11 +1383,15 @@ def udp_listener():
             print(f"{I.ok} UDP 监听已启动...")
             print(f"{I.send} rescue2 startup peer beacon sent={announced}")
             while True:
+                # Blocking receive avoids periodic idle wakeups. The stop path
+                # sends one loopback datagram after dispatcher drain.
                 if packet_info_enabled:
                     data, addr, ingress_path = recv_datagram_with_path(sock, 4096)
                 else:
                     data, addr = sock.recvfrom(4096)
                     ingress_path = None
+                if SERVICE_STOP_EVENT.is_set():
+                    break
                 if data[:1] == b"{":
                     try:
                         envelope = decode_packet(data, RESCUE_SECRET)
@@ -1393,13 +1412,15 @@ def udp_listener():
                     continue
         except Exception as listener_error:
             UDP_OK = False
+            if SERVICE_STOP_EVENT.is_set():
+                break
             _diag_exception("udp_listener_failed", bind="0.0.0.0", port=UDP_PORT,
                             error_type=type(listener_error).__name__,
                             error=str(listener_error),
                             errno=getattr(listener_error, "errno", None),
                             winerror=getattr(listener_error, "winerror", None),
                             retry_delay_seconds=10)
-            time.sleep(10)
+            SERVICE_STOP_EVENT.wait(10)
         finally:
             if UDP_LISTENER_SOCKET is sock:
                 UDP_LISTENER_SOCKET = None
@@ -1409,6 +1430,61 @@ def udp_listener():
             except Exception as close_error:
                 _diag_exception("udp_listener_socket_close_failed",
                                 error_type=type(close_error).__name__)
+
+
+def shutdown_rescue2_service(timeout=8.0):
+    """Drain HTTP and LAN work before releasing listener sockets and process resources."""
+    global UDP_LISTENER_SOCKET, LOG_HTTP_SERVER, RECEIVER_OK, UDP_OK
+    SERVICE_STOP_EVENT.set()
+    http_server = LOG_HTTP_SERVER
+    worker_stopped = stop_v2_recovery_retry_worker(timeout=timeout)
+    # Drain accepted UDP work before waking the blocking listener; this keeps
+    # the socket available for final ACKs and avoids periodic readiness polling.
+    dispatcher_stopped = _V2_PACKET_DISPATCHER.close(timeout_seconds=timeout)
+    udp_sock = UDP_LISTENER_SOCKET
+    if udp_sock is not None:
+        try:
+            wake = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                wake.sendto(b"", ("127.0.0.1", UDP_PORT))
+            finally:
+                wake.close()
+        except OSError:
+            pass
+    if http_server is not None:
+        try:
+            http_server.shutdown()
+        except Exception:
+            pass
+    udp_thread = UDP_LISTENER_THREAD
+    if udp_thread is not None and udp_thread is not threading.current_thread():
+        udp_thread.join(max(0.0, float(timeout)))
+    receiver_thread = LOG_RECEIVER_THREAD
+    if receiver_thread is not None and receiver_thread is not threading.current_thread():
+        receiver_thread.join(max(0.0, float(timeout)))
+    if http_server is not None:
+        try:
+            http_server.server_close()
+        except Exception:
+            pass
+    udp_sock = UDP_LISTENER_SOCKET
+    if udp_sock is not None:
+        try:
+            udp_sock.close()
+        except OSError:
+            pass
+    RECEIVER_OK = False
+    UDP_OK = False
+    for handler in list(_DIAG_LOGGER.handlers):
+        try:
+            handler.flush()
+            handler.close()
+            _DIAG_LOGGER.removeHandler(handler)
+        except Exception:
+            pass
+    return bool(worker_stopped and dispatcher_stopped
+                and (udp_thread is None or not udp_thread.is_alive())
+                and (receiver_thread is None or not receiver_thread.is_alive()))
 
 # ===== ARP 查询 / 局域网扫描 =====
 def _try_ip_neigh(prefix):
@@ -2495,10 +2571,14 @@ if __name__ == "__main__":
     print(f"   本机 IP: {get_local_ip()}")
     print(f"   运行日志: {_DIAG_LOG_PATH}")
     identity_fields = _build_identity_fields()
-    _diag_event("rescue2_startup", build_version=BUILD_VERSION,
-                protocol_version=PROTOCOL_VERSION, environment=env_name(),
-                local_ip=get_local_ip(), pid=os.getpid(), log_path=_DIAG_LOG_PATH,
-                **identity_fields)
+    startup_fields = dict(identity_fields)
+    startup_fields.update({
+        "environment": env_name(),
+        "local_ip": get_local_ip(),
+        "pid": os.getpid(),
+        "log_path": _DIAG_LOG_PATH,
+    })
+    _diag_event("rescue2_startup", **startup_fields)
     restored_chat = _restore_chat_history()
     if restored_chat:
         print(f"\n{I.chat} 已恢复最近 {len(restored_chat)} 条本机对讲记录：")
@@ -2525,12 +2605,20 @@ if __name__ == "__main__":
             print("   adb connect <手机IP>:<端口>")
         print("!" * 50 + "\n")
 
-    threading.Thread(target=start_log_receiver, daemon=True).start()
+    LOG_RECEIVER_THREAD = threading.Thread(target=start_log_receiver, daemon=False,
+                                           name="rescue2-http-receiver")
+    UDP_LISTENER_THREAD = threading.Thread(target=udp_listener, daemon=False,
+                                           name="rescue2-udp-listener")
+    if hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, signal.default_int_handler)
+    LOG_RECEIVER_THREAD.start()
     time.sleep(0.3)
-    threading.Thread(target=udp_listener, daemon=True).start()
+    UDP_LISTENER_THREAD.start()
     time.sleep(0.3)
     try:
         main()
     except KeyboardInterrupt:
         print("\n手动中断退出。")
-        sys.exit(0)
+    finally:
+        if not shutdown_rescue2_service():
+            print("⚠️ rescue2 shutdown deadline exceeded; inspect active handler/worker threads")

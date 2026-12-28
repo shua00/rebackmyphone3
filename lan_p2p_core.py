@@ -137,6 +137,9 @@ class BoundedPacketDispatcher:
         self._peer_queue = queue.Queue(maxsize=int(peer_capacity))
         self._message_queue = queue.Queue(maxsize=int(message_capacity))
         self._start_lock = threading.Lock()
+        # Serializes admission with close(): once close begins, no packet may
+        # slip into a queue after workers have observed an empty closed queue.
+        self._admission_lock = threading.Lock()
         self._workers = []
         self._closed = threading.Event()
         self._observation_lock = threading.Lock()
@@ -161,37 +164,40 @@ class BoundedPacketDispatcher:
             return True
 
     def submit(self, envelope, sock, addr, ingress_path=None):
-        if not isinstance(envelope, dict) or self._closed.is_set():
+        if not isinstance(envelope, dict):
             return False
-        if not self._start_workers():
-            return False
-        packet_type = envelope.get("type")
-        if packet_type in ("chat.ack", "chat.fragment.ack"):
-            target_queue = self._ack_queue
-        elif packet_type in self.PEER_PACKET_TYPES:
-            target_queue = self._peer_queue
-        else:
-            target_queue = self._message_queue
-        observation_sequence = time.monotonic_ns()
-        peer_id = str(envelope.get("sender_peer_id") or "")
-        path_fingerprint = str(getattr(ingress_path, "path_fingerprint", "") or "")
-        observation_key = (peer_id, path_fingerprint) if peer_id and path_fingerprint else None
-        prior_observation_sequence = 0
-        if observation_key is not None:
-            with self._observation_lock:
-                prior_observation_sequence = int(self._latest_observations.get(observation_key, 0))
-                if (packet_type in ("peer.hello", "chat.message", "chat.fragment")
-                        and observation_sequence > prior_observation_sequence):
-                    self._latest_observations[observation_key] = observation_sequence
-                    self._latest_observations.move_to_end(observation_key)
-                    while len(self._latest_observations) > 4096:
-                        self._latest_observations.popitem(last=False)
-        try:
-            target_queue.put_nowait((DispatchedPacket(envelope, ingress_path,
-                observation_sequence, prior_observation_sequence, sock), sock, addr))
-            return True
-        except queue.Full:
-            return False
+        with self._admission_lock:
+            if self._closed.is_set():
+                return False
+            if not self._start_workers():
+                return False
+            packet_type = envelope.get("type")
+            if packet_type in ("chat.ack", "chat.fragment.ack"):
+                target_queue = self._ack_queue
+            elif packet_type in self.PEER_PACKET_TYPES:
+                target_queue = self._peer_queue
+            else:
+                target_queue = self._message_queue
+            observation_sequence = time.monotonic_ns()
+            peer_id = str(envelope.get("sender_peer_id") or "")
+            path_fingerprint = str(getattr(ingress_path, "path_fingerprint", "") or "")
+            observation_key = (peer_id, path_fingerprint) if peer_id and path_fingerprint else None
+            prior_observation_sequence = 0
+            if observation_key is not None:
+                with self._observation_lock:
+                    prior_observation_sequence = int(self._latest_observations.get(observation_key, 0))
+                    if (packet_type in ("peer.hello", "chat.message", "chat.fragment")
+                            and observation_sequence > prior_observation_sequence):
+                        self._latest_observations[observation_key] = observation_sequence
+                        self._latest_observations.move_to_end(observation_key)
+                        while len(self._latest_observations) > 4096:
+                            self._latest_observations.popitem(last=False)
+            try:
+                target_queue.put_nowait((DispatchedPacket(envelope, ingress_path,
+                    observation_sequence, prior_observation_sequence, sock), sock, addr))
+                return True
+            except queue.Full:
+                return False
 
     def _run_lane(self, target_queue, lane):
         while not self._closed.is_set() or not target_queue.empty():
@@ -214,9 +220,21 @@ class BoundedPacketDispatcher:
                 target_queue.task_done()
 
     def close(self, timeout_seconds=1.0):
-        self._closed.set()
+        """Reject new packets, drain accepted queue items, and join every lane."""
+        with self._admission_lock:
+            self._closed.set()
+        try:
+            timeout = max(0.0, float(timeout_seconds))
+        except (TypeError, ValueError):
+            timeout = 1.0
+        deadline = time.monotonic() + timeout
         for worker in self._workers:
-            worker.join(max(0.0, float(timeout_seconds)))
+            remaining = max(0.0, deadline - time.monotonic())
+            if worker is not threading.current_thread():
+                worker.join(remaining)
+        return (all(not worker.is_alive() for worker in self._workers)
+                and all(target.unfinished_tasks == 0 for target in
+                        (self._ack_queue, self._peer_queue, self._message_queue)))
 
 def _safe_rollback(conn):
     """Best-effort rollback that never masks the original storage failure."""

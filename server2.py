@@ -42,6 +42,7 @@ server2.py — 全功能同步服务（v2 协议稳定版）
 """
 
 import socket
+import select
 import json
 import datetime
 import threading
@@ -177,6 +178,12 @@ PORT = 8080
 HTTP_MAX_HEADER_BYTES = 64 * 1024
 HTTP_MAX_BODY_BYTES = 32 * 1024 * 1024  # 媒体上传仍可用，统一上限 32MB
 UDP_LISTENING = False
+SERVICE_STOP_EVENT = threading.Event()
+UDP_LISTENER_SOCKET = None
+HEALTH_LISTENER_SOCKET = None
+SERVICE_THREADS = []
+_ACTIVE_CLIENTS = set()
+_ACTIVE_CLIENTS_LOCK = threading.Lock()
 # ★★ FIX-1B 2026-11-19：把"设备口令"与"控制口令"彻底拆开。
 #   FIX-1 的坑：DF_AUTH_TOKEN 一个变量同时管三处——
 #     ① 设备上报（/api/report、/api/message、/api/upload_log）
@@ -1419,7 +1426,8 @@ def cmd_cleaner():
     """
     while True:
         try:
-            time.sleep(3600)  # 每小时执行一次
+            if SERVICE_STOP_EVENT.wait(3600):
+                return  # 每小时执行一次
             
             # 1. 纯内存队列剔除（内部自带 _cmd_lock 极短锁，执行时间微秒级，安全）
             cleanup_expired_commands()
@@ -1998,7 +2006,7 @@ _V2_PACKET_DISPATCHER = BoundedPacketDispatcher(
 
 def udp_listener():
     global UDP_LISTENING, UDP_LISTENER_SOCKET
-    while True:
+    while not SERVICE_STOP_EVENT.is_set():
         udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -2012,6 +2020,8 @@ def udp_listener():
             if not packet_info_enabled:
                 print("⚠️ server2 UDP ingress has no Path metadata; unicast route authorization is disabled")
             UDP_LISTENER_SOCKET = udp_sock
+            if SERVICE_STOP_EVENT.is_set():
+                break
             _start_v2_recovery_retry_worker()
             UDP_LISTENING = True
             interface_paths = enumerate_ipv4_paths()
@@ -2022,6 +2032,8 @@ def udp_listener():
             print(f"🎧 UDP 监听已启动 port={UDP_LISTEN_PORT}，等待局域网对讲机消息...")
             print(f"📡 server2 startup peer beacon sent={announced}")
             while True:
+                # Blocking receive avoids idle polling; shutdown wakes this socket
+                # once, after accepted packets have been drained.
                 try:
                     if packet_info_enabled:
                         data, addr, ingress_path = recv_datagram_with_path(udp_sock, 4096)
@@ -2031,8 +2043,12 @@ def udp_listener():
                 except Exception as recv_err:
                     # A failed recvfrom may indicate a closed/broken socket. Leave the
                     # receive loop so the outer handler/finally closes it and rebinds.
+                    if SERVICE_STOP_EVENT.is_set():
+                        break
                     print(f"⚠️ UDP recvfrom 异常，退出当前 socket 并重新绑定: {recv_err}")
                     raise
+                if SERVICE_STOP_EVENT.is_set():
+                    break
                 # Decode/authenticate here; durable handling runs on bounded lanes.
                 if data[:1] == b"{":
                     try: envelope = decode_packet(data, RESCUE_SECRET)
@@ -2042,20 +2058,16 @@ def udp_listener():
                             print("⚠️ server2 LAN packet queue full; sender retry required: " + str(envelope.get("type")))
                         continue
         except OSError as e:
-            if e.errno in (98, 10048) or "Address already in use" in str(e):
-                print(f"❌ udp 8888 bind 失败: {e}，10s 后重试")
-                try: udp_sock.close()
-                except Exception: pass
-                time.sleep(10)
-                continue
-            else:
-                print(f"❌ UDP 监听绑定失败: {e}")
-                time.sleep(5)
-                continue
+            if SERVICE_STOP_EVENT.is_set():
+                break
+            delay = 10 if (e.errno in (98, 10048) or "Address already in use" in str(e)) else 5
+            print(f"❌ UDP 监听异常: {e}；{delay}s 后重试")
+            SERVICE_STOP_EVENT.wait(delay)
         except Exception as e:
+            if SERVICE_STOP_EVENT.is_set():
+                break
             print(f"❌ UDP 监听异常: {e}")
-            time.sleep(5)
-            continue
+            SERVICE_STOP_EVENT.wait(5)
         finally:
             UDP_LISTENING = False
             if UDP_LISTENER_SOCKET is udp_sock:
@@ -2077,7 +2089,8 @@ def offline_detector():
     """
     while True:
         try:
-            time.sleep(300)
+            if SERVICE_STOP_EVENT.wait(300):
+                return
             now = int(datetime.datetime.now().timestamp() * 1000)
             with state_lock:
                 devices_snapshot = [(k, dict(v)) for k, v in ALL_DEVICES_STATUS.items()]
@@ -5577,68 +5590,103 @@ fetchDeviceTargets();
 
 
 def health_server():
-    """独立端口 8081，不受业务线程池影响。"""
-    import socket as _s
-    hs = _s.socket(_s.AF_INET, _s.SOCK_STREAM)
-    hs.setsockopt(_s.SOL_SOCKET, _s.SO_REUSEADDR, 1)
+    """Independent health listener; shutdown is bounded and event-driven."""
+    global HEALTH_LISTENER_SOCKET
+    hs = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    hs.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         hs.bind(('0.0.0.0', 8081))
-    except Exception as e:
+        hs.listen(16)
+        HEALTH_LISTENER_SOCKET = hs
+        if SERVICE_STOP_EVENT.is_set():
+            return
         with print_lock:
-            print(f"⚠️ health 端口 8081 绑定失败: {e}")
-        return
-    hs.listen(16)
-    with print_lock:
-        print("💚 health 独立端口已启动: http://0.0.0.0:8081/health")
-    while True:
-        conn = None
-        try:
-            conn, _ = hs.accept()
-            conn.settimeout(2.0)
-            try: conn.recv(2048)
-            except Exception: pass
-            db_ok = False
-            db_error = None
+            print("💚 health 独立端口已启动: http://0.0.0.0:8081/health")
+        while not SERVICE_STOP_EVENT.is_set():
+            conn = None
             try:
-                db_conn = sqlite3.connect('track_history.db', timeout=1)
-                db_conn.execute("SELECT 1").fetchone()
-                db_conn.close()
-                db_ok = True
-            except Exception as db_exc:
-                db_error = str(db_exc)[:160]
-            ready = bool(db_ok and UDP_LISTENING)
-            health = {"status": "ok" if ready else "degraded", "alive": True,
-                      "ready": ready, "port": 8081,
-                      "db_status": "ok" if db_ok else "error",
-                      "udp_status": "listening" if UDP_LISTENING else "not_listening"}
-            if db_error:
-                health["db_error"] = db_error
-            body = json.dumps(health, ensure_ascii=False).encode('utf-8')
-            status_line = b'HTTP/1.1 200 OK' if ready else b'HTTP/1.1 503 Service Unavailable'
-            conn.sendall(status_line + b'\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: '
-                         + str(len(body)).encode() + b'\r\nConnection: close\r\n\r\n' + body)
-        except Exception:
-            pass
-        finally:
-            if conn:
-                try: conn.close()
+                conn, _ = hs.accept()
+                if SERVICE_STOP_EVENT.is_set():
+                    break
+                conn.settimeout(2.0)
+                try: conn.recv(2048)
                 except Exception: pass
+                db_ok = False
+                db_error = None
+                db_conn = None
+                try:
+                    db_conn = sqlite3.connect('track_history.db', timeout=1)
+                    db_conn.execute("SELECT 1").fetchone()
+                    db_ok = True
+                except Exception as db_exc:
+                    db_error = str(db_exc)[:160]
+                finally:
+                    if db_conn is not None:
+                        db_conn.close()
+                ready_state = bool(db_ok and UDP_LISTENING and not SERVICE_STOP_EVENT.is_set())
+                health_data = {"status": "ok" if ready_state else "degraded",
+                               "alive": True, "ready": ready_state, "port": 8081,
+                               "db_status": "ok" if db_ok else "error",
+                               "udp_status": "listening" if UDP_LISTENING else "not_listening"}
+                if db_error:
+                    health_data["db_error"] = db_error
+                body = json.dumps(health_data, ensure_ascii=False).encode('utf-8')
+                status_line = b'HTTP/1.1 200 OK' if ready_state else b'HTTP/1.1 503 Service Unavailable'
+                conn.sendall(status_line + b'\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: '
+                             + str(len(body)).encode() + b'\r\nConnection: close\r\n\r\n' + body)
+            except Exception:
+                pass
+            finally:
+                if conn:
+                    try: conn.close()
+                    except Exception: pass
+    except Exception as e:
+        if not SERVICE_STOP_EVENT.is_set():
+            with print_lock:
+                print(f"⚠️ health 端口 8081 绑定/监听失败: {e}")
+    finally:
+        if HEALTH_LISTENER_SOCKET is hs:
+            HEALTH_LISTENER_SOCKET = None
+        try: hs.close()
+        except Exception: pass
 
 
 def start_server():
-    threading.Thread(target=health_server, daemon=True).start()
-    threading.Thread(target=udp_listener, daemon=True).start()
-    threading.Thread(target=offline_detector, daemon=True).start()
-    threading.Thread(target=cmd_cleaner, daemon=True).start()
-
+    """Own service threads and drain accepted HTTP work before releasing resources."""
+    global _BOUNDED_SEM, SERVICE_THREADS, UDP_LISTENER_SOCKET, HEALTH_LISTENER_SOCKET
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try: server.bind(('0.0.0.0', PORT))
+    try:
+        server.bind(('0.0.0.0', PORT))
+        server.listen(50)
     except Exception as e:
         print(f"❌ 端口 {PORT} 绑定失败: {e}")
+        server.close()
         return
 
-    server.listen(50)
+    SERVICE_STOP_EVENT.clear()
+    signal_wakeup_reader = None
+    signal_wakeup_writer = None
+    previous_wakeup_fd = None
+    if (os.name == "nt" and hasattr(signal, "SIGBREAK")
+            and threading.current_thread() is threading.main_thread()):
+        # The Windows console signal handler writes to this nonblocking socket.
+        # select waits indefinitely on both HTTP readiness and the signal wakeup.
+        signal_wakeup_reader, signal_wakeup_writer = socket.socketpair()
+        signal_wakeup_reader.setblocking(False)
+        signal_wakeup_writer.setblocking(False)
+        previous_wakeup_fd = signal.set_wakeup_fd(signal_wakeup_writer.fileno())
+    _BOUNDED_SEM = threading.BoundedSemaphore(50)
+    SERVICE_THREADS = [
+        threading.Thread(target=health_server, daemon=False, name="server2-health"),
+        threading.Thread(target=udp_listener, daemon=False, name="server2-udp"),
+        threading.Thread(target=offline_detector, daemon=False, name="server2-offline-detector"),
+        threading.Thread(target=cmd_cleaner, daemon=False, name="server2-command-cleaner"),
+    ]
+    executor = ThreadPoolExecutor(max_workers=15, thread_name_prefix="server2-http")
+    for worker in SERVICE_THREADS:
+        worker.start()
+
     with print_lock:
         print("=" * 50)
         print(f"[SV] server2.py {BUILD_VERSION} (协议 v{PROTOCOL_VERSION})")
@@ -5647,66 +5695,130 @@ def start_server():
         print(f"📁 媒体上传目录: {os.path.abspath(UPLOAD_MEDIA_DIR)}")
         print(f"🚨 失联检测: 每 5 分钟扫描一次，>{MANAGE_OFFLINE_THRESHOLD_S // 60} 分钟未上报告警")
         print(f"📋 HTTP 下行队列: TTL={CMD_TTL_SECONDS}s, 上限={CMD_MAX_PER_DEVICE}/设备")
-        if USING_DEFAULT_CREDENTIALS:
-            print("🚨 [安全] 控制面仍在用出厂默认口令。请设 DF_CONTROL_TOKEN=<强口令> 后重启"
-                  "（只影响控制台，不会踩到旧设备）。")
-        elif CONTROL_TOKEN_FROM_ENV:
-            print("🔐 [安全] 控制面已启用独立口令 DF_CONTROL_TOKEN；设备上报口令保持兼容值，旧 APK 不受影响。")
-        else:
-            print("🔐 [安全] 控制面沿用设备口令（未设 DF_CONTROL_TOKEN）。想让控制台单独用强口令，请设 DF_CONTROL_TOKEN。")
-        if not DEVICE_TOKEN_IS_DEFAULT:
-            print("🚨 [兼容告警] 你改动了设备口令/UDP密钥（DF_DEVICE_TOKEN / DF_AUTH_TOKEN / DF_RESCUE_SECRET）："
-                  "未升级的手机会全部 403 且 UDP 信令静默丢弃。现场有存量设备时请取消这些变量后重启。")
-        if CONTROL_IP_ALLOWLIST:
-            print(f"🔒 [安全] /api/control 仅接受来源前缀: {', '.join(CONTROL_IP_ALLOWLIST)}")
-        if not CONTROL_AUTH_ENABLED:
-            print("🚨 [安全] 控制面鉴权已关闭(DF_CONTROL_AUTH=0)：/api/control 任何人可调用，切勿暴露公网。")
-        print(f"🗑️  离线设备清理: 弹窗展示>30分钟未活动, 批量清理阈值={CLEAN_OFFLINE_THRESHOLD_MS // 3600000}小时")
-        try:
-            conn_chk = sqlite3.connect('track_history.db', timeout=5)
-            report_cnt = conn_chk.execute("SELECT COUNT(*) FROM reports").fetchone()[0]
-            dev_cnt = conn_chk.execute("SELECT COUNT(DISTINCT device_id) FROM reports").fetchone()[0]
-            db_size = os.path.getsize('track_history.db') / (1024 * 1024)
-            conn_chk.close()
-            print(f"📊 上报数据库: {report_cnt} 条 / {dev_cnt} 台设备 / {db_size:.1f}MB")
-            print(f"   保留策略: raw_json={REPORTS_KEEP_RAW_DAYS}天, nearby={REPORTS_KEEP_NEARBY_DAYS}天")
-        except Exception:
-            print("📊 上报数据库: 首次启动，等待上报")
         print("=" * 50)
 
-    # ★★★ 核心补丁：创建最大 15 个工作线程的线程池 2026-11-05 13:50 ★★★ 
-    # 当手机请求过来时，最多同时处理 15 个，超出的会排队，防止内存被瞬间榨干
-    # 有界队列：>50 排队就直接 503，防 fd 泄漏
-    global _BOUNDED_SEM
-    _BOUNDED_SEM = threading.BoundedSemaphore(50)
-    executor = ThreadPoolExecutor(max_workers=15)
-
-    while True:
-        try:
-            conn, addr = server.accept()
+    try:
+        while not SERVICE_STOP_EVENT.is_set():
+            try:
+                if signal_wakeup_reader is not None:
+                    read_set, _, _ = select.select(
+                        [server, signal_wakeup_reader], [], [])
+                    if signal_wakeup_reader in read_set:
+                        try:
+                            while signal_wakeup_reader.recv(1024):
+                                pass
+                        except BlockingIOError:
+                            pass
+                        if SERVICE_STOP_EVENT.is_set():
+                            break
+                    if server not in read_set:
+                        continue
+                conn, addr = server.accept()
+            except OSError:
+                if SERVICE_STOP_EVENT.is_set():
+                    break
+                raise
+            if SERVICE_STOP_EVENT.is_set():
+                conn.close()
+                break
             if not _BOUNDED_SEM.acquire(blocking=False):
-                try:
-                    conn.sendall(b'HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+                try: conn.sendall(b'HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
                 except Exception: pass
-                try: conn.close()
-                except Exception: pass
+                conn.close()
                 continue
+            with _ACTIVE_CLIENTS_LOCK:
+                _ACTIVE_CLIENTS.add(conn)
             def _run(c, a):
-                try: handle_client(c, a)
-                finally: _BOUNDED_SEM.release()
+                try:
+                    handle_client(c, a)
+                finally:
+                    with _ACTIVE_CLIENTS_LOCK:
+                        _ACTIVE_CLIENTS.discard(c)
+                    _BOUNDED_SEM.release()
             try:
                 executor.submit(_run, conn, addr)
             except Exception:
-                # 如果 submit 失败，必须把名额释放掉并关掉连接
+                with _ACTIVE_CLIENTS_LOCK:
+                    _ACTIVE_CLIENTS.discard(conn)
                 _BOUNDED_SEM.release()
                 try: conn.close()
                 except Exception: pass
-        except KeyboardInterrupt: 
-            break
-        except Exception as e:
-            print(f"accept 异常: {e}")
-            time.sleep(1)
+    except KeyboardInterrupt:
+        print("\\n👋 server2.py 收到中断，开始优雅关闭")
+    except Exception as e:
+        print(f"❌ server2 accept loop failed: {type(e).__name__}: {e}")
+    finally:
+        SERVICE_STOP_EVENT.set()
+        if previous_wakeup_fd is not None:
+            try: signal.set_wakeup_fd(previous_wakeup_fd)
+            except (OSError, ValueError): pass
+        for wake_sock in (signal_wakeup_reader, signal_wakeup_writer):
+            if wake_sock is not None:
+                try: wake_sock.close()
+                except OSError: pass
+        try: server.close()
+        except Exception: pass
+
+        # Stop recovery sends and drain accepted UDP
+        # listener remains open for any final stored ACKs.
+        worker_stopped = stop_v2_recovery_retry_worker(timeout=5.0)
+        dispatcher_stopped = _V2_PACKET_DISPATCHER.close(timeout_seconds=10.0)
+
+        # Wake blocking UDP and health listeners only after dispatcher drain, so
+        # they cannot close their sockets before final stored ACK transmission.
+        udp_sock = UDP_LISTENER_SOCKET
+        if udp_sock is not None:
+            try:
+                wake = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                try:
+                    wake.sendto(b"", ("127.0.0.1", UDP_LISTEN_PORT))
+                finally:
+                    wake.close()
+            except OSError:
+                pass
+        try:
+            wake_health = socket.create_connection(("127.0.0.1", 8081), timeout=1.0)
+            wake_health.close()
+        except OSError:
+            pass
+
+        # Allow accepted HTTP requests to finish; close stragglers at deadline.
+        drain_deadline = time.monotonic() + 30.0
+        while time.monotonic() < drain_deadline:
+            with _ACTIVE_CLIENTS_LOCK:
+                if not _ACTIVE_CLIENTS:
+                    break
+            time.sleep(0.05)
+        with _ACTIVE_CLIENTS_LOCK:
+            remaining_clients = list(_ACTIVE_CLIENTS)
+        for active in remaining_clients:
+            try: active.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
+            try: active.close()
+            except OSError: pass
+        executor.shutdown(wait=True)
+
+        for worker in SERVICE_THREADS:
+            if worker is not threading.current_thread():
+                worker.join(5.0)
+        with _ACTIVE_CLIENTS_LOCK:
+            clients_drained = not _ACTIVE_CLIENTS
+        if not (worker_stopped and dispatcher_stopped and clients_drained
+                and all(not worker.is_alive() for worker in SERVICE_THREADS)):
+            print("⚠️ server2 shutdown incomplete; inspect active request/worker threads")
+        else:
+            print("server2 graceful shutdown complete")
+
+
+def _handle_server2_console_break(signum, frame):
+    """Set stop state; signal.set_wakeup_fd wakes the blocking select wait."""
+    SERVICE_STOP_EVENT.set()
 
 
 if __name__ == "__main__":
+    if hasattr(signal, "SIGBREAK"):
+        # A pending signal alone does not reliably interrupt blocking Winsock
+        # accept(). A one-shot loopback connect wakes the main thread so it can
+        # observe the stop event and execute the ordinary drain path.
+        signal.signal(signal.SIGBREAK, _handle_server2_console_break)
     start_server()
