@@ -1179,7 +1179,7 @@ def ensure_outbox_retry_schema(db_path):
         for column, declaration in migrations.items():
             if column not in columns:
                 conn.execute("ALTER TABLE lan_outbox_targets ADD COLUMN " + column + " " + declaration)
-        # The retry worker scans by recipient and due time once per second; keep it indexed.
+        # The deadline-driven retry worker scans by recipient and due time; keep it indexed.
         conn.execute("CREATE INDEX IF NOT EXISTS idx_lan_outbox_targets_retry "
                      "ON lan_outbox_targets(peer_id,status,attempt_count,last_attempt_at)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_lan_outbox_sender_state "
@@ -1287,6 +1287,47 @@ def list_due_outgoing_peers(db_path, sender_scope, limit=500, now_ms=None):
     finally:
         if conn is not None:
             _safe_close(conn)
+
+
+def next_outgoing_retry_at_ms(db_path, sender_scope, now_ms=None):
+    """Return the next persisted retry deadline for an active verified Peer×Path route."""
+    if not db_path or not sender_scope:
+        return None
+    conn = None
+    now = int(now_ms if now_ms is not None else time.time() * 1000)
+    try:
+        _ensure_peer_route_schema(db_path)
+        conn = sqlite3.connect(db_path, timeout=10)
+        conn.execute("PRAGMA busy_timeout=10000")
+        row = conn.execute("""SELECT MIN(
+                CASE
+                    WHEN t.attempt_count=0
+                      OR t.last_attempt_endpoint != (r.endpoint_ip || ':' || r.endpoint_port)
+                      OR (t.last_attempt_path_fingerprint != ''
+                          AND t.last_attempt_path_fingerprint != r.path_fingerprint)
+                    THEN ?
+                    ELSE t.last_attempt_at +
+                        CASE t.attempt_count WHEN 1 THEN 1500 WHEN 2 THEN 4000
+                            WHEN 3 THEN 10000 WHEN 4 THEN 20000 WHEN 5 THEN 40000
+                            ELSE 60000 END
+                END)
+            FROM lan_outbox o
+            JOIN lan_outbox_targets t ON t.message_id=o.message_id
+            JOIN lan_peer_routes r ON r.receiver_scope=? AND r.peer_id=t.peer_id
+            WHERE o.sender_scope=? AND o.state NOT IN ('delivered','expired','waiting_peers')
+              AND t.status!='acked' AND t.attempt_count<?
+              AND r.status='active' AND r.last_verified_at>0 AND r.lease_expires_at>?
+            """, (now, str(sender_scope), str(sender_scope),
+                  MAX_OUTBOX_TARGET_ATTEMPTS, now / 1000.0)).fetchone()
+        return int(row[0]) if row and row[0] is not None else None
+    except Exception as exc:
+        if conn is not None:
+            _safe_rollback(conn)
+        raise LanP2PStorageError("failed to read next LAN outbox retry deadline") from exc
+    finally:
+        if conn is not None:
+            _safe_close(conn)
+
 
 def encode_chat_http_fallback_payload(message_id, sender_peer_id, display_name, body):
     """Serialize the HTTP fallback for a v2 LAN chat using the identical message identity."""

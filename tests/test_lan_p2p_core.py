@@ -3946,7 +3946,9 @@ class LanP2PCoreTests(unittest.TestCase):
             self.assertIn("_V2_RECOVERY_RETRY_PEERS = set()", source, filename)
             self.assertIn("_V2_RECOVERY_INFLIGHT = set()", source, filename)
             self.assertIn("def _retry_deferred_v2_peer_recoveries():", source, filename)
-            self.assertIn("_V2_RECOVERY_WAKE_EVENT.wait(1.0)", source, filename)
+            self.assertIn("_V2_RECOVERY_WAKE_EVENT.wait(wait_timeout)", source, filename)
+            self.assertIn("next_outgoing_retry_at_ms(", source, filename)
+            self.assertNotIn("_V2_RECOVERY_WAKE_EVENT.wait(1.0)", source, filename)
             self.assertIn("list_due_outgoing_peers(", source, filename)
             self.assertIn("list_known_peer_snapshot(", source, filename)
             self.assertIn("def _start_v2_recovery_retry_worker():", source, filename)
@@ -4392,6 +4394,35 @@ class LanP2PCoreTests(unittest.TestCase):
                 self.db_path, "m-stale-worker", "android-a", "192.168.1.10", 8888,
                 allow_fast_retry=False))
 
+    def test_next_outgoing_retry_deadline_tracks_backoff_and_verified_routes(self):
+        from lan_p2p_core import (
+            next_outgoing_retry_at_ms, persist_outgoing_message,
+            mark_outgoing_attempt, acknowledge_outgoing_message,
+            list_due_outgoing_peers,
+        )
+        now_ms = int(time.time() * 1000)
+        with patch("lan_p2p_core.time.time", return_value=now_ms / 1000.0):
+            record_peer(self.db_path, "server2", "android-deadline", "android",
+                        "android-main", "192.168.1.77", 8888, "active")
+            self.assertTrue(persist_outgoing_message(
+                self.db_path, "server2", "server2-id", "m-deadline",
+                "hello", ["android-deadline"], now_ms))
+            self.assertEqual(now_ms, next_outgoing_retry_at_ms(
+                self.db_path, "server2", now_ms=now_ms))
+            self.assertTrue(mark_outgoing_attempt(
+                self.db_path, "m-deadline", "android-deadline",
+                "192.168.1.77", 8888))
+        self.assertEqual(now_ms + 1500, next_outgoing_retry_at_ms(
+            self.db_path, "server2", now_ms=now_ms))
+        self.assertEqual([], list_due_outgoing_peers(
+            self.db_path, "server2", now_ms=now_ms + 1499))
+        self.assertEqual(["android-deadline"], list_due_outgoing_peers(
+            self.db_path, "server2", now_ms=now_ms + 1500))
+        self.assertTrue(acknowledge_outgoing_message(
+            self.db_path, "server2", "m-deadline", "android-deadline"))
+        self.assertIsNone(next_outgoing_retry_at_ms(
+            self.db_path, "server2", now_ms=now_ms + 1500))
+
     def test_python_retry_schema_migrates_existing_target_ledger(self):
         from lan_p2p_core import ensure_outbox_retry_schema
         with _sqlite_connection(self.db_path) as conn:
@@ -4422,7 +4453,12 @@ class LanP2PCoreTests(unittest.TestCase):
             self.assertIn("recovery_event=peer_id in recovery_event_peers", source, filename)
             self.assertIn("prepare_outgoing_peer_recovery(", source, filename)
             self.assertIn("ensure_outbox_retry_schema(", source, filename)
-            self.assertIn("_V2_RECOVERY_WAKE_EVENT.wait(1.0)", source, filename)
+            self.assertIn("next_outgoing_retry_at_ms(", source, filename)
+            self.assertIn("_V2_RECOVERY_WAKE_EVENT.wait(wait_timeout)", source, filename)
+            self.assertNotIn("_V2_RECOVERY_WAKE_EVENT.wait(1.0)", source, filename)
+            self.assertIn("_V2_RECOVERY_STOP_EVENT", source, filename)
+            self.assertIn("stop_v2_recovery_retry_worker(", source, filename)
+            self.assertIn("_V2_RECOVERY_WAKE_EVENT.set()", source, filename)
         core = (repo_root / "lan_p2p_core.py").read_text(encoding="utf-8")
         self.assertIn("MAX_OUTBOX_TARGET_ATTEMPTS = 8", core)
         self.assertIn("OUTBOX_RETRY_RECOVERY_COOLDOWN_MS = 60_000", core)
@@ -4452,7 +4488,12 @@ class LanP2PCoreTests(unittest.TestCase):
             self.assertIn("except Exception as exc:", supervisor, filename)
             self.assertIn("finally:", supervisor, filename)
             self.assertIn("_V2_RECOVERY_WORKER_STARTED = False", supervisor, filename)
-            self.assertIn("time.sleep(1.0)", supervisor, filename)
+            self.assertIn("_V2_RECOVERY_WORKER_THREAD = None", supervisor, filename)
+            self.assertIn("_V2_RECOVERY_STOP_EVENT.wait(_V2_RECOVERY_FAILURE_BACKOFF_SECONDS)", supervisor, filename)
+            self.assertNotIn("time.sleep(1.0)", supervisor, filename)
+            starter = source[source.index("def _start_v2_recovery_retry_worker():"):end]
+            self.assertIn("_V2_RECOVERY_STOP_EVENT.clear()", starter, filename)
+            self.assertIn("_V2_RECOVERY_WAKE_EVENT.set()", starter, filename)
 
 
 class AndroidLanNetworkScopeTests(unittest.TestCase):
@@ -6286,7 +6327,7 @@ class LanP2POutboxProcessRestartTests(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, "-c", code, self.db_path],
             cwd=str(self.repo_root), env=env, check=False,
-            capture_output=True, text=True, timeout=20)
+            capture_output=True, text=True, encoding="utf-8", timeout=20)
         if result.returncode:
             raise AssertionError(
                 "subprocess failed: " + result.stderr + "\\nstdout: " + result.stdout)
@@ -7274,9 +7315,10 @@ assert store_incoming_chat_fragment(
             env = os.environ.copy()
             repo_root = Path(__file__).resolve().parents[1]
             env["PYTHONPATH"] = str(repo_root / "tests") + os.pathsep + str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
+            env["PYTHONIOENCODING"] = "utf-8"
             created = subprocess.run(
                 [sys.executable, "-c", first_process, db_path, message_id],
-                cwd=str(repo_root), env=env, capture_output=True, text=True, timeout=20)
+                cwd=str(repo_root), env=env, capture_output=True, text=True, encoding="utf-8", timeout=20)
             self.assertEqual(0, created.returncode, created.stderr)
 
             # A separate interpreter loads the durable partial session, then
@@ -7306,7 +7348,7 @@ assert duplicate == 'complete_duplicate', duplicate
 """
             resumed = subprocess.run(
                 [sys.executable, "-c", second_process, db_path, message_id],
-                cwd=str(repo_root), env=env, capture_output=True, text=True, timeout=20)
+                cwd=str(repo_root), env=env, capture_output=True, text=True, encoding="utf-8", timeout=20)
             self.assertEqual(0, resumed.returncode, resumed.stderr)
 
 
@@ -7347,9 +7389,10 @@ for index in (0, 2):
             repo_root = Path(__file__).resolve().parents[1]
             env = os.environ.copy()
             env["PYTHONPATH"] = str(repo_root / "tests") + os.pathsep + str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
+            env["PYTHONIOENCODING"] = "utf-8"
             created = subprocess.run(
                 [sys.executable, "-c", first_process, db_path, message_id],
-                cwd=str(repo_root), env=env, capture_output=True, text=True, timeout=20)
+                cwd=str(repo_root), env=env, capture_output=True, text=True, encoding="utf-8", timeout=20)
             self.assertEqual(0, created.returncode, created.stderr)
 
             second_process = """
@@ -7378,7 +7421,7 @@ assert indexes == [1, 3, 4, 5, 6, 7], indexes
 """
             resumed = subprocess.run(
                 [sys.executable, "-c", second_process, db_path, message_id],
-                cwd=str(repo_root), env=env, capture_output=True, text=True, timeout=20)
+                cwd=str(repo_root), env=env, capture_output=True, text=True, encoding="utf-8", timeout=20)
             self.assertEqual(0, resumed.returncode, resumed.stderr)
 
 
@@ -7397,6 +7440,7 @@ class PythonLongChatSenderRealUdpProcessRestartTests(unittest.TestCase):
             repo_root = Path(__file__).resolve().parents[1]
             env = os.environ.copy()
             env["PYTHONPATH"] = str(repo_root / "tests") + os.pathsep + str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
+            env["PYTHONIOENCODING"] = "utf-8"
             db = os.path.join(temp_dir, "sender.sqlite3")
             receiver_db = os.path.join(temp_dir, "receiver.sqlite3")
             sender_id, receiver_id = "sender-crash-process", "receiver-udp-harness"
@@ -7493,7 +7537,7 @@ sock.close()
                     [sys.executable, "-u", "-c", first, db, endpoint[0], str(endpoint[1]),
                      sender_id, receiver_id, message_id, secret],
                     cwd=str(repo_root), env=env, stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE, text=True)
+                    stderr=subprocess.PIPE, text=True, encoding="utf-8")
                 raw, first_addr = receiver.recvfrom(1200)
                 first_packet = decode_packet(raw, secret)
                 self.assertEqual("chat.fragment", first_packet.get("type"))
@@ -7516,7 +7560,7 @@ sock.close()
                     [sys.executable, "-u", "-c", resumed, db, endpoint[0], str(endpoint[1]),
                      sender_id, receiver_id, message_id, secret],
                     cwd=str(repo_root), env=env, stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE, text=True)
+                    stderr=subprocess.PIPE, text=True, encoding="utf-8")
                 complete = False
                 deadline = time.time() + 22
                 while time.time() < deadline and not complete:
@@ -7747,6 +7791,7 @@ class PythonLongChatThreeServiceProcessUdpTests(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[1]
         env = os.environ.copy()
         env["PYTHONPATH"] = str(repo_root / "tests") + os.pathsep + str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
+        env["PYTHONIOENCODING"] = "utf-8"
 
         receiver_code = """
 import os, socket, sys, time
@@ -7889,7 +7934,7 @@ sock.close()
                          receiver_type, receiver_id, receiver_type, sender_id,
                          "process-cross-service-secret", str(port), ready],
                         cwd=str(repo_root), env=env,
-                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
                     try:
                         deadline = time.time() + 8
                         while time.time() < deadline and not os.path.exists(ready):
@@ -7905,7 +7950,7 @@ sock.close()
                              receiver_type, "process-cross-service-secret",
                              str(port), message_id],
                             cwd=str(repo_root), env=env, capture_output=True,
-                            text=True, timeout=20)
+                            text=True, encoding="utf-8", timeout=20)
                         self.assertEqual(0, sender.returncode, sender.stderr)
                         self.assertIn("SENDER_OK:", sender.stdout)
                         receiver_stdout, receiver_stderr = receiver.communicate(timeout=10)
@@ -7932,6 +7977,7 @@ class PythonRealProductionSenderRestartTests(unittest.TestCase):
         env = os.environ.copy()
         env["PYTHONPATH"] = str(repo_root / "tests") + os.pathsep + str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
         env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
         with tempfile.TemporaryDirectory() as temp_dir:
             sender_copy = os.path.join(temp_dir, "chat.py")
             receiver_copy = os.path.join(temp_dir, "rescue2.py")
@@ -8046,7 +8092,7 @@ else:
                 [sys.executable, "-u", "-c", receiver_code, receiver_copy,
                  receiver_id, secret, str(receiver_port), receiver_ready],
                 cwd=temp_dir, env=env, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, text=True)
+                stderr=subprocess.PIPE, text=True, encoding="utf-8")
             try:
                 deadline = time.time() + 12
                 while time.time() < deadline and not os.path.exists(receiver_ready):
@@ -8062,7 +8108,7 @@ else:
                     [sys.executable, "-u", "-c", sender_code, sender_copy, db_path,
                      sender_id, receiver_id, secret, str(sender_port),
                      str(receiver_port), "first", message_id],
-                    cwd=temp_dir, env=env, capture_output=True, text=True, timeout=20)
+                    cwd=temp_dir, env=env, capture_output=True, text=True, encoding="utf-8", timeout=20)
                 self.assertEqual(0, first.returncode, first.stdout + "\n" + first.stderr)
                 self.assertIn("PRODUCTION_SEND_SUBMITTED", first.stdout)
                 conn = sqlite3.connect(db_path)
@@ -8083,7 +8129,7 @@ else:
                     [sys.executable, "-u", "-c", sender_code, sender_copy, db_path,
                      sender_id, receiver_id, secret, str(sender_port),
                      str(receiver_port), "resume", message_id],
-                    cwd=temp_dir, env=env, capture_output=True, text=True, timeout=32)
+                    cwd=temp_dir, env=env, capture_output=True, text=True, encoding="utf-8", timeout=32)
                 self.assertEqual(0, resumed.returncode, resumed.stdout + "\n" + resumed.stderr)
                 self.assertIn("PRODUCTION_RECOVERY_DELIVERED", resumed.stdout)
                 from lan_p2p_core import load_incoming_chat_fragments, assemble_chat_fragments
@@ -8123,6 +8169,7 @@ else:
         env = os.environ.copy()
         env["PYTHONPATH"] = str(repo_root / "tests") + os.pathsep + str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
         env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
         with tempfile.TemporaryDirectory() as temp_dir:
             sender_copy = os.path.join(temp_dir, "rescue2_sender.py")
             receiver_copy = os.path.join(temp_dir, "rescue2.py")
@@ -8238,7 +8285,7 @@ else:
                 [sys.executable, "-u", "-c", receiver_code, receiver_copy,
                  receiver_id, secret, str(receiver_port), receiver_ready],
                 cwd=temp_dir, env=env, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, text=True)
+                stderr=subprocess.PIPE, text=True, encoding="utf-8")
             try:
                 deadline = time.time() + 12
                 while time.time() < deadline and not os.path.exists(receiver_ready):
@@ -8254,7 +8301,7 @@ else:
                     [sys.executable, "-u", "-c", sender_code, sender_copy, db_path,
                      sender_id, receiver_id, secret, str(sender_port),
                      str(receiver_port), "first", message_id],
-                    cwd=temp_dir, env=env, capture_output=True, text=True, timeout=20)
+                    cwd=temp_dir, env=env, capture_output=True, text=True, encoding="utf-8", timeout=20)
                 self.assertEqual(0, first.returncode, first.stdout + "\n" + first.stderr)
                 self.assertIn("PRODUCTION_SEND_SUBMITTED", first.stdout)
                 conn = sqlite3.connect(db_path)
@@ -8275,7 +8322,7 @@ else:
                     [sys.executable, "-u", "-c", sender_code, sender_copy, db_path,
                      sender_id, receiver_id, secret, str(sender_port),
                      str(receiver_port), "resume", message_id],
-                    cwd=temp_dir, env=env, capture_output=True, text=True, timeout=32)
+                    cwd=temp_dir, env=env, capture_output=True, text=True, encoding="utf-8", timeout=32)
                 self.assertEqual(0, resumed.returncode, resumed.stdout + "\n" + resumed.stderr)
                 self.assertIn("PRODUCTION_RECOVERY_DELIVERED", resumed.stdout)
                 from lan_p2p_core import load_incoming_chat_fragments, assemble_chat_fragments
@@ -8508,6 +8555,7 @@ class PythonProductionFragmentSenderAndRecoveryTests(unittest.TestCase):
                         "UDP_PORT": 8889,
                         "UDP_LISTEN_PORT": 8888,
                         "UDP_CHAT_SEND_LOCK": object(),
+                        "_V2_RECOVERY_WAKE_EVENT": __import__("threading").Event(),
                         "list_known_peer_snapshot": lambda *args, **kwargs: peer_rows,
                         "encode_packet": encode,
                         "build_authenticated_chat_fragment_packets":
@@ -8631,6 +8679,10 @@ class PythonProductionFragmentSenderAndRecoveryTests(unittest.TestCase):
             def __enter__(self): return self
             def __exit__(self, *args): return False
 
+        class FakeEvent:
+            def clear(self): pass
+            def set(self): pass
+
         class FakeThread:
             starts = 0
             def __init__(self, *args, **kwargs): pass
@@ -8643,8 +8695,11 @@ class PythonProductionFragmentSenderAndRecoveryTests(unittest.TestCase):
                 namespace = {
                     db_name: "isolated-" + filename + ".sqlite3",
                     "_V2_RECOVERY_WORKER_STARTED": False,
+                    "_V2_RECOVERY_WORKER_THREAD": None,
                     "_V2_RECOVERY_SCHEMA_READY": False,
                     "_V2_RECOVERY_RETRY_LOCK": FakeLock(),
+                    "_V2_RECOVERY_WAKE_EVENT": FakeEvent(),
+                    "_V2_RECOVERY_STOP_EVENT": FakeEvent(),
                     "ensure_outbox_retry_schema": lambda db: (_ for _ in ()).throw(
                         sqlite3.OperationalError("database is locked")),
                     "threading": types.SimpleNamespace(Thread=FakeThread),
@@ -8686,6 +8741,10 @@ class PythonProductionFragmentSenderAndRecoveryTests(unittest.TestCase):
                     def __enter__(self): return self
                     def __exit__(self, *args): return False
 
+                class FakeEvent:
+                    def clear(self): pass
+                    def set(self): pass
+
                 class FakeThread:
                     starts = 0
                     def __init__(self, *args, **kwargs): pass
@@ -8697,8 +8756,11 @@ class PythonProductionFragmentSenderAndRecoveryTests(unittest.TestCase):
                 namespace = {
                     db_name: "isolated-" + filename + ".sqlite3",
                     "_V2_RECOVERY_WORKER_STARTED": False,
+                    "_V2_RECOVERY_WORKER_THREAD": None,
                     "_V2_RECOVERY_SCHEMA_READY": False,
                     "_V2_RECOVERY_RETRY_LOCK": FakeLock(),
+                    "_V2_RECOVERY_WAKE_EVENT": FakeEvent(),
+                    "_V2_RECOVERY_STOP_EVENT": FakeEvent(),
                     "ensure_outbox_retry_schema": lambda db: None,
                     "threading": types.SimpleNamespace(Thread=FakeThread),
                     "print_lock": FakeLock(),
@@ -8723,6 +8785,103 @@ class PythonProductionFragmentSenderAndRecoveryTests(unittest.TestCase):
                 self.assertTrue(namespace["_V2_RECOVERY_WORKER_STARTED"])
                 self.assertEqual(2, FakeThread.starts)
 
+    def test_worker_stop_signals_wake_and_joins_for_all_services(self):
+        import types
+
+        for filename in ("rescue2.py", "chat.py", "server2.py"):
+            with self.subTest(service=filename):
+                class FakeLock:
+                    def __enter__(self): return self
+                    def __exit__(self, *args): return False
+
+                class FakeEvent:
+                    def __init__(self): self.was_set = False
+                    def set(self): self.was_set = True
+
+                class FakeThread:
+                    def __init__(self): self.joined = False
+                    def join(self, timeout): self.joined = True
+                    def is_alive(self): return False
+
+                stop_event = FakeEvent()
+                wake_event = FakeEvent()
+                worker = FakeThread()
+                namespace = {
+                    "_V2_RECOVERY_STOP_EVENT": stop_event,
+                    "_V2_RECOVERY_WAKE_EVENT": wake_event,
+                    "_V2_RECOVERY_RETRY_LOCK": FakeLock(),
+                    "_V2_RECOVERY_WORKER_THREAD": worker,
+                    "threading": types.SimpleNamespace(current_thread=lambda: None),
+                }
+                source = (Path(__file__).resolve().parents[1] / filename).read_text(encoding="utf-8")
+                parsed = ast.parse(source, filename=filename)
+                function_node = next(
+                    node for node in parsed.body
+                    if isinstance(node, ast.FunctionDef)
+                    and node.name == "stop_v2_recovery_retry_worker")
+                exec(compile(ast.Module(body=[function_node], type_ignores=[]),
+                             filename, "exec"), namespace)
+                self.assertTrue(namespace["stop_v2_recovery_retry_worker"](0.25))
+                self.assertTrue(stop_event.was_set)
+                self.assertTrue(wake_event.was_set)
+                self.assertTrue(worker.joined)
+
+    def test_worker_stop_wakes_real_idle_worker_for_all_services(self):
+        import threading
+
+        cases = (
+            ("rescue2.py", "_CHAT_DEDUP_DB"),
+            ("chat.py", "CHAT_DB"),
+            ("server2.py", "CHAT_DEDUP_DB"),
+        )
+        for filename, db_name in cases:
+            with self.subTest(service=filename):
+                namespace = {
+                    db_name: "unused-" + filename + ".sqlite3",
+                    "_V2_RECOVERY_WORKER_STARTED": False,
+                    "_V2_RECOVERY_WORKER_THREAD": None,
+                    "_V2_RECOVERY_SCHEMA_READY": False,
+                    "_V2_RECOVERY_RETRY_LOCK": threading.Lock(),
+                    "_V2_RECOVERY_WAKE_EVENT": threading.Event(),
+                    "_V2_RECOVERY_STOP_EVENT": threading.Event(),
+                    "_V2_RECOVERY_RETRY_PEERS": set(),
+                    "_V2_FRAGMENT_WINDOW_PEERS": set(),
+                    "_V2_RECOVERY_INFLIGHT": set(),
+                    "_V2_RECOVERY_FAILURE_BACKOFF_SECONDS": 1.0,
+                    "UDP_LISTENER_SOCKET": None,
+                    "ensure_outbox_retry_schema": lambda db: None,
+                    "threading": threading,
+                    "print_lock": threading.Lock(),
+                    "print": lambda *args, **kwargs: None,
+                    "_diag_event": lambda *args, **kwargs: None,
+                    "_diag_exception": lambda *args, **kwargs: None,
+                }
+                source = (Path(__file__).resolve().parents[1] / filename).read_text(encoding="utf-8")
+                parsed = ast.parse(source, filename=filename)
+                names = (
+                    "_next_v2_recovery_wait_seconds",
+                    "_retry_deferred_v2_peer_recoveries",
+                    "_run_v2_recovery_retry_worker",
+                    "_start_v2_recovery_retry_worker",
+                    "stop_v2_recovery_retry_worker",
+                )
+                nodes = [
+                    node for node in parsed.body
+                    if isinstance(node, ast.FunctionDef) and node.name in names
+                ]
+                self.assertEqual(set(names), {node.name for node in nodes})
+                exec(compile(ast.Module(body=nodes, type_ignores=[]), filename, "exec"),
+                     namespace)
+                namespace["_start_v2_recovery_retry_worker"]()
+                worker = namespace["_V2_RECOVERY_WORKER_THREAD"]
+                self.assertIsNotNone(worker)
+                self.assertTrue(worker.is_alive())
+                self.assertTrue(namespace["stop_v2_recovery_retry_worker"](2.0))
+                self.assertFalse(worker.is_alive())
+                self.assertFalse(namespace["_V2_RECOVERY_WORKER_STARTED"])
+                self.assertIsNone(namespace["_V2_RECOVERY_WORKER_THREAD"])
+                self.assertTrue(namespace["_V2_RECOVERY_STOP_EVENT"].is_set())
+
     def test_worker_supervisor_retries_unexpected_loop_failure_and_clears_flag_on_exit(self):
         import types
 
@@ -8731,6 +8890,13 @@ class PythonProductionFragmentSenderAndRecoveryTests(unittest.TestCase):
                 class FakeLock:
                     def __enter__(self): return self
                     def __exit__(self, *args): return False
+
+                class FakeEvent:
+                    def set(self): pass
+
+                class FakeStopEvent:
+                    def is_set(self): return False
+                    def wait(self, seconds): return False
 
                 calls = []
                 def retry_loop():
@@ -8741,11 +8907,15 @@ class PythonProductionFragmentSenderAndRecoveryTests(unittest.TestCase):
 
                 namespace = {
                     "_V2_RECOVERY_WORKER_STARTED": True,
+                    "_V2_RECOVERY_WORKER_THREAD": None,
                     "_V2_RECOVERY_RETRY_LOCK": FakeLock(),
+                    "_V2_RECOVERY_STOP_EVENT": FakeStopEvent(),
+                    "_V2_RECOVERY_WAKE_EVENT": FakeEvent(),
+                    "_V2_RECOVERY_FAILURE_BACKOFF_SECONDS": 1.0,
                     "_retry_deferred_v2_peer_recoveries": retry_loop,
+                    "threading": types.SimpleNamespace(current_thread=lambda: object()),
                     "print_lock": FakeLock(),
                     "print": lambda *args, **kwargs: None,
-                    "time": types.SimpleNamespace(sleep=lambda seconds: None),
                 }
                 source = (Path(__file__).resolve().parents[1] / filename).read_text(encoding="utf-8")
                 parsed = ast.parse(source, filename=filename)
@@ -8759,6 +8929,27 @@ class PythonProductionFragmentSenderAndRecoveryTests(unittest.TestCase):
                     namespace["_run_v2_recovery_retry_worker"]()
                 self.assertEqual(["called", "called"], calls)
                 self.assertFalse(namespace["_V2_RECOVERY_WORKER_STARTED"])
+
+
+def _remove_test_sqlite_files(directory):
+    """Wait briefly for Windows SQLite handles to close, then remove test DB artifacts."""
+    import gc
+    import time
+
+    for database in ("sender.sqlite3", "receiver.sqlite3"):
+        for suffix in ("", "-wal", "-shm"):
+            path = os.path.join(directory, database + suffix)
+            for attempt in range(40):
+                try:
+                    os.remove(path)
+                    break
+                except FileNotFoundError:
+                    break
+                except PermissionError:
+                    gc.collect()
+                    time.sleep(0.05)
+            else:
+                raise PermissionError("SQLite test artifact remained open: " + path)
 
 
 class PythonRealServiceUdpListenerProcessTests(unittest.TestCase):
@@ -8783,6 +8974,7 @@ class PythonRealServiceUdpListenerProcessTests(unittest.TestCase):
         env = os.environ.copy()
         env["PYTHONPATH"] = str(repo_root / "tests") + os.pathsep + str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
         env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
         receiver_code = r"""
 import importlib.util, os, sys, threading, time
 module_path, service_type, receiver_id, secret, port, ready = sys.argv[1:]
@@ -8849,7 +9041,7 @@ while True:
                         [sys.executable, "-u", "-c", receiver_code, service_copy,
                          receiver_type, receiver_id, secret, str(receiver_port), ready],
                         cwd=temp_dir, env=env, stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE, text=True)
+                        stderr=subprocess.PIPE, text=True, encoding="utf-8")
                     try:
                         deadline = time.time() + 12
                         while time.time() < deadline and not os.path.exists(ready):
@@ -8925,7 +9117,7 @@ while True:
                                             [sys.executable, "-u", "-c", receiver_code, service_copy,
                                              receiver_type, receiver_id, secret, str(receiver_port), ready],
                                             cwd=temp_dir, env=env, stdout=subprocess.PIPE,
-                                            stderr=subprocess.PIPE, text=True)
+                                            stderr=subprocess.PIPE, text=True, encoding="utf-8")
                                         restart_deadline = time.time() + 12
                                         while time.time() < restart_deadline and not os.path.exists(ready):
                                             if receiver.poll() is not None:
@@ -8966,6 +9158,7 @@ while True:
                         if receiver.poll() is None:
                             receiver.terminate()
                         receiver.communicate(timeout=5)
+                        _remove_test_sqlite_files(temp_dir)
 
 
 class PythonRealServiceListenerRestartTests(unittest.TestCase):
@@ -8990,6 +9183,7 @@ class PythonRealServiceListenerRestartTests(unittest.TestCase):
         env = os.environ.copy()
         env["PYTHONPATH"] = str(repo_root / "tests") + os.pathsep + str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
         env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
         receiver_code = r"""
 import importlib.util, os, sys, threading, time
 module_path, service_type, receiver_id, secret, port, ready, marker = sys.argv[1:]
@@ -9061,7 +9255,7 @@ while True:
                             [sys.executable, "-u", "-c", receiver_code, service_copy,
                              service_type, receiver_id, secret, str(port), ready, marker],
                             cwd=temp_dir, env=env, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True)
+                            stderr=subprocess.PIPE, text=True, encoding="utf-8")
                         deadline = time.time() + 12
                         while time.time() < deadline and not os.path.exists(ready):
                             if proc.poll() is not None:
@@ -9164,6 +9358,7 @@ while True:
                         if receiver.poll() is None:
                             receiver.terminate()
                         receiver.communicate(timeout=5)
+                        _remove_test_sqlite_files(temp_dir)
 
 
     def test_android_service_uses_executable_target_build_admission_before_packet_encoding(self):

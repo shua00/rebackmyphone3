@@ -3,7 +3,23 @@ import socket, uuid
 from lan_p2p_network_paths import IPv4InterfacePath, IngressPath
 
 def make_test_loopback_path():
-    return IPv4InterfacePath("lo","127.0.0.1",8,"127.255.255.255",socket.if_nametoindex("lo"))
+    try:
+        interface_name = "lo"
+        interface_index = socket.if_nametoindex(interface_name)
+    except OSError as loopback_error:
+        try:
+            interfaces = socket.if_nameindex()
+        except (AttributeError, OSError) as lookup_error:
+            raise RuntimeError("test loopback interface could not be enumerated") from lookup_error
+        match = next(
+            ((name, index) for index, name in interfaces
+             if "loopback" in name.casefold()),
+            None)
+        if match is None:
+            raise RuntimeError("host exposes no discoverable loopback interface") from loopback_error
+        interface_name, interface_index = match
+    return IPv4InterfacePath(
+        interface_name, "127.0.0.1", 8, "127.255.255.255", interface_index)
 def make_test_loopback_ingress():
     return IngressPath.from_interface(make_test_loopback_path(),"127.0.0.1")
 def install_test_loopback_enumerator():

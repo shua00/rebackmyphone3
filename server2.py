@@ -62,7 +62,7 @@ from lan_p2p_network_paths import (enumerate_ipv4_paths, directed_broadcast_addr
                                     enable_packet_info, recv_datagram_with_path,
                                     send_datagram_on_path)
 
-from lan_p2p_core import LanP2PStorageError, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, load_outgoing_message, MAX_PEER_ID_BYTES, max_peer_id_budget_probe, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, encode_chat_http_fallback_payload, decode_chat_http_fallback_payload, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, is_outgoing_discovery_pending, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, list_due_outgoing_peers, packet_service_identity_matches
+from lan_p2p_core import LanP2PStorageError, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, load_outgoing_message, MAX_PEER_ID_BYTES, max_peer_id_budget_probe, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, encode_chat_http_fallback_payload, decode_chat_http_fallback_payload, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, is_outgoing_discovery_pending, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, next_outgoing_retry_at_ms, list_due_outgoing_peers, packet_service_identity_matches
 UDP_LISTEN_PORT = 8887  # server2 独立监听端口；发往 Android 的指令仍使用 8888
 PEER_NODE_ID = load_stable_peer_id(os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_dedup.sqlite3"), "server2")
 
@@ -315,9 +315,12 @@ _V2_RECOVERY_RETRY_PEERS = set()
 _V2_FRAGMENT_WINDOW_PEERS = set()
 _V2_RECOVERY_RETRY_LOCK = threading.Lock()
 _V2_RECOVERY_WAKE_EVENT = threading.Event()
+_V2_RECOVERY_STOP_EVENT = threading.Event()
 _V2_RECOVERY_INFLIGHT = set()
 _V2_RECOVERY_WORKER_STARTED = False
+_V2_RECOVERY_WORKER_THREAD = None
 _V2_RECOVERY_SCHEMA_READY = False
+_V2_RECOVERY_FAILURE_BACKOFF_SECONDS = 1.0
 
 
 CHAT_MESSAGES.extend(_restore_chat_history())
@@ -972,6 +975,7 @@ def _build_version_aware_commands(target_devs, action_name, payload, message_id=
             with print_lock:
                 print("⚠️ Web chat P2P outbox persistence failed; retain HTTP fallback only")
             return []
+        _V2_RECOVERY_WAKE_EVENT.set()
         return [encoded.decode("utf-8")]
     return []
 
@@ -1535,12 +1539,49 @@ def _advance_v2_fragment_windows(sock, peer_id, retry_round=False):
                 print(f"⚠️ server2 fragment window send failed: {type(exc).__name__}")
 
 
+def _next_v2_recovery_wait_seconds():
+    """Compute an event wait from persisted retry/cooldown deadlines; None means idle."""
+    if UDP_LISTENER_SOCKET is None:
+        return None
+    if not _V2_RECOVERY_SCHEMA_READY:
+        return 4.0
+    now_ms = int(time.time() * 1000)
+    deadlines = []
+    try:
+        next_retry_at = next_outgoing_retry_at_ms(CHAT_DEDUP_DB, "server2", now_ms=now_ms)
+        if next_retry_at is not None:
+            deadlines.append(next_retry_at)
+        with _V2_RECOVERY_RETRY_LOCK:
+            recovery_peers = tuple(_V2_RECOVERY_RETRY_PEERS)
+        for peer_id in recovery_peers:
+            eligible_at = next_peer_recovery_eligible_at_ms(
+                CHAT_DEDUP_DB, "server2", peer_id, now_ms=now_ms)
+            if eligible_at is not None:
+                deadlines.append(eligible_at)
+        if not deadlines:
+            return None
+        remaining = (min(deadlines) - now_ms) / 1000.0
+        # A still-due row that cannot currently be dispatched gets a bounded
+        # failure retry; an idle worker has no periodic wakeup.
+        return remaining if remaining > 0 else 1.0
+    except Exception as exc:
+        with print_lock:
+            print(f"⚠️ server2 LAN recovery deadline scan deferred: {type(exc).__name__}")
+        return 4.0
+
+
 def _retry_deferred_v2_peer_recoveries():
-    """One process-wide worker handles ACK-timeout retries and deferred storage failures."""
+    """Event-driven worker; sleeps until a packet event or the next durable retry deadline."""
     global _V2_RECOVERY_SCHEMA_READY
-    while True:
-        _V2_RECOVERY_WAKE_EVENT.wait(1.0)
-        _V2_RECOVERY_WAKE_EVENT.clear()
+    while not _V2_RECOVERY_STOP_EVENT.is_set():
+        wait_timeout = _next_v2_recovery_wait_seconds()
+        _V2_RECOVERY_WAKE_EVENT.wait(wait_timeout)
+        if _V2_RECOVERY_STOP_EVENT.is_set():
+            return
+        # Event producers update their queues under this lock before setting the
+        # event. Clearing while holding the same lock prevents a lost queue wake.
+        with _V2_RECOVERY_RETRY_LOCK:
+            _V2_RECOVERY_WAKE_EVENT.clear()
         if not _V2_RECOVERY_SCHEMA_READY:
             try:
                 ensure_outbox_retry_schema(CHAT_DEDUP_DB)
@@ -1548,7 +1589,6 @@ def _retry_deferred_v2_peer_recoveries():
             except Exception as exc:
                 with print_lock:
                     print(f"⚠️ server2 LAN retry schema initialization still deferred: {type(exc).__name__}")
-                time.sleep(4)
                 continue
         with _V2_RECOVERY_RETRY_LOCK:
             recovery_event_peers = set(_V2_RECOVERY_RETRY_PEERS)
@@ -1578,6 +1618,7 @@ def _retry_deferred_v2_peer_recoveries():
                 _V2_FRAGMENT_WINDOW_PEERS.update(fragment_window_peers)
             with print_lock:
                 print(f"⚠️ server2 LAN recovery retry scan deferred: {type(exc).__name__}")
+            _V2_RECOVERY_WAKE_EVENT.wait(4.0)
             continue
         for fragment_peer_id in fragment_window_peers:
             _advance_v2_fragment_windows(sock, fragment_peer_id)
@@ -1609,27 +1650,46 @@ def _retry_deferred_v2_peer_recoveries():
 
 
 def _run_v2_recovery_retry_worker():
-    """Supervise the long-lived retry loop so transient failures do not strand the worker."""
-    global _V2_RECOVERY_WORKER_STARTED
+    """Supervise the single worker; exception backoff is interruptible by stop."""
+    global _V2_RECOVERY_WORKER_STARTED, _V2_RECOVERY_WORKER_THREAD
     try:
-        while True:
+        while not _V2_RECOVERY_STOP_EVENT.is_set():
             try:
                 _retry_deferred_v2_peer_recoveries()
+                if not _V2_RECOVERY_STOP_EVENT.is_set():
+                    if _V2_RECOVERY_STOP_EVENT.wait(_V2_RECOVERY_FAILURE_BACKOFF_SECONDS):
+                        break
+                    _V2_RECOVERY_WAKE_EVENT.set()
             except Exception as exc:
                 with print_lock:
                     print(f"⚠️ server2 LAN recovery worker recovered from unexpected failure: {type(exc).__name__}")
-            # The retry loop is expected to block forever; a return is treated as
-            # an unexpected exit and restarted after a bounded pause.
-            time.sleep(1.0)
+                if _V2_RECOVERY_STOP_EVENT.wait(_V2_RECOVERY_FAILURE_BACKOFF_SECONDS):
+                    break
+                _V2_RECOVERY_WAKE_EVENT.set()
     finally:
-        # BaseException / interpreter shutdown must not leave a stale singleton flag.
         with _V2_RECOVERY_RETRY_LOCK:
+            if _V2_RECOVERY_WORKER_THREAD is threading.current_thread():
+                _V2_RECOVERY_WORKER_THREAD = None
             _V2_RECOVERY_WORKER_STARTED = False
 
 
+def stop_v2_recovery_retry_worker(timeout=2.0):
+    """Request worker stop and optionally join; process-wide shutdown remains caller-owned."""
+    _V2_RECOVERY_STOP_EVENT.set()
+    _V2_RECOVERY_WAKE_EVENT.set()
+    with _V2_RECOVERY_RETRY_LOCK:
+        worker = _V2_RECOVERY_WORKER_THREAD
+    if worker is not None and worker is not threading.current_thread():
+        try:
+            worker.join(max(0.0, float(timeout)))
+        except (TypeError, ValueError):
+            worker.join(2.0)
+    return worker is None or not worker.is_alive()
+
+
 def _start_v2_recovery_retry_worker():
-    """Start one worker even if schema migration is temporarily locked; it retries migration."""
-    global _V2_RECOVERY_WORKER_STARTED, _V2_RECOVERY_SCHEMA_READY
+    """Start one worker; listener rebinds also wake an existing worker."""
+    global _V2_RECOVERY_WORKER_STARTED, _V2_RECOVERY_SCHEMA_READY, _V2_RECOVERY_WORKER_THREAD
     try:
         ensure_outbox_retry_schema(CHAT_DEDUP_DB)
         _V2_RECOVERY_SCHEMA_READY = True
@@ -1639,17 +1699,23 @@ def _start_v2_recovery_retry_worker():
             print(f"⚠️ server2 LAN retry schema initialization deferred to recovery worker: {type(exc).__name__}")
     with _V2_RECOVERY_RETRY_LOCK:
         if _V2_RECOVERY_WORKER_STARTED:
+            _V2_RECOVERY_WAKE_EVENT.set()
             return
+        _V2_RECOVERY_STOP_EVENT.clear()
         _V2_RECOVERY_WORKER_STARTED = True
-    worker = threading.Thread(target=_run_v2_recovery_retry_worker, daemon=True,
-                               name="lan-v2-recovery-retry")
+        worker = threading.Thread(target=_run_v2_recovery_retry_worker, daemon=True,
+                                  name="lan-v2-recovery-retry")
+        _V2_RECOVERY_WORKER_THREAD = worker
     try:
         worker.start()
     except Exception:
-        # A failed Thread.start() must not leave the singleton guard stuck true.
         with _V2_RECOVERY_RETRY_LOCK:
             _V2_RECOVERY_WORKER_STARTED = False
+            if _V2_RECOVERY_WORKER_THREAD is worker:
+                _V2_RECOVERY_WORKER_THREAD = None
         raise
+    _V2_RECOVERY_WAKE_EVENT.set()
+    
 
 
 def _handle_authenticated_v2_packet(envelope, sock, addr):
@@ -1732,6 +1798,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                 and acknowledge_outgoing_message(
                     CHAT_DEDUP_DB, "server2", message_id, sender,
                     endpoint_ip=addr[0], endpoint_port=int(addr[1]), ingress_path=ingress_path)):
+            _V2_RECOVERY_WAKE_EVENT.set()
             _remove_chat_fallback_for_message(sender, message_id)
         return
     if packet_type == "chat.fragment":

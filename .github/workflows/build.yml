@@ -116,6 +116,35 @@ jobs:
           python3 -m unittest discover -s tests -v
 
 
+  validate-python-recovery-worker:
+    name: Validate Python Recovery Worker lifecycle (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install Python service test dependencies
+        run: python -m pip install -r requirements-rescue2-admin.txt -r requirements-lan-p2p.txt
+      - name: Compile Python recovery services and tests
+        run: python -m py_compile server2.py rescue2.py chat.py lan_p2p_core.py tests/test_lan_p2p_core.py
+      - name: Verify real Worker stop and Join
+        run: python -m unittest discover -s tests -p test_lan_p2p_core.py -k worker_stop_wakes_real_idle_worker -v
+      - name: Verify chat process restart recovery
+        run: python -m unittest discover -s tests -p test_lan_p2p_core.py -k chat_service_process_restart_recovers -v
+      - name: Verify Rescue2 process restart recovery
+        run: python -m unittest discover -s tests -p test_lan_p2p_core.py -k rescue2_service_process_restart_recovers -v
+      - name: Verify three-service listener, ACK and port isolation
+        run: python -m unittest discover -s tests -p test_lan_p2p_core.py -k real_service_listener_dispatches_fragments -v
+      - name: Verify Listener restart and durable fragment recovery
+        run: python -m unittest discover -s tests -p test_lan_p2p_core.py -k listener_restart_resumes_from_durable_fragment_ack_bitmap -v
+
   validate-u39-observation-order:
     name: Validate U39 receive-order authority (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -767,7 +796,7 @@ jobs:
             ${{ runner.temp }}/e4-network-state.log
             ${{ runner.temp }}/e4-netsim-snapshot/**
   build:
-    needs: [detect-android-changes, validate-python, validate-u39-observation-order, validate-windows-socket-binding, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
+    needs: [detect-android-changes, validate-python, validate-python-recovery-worker, validate-u39-observation-order, validate-windows-socket-binding, validate-three-node-simulator, validate-rescue2-diagnostic-simulator]
     if: needs.detect-android-changes.outputs.build_apk == 'true'
     runs-on: ubuntu-latest
     steps:
