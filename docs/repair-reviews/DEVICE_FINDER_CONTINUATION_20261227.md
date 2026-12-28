@@ -206,3 +206,10 @@ During each BC-01–BC-09 batch, cross-map the touched feature slices to relevan
 - Mapped all 16 methods from source `TrackingServiceCrossCallbackReconciliationTest` Blob `c0a19db39b7b9537037df2c245476b340f5e032f` against current Integration tests/code. Two have direct current equivalents; several are partial replacements; executor rejection/replay recovery and cross-consumer same-generation assertions remain open. Full matrix is in WORKSTREAM_REGISTER §1353 and second-pass audit §9.
 - Highest-priority hypothesis: maintenance queue rejection can occur after `LanNetworkEventFilter` records membership/link state; identical subsequent callbacks may be filtered while `executeCoalescedMaintenance` relies on a later callback. Not reproduced; do not call it a confirmed bug.
 - Next action: bounded test at the real NetworkCallback → filter → coalesced maintenance seam; test rejection, duplicate replay, queue recovery and destroy. No runtime patch before this evidence.
+
+## P0 Primary currentization checkpoint — 2026-12-28
+
+- P0 branch HEAD `6fec8eb5b8198e57c8f9e1939436fe4f9cd16648`; compare to Integration 146 ahead / 1785 behind / 17 changed paths. Exact branch HEAD has no returned Actions run record.
+- BC-03's 12 static assertions remain closed; AdmissionPolicy and TransferPathSet code/tests are identical to Integration; old TrackingService is superseded. Python test file has 10 source-only methods (317 source / 335 current / 307 common).
+- P0-1..P0-4 real endpoint overwrite, health during listener backoff, send during backoff, and old dispatcher persistence after rebind still require assertion-level mapping. Keep P0 branch `SELECTIVE_FEATURES_REMAIN`; no whole-branch merge or old runtime copy.
+- See WORKSTREAM_REGISTER §1354 and second-pass audit §10. Next action is read-only mapping of P0-1..P0-4; any test-only batch is separate and requires explicit scope.

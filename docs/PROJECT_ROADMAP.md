@@ -98,3 +98,8 @@
 ### 2026-12-28 PR #19 source-test assertion mapping update
 - 已完成 `TrackingServiceCrossCallbackReconciliationTest` 16 个 source test methods 的第一轮逐项映射。当前 Integration 对 IPv6-only filter 与 incomplete snapshot retention 有直接等价覆盖；callback burst、VPN/STA membership、listener retry budget等有部分替代覆盖；maintenance executor rejection/replay recovery 与 Chat/Transfer 同代发布仍缺直接等价证据。
 - 发现队列拒绝后依赖后续 callback、而 NetworkEventFilter 已更新缓存可能造成重复回调被抑制的待验证交错；尚未复现，不认定为已证实 bug。下一步只做真实 callback→filter→maintenance seam 的 bounded regression 设计/验证，暂不改 runtime。
+
+### 2026-12-28 BC-09 Pass B — P0 Primary 分支当前化
+- P0 分支 12 项静态 admission/lifecycle assertions 已由 BC-03 关闭；Admission Policy 与 Transfer Path Set 代码/测试 Blob 已与当前 Integration 完全一致。旧 TrackingService 不吸收。
+- P0 Python source test 文件在 317 个方法中有 10 个当前 Integration 不同名；其中多项已被更强 route/lease/worker/observation tests 替代，但 P0-1 endpoint overwrite、P0-2 health during listener backoff、P0-3 send during backoff、P0-4 old dispatcher persistence after rebind 仍需精确行为映射。P0 branch HEAD 没有可核实的 Actions run，不把 source tests 当作通过证据。
+- Branch disposition 暂为 `SELECTIVE_FEATURES_REMAIN`；只对证据确认的独立缺口另立小批次，不合并整条旧分支。
