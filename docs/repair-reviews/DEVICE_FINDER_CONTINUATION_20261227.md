@@ -183,3 +183,11 @@ During each BC-01–BC-09 batch, cross-map the touched feature slices to relevan
 - Next sole task BC-06C: atomic versioned schema migration, identity-only `lan_peers`, Peer×Path `lan_peer_routes`, route tombstones/monotonic route_version and challenge-bound route activation. Do not start BC-06D dispatch until migration and route lifecycle tests close.
 - BC-06D atomic RecoverySnapshot/final send authorization; BC-06E Android in-gate RouteBinding guard; BC-06F cross-platform race/CI closeout remain subsequent batches.
 - BC-07A/07B, U08 and BC-08 remain separate. Production unchanged; PR #17/#19 remain Open/Draft/Unmerged; no deployment/install/restart/device operation. U28 remains OPEN.
+
+## BC-08 closeout checkpoint — 2026-12-28
+
+- BC-08A complete: tested code SHA c99073386871df699a4719b9c3d0ebe5dc0a5c46, Run #4882 / ID 52235702555; 19 success, Android Build skipped by change detection.
+- BC-08B complete after squash: final code commit 1428a856fbd61aeb020cb2d9e28a531867050a34, final code tree c5c46c55b8d4ad3693a452ecb00598e6c95eed96; squash verification Run #4901 / ID 52259983732, 22/22 success, no skipped/failed/active jobs. Pre-squash Run #4900 remains historical evidence; its tested tree matches the final squash tree.
+- Integration docs checkpoint before this calibration: 9b286cb34e9e65df253b777a6faf57a1d8f9aa7c. Register §1351 and Roadmap addendum are the evidence-chain correction; BC-08B shutdown caveat remains: no active HTTP straggler/non-socket stuck-handler hard-timeout proof.
+- Next planned work: BC-09 Pass B feature-level currentization and final branch/feature disposition. Refresh live refs first; historical 44-branch/42-source inventory is not a current count. Keep BC-10 audit/field recheck separate; Stage-0 remains NOT EXIT.
+- Scope remains Integration only. No Production docs/runtime changes, PR actions, deployment, install, service restart, Armbian or physical-device operation.

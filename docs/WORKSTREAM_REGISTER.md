@@ -1631,3 +1631,15 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **能耗：** UDP recvfrom、TCP accept、signal select 均阻塞等待；停止时一次性 wake。Recovery Worker event/deadline-driven；既有 offline detector/command cleaner 使用 300s/3600s Stop Event wait；50ms wait 仅用于 active HTTP shutdown drain（最多 30s）。未做 CPU/wakeup/battery 测量，不宣称 near-zero energy。
 - **成本：** BC-08B 17 commits、7 files、+796/-169（净 +627 行）。本批 Windows 定位期间提交过碎；不重写共享历史，后续批次集中提交。
 - **授权：** Integration only；Production 未同步，无 PR merge、部署、APK 安装、服务重启、Armbian 或真机动作；Stage-0/R2 未 Exit。
+
+## 1351. BC-08B squash 后最终证据链校准（2026-12-28）
+
+- **状态：** BC-08B COMPLETE / INTEGRATION_VERIFIED。本节更正 §1350 的最终提交与验收绑定；§1350 保留为 squash 前实现验证的历史记录，不删除、不改写历史 Run。
+- **最终代码提交：** 1428a856fbd61aeb020cb2d9e28a531867050a34（feat: complete BC-08B graceful shutdown lifecycle），父提交 f250babccf2559aaae3917b92909c7f3974a6167，tree c5c46c55b8d4ad3693a452ecb00598e6c95eed96。该 tree 与 Run #4900 被测代码 tree ce90801ec6375e4ae984edf3ad9964fae411fc0a 一致；因此 #4900 是相同内容的 pre-squash 代码验证，不是最终 squash commit SHA 的验收记录。
+- **最终文档提交：** 9b286cb34e9e65df253b777a6faf57a1d8f9aa7c，父提交为最终代码提交；当前校准前 Integration HEAD 即该 docs commit。
+- **Squash 后精确 SHA CI：** Actions Run #4901（https://github.com/shua00/rebackmyphone3/actions/runs/52259983732），ID 52259983732，对应最终代码提交 1428a856fbd61aeb020cb2d9e28a531867050a34；completed / success，22/22 Jobs success，0 failure、0 skipped、0 active。这才是 squash 后最终代码 SHA 的直接 CI 证据。
+- **代码成本：** 从 BC-08B 基线 f250babccf2559aaae3917b92909c7f3974a6167 到最终代码 tree，7 files、+796/-169，净 +627 行；17 个实现过程提交已压为一个逻辑代码提交。§1350 的“17 commits”是 squash 前过程数量，不是最终历史提交数。
+- **验证范围：** dispatcher admission-close/drain 与 submit-close race；chat.py、rescue2.py、server2.py 独立进程启动、认证 UDP durable commit、正常负载关闭、SQLite integrity、TCP/UDP port release；Windows 与 Ubuntu 专项均通过。#4900 的专项细节和完整回归记录继续作为补充证据。
+- **明确限制：** 未注入 active HTTP slow-client/straggler 或 handler 卡在非 socket 工作中的故障。executor.shutdown(wait=True) 不提供硬超时；关闭剩余客户端 socket 后，非 socket 阻塞处理线程仍可能延迟进程退出。不得宣称 pathological handler 全部具有硬退出上界。DB 并发 writer/锁竞争/崩溃拓扑、完整 challenge/endpoint 负向矩阵、短消息边界、Armbian systemd、真实 LAN/OEM/现场及功耗测量仍未由 BC-08 关闭。
+- **能耗/资源：** UDP/TCP listener 与 Windows signal wait 为阻塞等待，停止时一次性 wake；Recovery Worker event/deadline-driven；既有 300s/3600s 等待可被 Stop Event 中断；50ms wait 仅用于最长 30s 的 active HTTP shutdown drain。无 idle listener polling；无新增扫描/广播/常驻线程或 WakeLock。未测 CPU/wakeup/battery，不声称已实测近零能耗。
+- **边界：** 仅 Integration；Production 未同步，无 PR merge、部署、APK 安装、服务重启、Armbian 或真机操作。Stage-0/R2 仍 IN_PROGRESS / NOT EXIT。

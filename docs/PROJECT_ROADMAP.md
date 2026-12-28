@@ -82,3 +82,8 @@
 ### 2026-12-28 BC-08B 进度补记
 - Integration BC-08B 正常负载三服务 graceful shutdown 已通过 Windows/Ubuntu 专项测试及 Run #4900 全部适用 CI（21 success、Android build 条件跳过）；精确证据与范围边界见 GOVERNANCE_MASTER.md §3.71 和 WORKSTREAM_REGISTER.md §1350。
 - 保留 active HTTP slow-client/straggler fault injection 为明确未覆盖项；不能据此宣称所有 handler 故障下均有硬退出上界。Stage-0/R2 不得标为 Exit，Production runtime 仍无变更授权。
+
+### 2026-12-28 BC-08B squash 证据链校准（以本补记为准）
+- 更正前一条 BC-08B 补记中将 Run #4900 当作最终验收的表述：Run #4900 是 squash 前提交 ce90801ec6375e4ae984edf3ad9964fae411fc0a 的验证；最终 squash 代码提交为 1428a856fbd61aeb020cb2d9e28a531867050a34，其 tree 与 #4900 被测 tree 完全一致。
+- 最终 squash SHA 的直接验收为 Run #4901（https://github.com/shua00/rebackmyphone3/actions/runs/52259983732）：22/22 Jobs success，0 failure、0 skipped、0 active。最终 docs commit 为 9b286cb34e9e65df253b777a6faf57a1d8f9aa7c（本轮校准前 HEAD）。
+- BC-08B 只关闭正常负载 graceful shutdown / worker drain / SQLite integrity / TCP+UDP port release 的已测范围。HTTP straggler、非 socket 卡死 handler 的硬超时仍未证明；DB 并发/崩溃矩阵、challenge/endpoint 负向矩阵、短消息边界、Armbian systemd、真实设备/OEM/现场及功耗仍开放。Stage-0/R2 不得标为 Exit。
