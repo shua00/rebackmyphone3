@@ -409,3 +409,13 @@ This is a required downstream quality-closure phase before claiming the broader 
 - These four feature slices are `CLOSED / INTEGRATION VERIFIED`. P0 branch itself remains `SELECTIVE_FEATURES_REMAIN` until the other source-only assertions are dispositioned. No whole-branch merge and no old TrackingService copy.
 - Next BC-09 Pass B work remains the PR #19 cross-callback reconciliation gap mapping, especially maintenance executor rejection/replay recovery and same-version Chat/Transfer publication. Keep this separate from P0.
 - Test-only: no runtime or energy behavior change; no power measurements. Production and field/device operations remain unauthorized; Stage-0 remains NOT EXIT.
+
+
+### Pass B — Cross-Callback maintenance rejection recovery closed (2026-12-28)
+
+- The Integration-only runtime batch is implemented and verified. Exact tested SHA: e0747dc656aab6b80551bcf066997adc854d90c1.
+- Default Network and Wi-Fi LAN callbacks now share one bounded Path Set coordinator. Queue rejection preserves dirty reasons/flags; one initial attempt plus at most two 250ms retries; retry exhaustion stops self-scheduling until a new platform event; callbacks during submission merge; callbacks during active refresh cause at most one follow-up; Service destroy cancels the future and clears state.
+- Seven direct Android Service tests cover the coordinator. Python source-contract tests now assert the callback-to-coordinator-to-maintenance boundary rather than the removed direct-callback implementation.
+- Exact CI: Run #4921 / ID 52276423715, 24/24 Jobs success; Python 715 tests / 3 skipped / 0 failures; testDebugUnitTest, Debug and Slim Release builds succeeded. E4 Gate 1 #213 / ID 52276423700, 1/1 success; natural authenticated discovery, durable 2700-character message delivery, fragment restart recovery, ACK after Lease revoke, AVD-N1 and AVD-N2 all passed.
+- Branch disposition unchanged: PR #19 is still Draft/Open/Unmerged and SELECTIVE_FEATURES_REMAIN; only the cross-callback rejection/recovery feature slice is closed. Remaining rows are same-generation Chat/Transfer publication, VPN/STA/AP callback enumeration, pending debounce cancellation, endpoint-hint retention and manual refresh/Listener retry budget.
+- No Production merge/promotion or Stage-0 exit. No Armbian, deployment, APK install, service restart or physical-device operation.

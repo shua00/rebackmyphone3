@@ -1773,3 +1773,14 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - **Interpretation:** this closes the four targeted P0 behavior gaps on current Integration. It does not mean the entire P0 branch or PR #19 is absorbed: other source-only assertions and PR #19 cross-callback reconciliation mappings remain separately tracked. No old TrackingService file or whole-branch merge.
 - **Cost / sensing / energy:** test-only batch; zero production runtime code or idle-work delta. No new timer, polling, scan, socket, listener, multicast lock, or wake lock. No power/CPU/wakeup measurements were taken; no near-zero-energy claim is made.
 - **Governance / side effects:** Integration only. No Production runtime/doc changes, PR merge, deployment, APK install, service restart, Armbian or physical-device operation. Stage-0/R2 remains `IN_PROGRESS / NOT EXIT`.
+
+
+### 2026-12-28 BC-09 Pass B — Cross-Callback Path Set rejection recovery
+
+- Integration implementation: ec6d913c76cc256f22ffa9a9094c79472bb1ca1c; consolidated correction: e0747dc656aab6b80551bcf066997adc854d90c1; exact tested SHA is the latter.
+- Default Network and Wi-Fi LAN callbacks now share one bounded Path Set coordinator. It preserves dirty reasons/flags on queue rejection, retries at most twice after the initial attempt, stops self-retry on exhaustion, wakes on a new platform event, coalesces events during active refresh to one follow-up, and cancels pending futures on Service destroy.
+- The independent coalescedMaintenanceStates remains intact for other maintenance task categories; no generic retry semantics are claimed for them.
+- Validation: Build APK Run #4921 / ID 52276423715, 24/24 Jobs success; Python 715 tests / 3 skipped / 0 failed; Android testDebugUnitTest, Debug APK and Slim Release APK build succeeded. E4 Gate 1 Run #213 / ID 52276423700, 1/1 success; dual-AVD direct UDP, natural authenticated discovery, two durable 2700-character messages, fragment restart recovery, ACK after lease revoke, AVD-N1 Wi-Fi loss/recovery and AVD-N2 callback-burst/listener stability all passed.
+- Runtime cost: +200/-25 lines in TrackingService.java, plus 7 direct Service tests. Uses existing scheduler/executor; 100ms debounce and at most two 250ms one-shot retry wakeups only after network events/rejection. No idle polling, scans, new threads, sockets, listeners, multicast locks or wake locks. No energy measurements.
+- Remaining PR #19 gaps: same-generation Path Set consumption by Chat/Transfer, VPN+Wi-Fi exactly-once capture, STA/AP latest topology enumeration, pre-dispatch debounce cancellation, endpoint-hint retention, and manual-refresh Listener retry-budget preservation.
+- No Production runtime/docs change, merge, deployment, APK install, service restart, Armbian or physical-device operation. Stage-0/R2 remains IN_PROGRESS / NOT EXIT.

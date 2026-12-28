@@ -114,3 +114,13 @@
 - Exact code SHA `72950235bda22dd49230ad65a57f70a90c1b2104`; Actions Run #4919 / ID `52272724102`: 23/23 applicable jobs success; Android Build skipped by path filter; no failures. Full Python validation passed.
 - The four P0 behavior slices are closed for current Integration evidence. P0 branch remains selective-only pending remaining assertion mapping; PR #19 callback reconciliation remains a separate unresolved Pass B item. No branch merge or runtime cherry-pick.
 - Test-only change: no runtime energy/sensing behavior changed. No power measurements. Stage-0/R2 remains IN_PROGRESS / NOT EXIT.
+
+
+### 2026-12-28 BC-09 Pass B — Cross-Callback reconciliation recovery complete
+
+- The suspected Path Set queue-rejection/filter interleaving has been addressed on Integration. Default Network and Wi-Fi callbacks now share a coordinator with dirty-state retention, finite rejection retries, new-event wake-up, one follow-up during active refresh, and destroy cancellation.
+- Exact tested SHA: e0747dc656aab6b80551bcf066997adc854d90c1. Two code commits total: implementation ec6d913c76cc256f22ffa9a9094c79472bb1ca1c plus one consolidated correction e0747dc656aab6b80551bcf066997adc854d90c1.
+- Build APK Run #4921 / ID 52276423715: 24/24 Jobs success; Python 715 tests / 3 skipped / 0 failures; Android testDebugUnitTest, Debug APK and Slim Release APK succeeded. E4 Gate 1 Run #213 / ID 52276423700: 1/1 success, including production UDP, natural authenticated discovery, durable long-message delivery, fragment restart recovery, lease-revocation ACK, AVD-N1 and AVD-N2.
+- Remaining Pass B work: continue assertion-level work on same immutable Path Set generation across Chat/Transfer, VPN + Wi-Fi exactly-once capture, STA/AP latest topology enumeration, pre-dispatch debounce cancellation, endpoint-hint retention, manual-refresh Listener retry-budget preservation. Do not recreate the 173-path PR #19 inventory or merge PR #19 wholesale.
+- Runtime energy review: existing scheduler/executor reused; event-triggered 100ms debounce and at most two 250ms one-shot retries; no idle polling, scans, new worker, socket/listener, multicast lock or wake lock. No power measurements.
+- No Production, Armbian, deployment or real-device operation. Stage-0/R2 remains IN_PROGRESS / NOT EXIT.

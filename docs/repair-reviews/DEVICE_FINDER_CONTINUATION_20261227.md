@@ -227,3 +227,14 @@ During each BC-01–BC-09 batch, cross-map the touched feature slices to relevan
 - P0-1 now asserts newer HELLO authority wins over delayed old Message work. P0-2 checks server2 health during retry backoff. P0-3 checks send-entry use of the still-open listener socket during backoff. P0-4 distinguishes already-admitted durable work from ACK transmission over a retired socket.
 - Status: these four targeted behavior gaps are closed for Integration. This does not close the entire P0 branch, does not resolve the PR #19 callback-reconciliation gap, and does not establish physical LAN/OEM behavior.
 - The batch changes tests only. No runtime energy/sensing behavior changed and no power measurements were made. Stage-0 remains IN_PROGRESS / NOT EXIT.
+
+
+## 2026-12-28 latest handoff — PR #19 Cross-Callback recovery closed
+
+- Current Integration: e0747dc656aab6b80551bcf066997adc854d90c1.
+- Completed feature slice: Path Set maintenance queue rejection recovery across default Network and Wi-Fi callbacks. Implementation commit ec6d913c76cc256f22ffa9a9094c79472bb1ca1c; one consolidated correction commit e0747dc656aab6b80551bcf066997adc854d90c1. No further code commits are needed for this slice.
+- Validation: Run #4921 / ID 52276423715, 24/24 Jobs success; Python 715/3 skipped; Gradle unit tests, Debug and Slim Release builds passed. E4 Gate 1 #213 / ID 52276423700, 1/1 success; production independent-process UDP, natural authenticated discovery, 2700-character messages, durable fragment restart recovery, ACK after lease revoke, AVD-N1 and AVD-N2 passed.
+- Runtime behavior: event-driven coordinator reuses existing scheduler/executor; 100ms one-shot debounce; at most two 250ms retries after rejection; dirty state persists after exhaustion and is awakened only by a new platform event; one follow-up while running; Service destroy cancels future. No periodic polling or new worker/socket/listener/lock.
+- Remaining Pass B: continue assertion-level work on same immutable Path Set generation across Chat/Transfer, VPN + Wi-Fi exactly-once capture, STA/AP latest topology enumeration, pre-dispatch debounce cancellation, endpoint-hint retention, manual-refresh Listener retry-budget preservation. Do not recreate the 173-path PR #19 inventory or merge PR #19 wholesale.
+- Live PR #19: Draft/Open/Unmerged; source 4331df0185300fc3ccc3e00cb03c8de0e6f03a29, stale base 9b286cb34e9e65df253b777a6faf57a1d8f9aa7c, current compare 1407 ahead / 1320 behind / 173 paths; merge base 3f48995e857212dd42b94063f9e2e398511f8161.
+- Permissions: Integration only. Production, Armbian, deployment, APK install, service restart and real devices untouched. Stage-0/R2 remains IN_PROGRESS / NOT EXIT; WS-ARCH remains paused.
