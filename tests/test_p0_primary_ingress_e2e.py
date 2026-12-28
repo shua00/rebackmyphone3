@@ -111,11 +111,13 @@ if mode in ("send", "generation"):
 elif mode == "race":
     # Keep a stable real local Path on both ingress packets, even on Windows
     # runners where native UDP packet-info support differs.
-    paths = m.enumerate_ipv4_paths()
-    test_path = next((p for p in paths
-                      if int(getattr(p, "interface_index", 0)) > 0), None)
-    if test_path is None:
-        raise RuntimeError("no usable local Path for P0 observation-order test")
+    from types import SimpleNamespace
+    # The dispatcher needs a stable Path fingerprint for its observation key.
+    # A synthetic loopback Path keeps this test independent of host NIC naming.
+    test_path = SimpleNamespace(path_fingerprint="a" * 64,
+                                interface_name="p0-test", interface_index=1,
+                                local_address="127.0.0.1", address="127.0.0.1",
+                                prefix_length=8)
     m.enable_packet_info = lambda sock: True
     def receive_with_test_path(sock, size):
         data, addr = sock.recvfrom(size)
@@ -287,6 +289,14 @@ if mode == "send":
                 return sock.sendto(packet_bytes, ("127.0.0.1", 8888))
         return sock.sendto(packet_bytes, ("127.0.0.1", 8888))
     m.send_discovery_broadcast_with_retries = loopback_discovery_send
+    def loopback_active_send(sock, db_path, sender_scope, message_id,
+                             packet, secret, send_lock=None, **kwargs):
+        raw = m.encode_packet(packet, secret)
+        if send_lock is not None:
+            with send_lock:
+                return sock.sendto(raw, ("127.0.0.1", 8888))
+        return sock.sendto(raw, ("127.0.0.1", 8888))
+    m.send_outbox_to_active_peers = loopback_active_send
 if mode == "health":
     sqlite3.connect("track_history.db").close()
     threading.Thread(target=m.health_server, daemon=True).start()
@@ -317,7 +327,7 @@ while True:
                 message_id = "p0-server2-send"
                 created_ms = int(rt.time() * 1000)
                 m.persist_outgoing_message(db_path, "server2", m.PEER_NODE_ID,
-                    message_id, "p0 old socket probe", [], created_ms)
+                    message_id, "p0 old socket probe", ["receiver-peer"], created_ms)
                 packet = {"type":"chat.message","sender_peer_id":m.PEER_NODE_ID,
                     "sender_peer_type":"server2","service_id":m.PEER_NODE_ID,
                     "target_peer_id":"receiver-peer","message_id":message_id,
@@ -325,7 +335,7 @@ while True:
                     "body":"p0 old socket probe"}
                 value = m.send_server2_v2_chat_from_outbox(
                     m.encode_packet(packet, m.RESCUE_SECRET).decode("utf-8"),
-                    [])
+                    ["receiver-peer"])
             with open(result, "w") as f:
                 json.dump({"value": value, "old_socket": m.UDP_LISTENER_SOCKET is created[0],
                            "sendto_calls": created[0].send_after_close}, f)
