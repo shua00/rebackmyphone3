@@ -107,3 +107,10 @@
 ### 2026-12-28 P0-1..P0-4 listener/backoff semantics current化
 - 当前代码仍保留旧 socket 到 5s/10s interruptible retry wait 结束：server2 health 在此期间仍 ready，chat/rescue2/server2 发送入口仍可读取该 socket；已进入 handler 的 dispatcher 任务可继续完成 durable persistence，旧 socket ACK 可能失败。上述均是当前代码路径，不是已验证的测试结果。
 - P0-1 源测试是旧 bug reproducer（期望旧 Message task 覆盖较新 HELLO）；U39 已加入 observation watermark 拒绝旧序列，回归测试必须反转期望。四个 P0 场景都缺少当前 Integration 的直接真实进程测试，建议单独测试批次；尚未开始，等待明确授权。
+
+### 2026-12-28 BC-09 Pass B — P0 targeted regression evidence
+
+- P0-1..P0-4 are now directly exercised by `tests/test_p0_primary_ingress_e2e.py` against independent service processes on Windows and Ubuntu. All four tests passed on both operating systems.
+- Exact code SHA `72950235bda22dd49230ad65a57f70a90c1b2104`; Actions Run #4919 / ID `52272724102`: 23/23 applicable jobs success; Android Build skipped by path filter; no failures. Full Python validation passed.
+- The four P0 behavior slices are closed for current Integration evidence. P0 branch remains selective-only pending remaining assertion mapping; PR #19 callback reconciliation remains a separate unresolved Pass B item. No branch merge or runtime cherry-pick.
+- Test-only change: no runtime energy/sensing behavior changed. No power measurements. Stage-0/R2 remains IN_PROGRESS / NOT EXIT.

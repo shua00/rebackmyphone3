@@ -1764,3 +1764,12 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - **能耗/感知审计：** UDP recvfrom、TCP accept 与 server2 signal select 均为阻塞等待；停止时使用一次性 wake，不增加 listener idle polling。恢复 Worker 由事件/截止时间唤醒；server2 既有 offline detector/command cleaner 分别使用 Stop Event wait（300s/3600s），并非本批新增扫描；50ms sleep 仅出现在有 active HTTP clients 的 shutdown drain 阶段，最多 30s，不是 idle runtime polling。没有 CPU/wakeup/battery 实测，不宣称 near-zero energy。
 - **代码成本与提交治理：** BC-08B 代码范围从 cfc81b4f6d4a 至 ce90801ec637，17 commits、7 files，合计 +796/-169（净 +627 行）。Windows 根因定位经历多轮修复，提交被拆得过细；不重写已共享历史。后续批次恢复“先完成整批实现与自审，再集中一次提交”的要求。
 - **授权/副作用：** 仅 Integration 提交；Production authoritative branch 未修改，无 PR merge、部署、APK 安装、服务重启、Armbian 或真机操作。Stage-0/R2 仍未 Exit。
+
+### 2026-12-28 BC-09 Pass B — P0 primary-ingress regression closure
+
+- **Exact tested code:** Integration commit `72950235bda22dd49230ad65a57f70a90c1b2104`; test-only change in `tests/test_p0_primary_ingress_e2e.py`. No Android/runtime source was changed in this batch.
+- **Actions evidence:** workflow Run #4919, ID `52272724102`, exact head SHA above, terminal conclusion `success`: 24 jobs total, 23 success, 1 skipped (Android Build, path-filtered because Android sources did not change), 0 failed, 0 active. Complete `validate-python` passed. P0 process-race matrix passed on Windows and Ubuntu.
+- **P0-1..P0-4:** each OS ran all four real-service/process tests successfully: delayed old Message cannot overwrite newer HELLO authority; server2 health remains ready during listener retry backoff; v2/server2 legacy send entry can use the still-open listener socket during backoff; already-admitted old dispatcher work can finish durable persistence after rebind while retired-socket ACK is not treated as successful delivery.
+- **Interpretation:** this closes the four targeted P0 behavior gaps on current Integration. It does not mean the entire P0 branch or PR #19 is absorbed: other source-only assertions and PR #19 cross-callback reconciliation mappings remain separately tracked. No old TrackingService file or whole-branch merge.
+- **Cost / sensing / energy:** test-only batch; zero production runtime code or idle-work delta. No new timer, polling, scan, socket, listener, multicast lock, or wake lock. No power/CPU/wakeup measurements were taken; no near-zero-energy claim is made.
+- **Governance / side effects:** Integration only. No Production runtime/doc changes, PR merge, deployment, APK install, service restart, Armbian or physical-device operation. Stage-0/R2 remains `IN_PROGRESS / NOT EXIT`.

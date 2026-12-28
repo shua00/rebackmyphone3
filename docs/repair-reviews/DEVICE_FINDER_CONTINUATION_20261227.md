@@ -219,3 +219,11 @@ During each BC-01–BC-09 batch, cross-map the touched feature slices to relevan
 - Current code keeps the old UDP socket published/open through the 5s/10s interruptible listener retry wait; server2 health remains ready during that window; send paths can use the old socket; already-entered dispatcher handlers can finish durable persistence after rebind. Direct current regression tests for P0-2/P0-3/P0-4 were not found.
 - P0-1 source test asserts the old bug. U39 watermark fixes the core stale-observation overwrite; any new all-service real-dispatcher test must invert the assertion.
 - Proposed test-only batch: four real-process regressions for P0-1..P0-4. Not started; awaiting separate explicit scope authorization. No runtime/test/workflow changes made.
+
+## P0-1..P0-4 targeted regression result — 2026-12-28
+
+- The four proposed P0 tests have now been implemented and passed against the current Integration service/process harness.
+- Exact tested SHA `72950235bda22dd49230ad65a57f70a90c1b2104`; Run #4919 / ID `52272724102`: terminal success, 23 successful jobs and one Android Build skip; no failures. Full Python validation passed. P0 matrix: Windows 4/4 and Ubuntu 4/4.
+- P0-1 now asserts newer HELLO authority wins over delayed old Message work. P0-2 checks server2 health during retry backoff. P0-3 checks send-entry use of the still-open listener socket during backoff. P0-4 distinguishes already-admitted durable work from ACK transmission over a retired socket.
+- Status: these four targeted behavior gaps are closed for Integration. This does not close the entire P0 branch, does not resolve the PR #19 callback-reconciliation gap, and does not establish physical LAN/OEM behavior.
+- The batch changes tests only. No runtime energy/sensing behavior changed and no power measurements were made. Stage-0 remains IN_PROGRESS / NOT EXIT.

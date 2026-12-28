@@ -290,3 +290,11 @@ Source file `TrackingServiceCrossCallbackReconciliationTest.java` (Blob `c0a19db
 - P0-4 current dispatcher validates socket identity before handler entry; a handler already admitted can continue durable persistence after listener rebind, while a final ACK over the retired socket may fail. The intended distinction matches current code, but no direct Python all-service regression verifies it.
 - The old listener-retention, health-ready, old-socket-send, and old-dispatcher-persistence tests remain applicable after adaptation. P0-1 must be inverted. A narrow test-only batch is proposed but **not started** pending explicit authorization.
 - No runtime/test/workflow change in this checkpoint. No CI claim for the P0 source branch head; the exact source head had no Actions workflow run returned.
+
+## §10 — P0-1..P0-4 current Integration evidence update (2026-12-28)
+
+- The previously proposed four-test-only P0 batch is complete. Exact tested SHA `72950235bda22dd49230ad65a57f70a90c1b2104`; Actions Run #4919 / ID `52272724102` is terminal success: 23 success, one path-filtered Android Build skip, zero failures. Full Python validation passed.
+- Windows P0 matrix: 4 tests / 34.613s / OK. Ubuntu P0 matrix: 4 tests / 32.187s / OK.
+- P0-1 delayed old Message vs newer HELLO, P0-2 server2 health during listener backoff, P0-3 send entry during backoff, and P0-4 admitted old dispatcher persistence after rebind are now directly covered on both OSes.
+- This closes only those four feature/test gaps. P0 branch-level status remains `SELECTIVE_FEATURES_REMAIN` until remaining source-only assertions are individually dispositioned. No whole-branch merge; old TrackingService is not absorbed.
+- Test-only change: no runtime energy/sensing behavior change, no power measurements, no near-zero-energy claim. No Production/field/Armbian/device action; Stage-0 remains IN_PROGRESS / NOT EXIT.

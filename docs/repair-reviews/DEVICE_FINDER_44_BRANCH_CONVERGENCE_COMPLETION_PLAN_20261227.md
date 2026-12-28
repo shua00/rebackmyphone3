@@ -401,3 +401,11 @@ This is a required downstream quality-closure phase before claiming the broader 
 - P0 12 static assertions and the shared Admission Policy/Transfer Path Set slices are already closed/identical on Integration. The old P0 `TrackingService.java` is superseded and must not be copied.
 - The P0 source `tests/test_lan_p2p_core.py` has 10 methods absent by name from current Integration (317 source methods / 335 current methods / 307 common). P0-1 to P0-4 real listener/endpoint/health/send/persistence scenarios remain under assertion-level currentization; source branch HEAD `6fec8eb5b8198e57c8f9e1939436fe4f9cd16648` has no returned Actions run record.
 - Keep branch disposition `SELECTIVE_FEATURES_REMAIN` until P0-1..P0-4 are either mapped to exact current evidence or split into dependency-closed test-only batches. No old runtime cherry-pick or whole-branch merge.
+
+### Pass B — P0 primary-ingress targeted test batch complete (2026-12-28)
+
+- Authorized test-only batch is complete on Integration. Exact tested SHA: `72950235bda22dd49230ad65a57f70a90c1b2104`.
+- P0-1..P0-4 each passed in real independent-service process tests on Windows and Ubuntu. Run #4919 / ID `52272724102` is terminal success (23 success, Android Build skipped, no failures); complete Python validation passed.
+- These four feature slices are `CLOSED / INTEGRATION VERIFIED`. P0 branch itself remains `SELECTIVE_FEATURES_REMAIN` until the other source-only assertions are dispositioned. No whole-branch merge and no old TrackingService copy.
+- Next BC-09 Pass B work remains the PR #19 cross-callback reconciliation gap mapping, especially maintenance executor rejection/replay recovery and same-version Chat/Transfer publication. Keep this separate from P0.
+- Test-only: no runtime or energy behavior change; no power measurements. Production and field/device operations remain unauthorized; Stage-0 remains NOT EXIT.

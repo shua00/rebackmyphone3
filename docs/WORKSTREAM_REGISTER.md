@@ -1728,3 +1728,16 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **Proposed next test-only batch (not started):** one isolated test file with four real-process cases: (1) P0-1 newer HELLO wins over delayed old Message task across chat/rescue2/server2; (2) server2 health stays ready during UDP retry wait; (3) v2 send entries use the still-open listener socket during backoff (plus server2 legacy entry); (4) already-admitted old dispatcher tasks finish durable persistence after rebind while ACK on the retired socket is not treated as delivered. Reuse the existing process harness where possible; do not copy old TrackingService or old expected P0-1 failure. Exact SHA CI must include Windows and Ubuntu and the complete Python suite.
 - **Authorization/status:** this is design/evidence only. No tests/runtime/workflow changes have been made. The proposed test-only batch needs its own explicit scope authorization before implementation.
 - **Energy/resource:** current error backoff uses interruptible `SERVICE_STOP_EVENT.wait(5/10)` only after listener failure; not idle polling. The old socket remains open only during this bounded error wait, then is closed. No new timer/socket/thread; no power measurements.
+
+### §1355 BC-09 Pass B — P0-1..P0-4 targeted real-process regression
+
+- **Disposition of the tested slice:** `CLOSED / INTEGRATION VERIFIED` for P0-1, P0-2, P0-3 and P0-4 behavior. Branch-level P0 disposition remains `SELECTIVE_FEATURES_REMAIN`; this is not whole-branch absorption.
+- **Exact code SHA:** `72950235bda22dd49230ad65a57f70a90c1b2104`; test file `tests/test_p0_primary_ingress_e2e.py`; test-only, no runtime source change.
+- **CI:** Run #4919 / ID `52272724102`, exact SHA, terminal success. 24 jobs: 23 success, 1 Android Build skipped by source-path filter, 0 failure. `validate-python` passed. Four tests passed on Windows (34.613s) and four on Ubuntu (32.187s).
+- **P0-1:** newer HELLO remains authoritative over delayed old Message work across chat.py, rescue2.py and server2.py; the old source reproducer's expected overwrite was inverted.
+- **P0-2:** server2 health remains ready during the bounded UDP listener retry wait.
+- **P0-3:** v2 send paths and server2 legacy send entry retain access to the still-open listener socket during backoff.
+- **P0-4:** work already admitted into the old dispatcher can complete durable persistence after listener rebind; an ACK attempted through the retired socket is not counted as delivered.
+- **Remaining branch audit:** do not copy old `TrackingService.java`; do not merge the P0 branch wholesale. Continue mapping the other source-only test assertions and their replacements before changing branch-level disposition.
+- **Resource/energy:** test-only. Runtime idle behavior, listener lifetime, timer/scan count and wake-lock behavior are unchanged by this batch. No power or wakeup measurements; no energy claim.
+- **Authorization:** Integration test-only scope. Production, deployment, APK, service, Armbian and real-device state untouched. Stage-0 remains NOT EXIT.
