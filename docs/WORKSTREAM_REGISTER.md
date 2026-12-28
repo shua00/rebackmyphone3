@@ -1756,3 +1756,17 @@ This is a test-only Integration closeout; it does not change production runtime 
 - Remaining PR #19 gaps: exact same-generation Path Set consumption by Chat/Transfer, VPN generation + Wi-Fi membership exactly-once capture, STA/AP latest topology enumeration, pre-dispatch debounce-only destroy test, endpoint-hint retention, manual-refresh preservation of primary Listener retry budget.
 - Current refs: Integration e0747dc656aab6b80551bcf066997adc854d90c1; PR #19 remains Draft/Open/Unmerged, source 4331df0185300fc3ccc3e00cb03c8de0e6f03a29, stale base 9b286cb34e9e65df253b777a6faf57a1d8f9aa7c, current compare 1407 ahead / 1320 behind / 173 paths, merge base 3f48995e857212dd42b94063f9e2e398511f8161.
 - Authorization: Integration only. No Production runtime/docs change, PR merge, deployment, APK install, service restart, Armbian or physical-device operation. Stage-0/R2 remains IN_PROGRESS / NOT EXIT.
+
+
+### §1357 Shared transport-neutral LAN Path Snapshot — Chat / File Transfer decoupling（2026-12-28）
+
+- **Disposition:** CLOSED_WITH_EVIDENCE / INTEGRATION VERIFIED for the shared snapshot refactor. This is not Production promotion and does not close Stage-0.
+- **Exact tested Integration HEAD:** `1cb0711927da647474861a0ae82a9ceb9067146f`, parent `fafa1be2f7f7125fb0e2d4c8e6a8479001e80d13`; one logical code commit, 20 changed paths.
+- **Architecture:** one complete `LanPathReconcileSnapshot` capture and neutral `LanPathSet`; common `LanPathLifecycle` publication; independent Chat and Transfer projections. Chat no longer depends on `LanTransferPathSet`; Transfer's legacy path-set type delegates to the neutral set. Multi-Wi-Fi ambiguity preserves the complete Transfer set and never makes Chat guess a primary.
+- **Feature switch:** OFF stops Transfer Pairing Control Host, initiators, Discovery and TCP listener resources before any Transfer-only capture. Shared topology sensing remains for Chat. ON consumes the same captured Path Set.
+- **Validation:** Build APK Run #4927 / ID 52293637594, exact SHA above, 24/24 jobs success; Python 720 tests / 3 skipped / 0 failures; Android unit tests 739 / 0 skipped / 0 failures; E4 process/SQLite isolation 3 tests / 1 skipped / 0 failures. E4 Gate 1 Run #219 / ID 52293637535, 1/1 success.
+- **Artifacts:** unit tests 18050715259; E4 process isolation 18050075551; APKs 18049472271; dual-AVD network diagnostics 18047774232; E4 Gate 1 diagnostics 18049826274.
+- **E4 evidence:** independent AVD direct UDP echo; production long-message delivery + durable ACK; receiver process/SQLite isolation and restart recovery; AVD-N1 Wi-Fi loss/recovery; AVD-N2 callback-burst/listener boundedness. Phase timings: receiver startup 1.212 s; delivery + durable ACK 20.994 s; Wi-Fi recovery 5.509 s; callback-burst case 29.387 s.
+- **Regression boundary:** existing Transfer Discovery/Pairing/TCP/listener/session component tests all pass. No new dual-AVD full File Transfer payload flow was run; a dedicated Discovery → Pairing → TCP → fragment/ACK/restart E4 case remains follow-up.
+- **Energy/sensing:** one shared topology capture per reconciliation; no new polling, recurring timer, scan, thread, socket, listener, multicast lock or wake lock. Transfer OFF releases Transfer-owned resources without extra Transfer-only capture. No idle CPU/wakeup/battery measurements; no near-zero-energy claim.
+- **Authorization:** Integration only. No Production code/docs, PR merge, deployment, APK installation, service restart, Armbian or physical-device operation. Stage-0 remains IN_PROGRESS / NOT EXIT.

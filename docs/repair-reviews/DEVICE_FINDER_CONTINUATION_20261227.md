@@ -238,3 +238,17 @@ During each BC-01–BC-09 batch, cross-map the touched feature slices to relevan
 - Remaining Pass B: continue assertion-level work on same immutable Path Set generation across Chat/Transfer, VPN + Wi-Fi exactly-once capture, STA/AP latest topology enumeration, pre-dispatch debounce cancellation, endpoint-hint retention, manual-refresh Listener retry-budget preservation. Do not recreate the 173-path PR #19 inventory or merge PR #19 wholesale.
 - Live PR #19: Draft/Open/Unmerged; source 4331df0185300fc3ccc3e00cb03c8de0e6f03a29, stale base 9b286cb34e9e65df253b777a6faf57a1d8f9aa7c, current compare 1407 ahead / 1320 behind / 173 paths; merge base 3f48995e857212dd42b94063f9e2e398511f8161.
 - Permissions: Integration only. Production, Armbian, deployment, APK install, service restart and real devices untouched. Stage-0/R2 remains IN_PROGRESS / NOT EXIT; WS-ARCH remains paused.
+
+
+## 2026-12-28 follow-on — shared LAN Path Snapshot refactor closed
+
+This is a separate Integration architecture batch after the Cross-Callback maintenance-rejection recovery record above; it does not alter the 44-branch programme's source-branch disposition or authorize Production promotion.
+
+- Current Integration HEAD: `1cb0711927da647474861a0ae82a9ceb9067146f`.
+- One logical code commit, 20 paths. Chat and File Transfer now consume independent projections from one transport-neutral immutable `LanPathReconcileSnapshot` / `LanPathSet`; the common lifecycle is published once. Chat no longer depends on `LanTransferPathSet`.
+- File Transfer OFF stops its Pairing Control Host, pairing initiators, Discovery and TCP listener resources before any Transfer-only capture. Chat's shared topology sensing remains active. Multi-Wi-Fi ambiguity does not cause Chat to guess a primary; Transfer retains the complete Path Set.
+- Build APK #4927 / ID 52293637594: 24/24 jobs success. Python 720 tests / 3 skipped; Android unit tests 739 / 0 skipped. E4 Gate 1 #219 / ID 52293637535: 1/1 success, including independent-AVD direct UDP, production long-message + durable ACK, receiver restart/process isolation, Wi-Fi recovery and callback-burst listener boundedness.
+- Detailed evidence and artifact IDs: `docs/repair-reviews/DEVICE_FINDER_SHARED_PATH_SNAPSHOT_REFACTOR_20261228.md`; register §1357.
+- Follow-up gap: no new two-AVD end-to-end File Transfer payload test in this batch. Preserve this as a separate E4 Discovery → Pairing → TCP → fragment/ACK/restart validation item.
+- Sensing/energy: one shared event-triggered topology capture; no new polling/recurring timers/scans/threads/sockets/listeners/locks. Transfer OFF closes Transfer-owned resources without extra capture. No power/wakeup measurements; no near-zero-energy claim.
+- No Production, PR merge, deployment, APK installation, service restart, Armbian or physical-device operation. Stage-0/R2 remains IN_PROGRESS / NOT EXIT; WS-ARCH remains paused.
