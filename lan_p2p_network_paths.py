@@ -215,6 +215,17 @@ if sys.platform == "win32":
                 ctypes.c_void_p, ctypes.c_void_p)
             self._recv_fn = self._recv_proto(self._recv)
             self._send_fn = self._send_proto(self._send)
+            # Prevent asynchronous ICMP Port Unreachable notifications from
+            # surfacing as WSAECONNRESET on the long-lived unconnected UDP socket.
+            disable_connreset = ctypes.c_ulong(0)
+            returned = ctypes.c_ulong(0)
+            result = self._dll.WSAIoctl(
+                self._sock.fileno(), 0x9800000C,
+                ctypes.byref(disable_connreset), ctypes.sizeof(disable_connreset),
+                None, 0, ctypes.byref(returned), None, None)
+            if result != 0:
+                error = self._dll.WSAGetLastError()
+                raise OSError(error, "WSAIoctl SIO_UDP_CONNRESET failed")
 
         def _load_extension(self, guid_text):
             guid = _GUID.from_buffer_copy(uuid.UUID(guid_text).bytes_le)
