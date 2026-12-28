@@ -213,6 +213,47 @@ if mode in ("race", "generation"):
                 raise RuntimeError("claim barrier was not released")
         return original_claim(*a, **k)
     m._claim_chat_message = blocked_claim
+if mode == "race":
+    def race_diag(stage, **fields):
+        with open(result + ".race.diag", "a", encoding="utf-8") as stream:
+            stream.write(json.dumps({"stage": stage, "fields": fields,
+                                     "at": rt.time()}, sort_keys=True) + "\\n")
+    original_decode = m.decode_packet
+    def observed_race_decode(data, secret):
+        race_diag("decode_enter", bytes=len(data))
+        try:
+            value = original_decode(data, secret)
+        except Exception as exc:
+            race_diag("decode_error", error_type=type(exc).__name__, error=str(exc))
+            raise
+        race_diag("decode_ok", packet_type=value.get("type") if isinstance(value, dict) else None,
+                  sender=value.get("sender_peer_id") if isinstance(value, dict) else None,
+                  message_id=value.get("message_id") if isinstance(value, dict) else None)
+        return value
+    m.decode_packet = observed_race_decode
+    dispatcher = m._V2_PACKET_DISPATCHER
+    original_handler = dispatcher._handler
+    def observed_race_handler(envelope, sock, addr):
+        race_diag("handler_enter", packet_type=envelope.get("type"),
+                  sender=envelope.get("sender_peer_id"),
+                  message_id=envelope.get("message_id"),
+                  path_fingerprint=getattr(getattr(envelope, "ingress_path", None),
+                                            "path_fingerprint", None))
+        try:
+            value = original_handler(envelope, sock, addr)
+        except Exception as exc:
+            race_diag("handler_error", error_type=type(exc).__name__, error=str(exc))
+            raise
+        race_diag("handler_exit")
+        return value
+    dispatcher._handler = observed_race_handler
+    original_submit = dispatcher.submit
+    def observed_race_submit(envelope, sock, addr, **kwargs):
+        race_diag("submit", packet_type=envelope.get("type"),
+                  sender=envelope.get("sender_peer_id"),
+                  path_fingerprint=getattr(kwargs.get("ingress_path"), "path_fingerprint", None))
+        return original_submit(envelope, sock, addr, **kwargs)
+    dispatcher.submit = observed_race_submit
 if mode == "generation":
     original_submit = m._V2_PACKET_DISPATCHER.submit
     def tracked_submit(envelope, sock, addr, **kwargs):
@@ -377,7 +418,7 @@ while True:
                         "message_id":"race-message","created_at_ms":int(time.time() * 1000),
                         "display_name":"audit","body":"claim before route write"},"p0-audit-secret"),
                         ("127.0.0.1",port))
-                    self._wait_file(marker,proc)
+                    self._wait_file_diagnostic(marker,proc,[result+".race.diag"])
                     b.sendto(encode_packet({"type":"peer.hello","sender_peer_id":"race-peer",
                         "sender_peer_type":"python","service_id":"race-peer","nonce":"race-nonce",
                         "listen_port":8888,"challenge_only":True},"p0-audit-secret"),
