@@ -1796,3 +1796,13 @@ Android、server2、Rescue2 各自维护端点候选、Path 证据、评分、�
 - **Next:** lightweight code-cost review only; do not start another runtime refactor before recording that review. Stage-0/R2 remains `IN_PROGRESS / NOT EXIT`; WS-ARCH remains paused.
 - **Authorization:** Integration only. Production runtime/docs, PR merge, deployment, APK installation, service restart, Armbian and physical devices untouched.
 
+### 3.73 Shared Path Snapshot code-cost review（2026-12-28）
+
+- **Review state:** READ-ONLY COMPLETE / NO RUNTIME CHANGE. Exact reviewed code baseline `e9e795d134568829be139c51507e6a580f44068b`.
+- **Measured cost:** original shared snapshot batch 20 paths, +954/-358 (net +596); Gate 2 follow-up 8 paths, +1164/-42 (net +1122). Combined +2118/-400 (net +1718). Production source net +298; tests/harness/workflow net +1420.
+- **Responsibility conclusion:** `LanPathReconcileSnapshot` captures one observation; `LanPathSet` builds the deterministic immutable collection; `LanPathValidator` checks path invariants. They are not interchangeable. Broadcast-address calculation is duplicated across Snapshot, Validator, TrackingService and `LanTransferIpv4Subnet`.
+- **Compatibility conclusion:** `LanTransferPathSet` still has a production call site in `LanTransferSenderService.currentLanNetworkPaths()`; do not delete yet. `LanTransferPathSelector` is a single-source socket-binding selector, not the same operation as full PathSet construction.
+- **Largest remaining gap:** `LanTransferSenderService` still independently enumerates Networks/LinkProperties/local candidates and calls `LanTransferPathSet.select`; Worker NetworkProvider methods can recapture topology separately during one send attempt. `selectWifiNetwork()` has no call site within that service file, subject to test/reflection-reference check. Snapshot capture is API 23+, so API 21/22 fallback must be preserved.
+- **Decision:** no immediate class deletion or runtime simplification. If separately authorized, the next focused code batch should migrate SenderService to one neutral snapshot per worker network-attempt boundary, preserve API 21/22 behavior, then reassess the adapter and dead helper. Detailed review: `docs/repair-reviews/DEVICE_FINDER_SHARED_PATH_SNAPSHOT_COST_REVIEW_20261228.md`.
+- **Energy:** read-only review; no runtime delta. Repeated SenderService captures are transfer-attempt work, not idle polling. No power/CPU/wakeup measurements; no near-zero-energy claim. Stage-0/R2 remains IN_PROGRESS / NOT EXIT; WS-ARCH remains paused.
+

@@ -75,6 +75,6 @@ Artifacts:
 
 ## Follow-up
 
-The dual-AVD File Transfer Gate 2 follow-up is now closed for the tested Integration scope. The next planned activity is the agreed lightweight code-cost review of the shared snapshot abstractions, Transfer compatibility adapter, `TrackingService` forwarding/state and test fixture reuse. Do not begin another runtime refactor before recording that review.
+The agreed lightweight code-cost review is complete; see `DEVICE_FINDER_SHARED_PATH_SNAPSHOT_COST_REVIEW_20261228.md`. No immediate runtime simplification is recommended. The largest remaining reuse gap is the SenderService's independent path enumeration; a future separately authorized batch may migrate it to one neutral snapshot per worker network-attempt boundary while preserving API 21/22 compatibility.
 
 Stage-0 remains `IN_PROGRESS / NOT EXIT`; WS-ARCH remains paused.

@@ -134,3 +134,9 @@
 - Evidence and boundaries: `repair-reviews/DEVICE_FINDER_DUAL_AVD_FILE_TRANSFER_GATE2_20261228.md`. The E4 harness drives production Worker `run()`, not the full UI/foreground SenderService queue. No OEM/physical-radio claims.
 - Next planned work is a lightweight code-cost review; this evidence does not change Stage-0/R2 exit status or authorize Production promotion.
 
+### 2026-12-28 code-cost review — shared LAN Path Snapshot
+
+- Read-only review completed at tested code SHA `e9e795d134568829be139c51507e6a580f44068b`. Shared snapshot batch +954/-358; Gate 2 follow-up +1164/-42; combined net +1718 lines (production source net +298; test/harness/workflow net +1420). Sharing did not reduce source LOC.
+- Keep Snapshot, PathSet and Validator as distinct responsibilities. The Transfer compatibility adapter remains used by `LanTransferSenderService`; the SenderService still performs its own path enumeration and may recapture during one worker attempt. Snapshot is API 23+, so preserve API 21/22 behavior.
+- No runtime changes made. The next candidate, if separately authorized, is a focused SenderService migration to one neutral snapshot per worker network-attempt boundary, with API 21/22 fallback. Detailed review: `repair-reviews/DEVICE_FINDER_SHARED_PATH_SNAPSHOT_COST_REVIEW_20261228.md`.
+

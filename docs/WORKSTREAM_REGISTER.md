@@ -1786,3 +1786,13 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **Next:** perform the agreed lightweight code-cost review of `LanPathReconcileSnapshot`, `LanPathSet`, `LanPathValidator`, `LanTransferPathSet` compatibility adapter, `TrackingService` forwarding/state and test fixture reuse. No further runtime refactor before that review.
 - **Authorization:** Integration only; no Production runtime/docs, PR merge, deployment, APK install, service restart, Armbian or physical-device operation. Stage-0/R2 remains IN_PROGRESS / NOT EXIT; WS-ARCH remains paused.
 
+### §1359 Shared Path Snapshot code-cost review（2026-12-28）
+
+- **Disposition:** READ-ONLY REVIEW COMPLETE / NO CODE CHANGE. Reviewed exact tested code SHA `e9e795d134568829be139c51507e6a580f44068b`.
+- **LOC:** shared snapshot batch +954/-358 (net +596); Gate 2 follow-up +1164/-42 (net +1122); combined +2118/-400 (net +1718). Production source net +298; test/harness/workflow net +1420. Sharing did not reduce source LOC.
+- **Class roles:** Snapshot = one raw topology observation; PathSet = deterministic immutable path collection; Validator = path-object invariants. No reason to merge/delete these classes now. Broadcast calculation is duplicated in Snapshot, Validator, TrackingService and `LanTransferIpv4Subnet`.
+- **Adapter:** `LanTransferPathSet` remains used by `LanTransferSenderService.currentLanNetworkPaths()`; do not remove yet. `LanTransferPathSelector` serves single-source socket binding, not full PathSet construction.
+- **Remaining gap:** SenderService still enumerates Networks/LinkProperties/local candidates itself and its Worker NetworkProvider can call that enumeration multiple times in one attempt. Its private `selectWifiNetwork()` has no call site within the file; check test/reflection references before deleting. Snapshot capture requires API 23+, so minSdk 21/22 compatibility must remain.
+- **Decision:** no immediate runtime cleanup. Next possible separately authorized batch: migrate SenderService to one neutral snapshot per worker network-attempt boundary, preserve API 21/22 fallback, then reassess adapter removal and centralize broadcast calculation if semantics match. Detailed review: `repair-reviews/DEVICE_FINDER_SHARED_PATH_SNAPSHOT_COST_REVIEW_20261228.md`.
+- **Energy:** no runtime change. SenderService repeated captures are per transfer attempt, not idle polling; no CPU/wakeup/battery measurements. No near-zero-energy claim. Stage-0 remains IN_PROGRESS / NOT EXIT; WS-ARCH remains paused.
+

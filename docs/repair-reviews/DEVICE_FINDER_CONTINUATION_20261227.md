@@ -265,3 +265,12 @@ This is a separate Integration architecture batch after the Cross-Callback maint
 - Detailed record: `repair-reviews/DEVICE_FINDER_DUAL_AVD_FILE_TRANSFER_GATE2_20261228.md`; register §1358. Stage-0/R2 remains IN_PROGRESS / NOT EXIT; WS-ARCH remains paused. No Production, deployment, APK installation, service restart, Armbian or physical-device operation.
 - Next: lightweight code-cost review as agreed; no further runtime refactor before that review.
 
+## 2026-12-28 follow-on — shared Path Snapshot code-cost review complete
+
+- Read-only review against tested code SHA `e9e795d134568829be139c51507e6a580f44068b`; no runtime code changed.
+- Measured source cost: shared snapshot +954/-358; Gate 2 follow-up +1164/-42; combined +2118/-400 (net +1718). Production source net +298; test/harness/workflow net +1420. Therefore sharing has not reduced LOC; its demonstrated value is one coherent topology observation and independent consumer projection.
+- Snapshot, PathSet and Validator have distinct responsibilities. The clearest small duplication is broadcast-address math in Snapshot, Validator, TrackingService and `LanTransferIpv4Subnet`.
+- `LanTransferPathSet` remains used by `LanTransferSenderService.currentLanNetworkPaths()`; do not remove yet. SenderService still enumerates Networks/LinkProperties/local candidates itself, and Worker NetworkProvider calls can recapture topology multiple times per attempt. The new snapshot requires API 23+, so API 21/22 fallback must be retained.
+- Decision: no immediate cleanup/refactor. If separately authorized, next focused batch should migrate SenderService to one neutral snapshot per worker network-attempt boundary, preserve API 21/22 compatibility, then reassess the adapter and duplicated broadcast helper. `selectWifiNetwork()` in SenderService has no call site within that file; verify test/reflection references before removing.
+- Detailed report: `repair-reviews/DEVICE_FINDER_SHARED_PATH_SNAPSHOT_COST_REVIEW_20261228.md`. Stage-0/R2 remains IN_PROGRESS / NOT EXIT; WS-ARCH remains paused.
+
