@@ -103,6 +103,8 @@ else:
     m.UDP_PORT = int(port)
 m._start_v2_recovery_retry_worker = lambda: None
 m.send_startup_peer_beacon = lambda *a, **k: 0
+# Force recvfrom fallback so injected socket failures reach the same retry boundary.
+m.enable_packet_info = lambda sock: False
 
 created = []
 class WrappedSocket:
@@ -147,22 +149,33 @@ m.socket = type("SocketNamespace", (), {
 })
 
 def controlled_sleep(seconds):
-    if mode in ("send", "generation") and not os.path.exists(marker):
-        with open(marker, "w") as f:
-            json.dump({"published": m.UDP_LISTENER_SOCKET is created[0],
-                       "old_fd": created[0].fileno(),
-                       "flag": getattr(m, "UDP_LISTENING",
-                                       getattr(m, "UDP_OK", None))}, f)
-        deadline = rt.time() + 15
-        while not os.path.exists(release) and rt.time() < deadline:
-            rt.sleep(0.01)
-        if not os.path.exists(release):
-            raise RuntimeError("backoff barrier was not released")
-        return
     rt.sleep(min(float(seconds), 0.01))
 if mode in ("send", "generation"):
     m.time = type("TimeNamespace", (), {
         "sleep": staticmethod(controlled_sleep), "time": staticmethod(rt.time)})
+
+real_stop_event = threading.Event()
+class ControlledStopEvent:
+    def is_set(self):
+        return real_stop_event.is_set()
+    def set(self):
+        return real_stop_event.set()
+    def wait(self, seconds=None):
+        # BC-08B moved listener retry waits to SERVICE_STOP_EVENT.wait().
+        if mode in ("send", "generation") and not os.path.exists(marker):
+            with open(marker, "w") as f:
+                json.dump({"published": m.UDP_LISTENER_SOCKET is created[0],
+                           "old_fd": created[0].fileno(),
+                           "flag": getattr(m, "UDP_LISTENING",
+                                           getattr(m, "UDP_OK", None))}, f)
+            deadline = rt.time() + 15
+            while not os.path.exists(release) and rt.time() < deadline:
+                rt.sleep(0.01)
+            if not os.path.exists(release):
+                raise RuntimeError("backoff barrier was not released")
+            return False
+        return real_stop_event.wait(seconds)
+m.SERVICE_STOP_EVENT = ControlledStopEvent()
 if mode in ("race", "generation"):
     original_claim = m._claim_chat_message
     def blocked_claim(*a, **k):
@@ -179,10 +192,10 @@ if mode in ("race", "generation"):
     m._claim_chat_message = blocked_claim
 if mode == "generation":
     original_submit = m._V2_PACKET_DISPATCHER.submit
-    def tracked_submit(envelope, sock, addr):
+    def tracked_submit(envelope, sock, addr, **kwargs):
         if envelope.get("type") == "chat.message" and envelope.get("sender_peer_id") == "peer-b":
             with open(marker + ".queued", "w") as f: f.write("queued")
-        return original_submit(envelope, sock, addr)
+        return original_submit(envelope, sock, addr, **kwargs)
     m._V2_PACKET_DISPATCHER.submit = tracked_submit
 
 # Rescue2-only observation hooks for P0-4. They record stage boundaries without
@@ -240,9 +253,9 @@ if kind == "rescue2" and mode == "generation":
     m._claim_chat_message = observed_claim
 
     original_submit_observer = dispatcher.submit
-    def observed_submit(envelope, sock, addr):
+    def observed_submit(envelope, sock, addr, **kwargs):
         audit_stage("dispatcher_submit_enter", packet_type=envelope.get("type"), sender=envelope.get("sender_peer_id"))
-        accepted = original_submit_observer(envelope, sock, addr)
+        accepted = original_submit_observer(envelope, sock, addr, **kwargs)
         audit_stage("dispatcher_submit_result", accepted=bool(accepted))
         return accepted
     dispatcher.submit = observed_submit
@@ -322,7 +335,7 @@ while True:
                     b=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); b.bind(("127.0.0.1",8888))
                     a.sendto(encode_packet({"type":"chat.message","sender_peer_id":"race-peer",
                         "sender_peer_type":"python","service_id":"race","target_peer_id":"local-"+kind,
-                        "message_id":"race-message","created_at_ms":123456789,
+                        "message_id":"race-message","created_at_ms":int(rt.time() * 1000),
                         "display_name":"audit","body":"claim before route write"},"p0-audit-secret"),
                         ("127.0.0.1",port))
                     self._wait_file(marker,proc)
@@ -374,6 +387,7 @@ path,port,marker,release,rebound=sys.argv[1:]
 sp=importlib.util.spec_from_file_location("health_service",path);m=importlib.util.module_from_spec(sp);sp.loader.exec_module(m)
 m.CHAT_DEDUP_DB=os.path.join(os.path.dirname(path),"chat.sqlite3");m.UDP_LISTEN_PORT=int(port)
 m._start_v2_recovery_retry_worker=lambda:None;m.send_startup_peer_beacon=lambda *a,**k:0
+m.enable_packet_info=lambda sock:False
 created=[]
 class W:
  def __init__(self,s): self.s=s;self.closed=False;self.fail=len(created)==0
@@ -385,13 +399,18 @@ class W:
 def sf(*a,**k):
  x=W(rs.socket(*a,**k));created.append(x);return x
 m.socket=type("S",(),{"socket":staticmethod(sf),"AF_INET":rs.AF_INET,"SOCK_DGRAM":rs.SOCK_DGRAM,"SOL_SOCKET":rs.SOL_SOCKET,"SO_REUSEADDR":rs.SO_REUSEADDR,"SO_BROADCAST":rs.SO_BROADCAST})
-def sl(sec):
- if len(created)==1 and not os.path.exists(marker):
-  open(marker,"w").close();deadline=rt.time()+15
-  while not os.path.exists(release) and rt.time()<deadline:rt.sleep(.01)
-  if not os.path.exists(release):raise RuntimeError("release timeout")
- else:rt.sleep(.01)
-m.time=type("T",(),{"sleep":staticmethod(sl),"time":staticmethod(rt.time)})
+real_stop=threading.Event()
+class ControlledStop:
+ def is_set(self):return real_stop.is_set()
+ def set(self):return real_stop.set()
+ def wait(self,seconds=None):
+  if len(created)==1 and not os.path.exists(marker):
+   open(marker,"w").close();deadline=rt.time()+15
+   while not os.path.exists(release) and rt.time()<deadline:rt.sleep(.01)
+   if not os.path.exists(release):raise RuntimeError("release timeout")
+   return False
+  return real_stop.wait(seconds)
+m.SERVICE_STOP_EVENT=ControlledStop()
 threading.Thread(target=m.health_server,daemon=True).start();threading.Thread(target=m.udp_listener,daemon=True).start()
 deadline=rt.time()+15
 while rt.time()<deadline:
@@ -501,7 +520,7 @@ while True:rt.sleep(1)
                         return encode_packet({"type":"chat.message","sender_peer_id":sender,
                             "sender_peer_type":"python","service_id":sender,
                             "target_peer_id":"local-"+kind,"message_id":mid,
-                            "created_at_ms":123456789,"display_name":"audit","body":mid},
+                            "created_at_ms":int(rt.time() * 1000),"display_name":"audit","body":mid},
                             "p0-audit-secret")
                     a.sendto(msg("peer-a","generation-a"),("127.0.0.1",port))
                     self._wait_file_diagnostic(marker+".claim",proc,diagnostics)
