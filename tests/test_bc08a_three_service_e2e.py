@@ -116,7 +116,9 @@ try:
         if role == "rescue2":
             module._CHAT_DEDUP_DB = shared_db
             module.PEER_NODE_ID = peer_id
-            module.UDP_PORT = 8889
+            # Windows hosted runners reserve/conflict with UDP 8889; use the
+            # protocol-admitted 8888 test endpoint. Server2 uses 8887 and chat 8890.
+            module.UDP_PORT = 8888
             module.UDP_DEVICE_PORT = 8888
         elif role == "server2":
             module.CHAT_DEDUP_DB = shared_db
