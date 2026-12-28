@@ -104,8 +104,10 @@ else:
     m.UDP_PORT = int(port)
 m._start_v2_recovery_retry_worker = lambda: None
 m.send_startup_peer_beacon = lambda *a, **k: 0
-# Force recvfrom fallback so injected socket failures reach the same retry boundary.
-m.enable_packet_info = lambda sock: False
+# Force recvfrom only for retry/backoff injections. P0-1 must retain real
+# packet-info Path metadata so dispatcher observation watermarks are exercised.
+if mode in ("send", "generation"):
+    m.enable_packet_info = lambda sock: False
 
 created = []
 class WrappedSocket:
@@ -262,8 +264,9 @@ if kind == "rescue2" and mode == "generation":
     dispatcher.submit = observed_submit
 
 if mode == "send":
-    m.record_peer(db_path, scope, "receiver-peer", "python", "receiver",
-                  "127.0.0.1", 8888, "active")
+    # Keep the real production sender and Listener Socket, but direct its
+    # discovery datagram to a deterministic loopback receiver.
+    m.build_chat_discovery_destinations = lambda *a, **k: [("127.0.0.1", 8888)]
 if mode == "health":
     sqlite3.connect("track_history.db").close()
     threading.Thread(target=m.health_server, daemon=True).start()
@@ -294,7 +297,7 @@ while True:
                 message_id = "p0-server2-send"
                 created_ms = int(rt.time() * 1000)
                 m.persist_outgoing_message(db_path, "server2", m.PEER_NODE_ID,
-                    message_id, "p0 old socket probe", ["receiver-peer"], created_ms)
+                    message_id, "p0 old socket probe", [], created_ms)
                 packet = {"type":"chat.message","sender_peer_id":m.PEER_NODE_ID,
                     "sender_peer_type":"server2","service_id":m.PEER_NODE_ID,
                     "target_peer_id":"receiver-peer","message_id":message_id,
@@ -302,7 +305,7 @@ while True:
                     "body":"p0 old socket probe"}
                 value = m.send_server2_v2_chat_from_outbox(
                     m.encode_packet(packet, m.RESCUE_SECRET).decode("utf-8"),
-                    ["receiver-peer"])
+                    [])
             with open(result, "w") as f:
                 json.dump({"value": value, "old_socket": m.UDP_LISTENER_SOCKET is created[0],
                            "sendto_calls": created[0].send_after_close}, f)
@@ -335,13 +338,13 @@ while True:
                     a=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); a.bind(("127.0.0.1",8887))
                     b=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); b.bind(("127.0.0.1",8888))
                     a.sendto(encode_packet({"type":"chat.message","sender_peer_id":"race-peer",
-                        "sender_peer_type":"python","service_id":"race","target_peer_id":"local-"+kind,
+                        "sender_peer_type":"python","service_id":"race-peer","target_peer_id":"local-"+kind,
                         "message_id":"race-message","created_at_ms":int(time.time() * 1000),
                         "display_name":"audit","body":"claim before route write"},"p0-audit-secret"),
                         ("127.0.0.1",port))
                     self._wait_file(marker,proc)
                     b.sendto(encode_packet({"type":"peer.hello","sender_peer_id":"race-peer",
-                        "sender_peer_type":"python","service_id":"race","nonce":"race-nonce",
+                        "sender_peer_type":"python","service_id":"race-peer","nonce":"race-nonce",
                         "listen_port":8888,"challenge_only":True},"p0-audit-secret"),
                         ("127.0.0.1",port))
                     row_b = self._peer_row(db,scope,"race-peer")
@@ -431,7 +434,16 @@ while True:rt.sleep(1)
                     return exc.code,json.loads(exc.read().decode())
             try:
                 self._wait_file(marker,proc)
-                status,payload=health()
+                health_result = None
+                health_deadline = time.time() + 5
+                while time.time() < health_deadline:
+                    try:
+                        health_result = health()
+                        break
+                    except (urllib.error.URLError, ConnectionError, TimeoutError):
+                        time.sleep(0.05)
+                self.assertIsNotNone(health_result, "health listener did not finish binding")
+                status,payload=health_result
                 self.assertEqual(status,200)
                 self.assertTrue(payload["ready"])
                 self.assertEqual(payload["udp_status"],"listening")
@@ -521,7 +533,7 @@ while True:rt.sleep(1)
                         return encode_packet({"type":"chat.message","sender_peer_id":sender,
                             "sender_peer_type":"python","service_id":sender,
                             "target_peer_id":"local-"+kind,"message_id":mid,
-                            "created_at_ms":int(rt.time() * 1000),"display_name":"audit","body":mid},
+                            "created_at_ms":int(time.time() * 1000),"display_name":"audit","body":mid},
                             "p0-audit-secret")
                     a.sendto(msg("peer-a","generation-a"),("127.0.0.1",port))
                     self._wait_file_diagnostic(marker+".claim",proc,diagnostics)
