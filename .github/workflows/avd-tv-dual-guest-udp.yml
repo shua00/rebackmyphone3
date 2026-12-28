@@ -1,0 +1,494 @@
+name: AVD Android TV Dual-Guest Ethernet UDP Gate
+
+on:
+  push:
+    branches:
+      - integration/device-finder-mainline
+    paths:
+      - ".github/workflows/avd-tv-dual-guest-udp.yml"
+      - "app/src/androidTest/java/com/example/devicefinder/AndroidTvDualGuestUdpTest.java"
+      - "app/src/debug/AndroidManifest.xml"
+      - "app/build.gradle"
+      - "build.gradle"
+      - "settings.gradle"
+      - "gradle.properties"
+  pull_request:
+    branches:
+      - integration/device-finder-mainline
+    paths:
+      - ".github/workflows/avd-tv-dual-guest-udp.yml"
+      - "app/src/androidTest/java/com/example/devicefinder/AndroidTvDualGuestUdpTest.java"
+      - "app/src/debug/AndroidManifest.xml"
+      - "app/build.gradle"
+      - "build.gradle"
+      - "settings.gradle"
+      - "gradle.properties"
+
+permissions:
+  contents: read
+
+jobs:
+  android-tv-dual-guest:
+    name: Two Android TV Guests, TAP Ethernet, bidirectional UDP
+    runs-on: ubuntu-22.04
+    timeout-minutes: 55
+    steps:
+      - name: Checkout isolated experiment branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Enable KVM and install host dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            dnsmasq iproute2 iputils-ping tcpdump \
+            libpulse0 libasound2 libnss3 libglu1-mesa libglib2.0-0 \
+            libx11-6 libxcb1 libxcomposite1 libxcursor1 libxdamage1 \
+            libxext6 libxfixes3 libxi6 libxrandr2 libxrender1 \
+            libxtst6 libxkbcommon0
+          test -r /dev/kvm && test -w /dev/kvm
+          test -c /dev/net/tun
+
+      - name: Install Android TV API 36 x86_64 image
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --install \
+            "platform-tools" "platforms;android-35" "emulator" \
+            "system-images;android-36;android-tv;x86_64"
+          version="$("$ANDROID_HOME/emulator/emulator" -version | head -n 1 | grep -oE '[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+' | head -n 1)"
+          python3 - "$version" <<'PY'
+          import sys
+          from packaging.version import Version
+          version = Version(sys.argv[1])
+          if version < Version("36.5"):
+              raise SystemExit(f"Android Emulator >=36.5 required; got {version}")
+          print(f"Android Emulator version accepted: {version}")
+          PY
+
+      - name: Set up JDK 17 and Gradle 8.4
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.4
+
+      - name: Build app and dual-Guest instrumentation APKs
+        run: gradle assembleDebug assembleDebugAndroidTest --stacktrace
+
+      - name: Create shared L2 TAP bridge, DHCP and two AVDs
+        shell: bash
+        run: |
+          set -euo pipefail
+          NS="df-tv-router"
+          BR="brdftv"
+          sudo ip netns add "$NS"
+          sudo ip link add "$BR" type bridge
+          sudo ip link set "$BR" up
+
+          for tap in tapdftv0 tapdftv1; do
+            sudo ip tuntap add dev "$tap" mode tap user "$USER"
+            sudo ip link set "$tap" master "$BR"
+            sudo ip link set "$tap" up
+          done
+
+          sudo ip link add vethdftvh type veth peer name vethdftvn
+          sudo ip link set vethdftvh master "$BR"
+          sudo ip link set vethdftvh up
+          sudo ip link set vethdftvn netns "$NS"
+          sudo ip -n "$NS" addr add 192.168.77.1/24 dev vethdftvn
+          sudo ip -n "$NS" link set lo up
+          sudo ip -n "$NS" link set vethdftvn up
+
+          sudo ip netns exec "$NS" dnsmasq --no-daemon --port=0 --no-resolv --no-hosts \
+            --interface=vethdftvn --bind-interfaces --dhcp-authoritative \
+            --dhcp-range=192.168.77.120,192.168.77.150,255.255.255.0,1h \
+            --dhcp-host=52:54:00:12:34:57,192.168.77.111 \
+            --dhcp-host=52:54:00:12:34:58,192.168.77.112 \
+            --dhcp-option=option:router,192.168.77.1 \
+            --dhcp-option=option:netmask,255.255.255.0 \
+            --log-dhcp > "$RUNNER_TEMP/android-tv-dual-dnsmasq.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/android-tv-dual-dnsmasq.pid"
+          sleep 2
+          sudo kill -0 "$(cat "$RUNNER_TEMP/android-tv-dual-dnsmasq.pid")"
+
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/android-tv-dual-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          AVDMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          printf 'no\n' | "$AVDMANAGER" create avd --name df_android_tv_sender \
+            --package "system-images;android-36;android-tv;x86_64" --device tv_1080p --force
+          printf 'no\n' | "$AVDMANAGER" create avd --name df_android_tv_receiver \
+            --package "system-images;android-36;android-tv;x86_64" --device tv_1080p --force
+          test -f "$ANDROID_AVD_HOME/df_android_tv_sender.avd/config.ini"
+          test -f "$ANDROID_AVD_HOME/df_android_tv_receiver.avd/config.ini"
+
+          {
+            echo "=== Bridge ==="
+            sudo ip -d link show "$BR"
+            echo "=== TAP interfaces ==="
+            sudo ip -d link show tapdftv0
+            sudo ip -d link show tapdftv1
+            echo "=== Bridge ports ==="
+            sudo bridge link show
+            echo "=== DHCP namespace ==="
+            sudo ip netns exec "$NS" ip -4 addr show
+            echo "=== AVD definitions ==="
+            cat "$ANDROID_AVD_HOME/df_android_tv_sender.avd/config.ini"
+            cat "$ANDROID_AVD_HOME/df_android_tv_receiver.avd/config.ini"
+          } > "$RUNNER_TEMP/android-tv-dual-host-topology.txt"
+
+      - name: Boot two Android TV Guests on separate TAPs
+        id: boot
+        shell: bash
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/android-tv-dual-avd"
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          EMULATOR="$ANDROID_HOME/emulator/emulator"
+          mkdir -p "$HOME/.android"
+          if [[ ! -s "$HOME/.android/adbkey" ]]; then
+            "$ADB" keygen "$HOME/.android/adbkey"
+          fi
+          export ADB_VENDOR_KEYS="$HOME/.android/adbkey"
+          "$ADB" kill-server >/dev/null 2>&1 || true
+          "$ADB" start-server
+          test -s "$ADB_VENDOR_KEYS"
+
+          wait_boot() {
+            local label="$1"
+            local serial="$2"
+            local adb_port="$3"
+            local deadline=$((SECONDS + 420))
+            while (( SECONDS < deadline )); do
+              "$ADB" connect "127.0.0.1:$adb_port" >/dev/null 2>&1 || true
+              local state boot
+              state="$("$ADB" -s "$serial" get-state 2>/dev/null || true)"
+              if [[ "$state" == "device" ]]; then
+                boot="$("$ADB" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+                if [[ "$boot" == "1" ]]; then
+                  "$ADB" devices -l > "$RUNNER_TEMP/android-tv-adb-devices-$label.txt" 2>&1
+                  return 0
+                fi
+              fi
+              sleep 3
+            done
+            "$ADB" devices -l > "$RUNNER_TEMP/android-tv-adb-devices-$label.txt" 2>&1 || true
+            cat "$RUNNER_TEMP/android-tv-adb-devices-$label.txt" >&2 || true
+            echo "$label did not become an authorized, boot-complete ADB device" >&2
+            return 1
+          }
+
+          setsid "$EMULATOR" -avd df_android_tv_sender -port 5554 \
+            -no-window -no-audio -no-boot-anim -no-snapshot-load -no-snapshot-save \
+            -wipe-data -gpu swiftshader_indirect -cores 2 -memory 1536 \
+            -qemu -netdev tap,id=tvTap0,ifname=tapdftv0,script=no,downscript=no \
+            -device virtio-net-pci,netdev=tvTap0,mac=52:54:00:12:34:57 \
+            > "$RUNNER_TEMP/android-tv-sender-emulator.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/android-tv-sender-emulator.pid"
+          wait_boot sender 127.0.0.1:5555 5555
+
+          setsid "$EMULATOR" -avd df_android_tv_receiver -port 5556 \
+            -no-window -no-audio -no-boot-anim -no-snapshot-load -no-snapshot-save \
+            -wipe-data -gpu swiftshader_indirect -cores 2 -memory 1536 \
+            -qemu -netdev tap,id=tvTap1,ifname=tapdftv1,script=no,downscript=no \
+            -device virtio-net-pci,netdev=tvTap1,mac=52:54:00:12:34:58 \
+            > "$RUNNER_TEMP/android-tv-receiver-emulator.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/android-tv-receiver-emulator.pid"
+          wait_boot receiver 127.0.0.1:5557 5557
+
+          SENDER="127.0.0.1:5555"
+          RECEIVER="127.0.0.1:5557"
+          "$ADB" devices -l > "$RUNNER_TEMP/android-tv-adb-devices-all.txt" 2>&1
+
+          "$ADB" -s "$SENDER" shell pm list features > "$RUNNER_TEMP/emulator-5554-features.txt" 2>&1 || true
+          "$ADB" -s "$RECEIVER" shell pm list features > "$RUNNER_TEMP/emulator-5556-features.txt" 2>&1 || true
+
+          # Android TV image does not expose "toybox ip". Wait for the framework's
+          # actual Ethernet NetworkAgent event, which carries the configured IPv4 and
+          # capabilities; a DHCP ACK alone is not sufficient.
+          deadline=$((SECONDS + 240))
+          while (( SECONDS < deadline )); do
+            "$ADB" -s "$SENDER" logcat -b all -d -v threadtime -t 20000 > "$RUNNER_TEMP/emulator-5554-logcat.txt" 2>&1 || true
+            "$ADB" -s "$RECEIVER" logcat -b all -d -v threadtime -t 20000 > "$RUNNER_TEMP/emulator-5556-logcat.txt" 2>&1 || true
+            if grep -Eq 'registerNetworkAgent .*InterfaceName: eth1 .*192[.]168[.]77[.]111/24.*Transports: ETHERNET.*NOT_RESTRICTED' "$RUNNER_TEMP/emulator-5554-logcat.txt" \
+              && grep -Eq 'registerNetworkAgent .*InterfaceName: eth1 .*192[.]168[.]77[.]112/24.*Transports: ETHERNET.*NOT_RESTRICTED' "$RUNNER_TEMP/emulator-5556-logcat.txt"; then
+              break
+            fi
+            sleep 3
+          done
+
+          # Collect Android framework state and event evidence before assertions.
+          # /proc/net/dev is readable to shell and confirms kernel interface presence;
+          # dumpsys ethernet supplies interface MAC/up state without SELinux sysfs reads.
+          "$ADB" -s "$SENDER" shell cat /proc/net/dev > "$RUNNER_TEMP/emulator-5554-links.txt" 2>&1 || true
+          "$ADB" -s "$RECEIVER" shell cat /proc/net/dev > "$RUNNER_TEMP/emulator-5556-links.txt" 2>&1 || true
+          "$ADB" -s "$SENDER" shell dumpsys ethernet > "$RUNNER_TEMP/emulator-5554-ethernet.txt" 2>&1 || true
+          "$ADB" -s "$RECEIVER" shell dumpsys ethernet > "$RUNNER_TEMP/emulator-5556-ethernet.txt" 2>&1 || true
+          "$ADB" -s "$SENDER" shell dumpsys connectivity > "$RUNNER_TEMP/sender-connectivity.txt" 2>&1 || true
+          "$ADB" -s "$RECEIVER" shell dumpsys connectivity > "$RUNNER_TEMP/receiver-connectivity.txt" 2>&1 || true
+          "$ADB" -s "$SENDER" shell getprop > "$RUNNER_TEMP/emulator-5554-properties.txt" 2>&1 || true
+          "$ADB" -s "$RECEIVER" shell getprop > "$RUNNER_TEMP/emulator-5556-properties.txt" 2>&1 || true
+          grep -iE 'EthernetTracker|EthernetNetworkFactory|IpClient|DhcpClient|eth1|NetworkAgent|netd' "$RUNNER_TEMP/emulator-5554-logcat.txt" > "$RUNNER_TEMP/emulator-5554-ethernet-logcat.txt" || true
+          grep -iE 'EthernetTracker|EthernetNetworkFactory|IpClient|DhcpClient|eth1|NetworkAgent|netd' "$RUNNER_TEMP/emulator-5556-logcat.txt" > "$RUNNER_TEMP/emulator-5556-ethernet-logcat.txt" || true
+          grep -E 'registerNetworkAgent .*InterfaceName: eth1 .*192[.]168[.]77[.]111/24' "$RUNNER_TEMP/emulator-5554-logcat.txt" > "$RUNNER_TEMP/sender-ip.txt" || true
+          grep -E 'registerNetworkAgent .*InterfaceName: eth1 .*192[.]168[.]77[.]112/24' "$RUNNER_TEMP/emulator-5556-logcat.txt" > "$RUNNER_TEMP/receiver-ip.txt" || true
+          "$ADB" devices -l > "$RUNNER_TEMP/android-tv-adb-devices-live.txt" 2>&1 || true
+
+          {
+            echo "=== Host process command lines ==="
+            ps -eo pid,ppid,args | grep -E '[q]emu-system-x86_64-headless|[e]mulator.*df_android_tv'
+            echo "=== Host TAP counters ==="
+            sudo ip -s link show tapdftv0
+            sudo ip -s link show tapdftv1
+            echo "=== Host bridge forwarding database ==="
+            sudo bridge fdb show br brdftv
+            echo "=== DHCP namespace neighbor table ==="
+            sudo ip netns exec df-tv-router ip neigh show dev vethdftvn
+            echo "=== DHCP log tail ==="
+            tail -n 100 "$RUNNER_TEMP/android-tv-dual-dnsmasq.log"
+            echo "=== Live ADB devices ==="
+            cat "$RUNNER_TEMP/android-tv-adb-devices-live.txt"
+            echo "=== Sender Ethernet registration ==="
+            cat "$RUNNER_TEMP/sender-ip.txt"
+            echo "=== Receiver Ethernet registration ==="
+            cat "$RUNNER_TEMP/receiver-ip.txt"
+            echo "=== Sender kernel interfaces ==="
+            cat "$RUNNER_TEMP/emulator-5554-links.txt"
+            echo "=== Receiver kernel interfaces ==="
+            cat "$RUNNER_TEMP/emulator-5556-links.txt"
+            echo "=== Sender Ethernet ==="
+            cat "$RUNNER_TEMP/emulator-5554-ethernet.txt"
+            echo "=== Receiver Ethernet ==="
+            cat "$RUNNER_TEMP/emulator-5556-ethernet.txt"
+            echo "=== Sender Ethernet logcat ==="
+            cat "$RUNNER_TEMP/emulator-5554-ethernet-logcat.txt"
+            echo "=== Receiver Ethernet logcat ==="
+            cat "$RUNNER_TEMP/emulator-5556-ethernet-logcat.txt"
+            echo "=== Sender Connectivity ==="
+            cat "$RUNNER_TEMP/sender-connectivity.txt"
+            echo "=== Receiver Connectivity ==="
+            cat "$RUNNER_TEMP/receiver-connectivity.txt"
+          } > "$RUNNER_TEMP/android-tv-dual-network-gate.txt"
+
+          # Require an actual registered Android Ethernet NetworkAgent on each Guest,
+          # including the expected IPv4 LinkAddress and NOT_RESTRICTED capability.
+          grep -Eq 'registerNetworkAgent .*InterfaceName: eth1 .*192[.]168[.]77[.]111/24.*Transports: ETHERNET.*NOT_RESTRICTED' "$RUNNER_TEMP/sender-ip.txt"
+          grep -Eq 'registerNetworkAgent .*InterfaceName: eth1 .*192[.]168[.]77[.]112/24.*Transports: ETHERNET.*NOT_RESTRICTED' "$RUNNER_TEMP/receiver-ip.txt"
+
+      - name: Install APKs on both Guests
+        shell: bash
+        run: |
+          set -euo pipefail
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          for serial in 127.0.0.1:5555 127.0.0.1:5557; do
+            "$ADB" -s "$serial" install -r app/build/outputs/apk/debug/app-debug.apk
+            "$ADB" -s "$serial" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          done
+
+      - name: Capture TAP traffic and exchange UDP in both directions
+        id: udp
+        shell: bash
+        timeout-minutes: 8
+        run: |
+          set -uo pipefail
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          GATE="NO_GO"
+          REASON="UDP exchange not completed"
+          # Run tcpdump under a stable PID written by the process that execs it.
+          # Signal the actual capture process, then wait for its pcap flush/summary.
+          sudo sh -c 'echo "$$" > "$1"; exec tcpdump -U -nn -s0 -ni any -w "$2" "udp port 18887"' \
+            sh "$RUNNER_TEMP/android-tv-dual-tcpdump.pid" "$RUNNER_TEMP/android-tv-dual-udp.pcap" \
+            > "$RUNNER_TEMP/android-tv-dual-tcpdump.log" 2>&1 &
+          CAPTURE_WRAPPER_PID=$!
+          for _ in $(seq 1 50); do
+            [[ -s "$RUNNER_TEMP/android-tv-dual-tcpdump.pid" ]] && break
+            sleep 0.1
+          done
+          CAPTURE_PID="$(cat "$RUNNER_TEMP/android-tv-dual-tcpdump.pid" 2>/dev/null || true)"
+          [[ -n "$CAPTURE_PID" ]] && sudo kill -0 "$CAPTURE_PID"
+          sleep 2
+
+          timeout --signal=TERM --kill-after=5s 50 "$ADB" -s 127.0.0.1:5557 shell am instrument -w -r \
+            -e role receiver \
+            -e class com.example.devicefinder.AndroidTvDualGuestUdpTest#exchangeUdpInBothDirectionsOverEthernetNetwork \
+            com.example.devicefinder.test/androidx.test.runner.AndroidJUnitRunner \
+            > "$RUNNER_TEMP/android-tv-receiver-instrumentation.txt" 2>&1 &
+          RECEIVER_PID=$!
+          sleep 8
+
+          set +e
+          timeout --signal=TERM --kill-after=5s 40 "$ADB" -s 127.0.0.1:5555 shell am instrument -w -r \
+            -e role sender \
+            -e class com.example.devicefinder.AndroidTvDualGuestUdpTest#exchangeUdpInBothDirectionsOverEthernetNetwork \
+            com.example.devicefinder.test/androidx.test.runner.AndroidJUnitRunner \
+            > "$RUNNER_TEMP/android-tv-dual-sender-instrumentation.txt" 2>&1
+          SENDER_RC=$?
+          wait "$RECEIVER_PID"
+          RECEIVER_RC=$?
+          set -e
+
+          # Let the AF_PACKET socket drain queued frames before SIGINT. The prior
+          # runs showed kernel filter hits but zero userspace packets at shutdown.
+          sleep 2
+          CAPTURE_PID="$(cat "$RUNNER_TEMP/android-tv-dual-tcpdump.pid" 2>/dev/null || true)"
+          if [[ -n "$CAPTURE_PID" ]]; then
+            sudo kill -INT "$CAPTURE_PID" 2>/dev/null || true
+          fi
+          set +e
+          wait "$CAPTURE_WRAPPER_PID"
+          CAPTURE_RC=$?
+          set -e
+          rm -f "$RUNNER_TEMP/android-tv-dual-tcpdump.pid"
+
+          # Decode the saved pcap offline. Require all four application payloads,
+          # both endpoint addresses, and at least four UDP frames before PASS.
+          tcpdump -nn -A -r "$RUNNER_TEMP/android-tv-dual-udp.pcap" \
+            > "$RUNNER_TEMP/android-tv-dual-udp-decoded.txt" 2>&1
+          tcpdump -nn -r "$RUNNER_TEMP/android-tv-dual-udp.pcap" \
+            > "$RUNNER_TEMP/android-tv-dual-udp-packets.txt" 2>&1
+          PACKET_COUNT="$(grep -c ' IP ' "$RUNNER_TEMP/android-tv-dual-udp-packets.txt" || true)"
+          TRACE_OK=1
+          for marker in DF-TV-PING DF-TV-PONG DF-TV-REVERSE DF-TV-FINAL; do
+            if ! grep -aFq "$marker" "$RUNNER_TEMP/android-tv-dual-udp-decoded.txt"; then
+              TRACE_OK=0
+            fi
+          done
+
+          if [[ "$SENDER_RC" -eq 0 ]] && [[ "$RECEIVER_RC" -eq 0 ]] \
+            && grep -q 'OK (1 test)' "$RUNNER_TEMP/android-tv-dual-sender-instrumentation.txt" \
+            && grep -q 'OK (1 test)' "$RUNNER_TEMP/android-tv-receiver-instrumentation.txt"; then
+            if [[ "$CAPTURE_RC" -eq 0 ]] && [[ -s "$RUNNER_TEMP/android-tv-dual-udp.pcap" ]] \
+              && [[ "$PACKET_COUNT" -ge 4 ]] && [[ "$TRACE_OK" -eq 1 ]] \
+              && grep -q '192.168.77.111' "$RUNNER_TEMP/android-tv-dual-udp-packets.txt" \
+              && grep -q '192.168.77.112' "$RUNNER_TEMP/android-tv-dual-udp-packets.txt"; then
+              GATE="PASS"
+              REASON="Both Guests passed instrumentation and the saved TAP pcap contains all four UDP payloads between .111 and .112"
+            else
+              REASON="UDP instrumentation passed, but TAP pcap verification failed: capture_rc=$CAPTURE_RC packets=$PACKET_COUNT trace_ok=$TRACE_OK"
+            fi
+          else
+            REASON="UDP instrumentation failed: sender_rc=$SENDER_RC receiver_rc=$RECEIVER_RC"
+          fi
+
+          {
+            echo "TV_DUAL_GUEST_UDP_GATE=$GATE"
+            echo "TV_DUAL_GUEST_UDP_REASON=$REASON"
+            echo "=== Sender instrumentation ==="
+            cat "$RUNNER_TEMP/android-tv-dual-sender-instrumentation.txt" 2>/dev/null || true
+            echo "=== Receiver instrumentation ==="
+            cat "$RUNNER_TEMP/android-tv-receiver-instrumentation.txt" 2>/dev/null || true
+            echo "=== TAP tcpdump ==="
+            cat "$RUNNER_TEMP/android-tv-dual-tcpdump.log" 2>/dev/null || true
+            echo "=== Decoded UDP PCAP ==="
+            cat "$RUNNER_TEMP/android-tv-dual-udp-decoded.txt" 2>/dev/null || true
+            echo "=== UDP packet list ==="
+            cat "$RUNNER_TEMP/android-tv-dual-udp-packets.txt" 2>/dev/null || true
+            echo "=== DHCP ==="
+            cat "$RUNNER_TEMP/android-tv-dual-dnsmasq.log" 2>/dev/null || true
+          } | tee "$RUNNER_TEMP/android-tv-dual-udp-result.txt"
+          echo "gate=$GATE" >> "$GITHUB_OUTPUT"
+          echo "reason=$REASON" >> "$GITHUB_OUTPUT"
+          [[ "$GATE" == "PASS" ]]
+
+      - name: Record dual-Guest gate summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## Android TV dual-Guest Ethernet UDP gate"
+            echo
+            echo "- Result: **${{ steps.udp.outputs.gate || 'NOT_REACHED' }}**"
+            echo "- Reason: ${{ steps.udp.outputs.reason || 'Probe did not publish a result.' }}"
+            echo "- Topology: two Android TV API 36 x86_64 Guests, separate TAP NICs, one isolated L2 bridge and DHCP namespace."
+            echo "- Scope: experiment only; no E4 baseline change, no production runtime change, no system injection/remount."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Capture final diagnostics and clean up
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          for serial in emulator-5554 emulator-5556; do
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s "$serial" emu kill >/dev/null 2>&1
+          done
+          for name in android-tv-sender-emulator android-tv-receiver-emulator; do
+            if [[ -f "$RUNNER_TEMP/$name.pid" ]]; then
+              kill "$(cat "$RUNNER_TEMP/$name.pid")" 2>/dev/null || true
+            fi
+          done
+          if [[ -f "$RUNNER_TEMP/android-tv-dual-tcpdump.pid" ]]; then
+            sudo kill -INT "$(cat "$RUNNER_TEMP/android-tv-dual-tcpdump.pid")" 2>/dev/null || true
+          fi
+          if [[ -f "$RUNNER_TEMP/android-tv-dual-dnsmasq.pid" ]]; then
+            sudo kill "$(cat "$RUNNER_TEMP/android-tv-dual-dnsmasq.pid")" 2>/dev/null || true
+          fi
+          sudo ip netns del df-tv-router 2>/dev/null || true
+          sudo ip link del brdftv 2>/dev/null || true
+          sudo ip link del tapdftv0 2>/dev/null || true
+          sudo ip link del tapdftv1 2>/dev/null || true
+          sudo ip link del vethdftvh 2>/dev/null || true
+          {
+            echo "=== Host interfaces ==="
+            ip -d link show
+            echo "=== DHCP ==="
+            cat "$RUNNER_TEMP/android-tv-dual-dnsmasq.log" 2>/dev/null || true
+            echo "=== Sender emulator tail ==="
+            tail -n 200 "$RUNNER_TEMP/android-tv-sender-emulator.log" 2>/dev/null || true
+            echo "=== Receiver emulator tail ==="
+            tail -n 200 "$RUNNER_TEMP/android-tv-receiver-emulator.log" 2>/dev/null || true
+          } > "$RUNNER_TEMP/android-tv-dual-cleanup-diagnostics.txt" 2>&1
+
+      - name: Upload dual-Guest Ethernet UDP evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-tv-dual-guest-ethernet-udp-${{ github.run_id }}
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/android-tv-dual-host-topology.txt
+            ${{ runner.temp }}/android-tv-dual-network-gate.txt
+            ${{ runner.temp }}/android-tv-dual-udp-result.txt
+            ${{ runner.temp }}/android-tv-dual-sender-instrumentation.txt
+            ${{ runner.temp }}/android-tv-receiver-instrumentation.txt
+            ${{ runner.temp }}/android-tv-dual-tcpdump.log
+            ${{ runner.temp }}/android-tv-dual-udp.pcap
+            ${{ runner.temp }}/android-tv-dual-udp-decoded.txt
+            ${{ runner.temp }}/android-tv-dual-udp-packets.txt
+            ${{ runner.temp }}/android-tv-dual-dnsmasq.log
+            ${{ runner.temp }}/android-tv-sender-emulator.log
+            ${{ runner.temp }}/android-tv-receiver-emulator.log
+            ${{ runner.temp }}/emulator-5554-features.txt
+            ${{ runner.temp }}/emulator-5556-features.txt
+            ${{ runner.temp }}/emulator-5554-ethernet.txt
+            ${{ runner.temp }}/emulator-5556-ethernet.txt
+            ${{ runner.temp }}/emulator-5554-links.txt
+            ${{ runner.temp }}/emulator-5556-links.txt
+            ${{ runner.temp }}/emulator-5554-links-detail.txt
+            ${{ runner.temp }}/emulator-5556-links-detail.txt
+            ${{ runner.temp }}/emulator-5554-macs.txt
+            ${{ runner.temp }}/emulator-5556-macs.txt
+            ${{ runner.temp }}/emulator-5554-ethernet-logcat.txt
+            ${{ runner.temp }}/emulator-5556-ethernet-logcat.txt
+            ${{ runner.temp }}/android-tv-adb-devices-sender.txt
+            ${{ runner.temp }}/android-tv-adb-devices-receiver.txt
+            ${{ runner.temp }}/android-tv-adb-devices-all.txt
+            ${{ runner.temp }}/sender-ip.txt
+            ${{ runner.temp }}/receiver-ip.txt
+            ${{ runner.temp }}/sender-connectivity.txt
+            ${{ runner.temp }}/receiver-connectivity.txt
+            ${{ runner.temp }}/android-tv-dual-cleanup-diagnostics.txt
