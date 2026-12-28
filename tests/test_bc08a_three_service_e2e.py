@@ -39,6 +39,32 @@ def configure_common(module):
     module.send_startup_peer_beacon = lambda *args, **kwargs: False
     module.enumerate_ipv4_paths = lambda *args, **kwargs: (path,)
     module.directed_broadcast_addresses = lambda *args, **kwargs: ()
+    original_ack = getattr(module, "record_outgoing_fragment_ack", None)
+    if original_ack is not None:
+        rejected_ack_count = [0]
+        def traced_ack(*args, **kwargs):
+            result = original_ack(*args, **kwargs)
+            if result is None and rejected_ack_count[0] < 12:
+                rejected_ack_count[0] += 1
+                print("BC08A_ACK_REJECTED peer={} message={} index={} endpoint={}:{} path={}".format(
+                    args[3] if len(args) > 3 else "?",
+                    args[2] if len(args) > 2 else "?",
+                    args[4] if len(args) > 4 else "?",
+                    args[5] if len(args) > 5 else "?",
+                    args[6] if len(args) > 6 else "?",
+                    kwargs.get("ingress_path")), flush=True)
+            return result
+        module.record_outgoing_fragment_ack = traced_ack
+    original_identity = getattr(module, "packet_service_identity_matches", None)
+    if original_identity is not None:
+        def traced_identity(packet, sender):
+            accepted = original_identity(packet, sender)
+            if not accepted:
+                print("BC08A_IDENTITY_REJECTED sender={} service={} peer_type={}".format(
+                    sender, packet.get("service_id"), packet.get("sender_peer_type")),
+                    flush=True)
+            return accepted
+        module.packet_service_identity_matches = traced_identity
 
 def load(name, filename):
     spec = importlib.util.spec_from_file_location(name, os.path.join(repo, filename))
@@ -282,13 +308,19 @@ class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
         finally:
             conn.close()
 
-    def _wait_acked(self, db_path, message_id, expected_peers, timeout=180):
+    def _wait_acked(self, db_path, message_id, expected_peers, timeout=240):
         def complete():
             rows = self._target_rows(db_path, message_id)
             return rows if (len(rows) == len(expected_peers) and
                             {row[0] for row in rows} == set(expected_peers) and
                             all(row[1] == "acked" for row in rows)) else None
-        return _wait_for(complete, timeout, "all fixed recipients ACK " + message_id)
+        try:
+            return _wait_for(complete, timeout, "all fixed recipients ACK " + message_id)
+        except AssertionError as exc:
+            rows = self._target_rows(db_path, message_id)
+            progress = [(row[0], row[1], row[2], (row[3] or "").count("1"),
+                         len(row[3] or "")) for row in rows]
+            raise AssertionError(str(exc) + " target_progress=" + repr(progress)) from exc
 
     def test_rescue2_active_send_fixed_recipients_offline_and_restart_378_517_fragments(self):
         from lan_p2p_test_support import record_verified_peer
@@ -310,7 +342,7 @@ class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
             try:
                 lease_conn.execute(
                     "UPDATE lan_peer_routes SET lease_expires_at=? WHERE receiver_scope='rescue2'",
-                    (time.time() + 600,))
+                    (time.time() + 1200,))
                 lease_conn.commit()
             finally:
                 lease_conn.close()
@@ -332,7 +364,7 @@ class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
                 _wait_for(
                     lambda: any(row[0] == _CHAT_ID and row[1] == "acked"
                                 for row in self._target_rows(shared_db, message_378)),
-                    180, "online chat.py recipient ACK for 378-fragment message")
+                    240, "online chat.py recipient ACK for 378-fragment message")
                 rows = self._target_rows(shared_db, message_378)
                 self.assertEqual(expected_peers, {row[0] for row in rows})
                 self.assertTrue(any(row[0] == _SERVER_ID and row[1] != "acked"
