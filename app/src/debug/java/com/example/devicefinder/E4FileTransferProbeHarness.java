@@ -8,6 +8,8 @@ import android.os.Bundle;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.security.MessageDigest;
@@ -23,7 +25,8 @@ import java.util.Map;
 final class E4FileTransferProbeHarness {
     static final int ENABLE = 30, ANNOUNCE = 31, PAIR_START = 32, PAIR_STATUS = 33,
             PAIR_CONFIRM = 34, REFRESH = 35, STATUS = 37, ACCEPT = 38,
-            FEATURE_OFF = 39, START_SENDER_SERVICE = 42, CANCEL_SENDER_SERVICE = 43;
+            FEATURE_OFF = 39, START_SENDER_SERVICE = 42, CANCEL_SENDER_SERVICE = 43,
+            DIAGNOSTICS = 44;
     private static final String PREFS = "device_finder_prefs";
     private static final String FEATURE_KEY = "lan_file_transfer_enabled";
     private static final int CHUNK_COUNT = 256;
@@ -45,6 +48,7 @@ final class E4FileTransferProbeHarness {
             case REFRESH: refresh(result); break;
             case START_SENDER_SERVICE: startSenderService(data, result); break;
             case CANCEL_SENDER_SERVICE: cancelSenderService(result); break;
+            case DIAGNOSTICS: diagnostics(result); break;
             case STATUS: transferStatus(data, result); break;
             case ACCEPT: accept(data, result); break;
             case FEATURE_OFF: disableAndVerify(result); break;
@@ -212,6 +216,7 @@ final class E4FileTransferProbeHarness {
         if (!isPeerTrusted()) throw new SecurityException("Cannot enqueue before authenticated pairing");
         if (!LanTransferFeature.isEnabled(service))
             throw new SecurityException("File Transfer feature must be enabled before enqueue");
+        publishSenderContextParity(result);
 
         File outbox = new File(service.getFilesDir(), "lan-transfer-outbox");
         if (!outbox.isDirectory() && !outbox.mkdirs())
@@ -249,6 +254,124 @@ final class E4FileTransferProbeHarness {
         result.putBoolean("queuePersisted", queuePersisted);
         result.putBoolean("duplicateQueueRejected", duplicateQueueRejected);
         publishSenderServiceStatus(result);
+    }
+
+    /**
+     * Compare the E4 role-scoped Context with the real Application Context consumed by
+     * LanTransferSenderService. This is diagnostic-only and does not mutate either context.
+     */
+    private void publishSenderContextParity(Bundle result) {
+        Context app = service.getBaseContext().getApplicationContext();
+        result.putString("e4RoleDeviceId", service.e4DeviceId());
+        result.putString("e4RolePeerId", service.e4PeerId());
+        result.putString("serviceContextDeviceId", safeDeviceId(service.getApplicationContext()));
+        result.putString("applicationContextDeviceId", safeDeviceId(app));
+        result.putBoolean("serviceContextFeatureEnabled", LanTransferFeature.isEnabled(service));
+        result.putBoolean("applicationContextFeatureEnabled", LanTransferFeature.isEnabled(app));
+        result.putString("serviceContextFilesDir", safeFilesDir(service.getApplicationContext()));
+        result.putString("applicationContextFilesDir", safeFilesDir(app));
+        result.putString("serviceContextTransferDb", safeTransferDbPath(service.getApplicationContext()));
+        result.putString("applicationContextTransferDb", safeTransferDbPath(app));
+        result.putBoolean("serviceContextQueuePending",
+                LanTransferSenderService.hasPendingJob(service.getApplicationContext()));
+        result.putBoolean("applicationContextQueuePending",
+                LanTransferSenderService.hasPendingJob(app));
+        result.putBoolean("serviceContextPeerTrusted", trustedPeer(service.getApplicationContext()));
+        result.putBoolean("applicationContextPeerTrusted", trustedPeer(app));
+        result.putInt("serviceContextCandidateCount", candidateCount(service.getApplicationContext()));
+        result.putInt("applicationContextCandidateCount", candidateCount(app));
+        result.putString("contextParity",
+                "role=" + service.e4DeviceId()
+                + " serviceId=" + result.getString("serviceContextDeviceId")
+                + " appId=" + result.getString("applicationContextDeviceId")
+                + " serviceFeature=" + result.getBoolean("serviceContextFeatureEnabled")
+                + " appFeature=" + result.getBoolean("applicationContextFeatureEnabled")
+                + " serviceTrusted=" + result.getBoolean("serviceContextPeerTrusted")
+                + " appTrusted=" + result.getBoolean("applicationContextPeerTrusted")
+                + " serviceCandidates=" + result.getInt("serviceContextCandidateCount")
+                + " appCandidates=" + result.getInt("applicationContextCandidateCount")
+                + " serviceDb=" + result.getString("serviceContextTransferDb")
+                + " appDb=" + result.getString("applicationContextTransferDb"));
+    }
+
+    private void diagnostics(Bundle result) {
+        publishSenderServiceStatus(result);
+        publishSenderContextParity(result);
+        result.putInt("probePid", android.os.Process.myPid());
+        result.putString("memoryLogTail", tail(FileLogger.getMemoryLogs(), 8000));
+        Context app = service.getBaseContext().getApplicationContext();
+        File external = app.getExternalFilesDir(null);
+        result.putString("deviceLogPath", external == null ? "" :
+                new File(external, "device_log.txt").getAbsolutePath());
+        result.putString("deviceLogTail", readFileTail(external == null ? null :
+                new File(external, "device_log.txt"), 8000));
+        if (sourceFile != null) {
+            result.putString("sourcePath", sourceFile.getAbsolutePath());
+            result.putBoolean("sourceExists", sourceFile.isFile());
+            result.putLong("sourceLength", sourceFile.isFile() ? sourceFile.length() : -1L);
+        }
+    }
+
+    private boolean trustedPeer(Context context) {
+        try {
+            LanTransferCredentials.Value credentials = LanTransferCredentials.load(context);
+            return credentials != null && credentials.trustedPeerIds.contains(service.e4PeerId());
+        } catch (Exception failure) {
+            return false;
+        }
+    }
+
+    private int candidateCount(Context context) {
+        try {
+            return LanTransferPeerDirectory.findCurrentAll(context, service.e4PeerId(),
+                    System.currentTimeMillis()).size();
+        } catch (Exception failure) {
+            return -1;
+        }
+    }
+
+    private static String safeDeviceId(Context context) {
+        try { return TrackingService.getUniqueDeviceId(context); }
+        catch (Exception failure) { return "ERROR:" + failure.getClass().getSimpleName(); }
+    }
+
+    private static String safeFilesDir(Context context) {
+        try {
+            File dir = context.getFilesDir();
+            return dir == null ? "" : dir.getAbsolutePath();
+        } catch (Exception failure) {
+            return "ERROR:" + failure.getClass().getSimpleName();
+        }
+    }
+
+    private static String safeTransferDbPath(Context context) {
+        LanTransferStore store = null;
+        try {
+            store = new LanTransferStore(context);
+            return store.getWritableDatabase().getPath();
+        } catch (Exception failure) {
+            return "ERROR:" + failure.getClass().getSimpleName() + ":" + failure.getMessage();
+        } finally {
+            if (store != null) store.closeStore();
+        }
+    }
+
+    private static String tail(String value, int maxChars) {
+        if (value == null) return "";
+        return value.length() <= maxChars ? value : value.substring(value.length() - maxChars);
+    }
+
+    private static String readFileTail(File file, int maxBytes) {
+        if (file == null || !file.isFile()) return "missing";
+        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+            long start = Math.max(0L, input.length() - maxBytes);
+            input.seek(start);
+            byte[] bytes = new byte[(int) (input.length() - start)];
+            input.readFully(bytes);
+            return new String(bytes, StandardCharsets.UTF_8);
+        } catch (Exception failure) {
+            return "ERROR:" + failure.getClass().getSimpleName() + ":" + failure.getMessage();
+        }
     }
 
     private void cancelSenderService(Bundle result) {

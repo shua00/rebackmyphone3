@@ -144,6 +144,7 @@ public final class E4DualAvdFileTransferTest {
                 startedTransfer.getBoolean("queuePersisted"));
         assertTrue("production queue must reject a second simultaneous job",
                 startedTransfer.getBoolean("duplicateQueueRejected"));
+        Log.i(TAG, "SENDER_CONTEXT_PARITY " + startedTransfer.getString("contextParity"));
         Log.i(TAG, "FOREGROUND_SENDER_ENQUEUED id=" + transferId
                 + " bytes=" + startedTransfer.getLong("sourceSize")
                 + " chunks=" + startedTransfer.getInt("expectedChunks")
@@ -372,8 +373,9 @@ public final class E4DualAvdFileTransferTest {
                 throw new AssertionError("Production foreground SenderService failed: " + last);
             Thread.sleep(100L);
         }
+        Bundle diagnostics = request(messenger, E4FileTransferProbeHarness.DIAGNOSTICS, transferId(id));
         throw new AssertionError("Production foreground SenderService did not start its queued job: "
-                + (last == null ? "no response" : last));
+                + (last == null ? "no response" : last) + " diagnostics=" + diagnostics);
     }
 
     private static Bundle waitForSenderServiceStopped(Messenger messenger, String id,
@@ -405,8 +407,9 @@ public final class E4DualAvdFileTransferTest {
                 throw new AssertionError("Production foreground SenderService failed: " + last);
             Thread.sleep(100L);
         }
+        Bundle diagnostics = request(messenger, E4FileTransferProbeHarness.DIAGNOSTICS, query);
         throw new AssertionError("Transfer did not reach state=" + state + ": "
-                + (last == null ? "no response" : last));
+                + (last == null ? "no response" : last) + " diagnostics=" + diagnostics);
     }
 
     private static Bundle waitForPartialChunks(Messenger messenger, String id, int minimum,
