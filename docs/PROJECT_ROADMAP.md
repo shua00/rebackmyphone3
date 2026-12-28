@@ -103,3 +103,7 @@
 - P0 分支 12 项静态 admission/lifecycle assertions 已由 BC-03 关闭；Admission Policy 与 Transfer Path Set 代码/测试 Blob 已与当前 Integration 完全一致。旧 TrackingService 不吸收。
 - P0 Python source test 文件在 317 个方法中有 10 个当前 Integration 不同名；其中多项已被更强 route/lease/worker/observation tests 替代，但 P0-1 endpoint overwrite、P0-2 health during listener backoff、P0-3 send during backoff、P0-4 old dispatcher persistence after rebind 仍需精确行为映射。P0 branch HEAD 没有可核实的 Actions run，不把 source tests 当作通过证据。
 - Branch disposition 暂为 `SELECTIVE_FEATURES_REMAIN`；只对证据确认的独立缺口另立小批次，不合并整条旧分支。
+
+### 2026-12-28 P0-1..P0-4 listener/backoff semantics current化
+- 当前代码仍保留旧 socket 到 5s/10s interruptible retry wait 结束：server2 health 在此期间仍 ready，chat/rescue2/server2 发送入口仍可读取该 socket；已进入 handler 的 dispatcher 任务可继续完成 durable persistence，旧 socket ACK 可能失败。上述均是当前代码路径，不是已验证的测试结果。
+- P0-1 源测试是旧 bug reproducer（期望旧 Message task 覆盖较新 HELLO）；U39 已加入 observation watermark 拒绝旧序列，回归测试必须反转期望。四个 P0 场景都缺少当前 Integration 的直接真实进程测试，建议单独测试批次；尚未开始，等待明确授权。

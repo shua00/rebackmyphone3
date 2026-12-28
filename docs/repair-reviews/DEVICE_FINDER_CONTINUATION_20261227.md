@@ -213,3 +213,9 @@ During each BC-01–BC-09 batch, cross-map the touched feature slices to relevan
 - BC-03's 12 static assertions remain closed; AdmissionPolicy and TransferPathSet code/tests are identical to Integration; old TrackingService is superseded. Python test file has 10 source-only methods (317 source / 335 current / 307 common).
 - P0-1..P0-4 real endpoint overwrite, health during listener backoff, send during backoff, and old dispatcher persistence after rebind still require assertion-level mapping. Keep P0 branch `SELECTIVE_FEATURES_REMAIN`; no whole-branch merge or old runtime copy.
 - See WORKSTREAM_REGISTER §1354 and second-pass audit §10. Next action is read-only mapping of P0-1..P0-4; any test-only batch is separate and requires explicit scope.
+
+## P0-1..P0-4 semantics checkpoint — 2026-12-28
+
+- Current code keeps the old UDP socket published/open through the 5s/10s interruptible listener retry wait; server2 health remains ready during that window; send paths can use the old socket; already-entered dispatcher handlers can finish durable persistence after rebind. Direct current regression tests for P0-2/P0-3/P0-4 were not found.
+- P0-1 source test asserts the old bug. U39 watermark fixes the core stale-observation overwrite; any new all-service real-dispatcher test must invert the assertion.
+- Proposed test-only batch: four real-process regressions for P0-1..P0-4. Not started; awaiting separate explicit scope authorization. No runtime/test/workflow changes made.

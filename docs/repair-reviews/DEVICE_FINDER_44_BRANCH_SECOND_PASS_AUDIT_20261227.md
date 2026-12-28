@@ -281,3 +281,12 @@ Source file `TrackingServiceCrossCallbackReconciliationTest.java` (Blob `c0a19db
 - Branch disposition: `SELECTIVE_FEATURES_REMAIN`; no whole-branch merge, no old TrackingService cherry-pick. The source branch's 12 static assertions remain closed under BC-03; no duplicate absorption.
 - Resource assessment: read-only; no runtime energy cost. Current Python Recovery Worker is event/deadline-driven; idle listener blocks; no new polling/timer/scan/socket/listener/lock. No energy measurement.
 - Next: complete the P0-1..P0-4 assertion matrix against current source/test seams, then decide whether a narrow Integration test-only batch is needed. Do not restore legacy old-socket/backoff behavior without a current architecture decision.
+
+## 11. P0-1..P0-4 code-path semantic verification (2026-12-28)
+
+- P0-1 source test asserts the historical defect (older Message-lane task overwrites a newer HELLO endpoint). Current `BoundedPacketDispatcher` stamps monotonic observation sequences; `record_peer` and `complete_peer_challenge` reject stale candidates. U39 direct tests prove the core invariant. Any real all-service regression must invert the source assertion so the newer endpoint remains authoritative.
+- P0-2 current `server2.py` health returns 200/ready while DB is healthy and `UDP_LISTENING` remains true. The listener clears that flag in `finally`, after the retry wait; therefore current code matches ready-during-backoff behavior, but no direct current test verifies it.
+- P0-3 current chat/rescue2/server2 retain the published listener socket until the retry wait completes; send/recovery entry points read the global socket and can use it during the wait. This behavior remains in current code; no direct current test verifies it.
+- P0-4 current dispatcher validates socket identity before handler entry; a handler already admitted can continue durable persistence after listener rebind, while a final ACK over the retired socket may fail. The intended distinction matches current code, but no direct Python all-service regression verifies it.
+- The old listener-retention, health-ready, old-socket-send, and old-dispatcher-persistence tests remain applicable after adaptation. P0-1 must be inverted. A narrow test-only batch is proposed but **not started** pending explicit authorization.
+- No runtime/test/workflow change in this checkpoint. No CI claim for the P0 source branch head; the exact source head had no Actions workflow run returned.
