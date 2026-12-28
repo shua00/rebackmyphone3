@@ -1,0 +1,406 @@
+"""BC-08A: cross-platform three-service production-entrypoint E2E.
+
+The harness starts the real chat.py, rescue2.py and server2.py UDP listeners in
+independent processes. It uses isolated temporary working directories and the
+same shared chat_dedup.sqlite3 topology used by Rescue2/server2 deployments.
+"""
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.request
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_SECRET = "bc08a-three-service-e2e-secret"
+_SENDER_ID = "bc08a-rescue2-sender"
+_SERVER_ID = "bc08a-server2-receiver"
+_CHAT_ID = "bc08a-chat-receiver"
+_LATE_ID = "bc08a-late-joiner"
+
+_PROCESS = r"""
+import importlib.util, json, os, socket, sys, threading, time, traceback
+role, repo, shared_db, chat_db, peer_id, secret, ready, command, result, server_url, tcp_port = sys.argv[1:]
+sys.path.insert(0, os.path.join(repo, "tests"))
+sys.path.insert(0, repo)
+from lan_p2p_test_support import make_test_loopback_path
+path = make_test_loopback_path()
+
+def configure_common(module):
+    module.RESCUE_SECRET = secret
+    module.send_startup_peer_beacon = lambda *args, **kwargs: False
+    module.enumerate_ipv4_paths = lambda *args, **kwargs: (path,)
+    module.directed_broadcast_addresses = lambda *args, **kwargs: ()
+
+def load(name, filename):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(repo, filename))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+def write_marker(pathname, value):
+    tmp = pathname + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as stream:
+        stream.write(value)
+    os.replace(tmp, pathname)
+
+try:
+    if role in ("rescue2", "server2", "chat", "chat-proxy-probe"):
+        filename = {"rescue2":"rescue2.py", "server2":"server2.py",
+                    "chat":"chat.py", "chat-proxy-probe":"chat.py"}[role]
+        module = load("bc08a_" + role.replace("-", "_"), filename)
+        configure_common(module)
+        if role == "rescue2":
+            module._CHAT_DEDUP_DB = shared_db
+            module.PEER_NODE_ID = peer_id
+            module.UDP_PORT = 8889
+            module.UDP_DEVICE_PORT = 8888
+        elif role == "server2":
+            module.CHAT_DEDUP_DB = shared_db
+            module.PEER_NODE_ID = peer_id
+            module.UDP_LISTEN_PORT = 8887
+        elif role == "chat":
+            module.CHAT_DB = chat_db
+            module.PEER_NODE_ID = peer_id
+            module.UDP_PORT = 8890
+        else:
+            module.SERVER2_URL = server_url
+            module.UDP_PORT = 8890
+            module.PROXY_MODE = module.is_server2_running()
+            if not module.PROXY_MODE:
+                threading.Thread(target=module.udp_listener, daemon=True).start()
+            if module.PROXY_MODE:
+                write_marker(ready, "proxy")
+            else:
+                deadline = time.monotonic() + 12
+                while time.monotonic() < deadline and module.UDP_LISTENER_SOCKET is None:
+                    time.sleep(0.02)
+                if module.UDP_LISTENER_SOCKET is None:
+                    raise RuntimeError("standalone chat listener did not bind")
+                write_marker(ready, "standalone")
+            while True:
+                time.sleep(1)
+        threading.Thread(target=module.udp_listener, daemon=True).start()
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline and module.UDP_LISTENER_SOCKET is None:
+            time.sleep(0.02)
+        if module.UDP_LISTENER_SOCKET is None:
+            raise RuntimeError(role + " UDP listener did not bind")
+        write_marker(ready, "ready")
+        if role == "rescue2":
+            while True:
+                if os.path.exists(command):
+                    with open(command, "r", encoding="utf-8") as stream:
+                        request = json.load(stream)
+                    os.remove(command)
+                    class FixedUUID:
+                        hex = request["message_id"]
+                    module.uuid.uuid4 = lambda: FixedUUID()
+                    accepted = module.send_chat_v2(request["body"], request["target_ips"])
+                    write_marker(result, json.dumps({"accepted": bool(accepted),
+                                                     "message_id": request["message_id"]}))
+                time.sleep(0.02)
+        else:
+            while True:
+                time.sleep(1)
+    elif role == "server2-http":
+        module = load("bc08a_server2_http", "server2.py")
+        configure_common(module)
+        module.CHAT_DEDUP_DB = shared_db
+        module.PEER_NODE_ID = peer_id
+        module.PORT = int(tcp_port)
+        module.UDP_LISTEN_PORT = 18887
+        threading.Thread(target=module.start_server, daemon=True).start()
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            try:
+                urllib.request.urlopen(server_url + "/api/chat_history", timeout=0.5).read()
+                write_marker(ready, "http-ready")
+                break
+            except Exception:
+                time.sleep(0.05)
+        else:
+            raise RuntimeError("server2 HTTP endpoint did not become ready")
+        while True:
+            time.sleep(1)
+    else:
+        raise ValueError("unknown role " + role)
+except BaseException:
+    traceback.print_exc()
+    raise
+"""
+
+def _wait_for(predicate, timeout, description, interval=0.05):
+    deadline = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < deadline:
+        try:
+            last = predicate()
+            if last:
+                return last
+        except (OSError, sqlite3.Error):
+            pass
+        time.sleep(interval)
+    raise AssertionError("timed out waiting for " + description + "; last=" + repr(last))
+
+
+def _stop_process(process):
+    if process is None:
+        return
+    if process.poll() is None:
+        process.terminate()
+    try:
+        process.wait(timeout=8)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+
+
+def _remove_sqlite_artifacts(directory):
+    import gc
+    for name in ("shared.sqlite3", "chat.sqlite3", "track_history.db"):
+        for suffix in ("", "-wal", "-shm"):
+            path = os.path.join(directory, name + suffix)
+            for _ in range(40):
+                try:
+                    os.remove(path)
+                    break
+                except FileNotFoundError:
+                    break
+                except PermissionError:
+                    gc.collect()
+                    time.sleep(0.05)
+
+
+class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
+    maxDiff = None
+
+    def _start(self, role, temp_dir, peer_id, ready_name, command_name="command.json",
+               result_name="result.json", server_url="", tcp_port=0):
+        ready = os.path.join(temp_dir, ready_name)
+        command = os.path.join(temp_dir, command_name)
+        result = os.path.join(temp_dir, result_name)
+        log_path = os.path.join(temp_dir, role + "-" + str(time.time_ns()) + ".log")
+        log = open(log_path, "w", encoding="utf-8")
+        env = os.environ.copy()
+        env["PYTHONPATH"] = (str(_REPO_ROOT / "tests") + os.pathsep +
+                             str(_REPO_ROOT) + os.pathsep + env.get("PYTHONPATH", ""))
+        env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        process = subprocess.Popen(
+            [sys.executable, "-u", "-c", _PROCESS, role, str(_REPO_ROOT),
+             os.path.join(temp_dir, "shared.sqlite3"),
+             os.path.join(temp_dir, "chat.sqlite3"), peer_id, _SECRET,
+             ready, command, result, server_url, str(tcp_port)],
+            cwd=temp_dir, env=env, stdout=log, stderr=subprocess.STDOUT)
+        process._bc08a_log_path = log_path
+        process._bc08a_log_handle = log
+        return process, ready, command, result
+
+    def _await_ready(self, process, marker, expected="ready", timeout=15):
+        def ready():
+            if process.poll() is not None:
+                raise AssertionError("process exited before ready; log=" +
+                                     Path(process._bc08a_log_path).read_text(
+                                         encoding="utf-8", errors="replace")[-12000:])
+            if os.path.exists(marker):
+                return Path(marker).read_text(encoding="utf-8")
+            return None
+        value = _wait_for(ready, timeout, "process " + expected)
+        self.assertEqual(expected, value)
+        return value
+
+    def _send(self, command, result, message_id, body):
+        if os.path.exists(result):
+            os.remove(result)
+        payload = {"message_id": message_id, "body": body,
+                   "target_ips": ["127.0.0.1"]}
+        tmp = command + ".tmp"
+        Path(tmp).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, command)
+        value = _wait_for(
+            lambda: json.loads(Path(result).read_text(encoding="utf-8"))
+            if os.path.exists(result) else None,
+            20, "Rescue2 production send entrypoint")
+        self.assertTrue(value["accepted"], value)
+        self.assertEqual(message_id, value["message_id"])
+
+    @staticmethod
+    def _target_rows(db_path, message_id):
+        if not os.path.exists(db_path):
+            return []
+        with sqlite3.connect(db_path, timeout=2) as conn:
+            return conn.execute(
+                "SELECT peer_id,status,fragment_count,fragment_ack_bitmap "
+                "FROM lan_outbox_targets WHERE message_id=? ORDER BY peer_id",
+                (message_id,)).fetchall()
+
+    def _wait_acked(self, db_path, message_id, expected_peers, timeout=180):
+        def complete():
+            rows = self._target_rows(db_path, message_id)
+            return rows if (len(rows) == len(expected_peers) and
+                            {row[0] for row in rows} == set(expected_peers) and
+                            all(row[1] == "acked" for row in rows)) else None
+        return _wait_for(complete, timeout, "all fixed recipients ACK " + message_id)
+
+    def test_rescue2_active_send_fixed_recipients_offline_and_restart_378_517_fragments(self):
+        from lan_p2p_test_support import record_verified_peer
+        from lan_p2p_core import load_incoming_chat_fragments, assemble_chat_fragments
+
+        expected_peers = {_SERVER_ID, _CHAT_ID}
+        with tempfile.TemporaryDirectory() as temp_dir:
+            shared_db = os.path.join(temp_dir, "shared.sqlite3")
+            chat_db = os.path.join(temp_dir, "chat.sqlite3")
+            # Rescue2 and server2 share the production chat_dedup.sqlite3 file;
+            # chat.py keeps its independent chat_history.sqlite3 ledger.
+            self.assertTrue(record_verified_peer(
+                shared_db, "rescue2", _SERVER_ID, "server2", _SERVER_ID,
+                "127.0.0.1", 8887))
+            self.assertTrue(record_verified_peer(
+                shared_db, "rescue2", _CHAT_ID, "chat.py", _CHAT_ID,
+                "127.0.0.1", 8890))
+
+            chat, chat_ready, _, _ = self._start("chat", temp_dir, _CHAT_ID, "chat.ready")
+            sender = None
+            server = None
+            try:
+                self._await_ready(chat, chat_ready)
+                sender, sender_ready, command, result = self._start(
+                    "rescue2", temp_dir, _SENDER_ID, "sender.ready")
+                self._await_ready(sender, sender_ready)
+
+                # First receiver is online; server2 is deliberately offline.
+                # Rescue2 must freeze both recipients and retain server2's target.
+                body_378 = "A" * (378 * 300)
+                message_378 = "bc08a-378-fragment-offline-sender-restart"
+                self._send(command, result, message_378, body_378)
+                _wait_for(
+                    lambda: any(row[0] == _CHAT_ID and row[1] == "acked"
+                                for row in self._target_rows(shared_db, message_378)),
+                    60, "online chat.py recipient ACK for 378-fragment message")
+                rows = self._target_rows(shared_db, message_378)
+                self.assertEqual(expected_peers, {row[0] for row in rows})
+                self.assertTrue(any(row[0] == _SERVER_ID and row[1] != "acked"
+                                    for row in rows), rows)
+
+                # A peer appearing after the Outbox snapshot must not be admitted.
+                self.assertTrue(record_verified_peer(
+                    shared_db, "rescue2", _LATE_ID, "python", _LATE_ID,
+                    "127.0.0.2", 8888))
+                self.assertNotIn(_LATE_ID, {row[0] for row in self._target_rows(
+                    shared_db, message_378)})
+
+                # Abrupt sender death, then receiver online and sender process restart.
+                _stop_process(sender)
+                sender = None
+                server, server_ready, _, _ = self._start(
+                    "server2", temp_dir, _SERVER_ID, "server.ready")
+                self._await_ready(server, server_ready)
+                sender, sender_ready, command, result = self._start(
+                    "rescue2", temp_dir, _SENDER_ID, "sender-restarted.ready",
+                    command_name="restart-command.json", result_name="restart-result.json")
+                self._await_ready(sender, sender_ready)
+                rows = self._wait_acked(shared_db, message_378, expected_peers)
+                self.assertTrue(all(row[2] == 378 for row in rows), rows)
+                cached_server = load_incoming_chat_fragments(
+                    shared_db, "server2", _SENDER_ID, message_378)
+                cached_chat = load_incoming_chat_fragments(
+                    chat_db, "chat.py", _SENDER_ID, message_378)
+                self.assertEqual(body_378, assemble_chat_fragments(cached_server))
+                self.assertEqual(body_378, assemble_chat_fragments(cached_chat))
+
+                # Second message exercises 517 fragments and receiver restart.
+                body_517 = "B" * (517 * 300)
+                message_517 = "bc08a-517-fragment-receiver-restart"
+                self._send(command, result, message_517, body_517)
+
+                def partial_chat_receive():
+                    if not os.path.exists(chat_db):
+                        return None
+                    with sqlite3.connect(chat_db, timeout=1) as conn:
+                        row = conn.execute(
+                            "SELECT COUNT(*) FROM lan_chat_fragments "
+                            "WHERE receiver_scope='chat.py' AND message_id=?",
+                            (message_517,)).fetchone()
+                    return row[0] if row and 0 < row[0] < 517 else None
+
+                _wait_for(partial_chat_receive, 45, "partial 517-fragment chat.py persistence")
+                _stop_process(chat)
+                chat = None
+                chat, chat_ready, _, _ = self._start(
+                    "chat", temp_dir, _CHAT_ID, "chat-restarted.ready",
+                    command_name="chat-unused-command.json",
+                    result_name="chat-unused-result.json")
+                self._await_ready(chat, chat_ready)
+                rows = self._wait_acked(shared_db, message_517, expected_peers, timeout=240)
+                self.assertTrue(all(row[2] == 517 for row in rows), rows)
+                self.assertNotIn(_LATE_ID, {row[0] for row in self._target_rows(
+                    shared_db, message_517)})
+                cached_server = load_incoming_chat_fragments(
+                    shared_db, "server2", _SENDER_ID, message_517)
+                cached_chat = load_incoming_chat_fragments(
+                    chat_db, "chat.py", _SENDER_ID, message_517)
+                self.assertEqual(body_517, assemble_chat_fragments(cached_server))
+                self.assertEqual(body_517, assemble_chat_fragments(cached_chat))
+            finally:
+                _stop_process(sender)
+                _stop_process(chat)
+                _stop_process(server)
+                for process in (sender, chat, server):
+                    if process is not None and hasattr(process, "_bc08a_log_handle"):
+                        process._bc08a_log_handle.close()
+                _remove_sqlite_artifacts(temp_dir)
+
+    def test_chat_startup_order_selects_proxy_only_when_server2_preexists(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            probe.bind(("127.0.0.1", 0))
+            tcp_port = probe.getsockname()[1]
+            probe.close()
+            server_url = "http://127.0.0.1:" + str(tcp_port)
+            chat = server = None
+            try:
+                # chat.py starts first: no server2 endpoint, so standalone UDP listener.
+                chat, marker, _, _ = self._start(
+                    "chat-proxy-probe", temp_dir, "bc08a-chat-startup",
+                    "chat-mode-first.ready", server_url=server_url)
+                self._await_ready(chat, marker, expected="standalone")
+
+                # Start the real server2 HTTP/UDP process after chat.py.
+                server, server_ready, _, _ = self._start(
+                    "server2-http", temp_dir, "bc08a-server2-http",
+                    "server2-http.ready", server_url=server_url, tcp_port=tcp_port)
+                self._await_ready(server, server_ready, expected="http-ready")
+                self.assertEqual("standalone", Path(marker).read_text(encoding="utf-8"))
+
+                # Existing chat process does not silently change mode. Restarting it
+                # after server2 is ready must select proxy mode and leave UDP 8890 free.
+                _stop_process(chat)
+                chat = None
+                chat, marker, _, _ = self._start(
+                    "chat-proxy-probe", temp_dir, "bc08a-chat-restarted",
+                    "chat-mode-restarted.ready", server_url=server_url)
+                self._await_ready(chat, marker, expected="proxy")
+                udp_probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                try:
+                    udp_probe.bind(("127.0.0.1", 8890))
+                finally:
+                    udp_probe.close()
+            finally:
+                _stop_process(chat)
+                _stop_process(server)
+                for process in (chat, server):
+                    if process is not None and hasattr(process, "_bc08a_log_handle"):
+                        process._bc08a_log_handle.close()
+                _remove_sqlite_artifacts(temp_dir)
+
+
+if __name__ == "__main__":
+    unittest.main()
