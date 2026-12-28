@@ -1612,3 +1612,11 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **资源审计：** 新增的是 socket 初始化时一次性 Winsock 配置与异常诊断字段；没有新增 idle polling/timer/scan/thread/socket/Listener/MulticastLock/WakeLock。无功耗实测，不宣称 near-zero energy。
 - **未关闭项：** Stage-0/R2 仍未 Exit；完整 challenge/endpoint 负向矩阵、短消息边界、DB 并发/崩溃矩阵、BC-08B graceful shutdown/HTTP drain/DB close/逐服务 port release、Armbian systemd、现场 OEM/真实 LAN 与功耗测量仍开放。
 - **授权边界：** 仅 Integration；Production 未同步，无 PR merge、部署、APK 安装、服务重启、Armbian 或真机动作。下一批 BC-08B 单独推进。
+## 1349. Windows Socket Binding / Network Paths 测试等待保护补强（2026-12-28）
+
+- **精确代码 SHA：** 540d671211432b67d3ec3173c01549a92721bd40；Actions Run #4883，ID 52242830133，20/20 Jobs 全部 completed / success（Android Build 本轮实际执行并成功）。
+- **变更：** .github/workflows/build.yml 为 validate-windows-socket-binding 设置 10 分钟 Job timeout；tests/test_lan_p2p_network_paths.py 使用 select.select() 为平台专用 UDP 接收增加显式 deadline，并增加无数据报负向测试；真实 UDP loopback 和 Windows wildcard UDP Path 测试共用有界接收 helper。
+- **专项结果：** Windows test_lan_p2p_socket_binding.py 14 tests / 1 platform skip；test_lan_p2p_network_paths.py 12 tests / 0 skip。新增无数据报测试在 50ms deadline 内按预期失败并被测试捕获；真实 UDP Path 与 wildcard PacketInfo 用例通过。Job success。
+- **历史 CI 处理：** #4875 / #4876 / #4877（Run IDs 52231453338 / 52232400487 / 52232576717）由用户手动取消，状态保持 cancelled，不得计作成功；原失败证据保留。BC-08A 修复后验证为 #4882；本测试保护补强以 #4883 为精确验证。
+- **资源审计：** 仅测试/CI 层变更，不修改生产网络运行时；不新增生产 idle polling、timer、scan、thread、socket、Listener 或 MulticastLock/WakeLock。无能耗实测，不宣称 near-zero energy。
+- **边界：** 仅 Integration；Production 未同步，无部署、APK 安装、服务重启、Armbian 或真机动作。BC-08B graceful shutdown/HTTP drain/DB close/port release 仍独立开放；Stage-0/R2 未 Exit。
