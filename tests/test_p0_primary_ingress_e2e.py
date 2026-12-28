@@ -124,6 +124,12 @@ elif mode == "race":
         return data, addr, test_path
     m.recv_datagram_with_path = receive_with_test_path
 
+if mode in ("race", "generation"):
+    # Preserve the production listener socket while isolating the final ACK
+    # transport from OS-specific packet-info control-message support.
+    m.send_datagram_on_path = lambda sock, payload, destination, path: sock.sendto(
+        payload, destination)
+
 created = []
 class WrappedSocket:
     def __init__(self, real):
