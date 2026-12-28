@@ -1686,7 +1686,7 @@ This is a test-only Integration closeout; it does not change production runtime 
 | 15 | `manualRefreshOnUnchangedWifiPathPreservesPrimaryListenerRetryBudget` | Unchanged fingerprint returns without listener restart; listener seam tests cover same-generation/backoff preservation, but no explicit manual-refresh assertion. | `PARTIAL` |
 | 16 | `incompleteSnapshotKeepsLastCompletePathGenerationAndRevision` | `LanPathLifecycleTest.invalidOrIncompletePlanCannotReplaceLastCompleteSnapshot` plus `TrackingServiceNetworkSnapshotIntegrationTest.incompleteCaptureDoesNotAdvanceGenerationOrChangedAt`. | `COVERED` |
 
-- **映射结论：** 2 项 `COVERED`；7 项 `PARTIAL`；1 项 `SUPERSEDED / REMAP_REQUIRED`；4 项 `UNVERIFIED / CONTRACT_CHANGE` 或 `REPLACEMENT_TEST_REQUIRED`；1 项 `TARGETED_REGRESSION_REQUIRED`；1 项 `PARTIAL / HINT_SEMANTICS_UNRESOLVED`（上述表格是逐项状态，状态类别可能重叠统计，不作为功能数量百分比）。
+- **映射结论：** 16 项中，2 项 `COVERED`、8 项 `PARTIAL`（含 endpoint-hint 语义未决）、3 项 `UNVERIFIED / CONTRACT_CHANGE`、1 项 `TARGETED_REGRESSION_REQUIRED`、2 项 `SUPERSEDED / REMAP_REQUIRED`。这些是测试断言映射状态，不是功能完成率。
 - **最关键的当前风险假设：** `executeCoalescedMaintenance()` 在队列拒绝时 state 回到 0，未保存 dirty reason 或内部 retry；`LanNetworkEventFilter` 已先更新 membership/LinkProperties cache。若拒绝期间后续相同事件均被 filter 抑制，Path refresh 可能没有下一次 submit。尚无红灯复现，当前只能列为待验证竞态，不得称为已证实缺陷。
 - **当前下一步：** 设计并执行一个 bounded regression，真实走 `WifiLanNetworkCallback` → `LanNetworkEventFilter` → `executeCoalescedMaintenance`，在维护队列满/拒绝时注入回调，再释放队列并重放相同 callback；断言要么恢复一次 Path refresh，要么明确证明产品契约允许等待下一次真实拓扑变化。需先确认当前测试/运行时代码是否有合适 injection seam；不直接恢复旧 coordinator 或旧 retry timer。
 - **资源边界：** 不新增周期轮询。若最终需要重试，优先保留事件驱动 dirty-state + 有界一次性调度，并验证 Service destroy 取消与队列/计时器生命周期；任何 timer/wakeup 成本须单独评估。
