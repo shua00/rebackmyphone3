@@ -45,6 +45,25 @@ public final class LanTransferSenderNetworkSnapshotTest {
         } catch (UnsupportedOperationException expected) { }
     }
 
+    @Test public void networkSnapshotRetainsMultipleIndependentPathsForMultiPeerRouting()
+            throws Exception {
+        Network firstWifi = ShadowNetwork.newInstance(7105);
+        Network secondWifi = ShadowNetwork.newInstance(7106);
+        LanNetworkPath first = path(firstWifi);
+        LanNetworkPath second = LanNetworkPath.fromAndroidNetwork(secondWifi, "wlan1",
+                ip("192.168.72.2"), 24, ip("192.168.72.255"));
+
+        LanTransferSenderWorker.NetworkSnapshot snapshot =
+                new LanTransferSenderWorker.NetworkSnapshot(
+                        java.util.Arrays.asList(first, second));
+
+        assertEquals("A shared observation must retain every independently usable path",
+                2, snapshot.paths().size());
+        assertSame(first, snapshot.paths().get(0));
+        assertSame(second, snapshot.paths().get(1));
+        assertSame(firstWifi, snapshot.wifiNetwork());
+    }
+
     @Test public void defaultProviderReadsPathListOnceAndDoesNotRequeryWifiWhenPathExists()
             throws Exception {
         Network wifi = ShadowNetwork.newInstance(7102);
