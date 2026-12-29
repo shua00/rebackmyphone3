@@ -75,6 +75,8 @@ public final class E4ThreeGuestProtocolControlTest {
                 assertNotEquals("receiver_status is receiver/observer-only", "sender", role);
                 putMessageId(args, data);
                 command = E4CrossProcessSessionHarness.RECEIVER_STATUS;
+            } else if ("stop".equals(action)) {
+                command = E4CrossProcessSessionHarness.STOP_SESSION;
             } else if ("probe".equals(action)) {
                 command = 1;
             } else {

@@ -52,6 +52,21 @@ class E4AvdRolePlanTests(unittest.TestCase):
         with self.assertRaisesRegex(RolePlanError, "missing roles"):
             resolve_role_plan(self.plan, "three_role_lifecycle")
 
+    def test_three_peer_discovery_profile_requires_three_roles_and_capabilities(self):
+        plan = copy.deepcopy(self.plan)
+        plan["roles"]["observer"] = {
+            "avd_name": "e4_gate1_observer",
+            "console_port": 5558,
+        }
+        plan["capabilities"].extend([
+            "authenticated_peer_discovery", "peer_route_binding_validation",
+        ])
+        result = resolve_role_plan(plan, "three_peer_discovery")
+        self.assertEqual(set(result["roles"]), {"sender", "receiver", "observer"})
+        plan["capabilities"].remove("peer_route_binding_validation")
+        with self.assertRaisesRegex(RolePlanError, "missing capabilities"):
+            resolve_role_plan(plan, "three_peer_discovery")
+
     def test_three_peer_protocol_profile_is_not_exposed_before_stage_d(self):
         plan = copy.deepcopy(self.plan)
         plan["roles"]["observer"] = {
