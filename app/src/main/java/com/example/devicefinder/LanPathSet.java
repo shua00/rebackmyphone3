@@ -59,7 +59,8 @@ public final class LanPathSet {
                 if (excludedInterfaces != null && excludedInterfaces.contains(candidate.interfaceName))
                     continue;
                 if (representedInterfaces.contains(candidate.interfaceName)
-                        || representedAddresses.contains(candidate.localAddress.getHostAddress()))
+                        || representedAddresses.contains(candidate.localAddress.getHostAddress())
+                        || overlapsSelectedSubnet(candidate, selected.values()))
                     continue;
                 eligibleCandidates.add(candidate);
             }
@@ -85,6 +86,29 @@ public final class LanPathSet {
                     : left.snapshotFingerprint().compareTo(right.snapshotFingerprint());
         });
         return new LanPathSet(ordered);
+    }
+
+    /**
+     * An unrepresented interface is not an independent LAN path when its IPv4 subnet
+     * overlaps a Network-backed path already in the snapshot. This rejects duplicate
+     * host-side interfaces (for example emulator radio0 beside wlan0) without relying
+     * on OEM interface names; distinct-subnet AP/tether candidates remain eligible.
+     */
+    private static boolean overlapsSelectedSubnet(LanNetworkPath candidate,
+            Iterable<LanNetworkPath> selectedPaths) {
+        int candidateAddress = ipv4Value(candidate.localAddress.getAddress());
+        for (LanNetworkPath selected : selectedPaths) {
+            int prefix = Math.min(candidate.prefixLength, selected.prefixLength);
+            int mask = (int) (0xffffffffL << (32 - prefix));
+            int selectedAddress = ipv4Value(selected.localAddress.getAddress());
+            if ((candidateAddress & mask) == (selectedAddress & mask)) return true;
+        }
+        return false;
+    }
+
+    private static int ipv4Value(byte[] address) {
+        return ((address[0] & 255) << 24) | ((address[1] & 255) << 16)
+                | ((address[2] & 255) << 8) | (address[3] & 255);
     }
 
     private static boolean samePath(LanNetworkPath left, LanNetworkPath right) {
