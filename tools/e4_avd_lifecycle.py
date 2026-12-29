@@ -209,6 +209,7 @@ class AvdLifecycle:
         self._run([self.adb, "-s", serial, "install", "-r", self.test_apk_path], 180)
         result = self._run([
             self.adb, "-s", serial, "shell", "am", "instrument", "-w",
+            "-e", "class", "com.example.devicefinder.E4ThreeGuestRoleReadinessTest",
             "-e", "e4Role", role, self.instrumentation_runner,
         ], 300)
         output_path = self.runner_temp / f"e4-observer-{role}-instrumentation.txt"
