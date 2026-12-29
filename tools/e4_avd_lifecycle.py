@@ -114,7 +114,7 @@ class AvdLifecycle:
     def _run(self, argv: list[str], timeout: int, *, input_text: str | None = None,
              check: bool = True) -> subprocess.CompletedProcess:
         result = subprocess.run(
-            [str(x) for x in argv], input=input_text, text=True,
+            [str(x) for x in argv], input=input_text, text=True, errors="replace",
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             timeout=max(2, int(timeout * self.timeout_scale)), check=False,
         )

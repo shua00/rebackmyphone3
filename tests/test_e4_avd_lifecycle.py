@@ -1,8 +1,10 @@
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
+from pathlib import Path
 
-from tools.e4_avd_lifecycle import (
+from tools.e4_avd_lifecycle import AvdLifecycle,
     LifecycleError, validate_guest_observations, validate_instrumentation_result,
 )
 
@@ -11,6 +13,19 @@ ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
 
 
 class E4AvdLifecycleTests(unittest.TestCase):
+    def test_adb_diagnostics_replace_non_utf8_output_instead_of_aborting(self):
+        lifecycle = AvdLifecycle(
+            plan={}, runner_temp=Path("."), android_home=Path("."),
+            avd_home=Path("."),
+        )
+        completed = subprocess.CompletedProcess(
+            args=["adb"], returncode=0, stdout="diagnostic\ufffdtext"
+        )
+        with patch("tools.e4_avd_lifecycle.subprocess.run", return_value=completed) as run:
+            result = lifecycle._run(["adb", "logcat"], timeout=5, check=False)
+        self.assertIn("\ufffd", result.stdout)
+        self.assertEqual("replace", run.call_args.kwargs["errors"])
+
     def test_three_independent_guest_observations_are_accepted(self):
         validate_guest_observations({
             "sender": {"android_id": "a1", "wlan0_ipv4": "10.0.2.16"},
