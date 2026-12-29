@@ -15,7 +15,9 @@ jobs:
   tv-path-preflight:
     name: Single Android TV Guest network and LAN-path capability
     runs-on: ubuntu-22.04
-    timeout-minutes: 40
+    timeout-minutes: 25
+    env:
+      ADB_VENDOR_KEYS: ${{ runner.temp }}/e4-adbkey
     steps:
       - name: Enable KVM group permissions
         run: |
@@ -41,15 +43,40 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-          mkdir -p "$ANDROID_AVD_HOME"
+          mkdir -p "$ANDROID_AVD_HOME" "$HOME/.android"
+          adb keygen "$ADB_VENDOR_KEYS"
+          chmod 600 "$ADB_VENDOR_KEYS"
+          test -s "$ADB_VENDOR_KEYS" && test -s "$ADB_VENDOR_KEYS.pub"
+          adb kill-server || true
+          adb start-server
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name e4_tv_path_preflight --package "system-images;android-30;android-tv;x86" --device "tv_1080p" --force
-          "$ANDROID_HOME/emulator/emulator" -avd e4_tv_path_preflight -port 5560 -no-window -no-audio -no-boot-anim -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect -cores 2 -memory 2048 > "$RUNNER_TEMP/e4-tv-emulator.log" 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd e4_tv_path_preflight -port 5560 -no-window -no-audio -no-boot-anim -no-snapshot-load -no-snapshot-save -wipe-data -no-metrics -gpu swiftshader_indirect -cores 2 -memory 2048 > "$RUNNER_TEMP/e4-tv-emulator.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/e4-tv-emulator.pid"
-          adb -s emulator-5560 wait-for-device
-          deadline=$((SECONDS+360))
+          # Bound transport authorization/connection separately from Android boot.
+          transport_deadline=$((SECONDS+180))
+          transport_state="missing"
+          until [[ "$transport_state" == "device" ]]; do
+            transport_state="$(adb devices | awk '$1=="emulator-5560" {print $2; exit}')"
+            transport_state="${transport_state:-missing}"
+            if [[ "$transport_state" == "unauthorized" || "$transport_state" == "offline" ]]; then
+              echo "TV AVD ADB transport state: $transport_state"
+            fi
+            if (( SECONDS >= transport_deadline )); then
+              echo "TV AVD ADB transport timeout; final state=$transport_state"
+              adb devices -l || true
+              tail -120 "$RUNNER_TEMP/e4-tv-emulator.log" || true
+              exit 1
+            fi
+            sleep 3
+          done
+          # Once the transport is authorized, allow a bounded system boot window.
+          boot_deadline=$((SECONDS+360))
           until [[ "$(adb -s emulator-5560 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; do
-            if (( SECONDS >= deadline )); then
-              echo "TV AVD boot timeout"; exit 1
+            if (( SECONDS >= boot_deadline )); then
+              echo "TV AVD Android boot timeout"
+              adb devices -l || true
+              tail -120 "$RUNNER_TEMP/e4-tv-emulator.log" || true
+              exit 1
             fi
             sleep 3
           done
