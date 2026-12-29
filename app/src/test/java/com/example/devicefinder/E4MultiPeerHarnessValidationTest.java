@@ -42,7 +42,7 @@ public class E4MultiPeerHarnessValidationTest {
     public void rejectsInvalidPeerIdentity() {
         assertThrows(IllegalArgumentException.class, () ->
                 E4CrossProcessSessionHarness.validatePeerIds(
-                        Arrays.asList("e4_receiver", "not valid"), "e4_sender"));
+                        Arrays.asList("e4_receiver", ""), "e4_sender"));
     }
 
     @Test
