@@ -400,7 +400,7 @@ while True:
                 rebound, request, result = (os.path.join(td,x) for x in ("rebound","request","result"))
                 proc = subprocess.Popen([sys.executable,"-u","-c",child_code,service,kind,str(port),db,
                     "race",marker,release,os.path.join(td,"trigger"),rebound,request,result],
-                    cwd=td,env=self._env(repo_root),stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+                    cwd=td,env=self._env(repo_root),stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True, encoding="utf-8", errors="replace")
                 a = b = None
                 try:
                     self._wait_file(rebound + ".initial", proc)
@@ -504,7 +504,7 @@ while rt.time()<deadline:
 while True:rt.sleep(1)
 """
             proc=subprocess.Popen([sys.executable,"-u","-c",code,service,str(port),marker,release,rebound],
-                cwd=td,env=self._env(repo_root),stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+                cwd=td,env=self._env(repo_root),stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True, encoding="utf-8", errors="replace")
             def health():
                 req=urllib.request.Request("http://127.0.0.1:8081/health")
                 try:
@@ -558,7 +558,7 @@ while True:rt.sleep(1)
                     ("backoff","release","rebound","request"+(".legacy" if entry=="legacy" else ""),"result"))
                 proc=subprocess.Popen([sys.executable,"-u","-c",child_code,service,kind,str(port),db,
                     "send",marker,release,os.path.join(td,"trigger"),rebound,request,result],
-                    cwd=td,env=self._env(repo_root),stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+                    cwd=td,env=self._env(repo_root),stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True, encoding="utf-8", errors="replace")
                 try:
                     self._wait_file(marker,proc)
                     open(request,"w").close()
@@ -599,7 +599,7 @@ while True:rt.sleep(1)
                 stderr_stream=open(stderr_path,"w",encoding="utf-8")
                 proc=subprocess.Popen([sys.executable,"-u","-c",child_code,service,kind,str(port),db,
                     "generation",marker,release,trigger,rebound,request,result],
-                    cwd=td,env=self._env(repo_root),stdout=stdout_stream,stderr=stderr_stream,text=True)
+                    cwd=td,env=self._env(repo_root),stdout=stdout_stream,stderr=stderr_stream,text=True, encoding="utf-8", errors="replace")
                 runtime_log=os.path.join(td,"rescue2_runtime.log")
                 diagnostics=[result+".diag",runtime_log,stdout_path,stderr_path]
                 a=b=c=None
