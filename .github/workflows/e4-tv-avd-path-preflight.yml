@@ -16,8 +16,6 @@ jobs:
     name: Single Android TV Guest network and LAN-path capability
     runs-on: ubuntu-22.04
     timeout-minutes: 25
-    env:
-      ADB_VENDOR_KEYS: ${{ runner.temp }}/e4-adbkey
     steps:
       - name: Enable KVM group permissions
         run: |
@@ -43,6 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          export ADB_VENDOR_KEYS="$RUNNER_TEMP/e4-adbkey"
           mkdir -p "$ANDROID_AVD_HOME" "$HOME/.android"
           adb keygen "$ADB_VENDOR_KEYS"
           chmod 600 "$ADB_VENDOR_KEYS"
