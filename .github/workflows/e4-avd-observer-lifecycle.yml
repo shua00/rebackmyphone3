@@ -7,6 +7,13 @@ on:
     paths:
       - "tools/e4_avd_lifecycle.py"
       - "tools/e4_avd_role_plan.py"
+      - "app/src/androidTest/java/com/example/devicefinder/E4ThreeGuestRoleReadinessTest.java"
+      - "app/src/debug/java/com/example/devicefinder/**"
+      - "app/src/debug/AndroidManifest.xml"
+      - "app/src/main/java/com/example/devicefinder/TrackingService.java"
+      - "app/build.gradle"
+      - "build.gradle"
+      - "gradle/**"
       - "tools/e4_avd_three_role_roles.json"
       - "tests/test_e4_avd_lifecycle.py"
       - "tests/test_e4_avd_role_plan.py"
@@ -32,11 +39,20 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Build Debug app and instrumentation APKs
+        run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+
       - name: Validate role plan and lifecycle unit tests
         shell: bash
         run: |
           set -euo pipefail
-          python3 tools/e4_avd_role_plan.py --plan tools/e4_avd_three_role_roles.json --scenario three_role_lifecycle --format json
+          python3 tools/e4_avd_role_plan.py --plan tools/e4_avd_three_role_roles.json --scenario three_role_lifecycle --apk app/build/outputs/apk/debug/app-debug.apk --test-apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk --format json
           python3 -m unittest discover -s tests -p 'test_e4_avd_*.py' -v
 
       - name: Enable KVM group permissions

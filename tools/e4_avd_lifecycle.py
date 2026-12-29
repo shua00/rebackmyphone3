@@ -53,14 +53,55 @@ def validate_guest_observations(observations: dict[str, dict[str, str]]) -> None
         ips[wlan_ip] = role
 
 
+def validate_instrumentation_result(role: str, output: str,
+                                    expected_android_id: str,
+                                    expected_wlan_ip: str) -> dict[str, str]:
+    """Validate one Guest's role service and explicitly Wi-Fi-bound UDP socket probe."""
+    match = re.search(
+        r"E4_ROLE_READY role=([a-z_]+) peer=([a-z_]+) pid=(\d+) "
+        r"android_id=([0-9a-fA-F]+) network=(\d+) interface=([a-zA-Z0-9_.-]+) "
+        r"local=([0-9.]+)",
+        output,
+    )
+    if not match:
+        raise LifecycleError(f"{role} instrumentation did not emit E4_ROLE_READY evidence")
+    actual_role, peer, pid, android_id, network, interface, local_ip = match.groups()
+    if actual_role != role:
+        raise LifecycleError(f"{role} instrumentation reported role {actual_role}")
+    expected_peer = {"sender": "e4_receiver", "receiver": "e4_sender",
+                     "observer": "e4_sender"}.get(role)
+    if expected_peer is None or peer != expected_peer:
+        raise LifecycleError(f"{role} reported unexpected peer identity: {peer}")
+    if android_id != expected_android_id:
+        raise LifecycleError(f"{role} instrumentation Android ID differs from ADB observation")
+    if interface != "wlan0":
+        raise LifecycleError(f"{role} selected Wi-Fi Network on unexpected interface: {interface}")
+    if local_ip != expected_wlan_ip:
+        raise LifecycleError(f"{role} Wi-Fi-bound socket IP {local_ip} != wlan0 {expected_wlan_ip}")
+    if int(pid) <= 0 or int(network) <= 0:
+        raise LifecycleError(f"{role} instrumentation returned invalid process/network identity")
+    if "OK (1 test)" not in output:
+        raise LifecycleError(f"{role} instrumentation did not finish with exactly one passing test")
+    return {
+        "role": actual_role, "peer": peer, "pid": pid, "android_id": android_id,
+        "network": network, "interface": interface, "local_ipv4": local_ip,
+    }
+
+
 class AvdLifecycle:
     def __init__(self, plan: dict[str, Any], runner_temp: Path, android_home: Path,
-                 avd_home: Path, timeout_scale: float = 1.0):
+                 avd_home: Path, timeout_scale: float = 1.0,
+                 apk_path: Path | None = None, test_apk_path: Path | None = None):
         self.plan = plan
         self.runner_temp = runner_temp
         self.android_home = android_home
         self.avd_home = avd_home
         self.timeout_scale = timeout_scale
+        self.apk_path = apk_path
+        self.test_apk_path = test_apk_path
+        self.package_name = "com.example.devicefinder"
+        self.instrumentation_runner = "com.example.devicefinder.test/androidx.test.runner.AndroidJUnitRunner"
+        self.role_readiness: dict[str, dict[str, str]] = {}
         self.adb = android_home / "platform-tools" / "adb"
         self.emulator = android_home / "emulator" / "emulator"
         self.avdmanager = android_home / "cmdline-tools" / "latest" / "bin" / "avdmanager"
@@ -161,6 +202,27 @@ class AvdLifecycle:
         }
         print(f"E4_GUEST_READY role={role} serial={serial} android_id={android_id} wlan0={wlan_ip}", flush=True)
 
+    def install_and_probe_role(self, role: str, item: dict[str, Any]) -> None:
+        if self.apk_path is None or self.test_apk_path is None:
+            raise LifecycleError("both --apk and --test-apk are required for app readiness")
+        serial = item["adb_serial"]
+        self._run([self.adb, "-s", serial, "install", "-r", self.apk_path], 180)
+        self._run([self.adb, "-s", serial, "install", "-r", self.test_apk_path], 180)
+        result = self._run([
+            self.adb, "-s", serial, "shell", "am", "instrument", "-w",
+            "-e", "e4Role", role, self.instrumentation_runner,
+        ], 300)
+        output_path = self.runner_temp / f"e4-observer-{role}-instrumentation.txt"
+        output_path.write_text(result.stdout, encoding="utf-8")
+        self.role_readiness[role] = validate_instrumentation_result(
+            role, result.stdout, self.observations[role]["android_id"],
+            self.observations[role]["wlan0_ipv4"],
+        )
+        print(f"E4_ROLE_APP_READY role={role} peer={self.role_readiness[role]['peer']} "
+              f"pid={self.role_readiness[role]['pid']} network={self.role_readiness[role]['network']} "
+              f"interface={self.role_readiness[role]['interface']} "
+              f"local={self.role_readiness[role]['local_ipv4']}", flush=True)
+
     def capture_diagnostics(self, role: str, item: dict[str, Any]) -> None:
         serial = item["adb_serial"]
         path = self.runner_temp / f"e4-observer-{role}-diagnostics.txt"
@@ -194,6 +256,11 @@ class AvdLifecycle:
             serial = item["adb_serial"]
             process = self.processes.get(role)
             try:
+                self._run([self.adb, "-s", serial, "shell", "am", "force-stop",
+                           self.package_name], 12, check=False)
+            except (subprocess.TimeoutExpired, OSError):
+                pass
+            try:
                 self._run([self.adb, "-s", serial, "emu", "kill"], 8, check=False)
             except (subprocess.TimeoutExpired, OSError):
                 pass
@@ -225,9 +292,15 @@ class AvdLifecycle:
                 self.launch(role, item)
                 self.wait_ready(role, item)
             validate_guest_observations(self.observations)
+            if self.apk_path is not None or self.test_apk_path is not None:
+                if self.apk_path is None or self.test_apk_path is None:
+                    raise LifecycleError("both --apk and --test-apk must be supplied together")
+                for role, item in self.plan["roles"].items():
+                    self.install_and_probe_role(role, item)
             for role, item in self.plan["roles"].items():
                 self.capture_diagnostics(role, item)
-            print("E4_OBSERVER_LIFECYCLE=passed protocol_assertions=NOT_RUN", flush=True)
+            mode = "three_role_app_readiness" if self.role_readiness else "guest_lifecycle_only"
+            print(f"E4_OBSERVER_LIFECYCLE=passed mode={mode} protocol_assertions=NOT_RUN", flush=True)
         except Exception as exc:
             exit_status = 1
             error_text = f"{type(exc).__name__}: {exc}"
@@ -252,6 +325,7 @@ class AvdLifecycle:
             "status": status,
             "protocol_assertions": "NOT_RUN",
             "observations": self.observations,
+            "role_readiness": self.role_readiness,
             "error": error,
         }
         (self.runner_temp / "e4-observer-lifecycle.json").write_text(
@@ -272,6 +346,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plan", required=True)
     parser.add_argument("--scenario", default="three_role_lifecycle")
     parser.add_argument("--timeout-scale", type=float, default=1.0)
+    parser.add_argument("--apk", type=Path)
+    parser.add_argument("--test-apk", type=Path)
     args = parser.parse_args(argv)
     if args.timeout_scale <= 0:
         parser.error("--timeout-scale must be positive")
@@ -283,7 +359,12 @@ def main(argv: list[str] | None = None) -> int:
     android_home = Path(os.environ["ANDROID_HOME"])
     runner_temp = Path(os.environ.get("RUNNER_TEMP", "/tmp"))
     avd_home = Path(os.environ.get("ANDROID_AVD_HOME", runner_temp / "e4-observer-avds"))
-    lifecycle = AvdLifecycle(plan, runner_temp, android_home, avd_home, args.timeout_scale)
+    if (args.apk is None) != (args.test_apk is None):
+        parser.error("--apk and --test-apk must be supplied together")
+    if args.apk is not None and (not args.apk.is_file() or not args.test_apk.is_file()):
+        parser.error("APK paths must both exist")
+    lifecycle = AvdLifecycle(plan, runner_temp, android_home, avd_home,
+                              args.timeout_scale, args.apk, args.test_apk)
     return lifecycle.execute()
 
 
