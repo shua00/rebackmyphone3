@@ -223,6 +223,12 @@ public final class E4ThreeGuestProtocolControlTest {
             Bundle configured = request(bound.messenger,
                     E4CrossProcessSessionHarness.CONFIGURE_RECEIVER, config);
             assertTrue(configured.getString("error", ""), configured.getBoolean("ok"));
+            Bundle readyStatus = new Bundle();
+            readyStatus.putString("E4_PROTOCOL_SERVER_READY",
+                    "role=" + role + " pid=" + configured.getInt("pid")
+                            + " local=" + configured.getString("localAddress")
+                            + " listenerPort=" + configured.getInt("listenerPort"));
+            InstrumentationRegistry.getInstrumentation().sendStatus(0, readyStatus);
             System.out.println("E4_PROTOCOL_SERVER_READY role=" + role
                     + " pid=" + configured.getInt("pid")
                     + " local=" + configured.getString("localAddress")
@@ -232,6 +238,10 @@ public final class E4ThreeGuestProtocolControlTest {
             Bundle stopped = request(bound.messenger,
                     E4CrossProcessSessionHarness.STOP_SESSION, null);
             assertTrue(stopped.getString("error", ""), stopped.getBoolean("ok"));
+            Bundle stoppedStatus = new Bundle();
+            stoppedStatus.putString("E4_PROTOCOL_SERVER_STOPPED",
+                    "role=" + role + " pid=" + stopped.getInt("pid"));
+            InstrumentationRegistry.getInstrumentation().sendStatus(0, stoppedStatus);
             System.out.println("E4_PROTOCOL_SERVER_STOPPED role=" + role
                     + " pid=" + stopped.getInt("pid"));
         } finally {

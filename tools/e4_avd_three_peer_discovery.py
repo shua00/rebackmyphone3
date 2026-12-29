@@ -102,7 +102,8 @@ class ThreePeerDiscoveryRunner(AvdLifecycle):
         deadline = time.monotonic() + 90.0
         marker = f"E4_PROTOCOL_SERVER_READY role={role}"
         while time.monotonic() < deadline:
-            if marker in path.read_text(encoding="utf-8", errors="replace"):
+            output = path.read_text(encoding="utf-8", errors="replace")
+            if marker in output or "INSTRUMENTATION_STATUS: E4_PROTOCOL_SERVER_READY=" in output:
                 print(f"E4_PROTOCOL_SERVER_READY role={role}", flush=True)
                 return
             if process.poll() is not None:
