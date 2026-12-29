@@ -102,7 +102,15 @@ jobs:
           test -x "$CF_HOME/bin/stop_cvd"
           test -x "$CF_HOME/bin/cvd"
           echo "Cuttlefish launcher, cvd setup, and stop tools are present."
-          HOME="$CF_HOME" "$CF_HOME/bin/cvd" setup
+          "$CF_HOME/bin/cvd" version > "$RUNNER_TEMP/cvd-version.txt" 2>&1 || true
+          "$CF_HOME/bin/cvd" help > "$RUNNER_TEMP/cvd-help.txt" 2>&1 || true
+          set +e
+          "$CF_HOME/bin/cvd" setup > "$RUNNER_TEMP/cvd-setup.log" 2>&1
+          setup_rc=$?
+          set -e
+          echo "cvd setup exit=$setup_rc"
+          cat "$RUNNER_TEMP/cvd-setup.log"
+          test "$setup_rc" -eq 0
 
       - name: Launch current Cuttlefish with Ethernet enabled
         shell: bash
@@ -190,6 +198,9 @@ jobs:
         run: |
           set +e
           mkdir -p "$RUNNER_TEMP/cuttlefish-evidence"
+          cp "$RUNNER_TEMP/cvd-version.txt" "$RUNNER_TEMP/cuttlefish-evidence/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/cvd-help.txt" "$RUNNER_TEMP/cuttlefish-evidence/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/cvd-setup.log" "$RUNNER_TEMP/cuttlefish-evidence/" 2>/dev/null || true
           "$ANDROID_HOME/platform-tools/adb" devices -l > "$RUNNER_TEMP/cuttlefish-evidence/adb-state.txt" 2>&1
           if [[ -x "$CF_HOME/bin/stop_cvd" ]]; then
             HOME="$CF_HOME" "$CF_HOME/bin/stop_cvd" \
