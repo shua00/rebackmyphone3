@@ -294,18 +294,39 @@ public final class E4ThreeGuestProtocolControlTest {
                     initial.getBoolean("senderAckIngressCurrent"));
             assertEmptyReadiness(initial, peerIds);
 
-            Bundle discovery = new Bundle();
-            discovery.putString("messageId", messageId);
-            discovery.putString("body", body);
-            Bundle dispatched = request(bound.messenger,
-                    E4CrossProcessSessionHarness.SEND_BROADCAST_DISCOVERY_MESSAGE, discovery);
-            assertTrue(dispatched.getString("error", ""), dispatched.getBoolean("ok"));
-            assertEquals(0, dispatched.getInt("initialTargetCount"));
-            assertTrue("production empty-recipient send did not register a fresh peer.hello challenge",
-                    dispatched.getBoolean("discoveryBroadcastTriggered"));
+            String discoveryMode = args.getString("e4DiscoveryMode", "broadcast");
+            Bundle dispatched;
+            if ("directed_unicast".equals(discoveryMode)) {
+                ArrayList<String> directedPeerIds = new ArrayList<>();
+                directedPeerIds.add("e4_receiver");
+                directedPeerIds.add("e4_observer");
+                ArrayList<String> directedPeerIps = new ArrayList<>();
+                directedPeerIps.add(receiverIp);
+                directedPeerIps.add(observerIp);
+                Bundle directed = new Bundle();
+                directed.putStringArrayList("peerIds", directedPeerIds);
+                directed.putStringArrayList("peerIps", directedPeerIps);
+                dispatched = request(bound.messenger,
+                        E4CrossProcessSessionHarness.SEND_DIRECTED_DISCOVERY_CHALLENGES, directed);
+                assertTrue(dispatched.getString("error", ""), dispatched.getBoolean("ok"));
+                assertEquals("both real directed Challenges must be registered", 2,
+                        dispatched.getInt("directedChallengeCount"));
+                assertTrue("peer state must remain empty until authenticated ACK ingress",
+                        dispatched.getBoolean("peerRowsStillEmptyBeforeAck"));
+            } else {
+                Bundle discovery = new Bundle();
+                discovery.putString("messageId", messageId);
+                discovery.putString("body", body);
+                dispatched = request(bound.messenger,
+                        E4CrossProcessSessionHarness.SEND_BROADCAST_DISCOVERY_MESSAGE, discovery);
+                assertTrue(dispatched.getString("error", ""), dispatched.getBoolean("ok"));
+                assertEquals(0, dispatched.getInt("initialTargetCount"));
+                assertTrue("production empty-recipient send did not register a fresh peer.hello challenge",
+                        dispatched.getBoolean("discoveryBroadcastTriggered"));
+            }
             ArrayList<String> challengeIds = dispatched.getStringArrayList("challengeIds");
             assertNotNull("discovery challenge IDs missing", challengeIds);
-            assertFalse("discovery did not create a new challenge", challengeIds.isEmpty());
+            assertEquals("both recipients must have outstanding challenges", 2, challengeIds.size());
 
             long deadline = android.os.SystemClock.elapsedRealtime()
                     + TimeUnit.SECONDS.toMillis(Math.max(5, timeoutSeconds));

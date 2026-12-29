@@ -53,6 +53,7 @@ final class E4CrossProcessSessionHarness {
     static final int DISCOVERY_STATUS = 16;
     static final int KILL_PROCESS = 17;
     static final int PEER_READINESS = 18;
+    static final int SEND_DIRECTED_DISCOVERY_CHALLENGES = 19;
 
     private static final int RECEIVER_PORT = 8888;
     private static final int SENDER_ACK_PORT = 8887;
@@ -155,6 +156,9 @@ final class E4CrossProcessSessionHarness {
                 break;
             case PEER_READINESS:
                 peerReadinessStatus(data, result);
+                break;
+            case SEND_DIRECTED_DISCOVERY_CHALLENGES:
+                sendDirectedDiscoveryChallenges(data, result);
                 break;
             default:
                 throw new IllegalArgumentException("Unknown E4 session command " + what);
@@ -515,6 +519,63 @@ final class E4CrossProcessSessionHarness {
         result.putLong("lastPeerDiscoveryAt", (Long) field("lastPeerDiscoveryAt"));
         result.putBoolean("peerDiscoveryInFlight",
                 ((java.util.concurrent.atomic.AtomicBoolean) field("peerDiscoveryInFlight")).get());
+    }
+
+    /**
+     * Test-only transport adapter for first discovery when the AVD cannot forward IPv4
+     * broadcasts. It invokes the production path-gated directed Challenge sender; recipients
+     * must answer through their real Listener and authenticated peer.ack ingress.
+     */
+    private void sendDirectedDiscoveryChallenges(Bundle data, Bundle result) throws Exception {
+        requireRole(true, "sender");
+        if (sessionSocket == null || sessionSocket.isClosed() || sessionContext == null
+                || !sessionContext.isCurrent()) {
+            throw new IllegalStateException("directed discovery ACK ingress is not configured");
+        }
+        ArrayList<String> peerIds = data == null ? null : data.getStringArrayList("peerIds");
+        ArrayList<String> peerIps = data == null ? null : data.getStringArrayList("peerIps");
+        if (peerIds == null || peerIps == null || peerIds.size() != 2 || peerIps.size() != 2) {
+            throw new IllegalArgumentException("exactly two peer IDs and IPs are required");
+        }
+        if (countAllPeerRows() != 0 || !verifiedChatPeersEmpty()) {
+            throw new IllegalStateException("directed first discovery requires empty peer rows/cache");
+        }
+        List<String> validated = validatePeerIds(peerIds, service.e4DeviceId());
+        // Retire only stale test-session challenges; do not create or publish peer/route state.
+        java.util.Map<?, ?> pending = (java.util.Map<?, ?>) field("pendingPeerChallenges");
+        ArrayList<String> stale = new ArrayList<>();
+        for (Object key : pending.keySet()) stale.add(String.valueOf(key));
+        for (String nonce : stale) invoke("clearPendingPeerChallenge", new Class<?>[]{String.class}, nonce);
+        Method challenge = TrackingService.class.getDeclaredMethod("sendDirectedPeerChallenge",
+                LanChatDispatchContext.class, DatagramSocket.class, String.class,
+                InetAddress.class, int.class);
+        challenge.setAccessible(true);
+        for (int i = 0; i < validated.size(); i++) {
+            InetAddress address = InetAddress.getByName(peerIps.get(i));
+            if (!(address instanceof Inet4Address) || !address.isSiteLocalAddress()) {
+                throw new IllegalArgumentException("peer address must be an IPv4 LAN address");
+            }
+            challenge.invoke(service, sessionContext, sessionSocket, validated.get(i), address, RECEIVER_PORT);
+        }
+        long deadline = SystemClock.elapsedRealtime() + 5000L;
+        ArrayList<String> challengeIds = new ArrayList<>();
+        while (SystemClock.elapsedRealtime() < deadline) {
+            challengeIds.clear();
+            java.util.Map<?, ?> expected = (java.util.Map<?, ?>) field("pendingPeerChallengeExpectedIds");
+            for (Object key : expected.keySet()) {
+                Object value = expected.get(key);
+                if (validated.contains(String.valueOf(value))) challengeIds.add(String.valueOf(key));
+            }
+            if (challengeIds.size() == validated.size()) break;
+            SystemClock.sleep(50L);
+        }
+        if (challengeIds.size() != validated.size()) {
+            throw new IllegalStateException("production directed Challenge registration incomplete: " + challengeIds.size());
+        }
+        result.putStringArrayList("challengeIds", challengeIds);
+        result.putInt("directedChallengeCount", challengeIds.size());
+        result.putBoolean("broadcastBypassedForTransportOnly", true);
+        result.putBoolean("peerRowsStillEmptyBeforeAck", countAllPeerRows() == 0);
     }
 
     private void sendBroadcastDiscoveryMessage(Bundle data, Bundle result) throws Exception {
