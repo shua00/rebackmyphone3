@@ -143,9 +143,16 @@ jobs:
         run: |
           set -euo pipefail
           export ANDROID_AVD_HOME="$RUNNER_TEMP/e2-tap-avds"
+          export ADB_VENDOR_KEYS="$RUNNER_TEMP/e2-tap-adbkey"
           ADB="$ANDROID_HOME/platform-tools/adb"
           EMULATOR="$ANDROID_HOME/emulator/emulator"
           EMULATOR_PID=""
+          mkdir -p "$ANDROID_AVD_HOME" "$HOME/.android"
+          "$ADB" keygen "$ADB_VENDOR_KEYS"
+          chmod 600 "$ADB_VENDOR_KEYS"
+          test -s "$ADB_VENDOR_KEYS" && test -s "$ADB_VENDOR_KEYS.pub"
+          "$ADB" kill-server || true
+          "$ADB" start-server
           cleanup_avd() {
             local rc=$?
             set +e
@@ -163,7 +170,24 @@ jobs:
             -global virtio-net-pci.mac=52:54:00:12:34:57 \
             > "$RUNNER_TEMP/e2-tap-emulator.log" 2>&1 &
           EMULATOR_PID=$!
-          timeout --signal=TERM --kill-after=5s 300 "$ADB" -s emulator-5554 wait-for-device
+          # Distinguish transport discovery from authorization; never let an
+          # unauthorized emulator block the whole job in wait-for-device.
+          transport_deadline=$((SECONDS + 180))
+          transport_state="missing"
+          until [[ "$transport_state" == "device" ]]; do
+            transport_state="$("$ADB" devices | awk '$1=="emulator-5554" {print $2; exit}')"
+            transport_state="${transport_state:-missing}"
+            if [[ "$transport_state" == "unauthorized" || "$transport_state" == "offline" ]]; then
+              echo "TAP AVD ADB transport state: $transport_state"
+            fi
+            if (( SECONDS >= transport_deadline )); then
+              echo "TAP AVD ADB transport timeout; final state=$transport_state"
+              "$ADB" devices -l || true
+              tail -n 160 "$RUNNER_TEMP/e2-tap-emulator.log" || true
+              exit 1
+            fi
+            sleep 2
+          done
           deadline=$((SECONDS + 300))
           until [[ "$("$ADB" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; do
             if (( SECONDS >= deadline )); then echo "AVD boot timeout"; exit 1; fi
