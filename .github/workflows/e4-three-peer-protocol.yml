@@ -1,3 +1,4 @@
+# Re-run the three-Guest protocol against the repaired lifecycle test harness.
 name: E4 Three-Guest Authenticated Discovery
 
 on:
