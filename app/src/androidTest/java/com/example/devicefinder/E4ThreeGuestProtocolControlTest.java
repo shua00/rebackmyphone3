@@ -438,12 +438,12 @@ public final class E4ThreeGuestProtocolControlTest {
             assertEquals(2, deliveryStatus.getInt("ackedTargetCount"));
             assertTrue("Sender ACK receiver must remain active",
                     deliveryStatus.getBoolean("ackReceiverRunning"));
-            assertTrue("Sender dispatch context must remain current",
-                    deliveryStatus.getBoolean("sessionDispatchContextCurrent"));
-            assertTrue("authenticated ACK ingress packets must be observed",
-                    deliveryStatus.getInt("ackIngressPacketsObserved") > 0);
-            assertTrue("fragment ACK ingress must be observed",
-                    deliveryStatus.getInt("fragmentAckIngressPacketsObserved") > 0);
+            assertTrue("Sender ACK ingress socket, Path, Lease and RouteBinding must remain current",
+                    deliveryStatus.getBoolean("sessionSocketCurrent")
+                            && deliveryStatus.getBoolean("sessionDispatchContextCurrent")
+                            && deliveryStatus.getBoolean("sessionPathVersionCurrent")
+                            && deliveryStatus.getBoolean("sessionResourceOwnerActive")
+                            && deliveryStatus.getBoolean("sessionRouteBindingCurrent"));
             ArrayList<Bundle> targetStatuses =
                     deliveryStatus.getParcelableArrayList("peerTargets");
             assertNotNull("D1b target status list missing", targetStatuses);

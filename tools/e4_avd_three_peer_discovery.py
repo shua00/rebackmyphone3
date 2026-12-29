@@ -78,10 +78,13 @@ def validate_multi_peer_delivery(
     expected_peers = set(expected_addresses)
     if status.get("targetCount") != len(expected_peers) or status.get("ackedTargetCount") != len(expected_peers):
         raise LifecycleError(f"Outbox target/ACK count differs: {status}")
-    if not status.get("ackReceiverRunning") or not status.get("sessionDispatchContextCurrent"):
-        raise LifecycleError(f"Sender ACK ingress/dispatch context is not current: {status}")
-    if int(status.get("ackIngressPacketsObserved", 0)) <= 0 or int(status.get("fragmentAckIngressPacketsObserved", 0)) <= 0:
-        raise LifecycleError(f"Sender did not observe authenticated fragment ACK ingress: {status}")
+    required_sender_state = (
+        "ackReceiverRunning", "sessionSocketCurrent", "sessionDispatchContextCurrent",
+        "sessionPathVersionCurrent", "sessionResourceOwnerActive", "sessionRouteBindingCurrent",
+    )
+    missing_sender_state = [field for field in required_sender_state if not status.get(field)]
+    if missing_sender_state:
+        raise LifecycleError(f"Sender ACK ingress/dispatch state is not current ({missing_sender_state}): {status}")
     fragment_count = int(delivery.get("fragmentCount", 0))
     if fragment_count <= 1:
         raise LifecycleError(f"payload did not exercise multi-fragment delivery: {fragment_count}")

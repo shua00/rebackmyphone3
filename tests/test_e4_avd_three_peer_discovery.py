@@ -58,8 +58,9 @@ class E4ThreePeerDiscoveryTests(unittest.TestCase):
             "fragmentCount": 3,
             "finalStatus": {
                 "targetCount": 2, "ackedTargetCount": 2,
-                "ackReceiverRunning": True, "sessionDispatchContextCurrent": True,
-                "ackIngressPacketsObserved": 2, "fragmentAckIngressPacketsObserved": 6,
+                "ackReceiverRunning": True, "sessionSocketCurrent": True,
+                "sessionDispatchContextCurrent": True, "sessionPathVersionCurrent": True,
+                "sessionResourceOwnerActive": True, "sessionRouteBindingCurrent": True,
                 "peerTargets": [
                     {"peerId": peer, "acked": True, "fragmentAckBitmap": "111",
                      "routeBindingCurrent": True, "routeEndpoint": f"/{ip}:8888",
@@ -78,8 +79,9 @@ class E4ThreePeerDiscoveryTests(unittest.TestCase):
             "allTargetsAcked": True, "fragmentCount": 2,
             "finalStatus": {
                 "targetCount": 2, "ackedTargetCount": 2,
-                "ackReceiverRunning": True, "sessionDispatchContextCurrent": True,
-                "ackIngressPacketsObserved": 2, "fragmentAckIngressPacketsObserved": 4,
+                "ackReceiverRunning": True, "sessionSocketCurrent": True,
+                "sessionDispatchContextCurrent": True, "sessionPathVersionCurrent": True,
+                "sessionResourceOwnerActive": True, "sessionRouteBindingCurrent": True,
                 "peerTargets": [
                     {"peerId": peer, "acked": True, "fragmentAckBitmap": bitmap,
                      "routeBindingCurrent": True, "routeEndpoint": f"/{ip}:8888",

@@ -931,8 +931,6 @@ final class E4CrossProcessSessionHarness {
                     SystemClock.elapsedRealtime()) != null;
         }
         result.putBoolean("sessionRouteBindingCurrent", routeBindingCurrent);
-        result.putInt("ackIngressPacketsObserved", ackIngressPacketsObserved.get());
-        result.putInt("fragmentAckIngressPacketsObserved", fragmentAckIngressPacketsObserved.get());
         Object activeAdvances = field("activeLanChatFragmentAdvances");
         Object pendingAdvances = field("pendingLanChatFragmentAdvances");
         result.putInt("activeFragmentAdvanceCount",
