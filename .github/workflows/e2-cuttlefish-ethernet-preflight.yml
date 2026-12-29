@@ -82,7 +82,7 @@ jobs:
           export HOME="$CF_HOME"
           export PATH="/usr/lib/cuttlefish-common/bin:$PATH"
           create_rc=0
-          "$CVD" create --group_name=df-ethernet-preflight \
+          "$CVD" create \
             --config_file="$RUNNER_TEMP/cuttlefish-config.json" \
             --ethernet=true --gpu_mode=guest_swiftshader \
             --enable_sandbox=false --report_anonymous_usage_stats=n \
