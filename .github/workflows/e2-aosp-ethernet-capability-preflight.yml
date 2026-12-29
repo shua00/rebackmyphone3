@@ -121,32 +121,36 @@ jobs:
             "$ADB" -s emulator-5562 shell getprop ro.build.version.release
             "$ADB" -s emulator-5562 shell getprop ro.build.version.sdk
             "$ADB" -s emulator-5562 shell getprop ro.product.device
-            echo "=== interfaces and addresses ==="
-            "$ADB" -s emulator-5562 shell ip -o link show
-            "$ADB" -s emulator-5562 shell ip -o -4 addr show
-            echo "=== routes ==="
-            "$ADB" -s emulator-5562 shell ip route show table all
+            echo "=== interfaces and MAC addresses (sysfs) ==="
+            "$ADB" -s emulator-5562 shell 'for d in /sys/class/net/*; do echo "iface=$(basename "$d") mac=$(cat "$d/address" 2>/dev/null)"; done' || true
+            echo "=== ip link (best effort) ==="
+            "$ADB" -s emulator-5562 shell ip -o link show 2>&1 || true
+            "$ADB" -s emulator-5562 shell ip -o -4 addr show 2>&1 || true
+            echo "=== routes (best effort) ==="
+            "$ADB" -s emulator-5562 shell ip route show table all 2>&1 || true
             echo "=== Ethernet service ==="
-            "$ADB" -s emulator-5562 shell dumpsys ethernet
+            "$ADB" -s emulator-5562 shell dumpsys ethernet 2>&1 || true
             echo "=== registered services ==="
-            "$ADB" -s emulator-5562 shell service list | grep -i ethernet || true
+            "$ADB" -s emulator-5562 shell service list 2>&1 | grep -i ethernet || true
             echo "=== Ethernet feature ==="
-            "$ADB" -s emulator-5562 shell pm list features | grep -i ethernet || true
+            "$ADB" -s emulator-5562 shell pm list features 2>&1 | grep -i ethernet || true
             echo "=== Connectivity NetworkAgents ==="
-            "$ADB" -s emulator-5562 shell dumpsys connectivity | grep -E 'NetworkAgentInfo|Transports:|InterfaceName:' || true
+            "$ADB" -s emulator-5562 shell dumpsys connectivity 2>&1 | grep -E 'NetworkAgentInfo|Transports:|InterfaceName:' || true
+            echo "=== Ethernet-related logcat ==="
+            "$ADB" -s emulator-5562 shell logcat -d -b all 2>&1 | grep -iE 'EthernetService|EthernetTracker|EthernetNetworkFactory|ethprobe|52:54:00:31:00:01' | tail -n 100 || true
             echo "=== expected NIC ==="
             echo "mac=52:54:00:31:00:01 iface=$NIC_IFACE"
             if [[ -n "$NIC_IFACE" ]]; then
-              "$ADB" -s emulator-5562 shell cat "/sys/class/net/$NIC_IFACE/address"
-              "$ADB" -s emulator-5562 shell ip -4 -o addr show dev "$NIC_IFACE"
+              "$ADB" -s emulator-5562 shell cat "/sys/class/net/$NIC_IFACE/address" 2>&1 || true
+              "$ADB" -s emulator-5562 shell ip -4 -o addr show dev "$NIC_IFACE" 2>&1 || true
             fi
             echo "=== emulator log ==="
             tail -n 250 "$RUNNER_TEMP/e2-aosp31-emulator.log"
           } > "$RUNNER_TEMP/e2-aosp31-ethernet-evidence.txt" 2>&1
           cat "$RUNNER_TEMP/e2-aosp31-ethernet-evidence.txt"
           test -n "$NIC_IFACE" || { echo "Configured QEMU NIC MAC not visible in Guest"; exit 1; }
-          "$ADB" -s emulator-5562 shell dumpsys ethernet | grep -qiE 'Ethernet|Interface|Network' || {
-            echo "Ethernet service dump has no usable service output"; exit 1; }
+          "$ADB" -s emulator-5562 shell dumpsys ethernet 2>&1 | grep -qiE 'EthernetService|EthernetTracker|EthernetNetworkFactory|InterfaceState' || {
+            echo "Android Ethernet service is absent or not reporting a service state"; exit 1; }
           grep 'NetworkAgentInfo{' "$RUNNER_TEMP/e2-aosp31-ethernet-evidence.txt" | grep "InterfaceName: $NIC_IFACE" | grep -q 'Transports: ETHERNET' || {
             echo "No Android ETHERNET Network registered for $NIC_IFACE"; exit 1; }
           echo "AOSP_API31_ETHERNET_PREFLIGHT=PASS iface=$NIC_IFACE"
