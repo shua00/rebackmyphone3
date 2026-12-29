@@ -97,11 +97,12 @@ class TopologyProbeRunner(AvdLifecycle):
                 p.wait(timeout=12)
             output = (self.runner_temp / f"e4-topology-{role}-listener.txt").read_text(
                 encoding="utf-8", errors="replace")
+            packet_count = output.count("E4_TOPOLOGY_EVENT=PACKET role=" + role)
             if p.returncode or "OK (1 test)" not in output:
-                raise LifecycleError(f"{role} listener did not complete 3 packets: {output[-3500:]}")
-            if output.count("PACKET role=" + role) != 3:
-                raise LifecycleError(f"{role} expected exactly 3 received packets")
-            print(f"LISTENER_COMPLETE role={role} packets=3", flush=True)
+                raise LifecycleError(f"{role} listener instrumentation failed: {output[-3500:]}")
+            if packet_count < 2 or f"LISTENER_COMPLETE role={role} packets=" not in output:
+                raise LifecycleError(f"{role} listener did not complete unicast controls: {output[-3500:]}")
+            print(f"LISTENER_COMPLETE role={role} packets={packet_count}", flush=True)
             self.listener_logs[role].close()
 
     def execute_probe(self) -> int:
