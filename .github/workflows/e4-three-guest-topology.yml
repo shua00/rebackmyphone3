@@ -1,0 +1,102 @@
+name: E4 Three-Guest UDP Topology Diagnostic
+
+on:
+  push:
+    branches:
+      - integration/device-finder-mainline
+    paths:
+      - "tools/e4_avd_three_guest_topology_probe.py"
+      - "app/src/androidTest/java/com/example/devicefinder/E4ThreeGuestUdpTopologyProbeTest.java"
+      - ".github/workflows/e4-three-guest-topology.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  topology-probe:
+    name: Isolated three-Guest UDP unicast and broadcast topology
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout Integration
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.4
+      - name: Validate host runner and role plan
+        run: |
+          set -euo pipefail
+          python3 -m py_compile tools/e4_avd_three_guest_topology_probe.py
+          python3 tools/e4_avd_role_plan.py --plan tools/e4_avd_three_role_roles.json --scenario three_role_lifecycle --format json
+          python3 -m unittest discover -s tests -p 'test_e4_avd_*.py' -v
+      - name: Enable KVM group permissions
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install headless Emulator host libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpulse0 libasound2 libnss3 libglu1-mesa libglib2.0-0 libx11-6 libxcb1 libxcomposite1 libxcursor1 libxdamage1 libxext6 libxfixes3 libxi6 libxrandr2 libxrender1 libxtst6 libxkbcommon0
+      - name: Install Emulator and API 30 image
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platform-tools" "platforms;android-30" "emulator" "system-images;android-30;google_apis;x86_64"
+          "$ANDROID_HOME/emulator/emulator" -version
+      - name: Build Debug app and instrumentation APKs
+        run: gradle --no-daemon assembleDebug assembleDebugAndroidTest --stacktrace
+      - name: Run isolated three-Guest topology probe
+        timeout-minutes: 45
+        env:
+          ANDROID_AVD_HOME: ${{ runner.temp }}/e4-topology-avds
+        run: |
+          set -euo pipefail
+          python3 tools/e4_avd_three_guest_topology_probe.py \
+            --plan tools/e4_avd_three_role_roles.json \
+            --scenario three_role_lifecycle \
+            --apk app/build/outputs/apk/debug/app-debug.apk \
+            --test-apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+      - name: Publish topology summary
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/e4-three-guest-topology.json" ]]; then
+            python3 - "$RUNNER_TEMP/e4-three-guest-topology.json" <<'PY'
+          import json,sys
+          d=json.load(open(sys.argv[1],encoding="utf-8"))
+          print("## Three-Guest UDP topology")
+          print(f"- Status: **{d['status']}**")
+          print(f"- Guest IPs: { {k:v.get('wlan0_ipv4') for k,v in d.get('guest_observations',{}).items()} }")
+          print(f"- Cleanup: **{d.get('cleanup_ok')}**")
+          if d.get("error"): print(f"- Error: {d['error']}")
+          PY
+          else
+            echo "Topology summary missing; inspect runner output."
+          fi >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload raw topology evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e4-three-guest-udp-topology
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/e4-topology-*.txt
+            ${{ runner.temp }}/e4-topology-*.log
+            ${{ runner.temp }}/e4-three-guest-topology.json
+            ${{ runner.temp }}/e4-observer-*-emulator.log
+            ${{ runner.temp }}/e4-observer-*-diagnostics.txt
+            ${{ runner.temp }}/e4-observer-*-instrumentation.txt
+            ${{ runner.temp }}/e4-observer-cleanup.json
