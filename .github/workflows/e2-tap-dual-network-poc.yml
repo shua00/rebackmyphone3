@@ -192,6 +192,9 @@ jobs:
               timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell ip -o -4 addr show 2>&1 || true
               timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell ip route show table all 2>&1 || true
               timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell dumpsys connectivity 2>&1 | grep -E 'NetworkAgentInfo|Transports:|InterfaceName:' | head -n 100 || true
+              timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell dumpsys ethernet 2>&1 || true
+              timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell pm list features 2>&1 | grep -i ethernet || true
+              timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell service list 2>&1 | grep -i ethernet || true
               echo "=== adb server process ==="
               pgrep -af 'adb.*server|/adb' || true
               echo "=== emulator/qemu processes ==="
@@ -269,18 +272,14 @@ jobs:
           TAP_IP=""
           WIFI_IP=""
           TAP_MAC=""
-            if [[ -n "$DHCP_ACK_LINE" ]]; then
-              DHCP_ACK_IP="$(awk '{print $(NF-1)}' <<< "$DHCP_ACK_LINE")"
-              TAP_MAC="$(awk '{print $NF}' <<< "$DHCP_ACK_LINE")"
-            else
-              DHCP_ACK_IP=""
-              TAP_MAC=""
-            fi
+          DHCP_ACK_IP=""
+          DHCP_ACK_LINE=""
+          : > "$RUNNER_TEMP/e2-guest-ip.txt"
           while (( SECONDS < deadline )); do
             timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell ip -o -4 addr show > "$RUNNER_TEMP/e2-guest-ip.txt" 2>&1 || true
             TAP_IP="$(awk '$2 == "eth1" {split($4,a,"/"); if (a[1] ~ /^192[.]168[.]77[.]/) {print a[1]; exit}}' "$RUNNER_TEMP/e2-guest-ip.txt" | tr -d '\r')"
             WIFI_IP="$(awk '$2 == "wlan0" {split($4,a,"/"); print a[1]; exit}' "$RUNNER_TEMP/e2-guest-ip.txt" | tr -d '\r')"
-            DHCP_ACK_LINE="$(grep -E 'DHCPACK\\(vethdfe2n\\).*52:54:00:12:34:57' "$RUNNER_TEMP/e2-dnsmasq.log" | tail -n 1 || true)"
+            DHCP_ACK_LINE="$(grep -F 'DHCPACK(vethdfe2n)' "$RUNNER_TEMP/e2-dnsmasq.log" | grep -F '52:54:00:12:34:57' | tail -n 1 || true)"
             if [[ -n "$DHCP_ACK_LINE" ]]; then
               DHCP_ACK_IP="$(awk '{print $(NF-1)}' <<< "$DHCP_ACK_LINE")"
               TAP_MAC="$(awk '{print $NF}' <<< "$DHCP_ACK_LINE")"
@@ -288,14 +287,13 @@ jobs:
               DHCP_ACK_IP=""
               TAP_MAC=""
             fi
-            TAP_MAC="$(awk '{print $NF}' <<< "$DHCP_ACK_LINE")"
             if [[ -n "$TAP_IP" && -n "$WIFI_IP" && "$TAP_IP" == "$DHCP_ACK_IP" && -n "$TAP_MAC" ]]; then break; fi
             sleep 3
           done
           if [[ -z "$TAP_IP" || -z "$WIFI_IP" || "$TAP_IP" != "$DHCP_ACK_IP" || -z "$TAP_MAC" ]]; then
             echo "Dual-NIC address acquisition failed: eth1=$TAP_IP wifi=$WIFI_IP dhcp=$DHCP_ACK_IP mac=$TAP_MAC"
             devices_output="$(timeout --signal=TERM --kill-after=2s 8 "$ADB" devices -l 2>&1 || true)"
-            transport_state="$(printf '%s\\n' "$devices_output" | awk '$1=="emulator-5554" {print $2; exit}')"
+            transport_state="$(printf '%s\n' "$devices_output" | awk '$1=="emulator-5554" {print $2; exit}')"
             transport_state="${transport_state:-missing}"
             capture_transport_failure
             exit 1
