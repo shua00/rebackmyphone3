@@ -228,7 +228,7 @@ public final class E4ThreeGuestProtocolControlTest {
                     + " local=" + configured.getString("localAddress")
                     + " listenerPort=" + configured.getInt("listenerPort"));
             assertTrue("host did not request recipient Listener shutdown",
-                    stop.await(8, TimeUnit.MINUTES));
+                    stop.await(4, TimeUnit.MINUTES));
             Bundle stopped = request(bound.messenger,
                     E4CrossProcessSessionHarness.STOP_SESSION, null);
             assertTrue(stopped.getString("error", ""), stopped.getBoolean("ok"));

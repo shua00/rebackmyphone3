@@ -160,6 +160,10 @@ class ThreePeerDiscoveryRunner(AvdLifecycle):
                         self.adb, "-s", item["adb_serial"], "shell", "am", "force-stop",
                         self.package_name,
                     ], 12, check=False)
+                    self._run([
+                        self.adb, "-s", item["adb_serial"], "shell", "am", "force-stop",
+                        self.package_name + ".test",
+                    ], 12, check=False)
                     process.wait(timeout=12)
                 log_path = self.runner_temp / f"e4-three-peer-{role}-server.txt"
                 output = log_path.read_text(encoding="utf-8", errors="replace")
