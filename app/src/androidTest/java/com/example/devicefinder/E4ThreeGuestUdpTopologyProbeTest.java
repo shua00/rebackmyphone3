@@ -7,6 +7,7 @@ import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.SystemClock;
+import android.os.Bundle;
 import android.util.Log;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -87,7 +88,7 @@ public final class E4ThreeGuestUdpTopologyProbeTest {
             String ready = "LISTENER_READY role=" + role + " local=" + socket.getLocalSocketAddress()
                     + " network=" + path.network + " expectedSender=" + expectedSender;
             Log.i(TAG, ready);
-            System.out.println(ready);
+            emitStatus(ready);
             for (int i = 0; i < 3; i++) {
                 byte[] buf = new byte[512];
                 DatagramPacket packet = new DatagramPacket(buf, buf.length);
@@ -98,7 +99,7 @@ public final class E4ThreeGuestUdpTopologyProbeTest {
                 String received = "PACKET role=" + role + " payload=" + payload + " source="
                         + source + ":" + packet.getPort() + " local=" + ownIp;
                 Log.i(TAG, received);
-                System.out.println(received);
+                emitStatus(received);
                 assertTrue("unknown probe payload", payload.startsWith("E4TOPO|"));
                 byte[] reply = ("E4ECHO|" + payload).getBytes(StandardCharsets.UTF_8);
                 socket.send(new DatagramPacket(reply, reply.length, packet.getAddress(), packet.getPort()));
@@ -123,8 +124,10 @@ public final class E4ThreeGuestUdpTopologyProbeTest {
         sendBroadcast(path, ownIp, nonce, outcomes);
         for (String outcome : outcomes) Log.i(TAG, "RESULT " + outcome);
         assertEquals("all four unicast controls and directed broadcast must echo", 5, outcomes.size());
-        Log.i(TAG, "PROBE_COMPLETE local=" + ownIp + " broadcast="
-                + path.broadcast.getHostAddress() + " outcomes=" + outcomes);
+        String complete = "PROBE_COMPLETE local=" + ownIp + " broadcast="
+                + path.broadcast.getHostAddress() + " outcomes=" + outcomes;
+        Log.i(TAG, complete);
+        emitStatus(complete);
     }
 
     private static void sendOne(Network network, String ownIp, String peerIp,
@@ -175,6 +178,12 @@ public final class E4ThreeGuestUdpTopologyProbeTest {
             }
             assertTrue("no recipient echoed directed broadcast", echoes > 0);
         }
+    }
+
+    private static void emitStatus(String message) {
+        Bundle status = new Bundle();
+        status.putString("E4_TOPOLOGY_EVENT", message);
+        InstrumentationRegistry.getInstrumentation().sendStatus(0, status);
     }
 
     private static android.os.Bundle args() {
