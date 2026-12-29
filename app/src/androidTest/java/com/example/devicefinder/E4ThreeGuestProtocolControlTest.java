@@ -188,6 +188,203 @@ public final class E4ThreeGuestProtocolControlTest {
         return json;
     }
 
+
+    private static final String STOP_ACTION = "com.example.devicefinder.E4_THREE_PEER_STOP";
+
+    /** Keep a real recipient Listener/Service process alive while the sender discovers peers. */
+    @Test public void holdReceiverRoleForThreePeerDiscovery() throws Exception {
+        Bundle args = InstrumentationRegistry.getArguments();
+        String role = args.getString("e4Role", "");
+        assertNotEquals("only recipient roles may hold a Listener", "sender", role);
+        String peerIp = args.getString("e4PeerIp", "");
+        assertFalse("e4PeerIp is required", peerIp.isEmpty());
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Intent serviceIntent = new Intent(context, serviceClass(role));
+        assertNotNull(context.startService(serviceIntent));
+        BoundService bound = bind(context, serviceIntent);
+        CountDownLatch stop = new CountDownLatch(1);
+        android.content.BroadcastReceiver receiver = new android.content.BroadcastReceiver() {
+            @Override public void onReceive(Context ignored, Intent intent) {
+                stop.countDown();
+            }
+        };
+        android.content.IntentFilter filter = new android.content.IntentFilter(STOP_ACTION);
+        boolean registered = false;
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                context.registerReceiver(receiver, filter);
+            }
+            registered = true;
+            Bundle config = new Bundle();
+            config.putString("e4PeerIp", peerIp);
+            config.putBoolean("skipRouteBinding", true);
+            Bundle configured = request(bound.messenger,
+                    E4CrossProcessSessionHarness.CONFIGURE_RECEIVER, config);
+            assertTrue(configured.getString("error", ""), configured.getBoolean("ok"));
+            System.out.println("E4_PROTOCOL_SERVER_READY role=" + role
+                    + " pid=" + configured.getInt("pid")
+                    + " local=" + configured.getString("localAddress")
+                    + " listenerPort=" + configured.getInt("listenerPort"));
+            assertTrue("host did not request recipient Listener shutdown",
+                    stop.await(8, TimeUnit.MINUTES));
+            Bundle stopped = request(bound.messenger,
+                    E4CrossProcessSessionHarness.STOP_SESSION, null);
+            assertTrue(stopped.getString("error", ""), stopped.getBoolean("ok"));
+            System.out.println("E4_PROTOCOL_SERVER_STOPPED role=" + role
+                    + " pid=" + stopped.getInt("pid"));
+        } finally {
+            if (registered) context.unregisterReceiver(receiver);
+            context.unbindService(bound.connection);
+        }
+    }
+
+    /** One uninterrupted Sender instrumentation process owns ACK ingress for the whole test. */
+    @Test public void runSenderDiscoveryScenario() throws Exception {
+        Bundle args = InstrumentationRegistry.getArguments();
+        assertEquals("sender role required", "sender", args.getString("e4Role", ""));
+        String receiverIp = args.getString("e4PeerIp", "");
+        String observerIp = args.getString("e4ExpectedObserverIp", "");
+        String messageId = args.getString("e4MessageId", "");
+        String body = args.getString("e4Body", "");
+        int timeoutSeconds = args.getInt("e4TimeoutSeconds", 45);
+        assertFalse("e4PeerIp is required", receiverIp.isEmpty());
+        assertFalse("observer IP is required", observerIp.isEmpty());
+        assertFalse("messageId is required", messageId.isEmpty());
+        assertFalse("body is required", body.isEmpty());
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Intent serviceIntent = new Intent(context, E4LocalProcessService.class);
+        assertNotNull(context.startService(serviceIntent));
+        BoundService bound = bind(context, serviceIntent);
+        JSONObject resultJson = new JSONObject();
+        try {
+            Bundle configure = new Bundle();
+            configure.putString("e4PeerIp", receiverIp);
+            configure.putBoolean("skipRouteBinding", true);
+            Bundle configured = request(bound.messenger,
+                    E4CrossProcessSessionHarness.CONFIGURE_SENDER, configure);
+            assertTrue(configured.getString("error", ""), configured.getBoolean("ok"));
+
+            ArrayList<String> peerIds = new ArrayList<>();
+            peerIds.add("e4_receiver");
+            peerIds.add("e4_observer");
+            Bundle readinessRequest = new Bundle();
+            readinessRequest.putStringArrayList("peerIds", peerIds);
+            Bundle initial = request(bound.messenger,
+                    E4CrossProcessSessionHarness.PEER_READINESS, readinessRequest);
+            assertTrue(initial.getString("error", ""), initial.getBoolean("ok"));
+            assertTrue("Sender ACK ingress must remain current in this instrumentation session",
+                    initial.getBoolean("senderAckIngressCurrent"));
+            assertEmptyReadiness(initial, peerIds);
+
+            Bundle discovery = new Bundle();
+            discovery.putString("messageId", messageId);
+            discovery.putString("body", body);
+            Bundle dispatched = request(bound.messenger,
+                    E4CrossProcessSessionHarness.SEND_BROADCAST_DISCOVERY_MESSAGE, discovery);
+            assertTrue(dispatched.getString("error", ""), dispatched.getBoolean("ok"));
+            assertEquals(0, dispatched.getInt("initialTargetCount"));
+
+            long deadline = android.os.SystemClock.elapsedRealtime()
+                    + TimeUnit.SECONDS.toMillis(Math.max(5, timeoutSeconds));
+            Bundle latest = null;
+            while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                latest = request(bound.messenger,
+                        E4CrossProcessSessionHarness.PEER_READINESS, readinessRequest);
+                assertTrue(latest.getString("error", ""), latest.getBoolean("ok"));
+                if (latest.getBoolean("allPeersReady")
+                        && latest.getInt("readyPeerCount") == peerIds.size()) break;
+                Thread.sleep(500L);
+            }
+            assertNotNull(latest);
+            assertTrue("Sender ACK ingress became stale during first discovery",
+                    latest.getBoolean("senderAckIngressCurrent"));
+            assertTrue("both recipients must publish current authenticated route bindings",
+                    latest.getBoolean("allPeersReady"));
+            assertAuthenticatedRoutes(latest, receiverIp, observerIp);
+
+            Bundle statusRequest = new Bundle();
+            statusRequest.putString("messageId", messageId);
+            statusRequest.putStringArrayList("peerIds", peerIds);
+            Bundle discoveryStatus = request(bound.messenger,
+                    E4CrossProcessSessionHarness.DISCOVERY_STATUS, statusRequest);
+            assertTrue(discoveryStatus.getString("error", ""), discoveryStatus.getBoolean("ok"));
+
+            resultJson.put("ok", true);
+            resultJson.put("role", "sender");
+            resultJson.put("action", "run_discovery");
+            resultJson.put("messageId", messageId);
+            resultJson.put("senderPid", android.os.Process.myPid());
+            resultJson.put("senderAckIngressCurrent", latest.getBoolean("senderAckIngressCurrent"));
+            resultJson.put("initialReadiness", bundleToJson(initial));
+            resultJson.put("finalReadiness", bundleToJson(latest));
+            resultJson.put("discoveryStatus", bundleToJson(discoveryStatus));
+        } finally {
+            try {
+                Bundle stopped = request(bound.messenger,
+                        E4CrossProcessSessionHarness.STOP_SESSION, null);
+                assertTrue(stopped.getString("error", ""), stopped.getBoolean("ok"));
+                resultJson.put("senderSessionStopped", true);
+            } catch (Exception stopFailure) {
+                resultJson.put("senderSessionStopped", false);
+                resultJson.put("senderStopError", stopFailure.toString());
+            }
+            context.unbindService(bound.connection);
+        }
+        Bundle status = new Bundle();
+        status.putString("E4_PROTOCOL_RESULT", resultJson.toString());
+        InstrumentationRegistry.getInstrumentation().sendStatus(0, status);
+        System.out.println("E4_PROTOCOL_RESULT=" + resultJson);
+    }
+
+    private static void assertEmptyReadiness(Bundle response, ArrayList<String> expected) {
+        ArrayList<Bundle> items = response.getParcelableArrayList("peerReadiness");
+        assertNotNull("initial peerReadiness missing", items);
+        assertEquals(expected.size(), items.size());
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (Bundle item : items) {
+            String peerId = item.getString("peerId", "");
+            assertTrue("unexpected/duplicate initial peer " + peerId,
+                    expected.contains(peerId) && seen.add(peerId));
+            assertEquals("peer row must be empty before discovery: " + peerId,
+                    0, item.getInt("peerRowCount"));
+            assertFalse("route binding must not be preseeded: " + peerId,
+                    item.getBoolean("routeBindingCurrent"));
+            assertFalse("peer must not be ready before discovery: " + peerId,
+                    item.getBoolean("ready"));
+        }
+        assertEquals(new java.util.HashSet<>(expected), seen);
+    }
+
+    private static void assertAuthenticatedRoutes(Bundle response,
+                                                   String receiverIp, String observerIp) {
+        ArrayList<Bundle> items = response.getParcelableArrayList("peerReadiness");
+        assertNotNull("final peerReadiness missing", items);
+        assertEquals(2, items.size());
+        java.util.Map<String, String> expected = new java.util.HashMap<>();
+        expected.put("e4_receiver", receiverIp);
+        expected.put("e4_observer", observerIp);
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (Bundle item : items) {
+            String peerId = item.getString("peerId", "");
+            assertTrue("unexpected/duplicate authenticated peer " + peerId,
+                    expected.containsKey(peerId) && seen.add(peerId));
+            assertTrue("peer row missing for " + peerId, item.getInt("peerRowCount") > 0);
+            assertTrue("current RouteBinding missing for " + peerId,
+                    item.getBoolean("routeBindingCurrent"));
+            assertTrue("ready flag missing for " + peerId, item.getBoolean("ready"));
+            String endpoint = item.getString("endpoint", "");
+            if (endpoint.startsWith("/")) endpoint = endpoint.substring(1);
+            assertEquals(expected.get(peerId) + ":8888", endpoint);
+            assertFalse("Path fingerprint missing for " + peerId,
+                    item.getString("pathFingerprint", "").isEmpty());
+            assertTrue("Listener generation missing for " + peerId,
+                    item.getLong("listenerGeneration") > 0L);
+        }
+        assertEquals(expected.keySet(), seen);
+    }
+
     private static final class BoundService {
         final ServiceConnection connection;
         final Messenger messenger;

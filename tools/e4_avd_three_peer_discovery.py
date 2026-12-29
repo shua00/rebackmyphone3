@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run real first-discovery and authenticated Peer×Path binding checks on three AVD Guests."""
 from __future__ import annotations
-import argparse, json, os, re, sys, time, uuid
+import argparse, json, os, re, subprocess, sys, time, uuid
 from pathlib import Path
 from typing import Any
 try:
@@ -14,6 +14,7 @@ except ModuleNotFoundError:
 PEER_IDS = ("e4_receiver", "e4_observer")
 CONTROL_TEST = "com.example.devicefinder.E4ThreeGuestProtocolControlTest"
 RUNNER = "com.example.devicefinder.test/androidx.test.runner.AndroidJUnitRunner"
+STOP_ACTION = "com.example.devicefinder.E4_THREE_PEER_STOP"
 
 def parse_protocol_result(role: str, output: str) -> dict[str, Any]:
     matches = re.findall(r"E4_PROTOCOL_RESULT=(\{[^\r\n]*\})", output)
@@ -25,8 +26,6 @@ def parse_protocol_result(role: str, output: str) -> dict[str, Any]:
         raise LifecycleError(f"{role} returned malformed protocol JSON: {exc}") from exc
     if result.get("role") != role or not result.get("ok"):
         raise LifecycleError(f"{role} action failed: {result}")
-    if result.get("action") == "stop" and not result.get("stopped"):
-        raise LifecycleError(f"{role} session did not stop cleanly: {result}")
     return result
 
 def validate_empty_peer_readiness(result: dict[str, Any],
@@ -74,31 +73,106 @@ class ThreePeerDiscoveryRunner(AvdLifecycle):
     def __init__(self, *args: Any, protocol_timeout: float = 45.0, **kwargs: Any):
         super().__init__(*args, **kwargs)
         self.protocol_timeout = protocol_timeout
+        self.server_processes: dict[str, subprocess.Popen] = {}
+        self.server_logs: dict[str, Any] = {}
         self.protocol_results: dict[str, Any] = {}
-        self.sessions_configured: list[str] = []
         self.message_id = "e4-three-peer-" + uuid.uuid4().hex
-        self.body = "E4 three-Guest authenticated discovery " + uuid.uuid4().hex[:12]
+        self.body = "E4_3PEER_DISCOVERY_" + uuid.uuid4().hex[:16]
 
-    def run_action(self, role: str, action: str, **arguments: str) -> dict[str, Any]:
+    def _instrument_argv(self, role: str, method: str, **arguments: str) -> list[str]:
         item = self.plan["roles"][role]
-        argv = [
-            self.adb, "-s", item["adb_serial"], "shell", "am", "instrument", "-w",
-            "-e", "class", CONTROL_TEST, "-e", "e4Role", role,
-            "-e", "e4Action", action,
-        ]
+        argv = [self.adb, "-s", item["adb_serial"], "shell", "am", "instrument", "-w",
+                "-e", "class", CONTROL_TEST + "#" + method, "-e", "e4Role", role]
         for key, value in arguments.items():
             argv.extend(["-e", key, value])
         argv.append(RUNNER)
-        result = self._run(argv, 100, check=False)
-        (self.runner_temp / f"e4-three-peer-{role}-{action}.txt").write_text(
-            result.stdout, encoding="utf-8")
+        return [str(x) for x in argv]
+
+    def start_recipient_server(self, role: str, sender_ip: str) -> None:
+        item = self.plan["roles"][role]
+        path = self.runner_temp / f"e4-three-peer-{role}-server.txt"
+        log = path.open("w", encoding="utf-8", buffering=1)
+        self.server_logs[role] = log
+        process = subprocess.Popen(
+            self._instrument_argv(role, "holdReceiverRoleForThreePeerDiscovery",
+                                  e4PeerIp=sender_ip),
+            stdout=log, stderr=subprocess.STDOUT,
+        )
+        self.server_processes[role] = process
+        deadline = time.monotonic() + 90.0
+        marker = f"E4_PROTOCOL_SERVER_READY role={role}"
+        while time.monotonic() < deadline:
+            if marker in path.read_text(encoding="utf-8", errors="replace"):
+                print(f"E4_PROTOCOL_SERVER_READY role={role}", flush=True)
+                return
+            if process.poll() is not None:
+                raise LifecycleError(
+                    f"{role} instrumentation exited before Listener readiness: "
+                    f"{path.read_text(encoding='utf-8', errors='replace')[-4000:]}")
+            time.sleep(0.25)
+        raise LifecycleError(
+            f"{role} Listener readiness timed out: "
+            f"{path.read_text(encoding='utf-8', errors='replace')[-4000:]}")
+
+    def run_sender_scenario(self, receiver_ip: str, observer_ip: str) -> dict[str, Any]:
+        argv = self._instrument_argv(
+            "sender", "runSenderDiscoveryScenario",
+            e4PeerIp=receiver_ip,
+            e4ExpectedObserverIp=observer_ip,
+            e4MessageId=self.message_id,
+            e4Body=self.body,
+            e4TimeoutSeconds=str(int(self.protocol_timeout)),
+        )
+        result = self._run(argv, int(self.protocol_timeout) + 180, check=False)
+        path = self.runner_temp / "e4-three-peer-sender-scenario.txt"
+        path.write_text(result.stdout, encoding="utf-8")
         if result.returncode != 0 or "OK (1 test)" not in result.stdout:
             raise LifecycleError(
-                f"{role}/{action} instrumentation failed rc={result.returncode}: {result.stdout[-5000:]}")
-        parsed = parse_protocol_result(role, result.stdout)
-        self.protocol_results[f"{role}:{action}"] = parsed
-        print(f"E4_PROTOCOL_ACTION role={role} action={action} ok=true", flush=True)
+                f"sender discovery instrumentation failed rc={result.returncode}: "
+                f"{result.stdout[-7000:]}")
+        parsed = parse_protocol_result("sender", result.stdout)
+        if not parsed.get("senderAckIngressCurrent") or not parsed.get("senderSessionStopped"):
+            raise LifecycleError(f"sender ACK ingress/session lifecycle failed: {parsed}")
+        initial = parsed.get("initialReadiness", {})
+        final = parsed.get("finalReadiness", {})
+        validate_empty_peer_readiness(initial)
+        routes = validate_authenticated_peer_readiness(
+            final, {"e4_receiver": receiver_ip, "e4_observer": observer_ip})
+        self.protocol_results["sender_scenario"] = parsed
+        self.protocol_results["authenticated_routes"] = routes
         return parsed
+
+    def stop_recipient_servers(self) -> None:
+        for role in reversed(("receiver", "observer")):
+            process = self.server_processes.get(role)
+            if process is None:
+                continue
+            item = self.plan["roles"][role]
+            try:
+                self._run([
+                    self.adb, "-s", item["adb_serial"], "shell", "am", "broadcast",
+                    "-a", STOP_ACTION, "-p", self.package_name, "--receiver-registered-only",
+                ], 15, check=False)
+                try:
+                    process.wait(timeout=25)
+                except subprocess.TimeoutExpired:
+                    self._run([
+                        self.adb, "-s", item["adb_serial"], "shell", "am", "force-stop",
+                        self.package_name,
+                    ], 12, check=False)
+                    process.wait(timeout=12)
+                log_path = self.runner_temp / f"e4-three-peer-{role}-server.txt"
+                output = log_path.read_text(encoding="utf-8", errors="replace")
+                if process.returncode != 0 or "OK (1 test)" not in output:
+                    raise LifecycleError(
+                        f"{role} persistent Listener session did not stop cleanly: {output[-4000:]}")
+                print(f"E4_PROTOCOL_SERVER_STOPPED role={role}", flush=True)
+            except Exception as exc:
+                raise LifecycleError(f"{role} server cleanup failed: {exc}") from exc
+            finally:
+                log = self.server_logs.get(role)
+                if log:
+                    log.close()
 
     def execute(self) -> int:
         exit_status, error_text = 0, ""
@@ -113,45 +187,21 @@ class ThreePeerDiscoveryRunner(AvdLifecycle):
             sender_ip = self.observations["sender"]["wlan0_ipv4"]
             receiver_ip = self.observations["receiver"]["wlan0_ipv4"]
             observer_ip = self.observations["observer"]["wlan0_ipv4"]
-            self.run_action("sender", "configure", e4PeerIp=receiver_ip)
-            self.sessions_configured.append("sender")
-            self.run_action("receiver", "configure", e4PeerIp=sender_ip)
-            self.sessions_configured.append("receiver")
-            self.run_action("observer", "configure", e4PeerIp=sender_ip)
-            self.sessions_configured.append("observer")
-            before = self.run_action("sender", "peer_readiness", e4PeerIds=",".join(PEER_IDS))
-            validate_empty_peer_readiness(before)
-            self.run_action("sender", "discovery", e4MessageId=self.message_id, e4Body=self.body)
-            deadline = time.monotonic() + self.protocol_timeout
-            latest = {}
-            while time.monotonic() < deadline:
-                latest = self.run_action(
-                    "sender", "discovery_status",
-                    e4MessageId=self.message_id, e4PeerIds=",".join(PEER_IDS))
-                try:
-                    routes = validate_authenticated_peer_readiness(
-                        latest, {"e4_receiver": receiver_ip, "e4_observer": observer_ip})
-                    self.protocol_results["authenticated_routes"] = routes
-                    break
-                except LifecycleError:
-                    time.sleep(0.75)
-            else:
-                raise LifecycleError(
-                    "timed out waiting for both independently authenticated Peer×Path bindings; "
-                    f"last_status={latest}")
+            self.start_recipient_server("receiver", sender_ip)
+            self.start_recipient_server("observer", sender_ip)
+            self.run_sender_scenario(receiver_ip, observer_ip)
             print("E4_THREE_PEER_DISCOVERY=passed "
-                  f"message_id={self.message_id} peers={','.join(sorted(routes))}", flush=True)
+                  f"message_id={self.message_id} peers={','.join(PEER_IDS)}", flush=True)
         except Exception as exc:
             exit_status = 1
             error_text = f"{type(exc).__name__}: {exc}"
             print(f"E4_THREE_PEER_DISCOVERY=failed error={error_text}", file=sys.stderr, flush=True)
         finally:
-            for role in reversed(self.sessions_configured):
-                try:
-                    self.run_action(role, "stop")
-                except Exception as exc:
-                    exit_status = 1
-                    error_text = (error_text + "; " if error_text else "") + f"{role} stop: {exc}"
+            try:
+                self.stop_recipient_servers()
+            except Exception as exc:
+                exit_status = 1
+                error_text = (error_text + "; " if error_text else "") + str(exc)
             for role, item in self.plan["roles"].items():
                 try:
                     self.capture_diagnostics(role, item)
@@ -164,8 +214,9 @@ class ThreePeerDiscoveryRunner(AvdLifecycle):
             summary = {
                 "status": "passed" if exit_status == 0 else "failed",
                 "protocol_assertions": {
-                    "initial_peer_state_empty": "passed" if "sender:peer_readiness" in self.protocol_results else "not_run",
+                    "initial_peer_state_empty": "passed" if "sender_scenario" in self.protocol_results else "not_run",
                     "two_independent_authenticated_routes": "passed" if "authenticated_routes" in self.protocol_results else "failed_or_not_run",
+                    "sender_ack_ingress_continuity": "passed" if self.protocol_results.get("sender_scenario", {}).get("senderAckIngressCurrent") else "failed_or_not_run",
                 },
                 "message_id": self.message_id,
                 "guest_observations": self.observations,
