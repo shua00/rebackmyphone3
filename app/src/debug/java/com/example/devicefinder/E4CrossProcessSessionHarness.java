@@ -153,10 +153,6 @@ final class E4CrossProcessSessionHarness {
             case PEER_READINESS:
                 peerReadinessStatus(data, result);
                 break;
-            case STOP_SESSION:
-                close();
-                result.putBoolean("stopped", true);
-                break;
             default:
                 throw new IllegalArgumentException("Unknown E4 session command " + what);
         }
