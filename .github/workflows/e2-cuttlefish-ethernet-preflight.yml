@@ -82,10 +82,10 @@ jobs:
           export HOME="$CF_HOME"
           export PATH="/usr/lib/cuttlefish-common/bin:$PATH"
           create_rc=0
-          "$CVD" create \
-            --config_file="$RUNNER_TEMP/cuttlefish-config.json" \
+          sg cvdnetwork -c "HOME='$CF_HOME' PATH='/usr/lib/cuttlefish-common/bin:$PATH' '$CVD' create \
+            --config_file='$RUNNER_TEMP/cuttlefish-config.json' \
             --ethernet=true --gpu_mode=guest_swiftshader \
-            --enable_sandbox=false --report_anonymous_usage_stats=n \
+            --enable_sandbox=false --report_anonymous_usage_stats=n" \
             > "$RUNNER_TEMP/cuttlefish-evidence/create.log" 2>&1 || create_rc=$?
           cat "$RUNNER_TEMP/cuttlefish-evidence/create.log"
           if [[ "$create_rc" -ne 0 ]]; then
@@ -157,8 +157,7 @@ jobs:
           set +e
           mkdir -p "$RUNNER_TEMP/cuttlefish-evidence"
           "$ANDROID_HOME/platform-tools/adb" devices -l > "$RUNNER_TEMP/cuttlefish-evidence/adb-state.txt" 2>&1
-          HOME="$RUNNER_TEMP/cuttlefish" PATH="/usr/lib/cuttlefish-common/bin:$PATH" \
-            /usr/lib/cuttlefish-common/bin/cvd reset -y \
+          sg cvdnetwork -c "HOME='$RUNNER_TEMP/cuttlefish' PATH='/usr/lib/cuttlefish-common/bin:$PATH' /usr/lib/cuttlefish-common/bin/cvd reset -y" \
             > "$RUNNER_TEMP/cuttlefish-evidence/cvd-reset.log" 2>&1 || true
 
       - name: Upload Cuttlefish Ethernet preflight evidence
