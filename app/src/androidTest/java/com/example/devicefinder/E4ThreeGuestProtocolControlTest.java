@@ -326,7 +326,7 @@ public final class E4ThreeGuestProtocolControlTest {
                         E4CrossProcessSessionHarness.STOP_SESSION, null);
                 assertTrue(stopped.getString("error", ""), stopped.getBoolean("ok"));
                 resultJson.put("senderSessionStopped", true);
-            } catch (Exception stopFailure) {
+            } catch (Throwable stopFailure) {
                 resultJson.put("senderSessionStopped", false);
                 resultJson.put("senderStopError", stopFailure.toString());
             }
