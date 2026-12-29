@@ -193,7 +193,6 @@ public final class E4DualAvdUdpTopologySmokeTest {
 
     private static void runReceiver(String nonce, String ownIp, String expectedPeerIp) throws Exception {
         String expected = "E4-AVD-UDP-SMOKE:" + nonce;
-        String done = "E4-AVD-UDP-DONE:" + nonce;
         assertTrue("e4OwnIp is required for receiver role", !ownIp.isEmpty());
         assertTrue("e4ExpectedPeerIp is required for receiver role", !expectedPeerIp.isEmpty());
         try (DatagramSocket socket = new DatagramSocket(null)) {
@@ -211,10 +210,6 @@ public final class E4DualAvdUdpTopologySmokeTest {
                         incoming.getLength(), StandardCharsets.UTF_8);
                 assertEquals("packet must arrive from the sender wlan0 address", expectedPeerIp,
                         incoming.getAddress().getHostAddress());
-                if (done.equals(payload)) {
-                    Log.i(TAG, "RECEIVER_DONE nonce=" + nonce);
-                    break;
-                }
                 assertEquals("receiver got unexpected UDP payload", expected, payload);
                 byte[] response = ("E4-AVD-UDP-ECHO:" + nonce).getBytes(StandardCharsets.UTF_8);
                 DatagramPacket outgoing = new DatagramPacket(response, response.length,
@@ -223,6 +218,7 @@ public final class E4DualAvdUdpTopologySmokeTest {
                 Log.i(TAG, "RECEIVED_AND_ECHOED nonce=" + nonce
                         + " sender=" + incoming.getAddress().getHostAddress()
                         + " senderPort=" + incoming.getPort());
+                return;
             }
         }
     }
@@ -230,7 +226,6 @@ public final class E4DualAvdUdpTopologySmokeTest {
     private static void runSender(String receiverIp, String senderIp, String nonce) throws Exception {
         InetAddress receiver = InetAddress.getByName(receiverIp);
         byte[] payload = ("E4-AVD-UDP-SMOKE:" + nonce).getBytes(StandardCharsets.UTF_8);
-        byte[] done = ("E4-AVD-UDP-DONE:" + nonce).getBytes(StandardCharsets.UTF_8);
         assertTrue("e4OwnIp is required for sender role", !senderIp.isEmpty());
         try (DatagramSocket socket = new DatagramSocket(null)) {
             Network wifi = requireWifiNetwork(senderIp, receiverIp);
@@ -255,6 +250,8 @@ public final class E4DualAvdUdpTopologySmokeTest {
                             "E4-AVD-UDP-ECHO:" + nonce, actual);
                     assertEquals("UDP echo must come from the receiver guest IP",
                             receiver.getHostAddress(), response.getAddress().getHostAddress());
+                    assertEquals("UDP echo must come from the receiver listener port",
+                            RECEIVER_PORT, response.getPort());
                     echoReceived = true;
                 } catch (SocketTimeoutException retry) {
                     Log.i(TAG, "UDP_PROBE_RETRY nonce=" + nonce + " attempt=" + attempts);
@@ -264,7 +261,6 @@ public final class E4DualAvdUdpTopologySmokeTest {
                     echoReceived);
             assertEquals("sender socket must use its wlan0 address", senderIp,
                     socket.getLocalAddress().getHostAddress());
-            socket.send(new DatagramPacket(done, done.length, receiver, RECEIVER_PORT));
             Log.i(TAG, "SENDER_ECHO_OK nonce=" + nonce
                     + " attempts=" + attempts
                     + " sender=" + socket.getLocalAddress().getHostAddress()
