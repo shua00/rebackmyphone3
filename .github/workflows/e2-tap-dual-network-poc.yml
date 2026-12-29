@@ -182,6 +182,11 @@ jobs:
               "$ADB" devices -l 2>&1 || true
               echo "=== adb server status (if supported) ==="
               "$ADB" server-status 2>&1 || true
+              echo "=== guest boot/network snapshot (best effort) ==="
+              timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell getprop sys.boot_completed 2>&1 || true
+              timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell ip -o -4 addr show 2>&1 || true
+              timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell ip route show table all 2>&1 || true
+              timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell dumpsys connectivity 2>&1 | grep -E 'NetworkAgentInfo|Transports:|InterfaceName:' | head -n 100 || true
               echo "=== adb server process ==="
               pgrep -af 'adb.*server|/adb' || true
               echo "=== emulator/qemu processes ==="
@@ -231,18 +236,35 @@ jobs:
             fi
             sleep 2
           done
-          deadline=$((SECONDS + 300))
-          until [[ "$("$ADB" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; do
-            if (( SECONDS >= deadline )); then echo "AVD boot timeout"; exit 1; fi
+          boot_deadline=$((SECONDS + 300))
+          boot_completed=""
+          last_boot_state=""
+          until [[ "$boot_completed" == "1" ]]; do
+            # A transport can briefly drop after first reaching "device".
+            # Keep boot probing bounded without allowing set -e to skip evidence.
+            boot_output="$(timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell getprop sys.boot_completed 2>&1 || true)"
+            boot_completed="$(printf '%s\\n' "$boot_output" | tr -d '\\r' | tail -n 1)"
+            current_state="$("$ADB" devices 2>&1 | awk '$1=="emulator-5554" {print $2; exit}' || true)"
+            current_state="${current_state:-missing}"
+            if [[ "$current_state" != "$last_boot_state" ]]; then
+              echo "TAP AVD boot transport state: $last_boot_state -> $current_state; boot_completed=$boot_completed"
+              last_boot_state="$current_state"
+            fi
+            if (( SECONDS >= boot_deadline )); then
+              transport_state="$current_state"
+              echo "AVD boot timeout; transport=$transport_state; getprop_output=$boot_output"
+              capture_transport_failure
+              exit 1
+            fi
             sleep 2
           done
-          "$ADB" -s emulator-5554 shell svc wifi enable
+          timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell svc wifi enable || true
           deadline=$((SECONDS + 180))
           TAP_IP=""
           WIFI_IP=""
           TAP_MAC=""
           while (( SECONDS < deadline )); do
-            "$ADB" -s emulator-5554 shell ip -o -4 addr show > "$RUNNER_TEMP/e2-guest-ip.txt" 2>&1 || true
+            "$ADB" -s emulator-5554 shell ip -o -4 addr show || true > "$RUNNER_TEMP/e2-guest-ip.txt" 2>&1 || true
             TAP_IP="$(awk '$2 != "wlan0" && $2 != "lo" {split($4,a,"/"); if (a[1] ~ /^192[.]168[.]77[.]/) {print a[1]; exit}}' "$RUNNER_TEMP/e2-guest-ip.txt" | tr -d '\r')"
             WIFI_IP="$(awk '$2 == "wlan0" {split($4,a,"/"); print a[1]; exit}' "$RUNNER_TEMP/e2-guest-ip.txt" | tr -d '\r')"
             TAP_MAC="$("$ADB" -s emulator-5554 shell ip -o link show dev eth0 2>/dev/null | sed -nE 's/.*link\/ether ([0-9a-f:]+).*/\1/p' | tr -d '\r')"
@@ -255,15 +277,15 @@ jobs:
             echo "=== Guest IPv4 ==="
             "$ADB" -s emulator-5554 shell ip -o -4 addr show
             echo "=== Guest eth0 MAC ==="
-            "$ADB" -s emulator-5554 shell ip -o link show dev eth0
+            "$ADB" -s emulator-5554 shell ip -o link show dev eth0 || true
             echo "=== Guest routes ==="
-            "$ADB" -s emulator-5554 shell ip route show table all
+            "$ADB" -s emulator-5554 shell ip route show table all || true
             echo "=== Guest rules ==="
-            "$ADB" -s emulator-5554 shell ip rule show
+            "$ADB" -s emulator-5554 shell ip rule show || true
             echo "=== Android connectivity ==="
-            "$ADB" -s emulator-5554 shell dumpsys connectivity
+            "$ADB" -s emulator-5554 shell dumpsys connectivity || true
             echo "=== Android wifi ==="
-            "$ADB" -s emulator-5554 shell dumpsys wifi
+            "$ADB" -s emulator-5554 shell dumpsys wifi || true
             echo "=== Emulator log ==="
             tail -n 250 "$RUNNER_TEMP/e2-tap-emulator.log"
             echo "=== DHCP log ==="
