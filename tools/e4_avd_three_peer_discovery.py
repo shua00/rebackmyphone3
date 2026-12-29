@@ -69,6 +69,58 @@ def validate_authenticated_peer_readiness(
         raise LifecycleError(f"not all peers reached authenticated route readiness: {result}")
     return validated
 
+def validate_multi_peer_delivery(
+    delivery: dict[str, Any], expected_addresses: dict[str, str], message_id: str,
+) -> None:
+    if not isinstance(delivery, dict) or not delivery.get("allTargetsAcked"):
+        raise LifecycleError(f"multi-peer long-message delivery did not complete: {delivery}")
+    status = delivery.get("finalStatus", {})
+    expected_peers = set(expected_addresses)
+    if status.get("targetCount") != len(expected_peers) or status.get("ackedTargetCount") != len(expected_peers):
+        raise LifecycleError(f"Outbox target/ACK count differs: {status}")
+    if not status.get("ackReceiverRunning") or not status.get("sessionDispatchContextCurrent"):
+        raise LifecycleError(f"Sender ACK ingress/dispatch context is not current: {status}")
+    if int(status.get("ackIngressPacketsObserved", 0)) <= 0 or int(status.get("fragmentAckIngressPacketsObserved", 0)) <= 0:
+        raise LifecycleError(f"Sender did not observe authenticated fragment ACK ingress: {status}")
+    fragment_count = int(delivery.get("fragmentCount", 0))
+    if fragment_count <= 1:
+        raise LifecycleError(f"payload did not exercise multi-fragment delivery: {fragment_count}")
+    targets = status.get("peerTargets")
+    if not isinstance(targets, list):
+        raise LifecycleError("sender status has no per-peer target evidence")
+    by_id = {item.get("peerId"): item for item in targets if isinstance(item, dict)}
+    if set(by_id) != expected_peers:
+        raise LifecycleError(f"Outbox target peer set differs: {sorted(by_id)}")
+    for peer_id, expected_ip in expected_addresses.items():
+        item = by_id[peer_id]
+        bitmap = item.get("fragmentAckBitmap", "")
+        if not item.get("acked") or bitmap != "1" * fragment_count:
+            raise LifecycleError(f"{peer_id} did not durably ACK every fragment: {item}")
+        if not item.get("routeBindingCurrent") or item.get("routeEndpoint", "").lstrip("/") != expected_ip + ":8888":
+            raise LifecycleError(f"{peer_id} route binding changed before delivery completion: {item}")
+        if int(item.get("attemptCount", 0)) <= 0:
+            raise LifecycleError(f"{peer_id} has no production dispatch attempt: {item}")
+    logs = status.get("senderRecentLogs", "")
+    if "E4_DIAG fragment dispatch message=" + message_id not in logs:
+        raise LifecycleError("production dispatchLanChatTargetPacket fragment evidence missing")
+    for peer_id in expected_peers:
+        if "peer=" + peer_id not in logs:
+            raise LifecycleError(f"production fragment dispatch evidence missing for {peer_id}")
+
+
+def validate_recipient_inbox(
+    result: dict[str, Any], role: str, expected_body: str,
+) -> None:
+    if result.get("role") != role or not result.get("inboxPresent"):
+        raise LifecycleError(f"{role} did not commit the received message to Inbox: {result}")
+    if result.get("inboxBody") != expected_body or result.get("partialFragmentCount") != 0:
+        raise LifecycleError(f"{role} Inbox content/fragment completion differs: {result}")
+    for field in ("receiverSocketCurrent", "receiverDispatchContextCurrent",
+                  "receiverPathVersionCurrent", "receiverResourceOwnerActive"):
+        if not result.get(field):
+            raise LifecycleError(f"{role} Listener lifecycle lost {field}: {result}")
+
+
 class ThreePeerDiscoveryRunner(AvdLifecycle):
     def __init__(self, *args: Any, protocol_timeout: float = 45.0, **kwargs: Any):
         super().__init__(*args, **kwargs)
@@ -77,7 +129,8 @@ class ThreePeerDiscoveryRunner(AvdLifecycle):
         self.server_logs: dict[str, Any] = {}
         self.protocol_results: dict[str, Any] = {}
         self.message_id = "e4-three-peer-" + uuid.uuid4().hex
-        self.body = "E4_3PEER_DISCOVERY_" + uuid.uuid4().hex[:16]
+        # Deterministic ASCII payload large enough to require multiple Chat fragments.
+        self.body = "E4THREEPEERMULTI" + uuid.uuid4().hex + ("0123456789abcdef" * 160)
 
     def _instrument_argv(self, role: str, method: str, **arguments: str) -> list[str]:
         item = self.plan["roles"][role]
@@ -95,7 +148,9 @@ class ThreePeerDiscoveryRunner(AvdLifecycle):
         self.server_logs[role] = log
         process = subprocess.Popen(
             self._instrument_argv(role, "holdReceiverRoleForThreePeerDiscovery",
-                                  e4PeerIp=sender_ip),
+                                  e4PeerIp=sender_ip,
+                                  e4MessageId=self.message_id,
+                                  e4Body=self.body),
             stdout=log, stderr=subprocess.STDOUT,
         )
         self.server_processes[role] = process
@@ -140,10 +195,13 @@ class ThreePeerDiscoveryRunner(AvdLifecycle):
         initial = parsed.get("initialReadiness", {})
         final = parsed.get("finalReadiness", {})
         validate_empty_peer_readiness(initial)
-        routes = validate_authenticated_peer_readiness(
-            final, {"e4_receiver": receiver_ip, "e4_observer": observer_ip})
+        expected_addresses = {"e4_receiver": receiver_ip, "e4_observer": observer_ip}
+        routes = validate_authenticated_peer_readiness(final, expected_addresses)
+        delivery = parsed.get("multiPeerDelivery")
+        validate_multi_peer_delivery(delivery, expected_addresses, self.message_id)
         self.protocol_results["sender_scenario"] = parsed
         self.protocol_results["authenticated_routes"] = routes
+        self.protocol_results["multi_peer_delivery"] = delivery
         return parsed
 
     def stop_recipient_servers(self) -> None:
@@ -174,6 +232,16 @@ class ThreePeerDiscoveryRunner(AvdLifecycle):
                 if process.returncode != 0 or "OK (1 test)" not in output:
                     raise LifecycleError(
                         f"{role} persistent Listener session did not stop cleanly: {output[-4000:]}")
+                result_lines = [
+                    line.split("E4_PROTOCOL_SERVER_RESULT=", 1)[1]
+                    for line in output.splitlines()
+                    if "E4_PROTOCOL_SERVER_RESULT=" in line
+                ]
+                if not result_lines:
+                    raise LifecycleError(f"{role} produced no multi-peer Inbox verification result")
+                recipient_result = json.loads(result_lines[-1])
+                validate_recipient_inbox(recipient_result, role, self.body)
+                self.protocol_results.setdefault("recipient_inbox", {})[role] = recipient_result
                 print(f"E4_PROTOCOL_SERVER_STOPPED role={role}", flush=True)
             except Exception as exc:
                 raise LifecycleError(f"{role} server cleanup failed: {exc}") from exc
@@ -198,7 +266,7 @@ class ThreePeerDiscoveryRunner(AvdLifecycle):
             self.start_recipient_server("receiver", sender_ip)
             self.start_recipient_server("observer", sender_ip)
             self.run_sender_scenario(receiver_ip, observer_ip)
-            print("E4_THREE_PEER_DISCOVERY=passed "
+            print("E4_THREE_PEER_SENDER_STAGE=completed "
                   f"message_id={self.message_id} peers={','.join(PEER_IDS)}", flush=True)
         except Exception as exc:
             exit_status = 1
@@ -225,6 +293,8 @@ class ThreePeerDiscoveryRunner(AvdLifecycle):
                     "initial_peer_state_empty": "passed" if "sender_scenario" in self.protocol_results else "not_run",
                     "two_independent_authenticated_routes": "passed" if "authenticated_routes" in self.protocol_results else "failed_or_not_run",
                     "sender_ack_ingress_continuity": "passed" if self.protocol_results.get("sender_scenario", {}).get("senderAckIngressCurrent") else "failed_or_not_run",
+                    "two_peer_long_message_fragment_ack": "passed" if "multi_peer_delivery" in self.protocol_results else "failed_or_not_run",
+                    "both_recipient_inboxes_committed": "passed" if set(self.protocol_results.get("recipient_inbox", {})) == {"receiver", "observer"} else "failed_or_not_run",
                 },
                 "message_id": self.message_id,
                 "guest_observations": self.observations,
@@ -236,6 +306,8 @@ class ThreePeerDiscoveryRunner(AvdLifecycle):
             (self.runner_temp / "e4-three-peer-discovery.json").write_text(
                 json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
             self.write_cleanup_summary(cleanup_ok)
+        print("E4_THREE_PEER_PROTOCOL=" + ("passed" if exit_status == 0 else "failed"),
+              flush=True)
         return exit_status
 
 def main(argv: list[str] | None = None) -> int:

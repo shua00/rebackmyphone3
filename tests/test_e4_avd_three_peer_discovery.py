@@ -2,6 +2,7 @@ import unittest
 from tools.e4_avd_three_peer_discovery import (
     LifecycleError, parse_protocol_result,
     validate_authenticated_peer_readiness, validate_empty_peer_readiness,
+    validate_multi_peer_delivery, validate_recipient_inbox,
 )
 
 class E4ThreePeerDiscoveryTests(unittest.TestCase):
@@ -49,6 +50,63 @@ class E4ThreePeerDiscoveryTests(unittest.TestCase):
         with self.assertRaises(LifecycleError):
             validate_authenticated_peer_readiness(
                 result,{"e4_receiver":"10.0.2.17","e4_observer":"10.0.2.16"})
+
+    def test_multi_peer_delivery_requires_full_fragment_ack_and_production_dispatch(self):
+        peers = {"e4_receiver": "10.0.2.17", "e4_observer": "10.0.2.16"}
+        delivery = {
+            "allTargetsAcked": True,
+            "fragmentCount": 3,
+            "finalStatus": {
+                "targetCount": 2, "ackedTargetCount": 2,
+                "ackReceiverRunning": True, "sessionDispatchContextCurrent": True,
+                "ackIngressPacketsObserved": 2, "fragmentAckIngressPacketsObserved": 6,
+                "peerTargets": [
+                    {"peerId": peer, "acked": True, "fragmentAckBitmap": "111",
+                     "routeBindingCurrent": True, "routeEndpoint": f"/{ip}:8888",
+                     "attemptCount": 3}
+                    for peer, ip in peers.items()
+                ],
+                "senderRecentLogs": "E4_DIAG fragment dispatch message=msg peer=e4_receiver "
+                                    "E4_DIAG fragment dispatch message=msg peer=e4_observer",
+            },
+        }
+        validate_multi_peer_delivery(delivery, peers, "msg")
+
+    def test_multi_peer_delivery_rejects_missing_fragment_ack(self):
+        peers = {"e4_receiver": "10.0.2.17", "e4_observer": "10.0.2.16"}
+        delivery = {
+            "allTargetsAcked": True, "fragmentCount": 2,
+            "finalStatus": {
+                "targetCount": 2, "ackedTargetCount": 2,
+                "ackReceiverRunning": True, "sessionDispatchContextCurrent": True,
+                "ackIngressPacketsObserved": 2, "fragmentAckIngressPacketsObserved": 4,
+                "peerTargets": [
+                    {"peerId": peer, "acked": True, "fragmentAckBitmap": bitmap,
+                     "routeBindingCurrent": True, "routeEndpoint": f"/{ip}:8888",
+                     "attemptCount": 2}
+                    for peer, ip, bitmap in [
+                        ("e4_receiver", "10.0.2.17", "11"),
+                        ("e4_observer", "10.0.2.16", "10"),
+                    ]
+                ],
+                "senderRecentLogs": "E4_DIAG fragment dispatch message=msg peer=e4_receiver "
+                                    "E4_DIAG fragment dispatch message=msg peer=e4_observer",
+            },
+        }
+        with self.assertRaisesRegex(LifecycleError, "durably ACK every fragment"):
+            validate_multi_peer_delivery(delivery, peers, "msg")
+
+    def test_recipient_inbox_requires_exact_body_and_live_listener_lease(self):
+        result = {
+            "role": "receiver", "inboxPresent": True, "inboxBody": "payload",
+            "partialFragmentCount": 0, "receiverSocketCurrent": True,
+            "receiverDispatchContextCurrent": True, "receiverPathVersionCurrent": True,
+            "receiverResourceOwnerActive": True,
+        }
+        validate_recipient_inbox(result, "receiver", "payload")
+        result["receiverPathVersionCurrent"] = False
+        with self.assertRaisesRegex(LifecycleError, "receiverPathVersionCurrent"):
+            validate_recipient_inbox(result, "receiver", "payload")
 
 if __name__ == "__main__":
     unittest.main()

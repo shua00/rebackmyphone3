@@ -235,6 +235,34 @@ public final class E4ThreeGuestProtocolControlTest {
                     + " listenerPort=" + configured.getInt("listenerPort"));
             assertTrue("host did not request recipient Listener shutdown",
                     stop.await(4, TimeUnit.MINUTES));
+            String deliveryMessageId = args.getString("e4MessageId", "");
+            String expectedDeliveryBody = args.getString("e4Body", "");
+            if (!deliveryMessageId.isEmpty() && !expectedDeliveryBody.isEmpty()) {
+                Bundle deliveryRequest = new Bundle();
+                deliveryRequest.putString("messageId", deliveryMessageId);
+                Bundle deliveryStatus = request(bound.messenger,
+                        E4CrossProcessSessionHarness.RECEIVER_STATUS, deliveryRequest);
+                assertTrue(deliveryStatus.getString("error", ""), deliveryStatus.getBoolean("ok"));
+                assertTrue(role + " did not commit the multi-peer message to Inbox",
+                        deliveryStatus.getBoolean("inboxPresent"));
+                assertEquals(role + " Inbox body differs from the sender payload",
+                        expectedDeliveryBody, deliveryStatus.getString("inboxBody", ""));
+                assertEquals(role + " retained partial fragments after Inbox commit",
+                        0, deliveryStatus.getInt("partialFragmentCount"));
+                assertTrue(role + " Listener socket/Lease must remain current through delivery",
+                        deliveryStatus.getBoolean("receiverSocketCurrent")
+                                && deliveryStatus.getBoolean("receiverDispatchContextCurrent")
+                                && deliveryStatus.getBoolean("receiverPathVersionCurrent")
+                                && deliveryStatus.getBoolean("receiverResourceOwnerActive"));
+                JSONObject deliveryJson = bundleToJson(deliveryStatus);
+                deliveryJson.put("ok", true);
+                deliveryJson.put("role", role);
+                deliveryJson.put("action", "verify_multi_peer_inbox");
+                Bundle deliveryResult = new Bundle();
+                deliveryResult.putString("E4_PROTOCOL_SERVER_RESULT", deliveryJson.toString());
+                InstrumentationRegistry.getInstrumentation().sendStatus(0, deliveryResult);
+                System.out.println("E4_PROTOCOL_SERVER_RESULT=" + deliveryJson);
+            }
             Bundle stopped = request(bound.messenger,
                     E4CrossProcessSessionHarness.STOP_SESSION, null);
             assertTrue(stopped.getString("error", ""), stopped.getBoolean("ok"));
@@ -366,13 +394,107 @@ public final class E4ThreeGuestProtocolControlTest {
                     latest.getBoolean("allPeersReady"));
             assertAuthenticatedRoutes(latest, receiverIp, observerIp);
 
+            // D1b: freeze the two ACK-authenticated peers into one durable Outbox target
+            // snapshot, then use the real sendLocalUdpMessage -> dispatchLanChatTargetPacket path.
+            Bundle multiSend = new Bundle();
+            multiSend.putString("messageId", messageId);
+            multiSend.putString("body", body);
+            multiSend.putStringArrayList("peerIds", peerIds);
+            Bundle queued = request(bound.messenger,
+                    E4CrossProcessSessionHarness.SEND_LONG_MESSAGE, multiSend);
+            assertTrue(queued.getString("error", ""), queued.getBoolean("ok"));
+            assertEquals("D1b must freeze exactly two authenticated targets",
+                    2, queued.getInt("targetCount"));
+            ArrayList<String> queuedPeerIds = queued.getStringArrayList("targetPeerIds");
+            assertNotNull("D1b target peer snapshot missing", queuedPeerIds);
+            assertEquals(new java.util.HashSet<>(peerIds),
+                    new java.util.HashSet<>(queuedPeerIds));
+            int fragmentCount = queued.getInt("fragmentCount");
+            assertTrue("D1b payload must exercise fragmented Chat delivery", fragmentCount > 1);
+
+            Bundle statusRequest = new Bundle();
+            statusRequest.putString("messageId", messageId);
+            statusRequest.putStringArrayList("peerIds", peerIds);
+            long deliveryDeadline = android.os.SystemClock.elapsedRealtime()
+                    + TimeUnit.SECONDS.toMillis(Math.max(30, timeoutSeconds));
+            Bundle deliveryStatus = null;
+            while (android.os.SystemClock.elapsedRealtime() < deliveryDeadline) {
+                deliveryStatus = request(bound.messenger,
+                        E4CrossProcessSessionHarness.SENDER_STATUS, statusRequest);
+                assertTrue(deliveryStatus.getString("error", ""), deliveryStatus.getBoolean("ok"));
+                String ackFailure = deliveryStatus.getString("ackReceiverFailure", "");
+                assertTrue("Sender ACK ingress failed during D1b: " + ackFailure
+                                + " logs=" + deliveryStatus.getString("senderRecentLogs", ""),
+                        ackFailure.isEmpty());
+                if (deliveryStatus.getBoolean("allTargetsAcked")
+                        && deliveryStatus.getInt("ackedTargetCount") == peerIds.size()) break;
+                Thread.sleep(150L);
+            }
+            assertNotNull(deliveryStatus);
+            assertTrue("both D1b Outbox targets must be ACKed; status="
+                            + bundleToJson(deliveryStatus),
+                    deliveryStatus.getBoolean("allTargetsAcked"));
+            assertEquals(2, deliveryStatus.getInt("targetCount"));
+            assertEquals(2, deliveryStatus.getInt("ackedTargetCount"));
+            assertTrue("Sender ACK receiver must remain active",
+                    deliveryStatus.getBoolean("ackReceiverRunning"));
+            assertTrue("Sender dispatch context must remain current",
+                    deliveryStatus.getBoolean("sessionDispatchContextCurrent"));
+            assertTrue("authenticated ACK ingress packets must be observed",
+                    deliveryStatus.getInt("ackIngressPacketsObserved") > 0);
+            assertTrue("fragment ACK ingress must be observed",
+                    deliveryStatus.getInt("fragmentAckIngressPacketsObserved") > 0);
+            ArrayList<Bundle> targetStatuses =
+                    deliveryStatus.getParcelableArrayList("peerTargets");
+            assertNotNull("D1b target status list missing", targetStatuses);
+            assertEquals(2, targetStatuses.size());
+            java.util.Map<String, String> expectedEndpoints = new java.util.HashMap<>();
+            expectedEndpoints.put("e4_receiver", receiverIp + ":8888");
+            expectedEndpoints.put("e4_observer", observerIp + ":8888");
+            java.util.HashSet<String> ackedPeers = new java.util.HashSet<>();
+            for (Bundle target : targetStatuses) {
+                String peerId = target.getString("peerId", "");
+                assertTrue("unexpected or duplicate D1b target " + peerId,
+                        expectedEndpoints.containsKey(peerId) && ackedPeers.add(peerId));
+                assertTrue("target did not reach durable ACKED state: " + peerId,
+                        target.getBoolean("acked"));
+                String bitmap = target.getString("fragmentAckBitmap", "");
+                assertEquals("fragment ACK bitmap length differs for " + peerId,
+                        fragmentCount, bitmap.length());
+                assertFalse("fragment ACK bitmap incomplete for " + peerId,
+                        bitmap.contains("0"));
+                assertTrue("target RouteBinding changed before completion: " + peerId,
+                        target.getBoolean("routeBindingCurrent"));
+                String endpoint = target.getString("routeEndpoint", "");
+                if (endpoint.startsWith("/")) endpoint = endpoint.substring(1);
+                assertEquals(expectedEndpoints.get(peerId), endpoint);
+                assertTrue("no production dispatch attempt for " + peerId,
+                        target.getInt("attemptCount") > 0);
+            }
+            assertEquals(new java.util.HashSet<>(peerIds), ackedPeers);
+            String senderLogs = deliveryStatus.getString("senderRecentLogs", "");
+            assertTrue("production dispatchLanChatTargetPacket fragment evidence missing",
+                    senderLogs.contains("E4_DIAG fragment dispatch message=" + messageId));
+            assertTrue("production fragment dispatch did not cover Receiver and Observer",
+                    senderLogs.contains("peer=e4_receiver") && senderLogs.contains("peer=e4_observer"));
+
+            JSONObject multiPeerDelivery = new JSONObject();
+            multiPeerDelivery.put("queued", bundleToJson(queued));
+            multiPeerDelivery.put("finalStatus", bundleToJson(deliveryStatus));
+            multiPeerDelivery.put("allTargetsAcked", deliveryStatus.getBoolean("allTargetsAcked"));
+            multiPeerDelivery.put("fragmentCount", fragmentCount);
+            multiPeerDelivery.put("productionDispatchEvidence",
+                    "E4_DIAG fragment dispatch entries for both authenticated peers");
+
             resultJson.put("ok", true);
             resultJson.put("role", "sender");
-            resultJson.put("action", "run_discovery");
+            resultJson.put("action", "run_discovery_and_multi_peer_delivery");
             resultJson.put("messageId", messageId);
             resultJson.put("discoveryTrigger", bundleToJson(dispatched));
+            resultJson.put("multiPeerDelivery", multiPeerDelivery);
             resultJson.put("senderPid", android.os.Process.myPid());
-            resultJson.put("senderAckIngressCurrent", latest.getBoolean("senderAckIngressCurrent"));
+            resultJson.put("senderAckIngressCurrent",
+                    deliveryStatus.getBoolean("sessionDispatchContextCurrent"));
             resultJson.put("initialReadiness", bundleToJson(initial));
             resultJson.put("finalReadiness", bundleToJson(latest));
         } finally {
