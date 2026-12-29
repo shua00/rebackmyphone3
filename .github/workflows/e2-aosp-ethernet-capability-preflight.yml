@@ -1,0 +1,182 @@
+name: E2 AOSP API 31 Ethernet Capability Preflight
+
+on:
+  push:
+    branches:
+      - integration/device-finder-mainline
+    paths:
+      - ".github/workflows/e2-aosp-ethernet-capability-preflight.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  aosp-ethernet-preflight:
+    name: Boot API 31 AOSP image and verify Ethernet NIC registration
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - name: Enable KVM permissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install headless emulator dependencies and API 31 AOSP image
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpulse0 libasound2 libnss3 libglu1-mesa libglib2.0-0 libx11-6 libxcb1 libxcomposite1 libxcursor1 libxdamage1 libxext6 libxfixes3 libxi6 libxrandr2 libxrender1 libxtst6 libxkbcommon0
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platform-tools" "platforms;android-31" "emulator" \
+            "system-images;android-31;default;x86_64"
+          "$ANDROID_HOME/emulator/emulator" -version
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list_installed | grep -E 'system-images;android-31;default;x86_64|platforms;android-31'
+
+      - name: Create API 31 AOSP AVD
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/e2-aosp-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
+            --name e2_aosp31_eth --package "system-images;android-31;default;x86_64" \
+            --device pixel_2 --force
+          test -f "$ANDROID_AVD_HOME/e2_aosp31_eth.avd/config.ini"
+
+      - name: Boot one Guest with one extra QEMU Ethernet NIC and capture capabilities
+        shell: bash
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/e2-aosp-avd"
+          export ADB_VENDOR_KEYS="$RUNNER_TEMP/e2-aosp-adbkey"
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          EMULATOR="$ANDROID_HOME/emulator/emulator"
+          EMULATOR_PID=""
+          mkdir -p "$HOME/.android"
+          "$ADB" keygen "$ADB_VENDOR_KEYS"
+          chmod 600 "$ADB_VENDOR_KEYS"
+          "$ADB" kill-server || true
+          "$ADB" start-server
+          cleanup_avd() {
+            local rc=$?
+            set +e
+            timeout --signal=TERM --kill-after=3s 8 "$ADB" -s emulator-5562 emu kill >/dev/null 2>&1 || true
+            if [[ -n "$EMULATOR_PID" ]]; then
+              kill -TERM "$EMULATOR_PID" 2>/dev/null || true
+              wait "$EMULATOR_PID" 2>/dev/null || true
+            fi
+            return "$rc"
+          }
+          trap cleanup_avd EXIT
+          setsid "$EMULATOR" -avd e2_aosp31_eth -port 5562 -no-window -no-audio -no-boot-anim \
+            -no-snapshot-load -no-snapshot-save -wipe-data -no-metrics -gpu swiftshader_indirect \
+            -cores 2 -memory 2048 -qemu \
+            -device virtio-net-pci,netdev=ethprobe,mac=52:54:00:31:00:01 \
+            -netdev user,id=ethprobe \
+            > "$RUNNER_TEMP/e2-aosp31-emulator.log" 2>&1 &
+          EMULATOR_PID=$!
+          transport_deadline=$((SECONDS + 180))
+          transport_state="missing"
+          until [[ "$transport_state" == "device" ]]; do
+            transport_state="$("$ADB" devices 2>/dev/null | awk '$1=="emulator-5562" {print $2; exit}' || true)"
+            transport_state="${transport_state:-missing}"
+            if (( SECONDS >= transport_deadline )); then
+              echo "ADB transport timeout: $transport_state"
+              "$ADB" devices -l || true
+              tail -n 200 "$RUNNER_TEMP/e2-aosp31-emulator.log" || true
+              exit 1
+            fi
+            sleep 2
+          done
+          boot_deadline=$((SECONDS + 360))
+          until [[ "$("$ADB" -s emulator-5562 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; do
+            if (( SECONDS >= boot_deadline )); then
+              echo "Android boot timeout"
+              "$ADB" -s emulator-5562 shell getprop || true
+              tail -n 200 "$RUNNER_TEMP/e2-aosp31-emulator.log" || true
+              exit 1
+            fi
+            sleep 3
+          done
+          "$ADB" -s emulator-5562 shell svc wifi enable || true
+          deadline=$((SECONDS + 180))
+          NIC_IFACE=""
+          while (( SECONDS < deadline )); do
+            NIC_IFACE="$("$ADB" -s emulator-5562 shell 'for f in /sys/class/net/*/address; do [ "$(cat "$f" 2>/dev/null | tr A-F a-f)" = "52:54:00:31:00:01" ] && basename "$(dirname "$f")"; done' 2>/dev/null | tr -d '\r' | tail -n 1)"
+            if [[ -n "$NIC_IFACE" ]]; then break; fi
+            sleep 3
+          done
+          {
+            echo "=== emulator version ==="
+            "$EMULATOR" -version
+            echo "=== boot properties ==="
+            "$ADB" -s emulator-5562 shell getprop ro.build.version.release
+            "$ADB" -s emulator-5562 shell getprop ro.build.version.sdk
+            "$ADB" -s emulator-5562 shell getprop ro.product.device
+            echo "=== interfaces and addresses ==="
+            "$ADB" -s emulator-5562 shell ip -o link show
+            "$ADB" -s emulator-5562 shell ip -o -4 addr show
+            echo "=== routes ==="
+            "$ADB" -s emulator-5562 shell ip route show table all
+            echo "=== Ethernet service ==="
+            "$ADB" -s emulator-5562 shell dumpsys ethernet
+            echo "=== registered services ==="
+            "$ADB" -s emulator-5562 shell service list | grep -i ethernet || true
+            echo "=== Ethernet feature ==="
+            "$ADB" -s emulator-5562 shell pm list features | grep -i ethernet || true
+            echo "=== Connectivity NetworkAgents ==="
+            "$ADB" -s emulator-5562 shell dumpsys connectivity | grep -E 'NetworkAgentInfo|Transports:|InterfaceName:' || true
+            echo "=== expected NIC ==="
+            echo "mac=52:54:00:31:00:01 iface=$NIC_IFACE"
+            if [[ -n "$NIC_IFACE" ]]; then
+              "$ADB" -s emulator-5562 shell cat "/sys/class/net/$NIC_IFACE/address"
+              "$ADB" -s emulator-5562 shell ip -4 -o addr show dev "$NIC_IFACE"
+            fi
+            echo "=== emulator log ==="
+            tail -n 250 "$RUNNER_TEMP/e2-aosp31-emulator.log"
+          } > "$RUNNER_TEMP/e2-aosp31-ethernet-evidence.txt" 2>&1
+          cat "$RUNNER_TEMP/e2-aosp31-ethernet-evidence.txt"
+          test -n "$NIC_IFACE" || { echo "Configured QEMU NIC MAC not visible in Guest"; exit 1; }
+          "$ADB" -s emulator-5562 shell dumpsys ethernet | grep -qiE 'Ethernet|Interface|Network' || {
+            echo "Ethernet service dump has no usable service output"; exit 1; }
+          grep 'NetworkAgentInfo{' "$RUNNER_TEMP/e2-aosp31-ethernet-evidence.txt" | grep "InterfaceName: $NIC_IFACE" | grep -q 'Transports: ETHERNET' || {
+            echo "No Android ETHERNET Network registered for $NIC_IFACE"; exit 1; }
+          echo "AOSP_API31_ETHERNET_PREFLIGHT=PASS iface=$NIC_IFACE"
+
+      - name: Capture diagnostics and upload evidence
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/e2-aosp31-evidence"
+          cp "$RUNNER_TEMP/e2-aosp31-emulator.log" "$RUNNER_TEMP/e2-aosp31-evidence/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/e2-aosp31-ethernet-evidence.txt" "$RUNNER_TEMP/e2-aosp31-evidence/" 2>/dev/null || true
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5562 devices 2>&1 > "$RUNNER_TEMP/e2-aosp31-evidence/adb-state.txt"
+          echo "Artifacts are diagnostic only; no application runtime code or TAP bridge is involved." > "$RUNNER_TEMP/e2-aosp31-evidence/scope.txt"
+          if [[ -f "$RUNNER_TEMP/e2-aosp31-adbkey" ]]; then :; fi
+          uses_placeholder=0
+        continue-on-error: true
+
+      - name: Stop AOSP AVD
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5562 emu kill >/dev/null 2>&1 || true
+          pkill -f 'emulator.*e2_aosp31_eth' 2>/dev/null || true
+
+      - name: Upload AOSP Ethernet preflight evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2-aosp31-ethernet-preflight-${{ github.run_id }}
+          path: ${{ runner.temp }}/e2-aosp31-evidence/
+          if-no-files-found: warn
+          retention-days: 14
