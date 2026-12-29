@@ -238,6 +238,12 @@ public final class E4ThreeGuestProtocolControlTest {
             Bundle stopped = request(bound.messenger,
                     E4CrossProcessSessionHarness.STOP_SESSION, null);
             assertTrue(stopped.getString("error", ""), stopped.getBoolean("ok"));
+            String serverLogs = FileLogger.getMemoryLogs();
+            Bundle logsStatus = new Bundle();
+            logsStatus.putString("E4_PROTOCOL_SERVER_LOGS",
+                    serverLogs.length() > 18000 ? serverLogs.substring(serverLogs.length() - 18000) : serverLogs);
+            InstrumentationRegistry.getInstrumentation().sendStatus(0, logsStatus);
+            System.out.println("E4_PROTOCOL_SERVER_LOGS=" + serverLogs);
             Bundle stoppedStatus = new Bundle();
             stoppedStatus.putString("E4_PROTOCOL_SERVER_STOPPED",
                     "role=" + role + " pid=" + stopped.getInt("pid"));
@@ -310,7 +316,21 @@ public final class E4ThreeGuestProtocolControlTest {
             assertNotNull(latest);
             assertTrue("Sender ACK ingress became stale during first discovery",
                     latest.getBoolean("senderAckIngressCurrent"));
-            assertTrue("both recipients must publish current authenticated route bindings",
+            if (!latest.getBoolean("allPeersReady")) {
+                resultJson.put("ok", false);
+                resultJson.put("role", "sender");
+                resultJson.put("action", "run_discovery_diagnostic");
+                resultJson.put("initialReadiness", bundleToJson(initial));
+                resultJson.put("finalReadiness", bundleToJson(latest));
+                resultJson.put("senderLogs", FileLogger.getMemoryLogs());
+                Bundle diagnosticStatus = new Bundle();
+                diagnosticStatus.putString("E4_PROTOCOL_DIAGNOSTIC", resultJson.toString());
+                InstrumentationRegistry.getInstrumentation().sendStatus(0, diagnosticStatus);
+                System.out.println("E4_PROTOCOL_DIAGNOSTIC=" + resultJson);
+            }
+            assertTrue("both recipients must publish current authenticated route bindings; "
+                            + "readiness=" + bundleToJson(latest)
+                            + " senderLogs=" + FileLogger.getMemoryLogs(),
                     latest.getBoolean("allPeersReady"));
             assertAuthenticatedRoutes(latest, receiverIp, observerIp);
 
