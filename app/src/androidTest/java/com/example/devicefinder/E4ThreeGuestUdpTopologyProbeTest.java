@@ -84,8 +84,10 @@ public final class E4ThreeGuestUdpTopologyProbeTest {
             socket.setReuseAddress(true);
             socket.bind(new InetSocketAddress(path.local, PORT));
             socket.setSoTimeout(PACKET_TIMEOUT_MS);
-            Log.i(TAG, "LISTENER_READY role=" + role + " local=" + socket.getLocalSocketAddress()
-                    + " network=" + path.network + " expectedSender=" + expectedSender);
+            String ready = "LISTENER_READY role=" + role + " local=" + socket.getLocalSocketAddress()
+                    + " network=" + path.network + " expectedSender=" + expectedSender;
+            Log.i(TAG, ready);
+            System.out.println(ready);
             for (int i = 0; i < 3; i++) {
                 byte[] buf = new byte[512];
                 DatagramPacket packet = new DatagramPacket(buf, buf.length);
@@ -93,8 +95,10 @@ public final class E4ThreeGuestUdpTopologyProbeTest {
                 String payload = new String(packet.getData(), packet.getOffset(),
                         packet.getLength(), StandardCharsets.UTF_8);
                 String source = packet.getAddress().getHostAddress();
-                Log.i(TAG, "PACKET role=" + role + " payload=" + payload + " source="
-                        + source + ":" + packet.getPort() + " local=" + ownIp);
+                String received = "PACKET role=" + role + " payload=" + payload + " source="
+                        + source + ":" + packet.getPort() + " local=" + ownIp;
+                Log.i(TAG, received);
+                System.out.println(received);
                 assertTrue("unknown probe payload", payload.startsWith("E4TOPO|"));
                 byte[] reply = ("E4ECHO|" + payload).getBytes(StandardCharsets.UTF_8);
                 socket.send(new DatagramPacket(reply, reply.length, packet.getAddress(), packet.getPort()));
