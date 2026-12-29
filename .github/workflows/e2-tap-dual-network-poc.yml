@@ -95,6 +95,7 @@ jobs:
           E2_NS="df-e2-router"
           E2_BR="brdfe2"
           E2_TAP="tapdfe20"
+          E2_TAP_EXTRA="tapdfe21"
           E2_VETH_HOST="vethdfe2h"
           E2_VETH_NS="vethdfe2n"
           E2_DHCP_PID="$RUNNER_TEMP/e2-dnsmasq.pid"
@@ -105,6 +106,9 @@ jobs:
           sudo ip tuntap add dev "$E2_TAP" mode tap user "$USER"
           sudo ip link set "$E2_TAP" master "$E2_BR"
           sudo ip link set "$E2_TAP" up
+          sudo ip tuntap add dev "$E2_TAP_EXTRA" mode tap user "$USER"
+          sudo ip link set "$E2_TAP_EXTRA" master "$E2_BR"
+          sudo ip link set "$E2_TAP_EXTRA" up
           sudo ip link add "$E2_VETH_HOST" type veth peer name "$E2_VETH_NS"
           sudo ip link set "$E2_VETH_HOST" master "$E2_BR"
           sudo ip link set "$E2_VETH_HOST" up
@@ -166,9 +170,9 @@ jobs:
           trap cleanup_avd EXIT
           setsid "$EMULATOR" -avd e2_tap_single -port 5554 -no-window -no-audio -no-boot-anim \
             -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect \
-            -cores 2 -memory 1536 -qemu \
+            -cores 2 -memory 1536 -net-tap tapdfe20 -qemu \
             -device virtio-net-pci,netdev=hn0,mac=52:54:00:12:34:57 \
-            -netdev tap,id=hn0,ifname=tapdfe20,script=no,downscript=no \
+            -netdev tap,id=hn0,ifname=tapdfe21,script=no,downscript=no \
             > "$RUNNER_TEMP/e2-tap-emulator.log" 2>&1 &
           EMULATOR_PID=$!
           # Distinguish transport discovery from authorization; never let an
@@ -203,6 +207,7 @@ jobs:
               ss -ltnp 2>&1 | grep -E ':(5037|5554|5555)\\b' || true
               echo "=== host TAP and namespace ==="
               ip -d link show tapdfe20 2>&1 || true
+              ip -d link show tapdfe21 2>&1 || true
               sudo ip netns exec df-e2-router ip addr 2>&1 || true
               echo "=== DHCP log ==="
               cat "$RUNNER_TEMP/e2-dnsmasq.log" 2>&1 || true
@@ -264,17 +269,37 @@ jobs:
           TAP_IP=""
           WIFI_IP=""
           TAP_MAC=""
-          DHCP_ACK_IP=""
+            if [[ -n "$DHCP_ACK_LINE" ]]; then
+              DHCP_ACK_IP="$(awk '{print $(NF-1)}' <<< "$DHCP_ACK_LINE")"
+              TAP_MAC="$(awk '{print $NF}' <<< "$DHCP_ACK_LINE")"
+            else
+              DHCP_ACK_IP=""
+              TAP_MAC=""
+            fi
           while (( SECONDS < deadline )); do
             timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell ip -o -4 addr show > "$RUNNER_TEMP/e2-guest-ip.txt" 2>&1 || true
             TAP_IP="$(awk '$2 == "eth1" {split($4,a,"/"); if (a[1] ~ /^192[.]168[.]77[.]/) {print a[1]; exit}}' "$RUNNER_TEMP/e2-guest-ip.txt" | tr -d '\r')"
             WIFI_IP="$(awk '$2 == "wlan0" {split($4,a,"/"); print a[1]; exit}' "$RUNNER_TEMP/e2-guest-ip.txt" | tr -d '\r')"
-            DHCP_ACK_LINE="$(grep 'DHCPACK(vethdfe2n)' "$RUNNER_TEMP/e2-dnsmasq.log" | tail -n 1 || true)"
-            DHCP_ACK_IP="$(awk '{print $(NF-1)}' <<< "$DHCP_ACK_LINE")"
+            DHCP_ACK_LINE="$(grep -E 'DHCPACK\\(vethdfe2n\\).*52:54:00:12:34:57' "$RUNNER_TEMP/e2-dnsmasq.log" | tail -n 1 || true)"
+            if [[ -n "$DHCP_ACK_LINE" ]]; then
+              DHCP_ACK_IP="$(awk '{print $(NF-1)}' <<< "$DHCP_ACK_LINE")"
+              TAP_MAC="$(awk '{print $NF}' <<< "$DHCP_ACK_LINE")"
+            else
+              DHCP_ACK_IP=""
+              TAP_MAC=""
+            fi
             TAP_MAC="$(awk '{print $NF}' <<< "$DHCP_ACK_LINE")"
             if [[ -n "$TAP_IP" && -n "$WIFI_IP" && "$TAP_IP" == "$DHCP_ACK_IP" && -n "$TAP_MAC" ]]; then break; fi
             sleep 3
           done
+          if [[ -z "$TAP_IP" || -z "$WIFI_IP" || "$TAP_IP" != "$DHCP_ACK_IP" || -z "$TAP_MAC" ]]; then
+            echo "Dual-NIC address acquisition failed: eth1=$TAP_IP wifi=$WIFI_IP dhcp=$DHCP_ACK_IP mac=$TAP_MAC"
+            devices_output="$(timeout --signal=TERM --kill-after=2s 8 "$ADB" devices -l 2>&1 || true)"
+            transport_state="$(printf '%s\\n' "$devices_output" | awk '$1=="emulator-5554" {print $2; exit}')"
+            transport_state="${transport_state:-missing}"
+            capture_transport_failure
+            exit 1
+          fi
           {
             echo "=== Emulator version ==="
             "$EMULATOR" -version
@@ -344,6 +369,7 @@ jobs:
           sudo ip netns del df-e2-router 2>/dev/null || true
           sudo ip link del brdfe2 2>/dev/null || true
           sudo ip link del tapdfe20 2>/dev/null || true
+          sudo ip link del tapdfe21 2>/dev/null || true
 
       - name: Upload E2 TAP PoC evidence
         if: always()
