@@ -40,6 +40,7 @@ jobs:
           ANDROID_AVD_HOME: ${{ runner.temp }}/e4-tv-avd
         run: |
           set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name e4_tv_path_preflight --package "system-images;android-30;android-tv;x86" --device "tv_1080p" --force
           "$ANDROID_HOME/emulator/emulator" -avd e4_tv_path_preflight -port 5560 -no-window -no-audio -no-boot-anim -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect -cores 2 -memory 2048 > "$RUNNER_TEMP/e4-tv-emulator.log" 2>&1 &
@@ -58,6 +59,7 @@ jobs:
       - name: Capture network and Android Network topology
         if: always()
         run: |
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           mkdir -p "$RUNNER_TEMP/e4-tv-path-evidence"
           adb -s emulator-5560 shell getprop > "$RUNNER_TEMP/e4-tv-path-evidence/getprop.txt" 2>&1 || true
           adb -s emulator-5560 shell ip -o addr show > "$RUNNER_TEMP/e4-tv-path-evidence/interfaces.txt" 2>&1 || true
@@ -85,6 +87,7 @@ jobs:
       - name: Stop TV AVD
         if: always()
         run: |
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           adb -s emulator-5560 emu kill >/dev/null 2>&1 || true
           if [[ -f "$RUNNER_TEMP/e4-tv-emulator.pid" ]]; then
             kill "$(cat "$RUNNER_TEMP/e4-tv-emulator.pid")" >/dev/null 2>&1 || true
