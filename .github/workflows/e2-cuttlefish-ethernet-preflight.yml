@@ -123,7 +123,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/cuttlefish-evidence"
           launch_rc=0
           export PATH="$CF_HOME/bin:/usr/lib/cuttlefish-common/bin:$PATH"
-          HOME="$CF_HOME" "$CF_HOME/bin/launch_cvd" \
+          sudo -g cvdnetwork env HOME="$CF_HOME" PATH="$PATH" "$CF_HOME/bin/launch_cvd" \
             -daemon -memory_mb=4096 -cpus=2 -gpu_mode=guest_swiftshader \
             -enable_sandbox=false -report_anonymous_usage_stats=n -ethernet=true \
             > "$RUNNER_TEMP/cuttlefish-evidence/launch.log" 2>&1 || launch_rc=$?
@@ -205,7 +205,7 @@ jobs:
           cp "$RUNNER_TEMP/cvd-setup.log" "$RUNNER_TEMP/cuttlefish-evidence/" 2>/dev/null || true
           "$ANDROID_HOME/platform-tools/adb" devices -l > "$RUNNER_TEMP/cuttlefish-evidence/adb-state.txt" 2>&1
           if [[ -x "$CF_HOME/bin/stop_cvd" ]]; then
-            PATH="$CF_HOME/bin:/usr/lib/cuttlefish-common/bin:$PATH" HOME="$CF_HOME" "$CF_HOME/bin/stop_cvd" \
+            sudo -g cvdnetwork env HOME="$CF_HOME" PATH="$CF_HOME/bin:/usr/lib/cuttlefish-common/bin:$PATH" "$CF_HOME/bin/stop_cvd" \
               > "$RUNNER_TEMP/cuttlefish-evidence/stop.log" 2>&1 || true
           fi
 
