@@ -122,6 +122,9 @@ final class E4CrossProcessSessionHarness {
                 receiverStatus(data, result);
                 break;
             case STOP_SESSION:
+                String serviceMemoryLogs = FileLogger.getMemoryLogs();
+                result.putString("serviceMemoryLogs", serviceMemoryLogs.length() > 12000
+                        ? serviceMemoryLogs.substring(serviceMemoryLogs.length() - 12000) : serviceMemoryLogs);
                 close();
                 result.putBoolean("stopped", true);
                 break;
@@ -504,6 +507,14 @@ final class E4CrossProcessSessionHarness {
         result.putBoolean("senderAckIngressCurrent", sessionSocket != null
                 && !sessionSocket.isClosed() && sessionContext != null
                 && sessionContext.isCurrent());
+        String serviceMemoryLogs = FileLogger.getMemoryLogs();
+        result.putString("serviceMemoryLogs", serviceMemoryLogs.length() > 12000
+                ? serviceMemoryLogs.substring(serviceMemoryLogs.length() - 12000) : serviceMemoryLogs);
+        result.putInt("pendingPeerChallengeCount",
+                ((java.util.Map<?, ?>) field("pendingPeerChallenges")).size());
+        result.putLong("lastPeerDiscoveryAt", (Long) field("lastPeerDiscoveryAt"));
+        result.putBoolean("peerDiscoveryInFlight",
+                ((java.util.concurrent.atomic.AtomicBoolean) field("peerDiscoveryInFlight")).get());
     }
 
     private void sendBroadcastDiscoveryMessage(Bundle data, Bundle result) throws Exception {
@@ -518,7 +529,8 @@ final class E4CrossProcessSessionHarness {
             throw new IllegalArgumentException("messageId and body are required");
         }
         LanChatStore store = currentStore();
-        if (countAllPeerRows() != 0 || !verifiedChatPeersEmpty()) {
+        int initialPeerRowCount = countAllPeerRows();
+        if (initialPeerRowCount != 0 || !verifiedChatPeersEmpty()) {
             throw new IllegalStateException("N5 requires no persisted or cached peer before first broadcast");
         }
         if (!store.enqueueWithRecipientSnapshot(messageId, service.e4DeviceId(),
@@ -574,7 +586,7 @@ final class E4CrossProcessSessionHarness {
         result.putString("body", body);
         result.putInt("initialTargetCount", 0);
         result.putBoolean("discoveryPending", store.isDiscoveryPending(messageId));
-        result.putInt("initialPeerRowCount", countAllPeerRows());
+        result.putInt("initialPeerRowCount", initialPeerRowCount);
         result.putBoolean("dispatchQueued", true);
         result.putStringArrayList("challengeIds", challengeIds);
         result.putBoolean("discoveryBroadcastTriggered", true);

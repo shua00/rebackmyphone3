@@ -234,6 +234,7 @@ class AvdLifecycle:
             ("connectivity", ["shell", "dumpsys", "connectivity"]),
             ("wifi", ["shell", "dumpsys", "wifi"]),
             ("processes", ["shell", "ps", "-A"]),
+            ("app_logcat", ["shell", "logcat", "-b", "all", "-d", "-v", "threadtime", "-t", "4000"]),
             ("crash_log", ["shell", "logcat", "-b", "crash", "-d", "-v", "threadtime"]),
         ]
         with path.open("w", encoding="utf-8") as stream:
@@ -241,8 +242,13 @@ class AvdLifecycle:
             for label, args in commands:
                 stream.write(f"\n===== {label} =====\n")
                 try:
-                    result = self._run([self.adb, "-s", serial, *args], 15, check=False)
-                    stream.write(result.stdout[-30000:])
+                    result = self._run([self.adb, "-s", serial, *args], 20, check=False)
+                    output = result.stdout
+                    if label == "app_logcat":
+                        lines = [line for line in output.splitlines()
+                                 if "DF_" in line or "FileLogger" in line or "AndroidRuntime" in line]
+                        output = "\n".join(lines[-600:])
+                    stream.write(output[-60000:])
                     stream.write(f"\nexit={result.returncode}\n")
                 except (subprocess.TimeoutExpired, OSError) as exc:
                     stream.write(f"DIAGNOSTIC_INCOMPLETE: {type(exc).__name__}: {exc}\n")

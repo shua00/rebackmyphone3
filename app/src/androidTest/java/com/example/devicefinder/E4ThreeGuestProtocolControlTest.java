@@ -238,7 +238,7 @@ public final class E4ThreeGuestProtocolControlTest {
             Bundle stopped = request(bound.messenger,
                     E4CrossProcessSessionHarness.STOP_SESSION, null);
             assertTrue(stopped.getString("error", ""), stopped.getBoolean("ok"));
-            String serverLogs = FileLogger.getMemoryLogs();
+            String serverLogs = stopped.getString("serviceMemoryLogs", "");
             Bundle logsStatus = new Bundle();
             logsStatus.putString("E4_PROTOCOL_SERVER_LOGS",
                     serverLogs.length() > 18000 ? serverLogs.substring(serverLogs.length() - 18000) : serverLogs);
@@ -327,7 +327,11 @@ public final class E4ThreeGuestProtocolControlTest {
                 resultJson.put("action", "run_discovery_diagnostic");
                 resultJson.put("initialReadiness", bundleToJson(initial));
                 resultJson.put("finalReadiness", bundleToJson(latest));
-                resultJson.put("senderLogs", FileLogger.getMemoryLogs());
+                resultJson.put("discoveryTrigger", bundleToJson(dispatched));
+                resultJson.put("senderServiceMemoryLogs", latest.getString("serviceMemoryLogs", ""));
+                resultJson.put("pendingPeerChallengeCount", latest.getInt("pendingPeerChallengeCount"));
+                resultJson.put("lastPeerDiscoveryAt", latest.getLong("lastPeerDiscoveryAt"));
+                resultJson.put("peerDiscoveryInFlight", latest.getBoolean("peerDiscoveryInFlight"));
                 Bundle diagnosticStatus = new Bundle();
                 diagnosticStatus.putString("E4_PROTOCOL_DIAGNOSTIC", resultJson.toString());
                 InstrumentationRegistry.getInstrumentation().sendStatus(0, diagnosticStatus);
