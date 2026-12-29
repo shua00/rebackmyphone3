@@ -1,0 +1,204 @@
+name: E2 Cuttlefish Ethernet Capability Preflight
+
+on:
+  push:
+    branches:
+      - integration/device-finder-mainline
+    paths:
+      - ".github/workflows/e2-cuttlefish-ethernet-preflight.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  cuttlefish-ethernet-preflight:
+    name: Boot Cuttlefish API 34 with optional Ethernet and verify Wi-Fi coexistence
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check host virtualization and TAP prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "=== runner ==="
+          uname -a
+          lsb_release -a || true
+          echo "=== virtualization ==="
+          grep -E -m 5 'vmx|svm' /proc/cpuinfo || true
+          test -c /dev/kvm
+          ls -l /dev/kvm
+          test -c /dev/net/tun
+          ls -l /dev/net/tun
+          echo "=== network tools ==="
+          command -v ip
+          ip tuntap help >/dev/null 2>&1 || true
+          sudo ip tuntap add dev df-cvd-probe mode tap
+          sudo ip link show df-cvd-probe
+          sudo ip link delete df-cvd-probe
+          echo "CUTTLEFISH_HOST_PREREQUISITES=PASS"
+
+      - name: Install official Cuttlefish host package
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo curl -fsSL https://us-apt.pkg.dev/doc/repo-signing-key.gpg \
+            -o /etc/apt/trusted.gpg.d/android-cuttlefish-artifact-registry.asc
+          sudo chmod a+r /etc/apt/trusted.gpg.d/android-cuttlefish-artifact-registry.asc
+          echo "deb https://us-apt.pkg.dev/projects/android-cuttlefish-artifacts android-cuttlefish main" \
+            | sudo tee /etc/apt/sources.list.d/android-cuttlefish.list
+          sudo apt-get update
+          sudo apt-get install -y cuttlefish-base
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger
+          sudo usermod -aG kvm,cvdnetwork,render "$USER"
+          dpkg-query -W cuttlefish-base
+
+      - name: Resolve matching API 34 Cuttlefish build
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          BRANCH="aosp-android14-gsi"
+          TARGET="aosp_cf_x86_64_only_phone-userdebug"
+          BUILD_ID="$(curl -fsSL "https://ci.android.com/builds/branches/$BRANCH/status.json" \
+            | jq -r --arg target "$TARGET" '.targets[] | select(.name == $target) | .last_known_good_build' \
+            | head -n 1)"
+          test -n "$BUILD_ID" && test "$BUILD_ID" != "null"
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          echo "target=$TARGET" >> "$GITHUB_OUTPUT"
+          echo "build_id=$BUILD_ID" >> "$GITHUB_OUTPUT"
+          echo "Resolved $TARGET build $BUILD_ID on $BRANCH"
+
+      - name: Download matching Cuttlefish image and host package
+        shell: bash
+        env:
+          BUILD_ID: ${{ steps.build.outputs.build_id }}
+          TARGET: ${{ steps.build.outputs.target }}
+        run: |
+          set -euo pipefail
+          BASE_URL="https://ci.android.com/builds/submitted/$BUILD_ID/$TARGET/latest/raw"
+          mkdir -p "$RUNNER_TEMP/cuttlefish-downloads"
+          curl --fail --location --retry 3 --retry-all-errors \
+            "$BASE_URL/aosp_cf_x86_64_only_phone-img-$BUILD_ID.zip" \
+            -o "$RUNNER_TEMP/cuttlefish-downloads/system-img.zip"
+          curl --fail --location --retry 3 --retry-all-errors \
+            "$BASE_URL/cvd-host_package.tar.gz" \
+            -o "$RUNNER_TEMP/cuttlefish-downloads/host-package.tar.gz"
+          ls -lh "$RUNNER_TEMP/cuttlefish-downloads"
+
+      - name: Extract Cuttlefish packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CF_HOME="$RUNNER_TEMP/cuttlefish"
+          mkdir -p "$CF_HOME"
+          tar -xzf "$RUNNER_TEMP/cuttlefish-downloads/host-package.tar.gz" -C "$CF_HOME"
+          unzip -q "$RUNNER_TEMP/cuttlefish-downloads/system-img.zip" -d "$CF_HOME"
+          test -x "$CF_HOME/bin/launch_cvd"
+          test -x "$CF_HOME/bin/stop_cvd"
+          "$CF_HOME/bin/launch_cvd" --help 2>&1 | grep -E -- '--ethernet|Enable Ethernet' | head -n 5
+
+      - name: Launch Cuttlefish with Ethernet enabled
+        shell: bash
+        timeout-minutes: 12
+        env:
+          CF_HOME: ${{ runner.temp }}/cuttlefish
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cuttlefish-evidence"
+          launch_rc=0
+          sg kvm -c "sg cvdnetwork -c 'HOME=$CF_HOME $CF_HOME/bin/launch_cvd \
+            -daemon -memory_mb=4096 -cpus=2 -gpu_mode=guest_swiftshader \
+            -enable_sandbox=false -report_anonymous_usage_stats=n -ethernet=true'" \
+            > "$RUNNER_TEMP/cuttlefish-evidence/launch.log" 2>&1 || launch_rc=$?
+          if [[ "$launch_rc" -ne 0 ]]; then
+            cat "$RUNNER_TEMP/cuttlefish-evidence/launch.log"
+            exit "$launch_rc"
+          fi
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          timeout 240 "$ADB" wait-for-device
+          boot_deadline=$((SECONDS + 600))
+          until [[ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; do
+            if (( SECONDS >= boot_deadline )); then
+              echo "Cuttlefish Android boot timeout"
+              "$ADB" devices -l || true
+              cat "$RUNNER_TEMP/cuttlefish-evidence/launch.log"
+              exit 1
+            fi
+            sleep 5
+          done
+          {
+            echo "=== build ==="
+            "$ADB" shell getprop ro.build.version.release
+            "$ADB" shell getprop ro.build.version.sdk
+            "$ADB" shell getprop ro.product.device
+            echo "=== Ethernet service ==="
+            "$ADB" shell dumpsys ethernet 2>&1 || true
+            echo "=== Ethernet feature and service registration ==="
+            "$ADB" shell pm list features 2>&1 | grep -i ethernet || true
+            "$ADB" shell service list 2>&1 | grep -i ethernet || true
+            echo "=== interfaces ==="
+            "$ADB" shell ip -o -4 addr show 2>&1 || true
+            echo "=== connectivity NetworkAgents ==="
+            "$ADB" shell dumpsys connectivity 2>&1 | grep -E 'NetworkAgentInfo|InterfaceName:|Transports:|LinkAddresses:' || true
+            echo "=== Ethernet-related logcat ==="
+            "$ADB" shell logcat -d -b all 2>&1 | grep -iE 'EthernetService|EthernetTracker|EthernetNetworkFactory|eth2|ethernet' | tail -n 160 || true
+            echo "=== launch log ==="
+            cat "$RUNNER_TEMP/cuttlefish-evidence/launch.log"
+          } > "$RUNNER_TEMP/cuttlefish-evidence/guest-evidence.txt" 2>&1
+          cat "$RUNNER_TEMP/cuttlefish-evidence/guest-evidence.txt"
+
+          ETH_LINE="$(grep 'NetworkAgentInfo{' "$RUNNER_TEMP/cuttlefish-evidence/guest-evidence.txt" | grep 'Transports: ETHERNET' | head -n 1 || true)"
+          WIFI_LINE="$(grep 'NetworkAgentInfo{' "$RUNNER_TEMP/cuttlefish-evidence/guest-evidence.txt" | grep 'Transports: WIFI' | head -n 1 || true)"
+          test -n "$ETH_LINE" || { echo "No Android ETHERNET NetworkAgent"; exit 1; }
+          test -n "$WIFI_LINE" || { echo "Wi-Fi Network disappeared or is not registered"; exit 1; }
+          echo "$ETH_LINE" | grep -q 'NOT_RESTRICTED' || {
+            echo "Ethernet Network is restricted and not suitable for an ordinary app"; exit 1; }
+          ETH_IFACE="$(printf '%s\n' "$ETH_LINE" | sed -n 's/.*InterfaceName: \([^ ]*\).*/\1/p')"
+          WIFI_IFACE="$(printf '%s\n' "$WIFI_LINE" | sed -n 's/.*InterfaceName: \([^ ]*\).*/\1/p')"
+          test -n "$ETH_IFACE" && test -n "$WIFI_IFACE"
+          ETH_CIDR="$("$ADB" shell ip -o -4 addr show dev "$ETH_IFACE" 2>/dev/null | awk '{print $4}' | head -n 1 | tr -d '\r')"
+          WIFI_CIDR="$("$ADB" shell ip -o -4 addr show dev "$WIFI_IFACE" 2>/dev/null | awk '{print $4}' | head -n 1 | tr -d '\r')"
+          test -n "$ETH_CIDR" && test -n "$WIFI_CIDR"
+          python3 - "$ETH_CIDR" "$WIFI_CIDR" <<'PY'
+          import ipaddress, sys
+          eth = ipaddress.ip_interface(sys.argv[1])
+          wifi = ipaddress.ip_interface(sys.argv[2])
+          if eth.version != 4 or wifi.version != 4 or eth.network.overlaps(wifi.network):
+              raise SystemExit(f"LAN subnets overlap: Ethernet={eth.network}, Wi-Fi={wifi.network}")
+          print(f"Distinct LAN subnets: Ethernet={eth.network}, Wi-Fi={wifi.network}")
+          PY
+          {
+            echo "ETH_IFACE=$ETH_IFACE"
+            echo "ETH_CIDR=$ETH_CIDR"
+            echo "WIFI_IFACE=$WIFI_IFACE"
+            echo "WIFI_CIDR=$WIFI_CIDR"
+            echo "CUTTLEFISH_ETHERNET_PREFLIGHT=PASS"
+          } | tee "$RUNNER_TEMP/cuttlefish-evidence/gate-result.txt"
+
+      - name: Capture Cuttlefish diagnostics
+        if: always()
+        shell: bash
+        env:
+          CF_HOME: ${{ runner.temp }}/cuttlefish
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/cuttlefish-evidence"
+          "$ANDROID_HOME/platform-tools/adb" devices -l > "$RUNNER_TEMP/cuttlefish-evidence/adb-state.txt" 2>&1
+          if [[ -x "$CF_HOME/bin/stop_cvd" ]]; then
+            sg kvm -c "sg cvdnetwork -c 'HOME=$CF_HOME $CF_HOME/bin/stop_cvd'" \
+              > "$RUNNER_TEMP/cuttlefish-evidence/stop.log" 2>&1
+          fi
+
+      - name: Upload Cuttlefish Ethernet preflight evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2-cuttlefish-ethernet-preflight-${{ github.run_id }}
+          path: ${{ runner.temp }}/cuttlefish-evidence/
+          if-no-files-found: warn
+          retention-days: 14
