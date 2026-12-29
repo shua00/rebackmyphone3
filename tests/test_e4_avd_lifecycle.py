@@ -4,8 +4,11 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-from tools.e4_avd_lifecycle import AvdLifecycle,
-    LifecycleError, validate_guest_observations, validate_instrumentation_result,
+from tools.e4_avd_lifecycle import (
+    AvdLifecycle,
+    LifecycleError,
+    validate_guest_observations,
+    validate_instrumentation_result,
 )
 
 
