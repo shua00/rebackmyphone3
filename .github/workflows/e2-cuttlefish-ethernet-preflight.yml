@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   cuttlefish-ethernet-preflight:
-    name: Boot Cuttlefish API 34 with optional Ethernet and verify Wi-Fi coexistence
+    name: Boot Cuttlefish latest-release with optional Ethernet and verify Wi-Fi coexistence
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -57,12 +57,12 @@ jobs:
           sudo usermod -aG kvm,cvdnetwork,render "$USER"
           dpkg-query -W cuttlefish-base
 
-      - name: Resolve matching API 34 Cuttlefish build
+      - name: Resolve matching latest-release Cuttlefish build
         id: build
         shell: bash
         run: |
           set -euo pipefail
-          BRANCH="aosp-android14-gsi"
+          BRANCH="aosp-android-latest-release"
           TARGET="aosp_cf_x86_64_only_phone-userdebug"
           BUILD_ID="$(curl -fsSL "https://ci.android.com/builds/branches/$BRANCH/status.json" \
             | jq -r --arg target "$TARGET" '.targets[] | select(.name == $target) | .last_known_good_build' \
@@ -102,7 +102,7 @@ jobs:
           test -x "$CF_HOME/bin/stop_cvd"
           echo "Cuttlefish launcher and stop tool are present; Ethernet enablement will be verified by the actual launch."
 
-      - name: Launch Cuttlefish with Ethernet enabled
+      - name: Launch current Cuttlefish with Ethernet enabled
         shell: bash
         timeout-minutes: 12
         env:
