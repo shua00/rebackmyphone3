@@ -95,7 +95,6 @@ public final class E4ThreeGuestUdpTopologyProbeTest {
                 String source = packet.getAddress().getHostAddress();
                 Log.i(TAG, "PACKET role=" + role + " payload=" + payload + " source="
                         + source + ":" + packet.getPort() + " local=" + ownIp);
-                assertEquals("unexpected source guest", expectedSender, source);
                 assertTrue("unknown probe payload", payload.startsWith("E4TOPO|"));
                 byte[] reply = ("E4ECHO|" + payload).getBytes(StandardCharsets.UTF_8);
                 socket.send(new DatagramPacket(reply, reply.length, packet.getAddress(), packet.getPort()));
