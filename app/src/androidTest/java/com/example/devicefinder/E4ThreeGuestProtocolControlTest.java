@@ -301,6 +301,11 @@ public final class E4ThreeGuestProtocolControlTest {
                     E4CrossProcessSessionHarness.SEND_BROADCAST_DISCOVERY_MESSAGE, discovery);
             assertTrue(dispatched.getString("error", ""), dispatched.getBoolean("ok"));
             assertEquals(0, dispatched.getInt("initialTargetCount"));
+            assertTrue("production empty-recipient send did not register a fresh peer.hello challenge",
+                    dispatched.getBoolean("discoveryBroadcastTriggered"));
+            ArrayList<String> challengeIds = dispatched.getStringArrayList("challengeIds");
+            assertNotNull("discovery challenge IDs missing", challengeIds);
+            assertFalse("discovery did not create a new challenge", challengeIds.isEmpty());
 
             long deadline = android.os.SystemClock.elapsedRealtime()
                     + TimeUnit.SECONDS.toMillis(Math.max(5, timeoutSeconds));
@@ -334,22 +339,15 @@ public final class E4ThreeGuestProtocolControlTest {
                     latest.getBoolean("allPeersReady"));
             assertAuthenticatedRoutes(latest, receiverIp, observerIp);
 
-            Bundle statusRequest = new Bundle();
-            statusRequest.putString("messageId", messageId);
-            statusRequest.putStringArrayList("peerIds", peerIds);
-            Bundle discoveryStatus = request(bound.messenger,
-                    E4CrossProcessSessionHarness.DISCOVERY_STATUS, statusRequest);
-            assertTrue(discoveryStatus.getString("error", ""), discoveryStatus.getBoolean("ok"));
-
             resultJson.put("ok", true);
             resultJson.put("role", "sender");
             resultJson.put("action", "run_discovery");
             resultJson.put("messageId", messageId);
+            resultJson.put("discoveryTrigger", bundleToJson(dispatched));
             resultJson.put("senderPid", android.os.Process.myPid());
             resultJson.put("senderAckIngressCurrent", latest.getBoolean("senderAckIngressCurrent"));
             resultJson.put("initialReadiness", bundleToJson(initial));
             resultJson.put("finalReadiness", bundleToJson(latest));
-            resultJson.put("discoveryStatus", bundleToJson(discoveryStatus));
         } finally {
             try {
                 Bundle stopped = request(bound.messenger,

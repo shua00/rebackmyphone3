@@ -405,6 +405,13 @@ final class E4CrossProcessSessionHarness {
         finally { cursor.close(); }
     }
 
+    private int countAllPeerRows() throws Exception {
+        Cursor cursor = currentStore().getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM lan_peers", null);
+        try { return cursor.moveToFirst() ? cursor.getInt(0) : 0; }
+        finally { cursor.close(); }
+    }
+
     /** Start the production empty-recipient first-discovery path on the normal send executor. */
     private LanChatPathRegistry.RouteBinding freshRouteBindingForPeer(String peerId) throws Exception {
         if (peerId == null || peerId.isEmpty() || sessionSocket == null || sessionSocket.isClosed()
@@ -501,42 +508,76 @@ final class E4CrossProcessSessionHarness {
 
     private void sendBroadcastDiscoveryMessage(Bundle data, Bundle result) throws Exception {
         requireRole(true, "sender");
-        if (sessionSocket == null || sessionSocket.isClosed() || sessionContext == null) {
+        if (sessionSocket == null || sessionSocket.isClosed() || sessionContext == null
+                || !sessionContext.isCurrent()) {
             throw new IllegalStateException("broadcast discovery ACK ingress is not configured");
         }
         String messageId = data == null ? null : data.getString("messageId");
         String body = data == null ? null : data.getString("body");
-        if (messageId == null || messageId.isEmpty() || body == null) {
+        if (messageId == null || messageId.isEmpty() || body == null || body.isEmpty()) {
             throw new IllegalArgumentException("messageId and body are required");
         }
         LanChatStore store = currentStore();
-        if (countPeerRows(service.e4PeerId()) != 0
-                || !verifiedChatPeersEmpty()) {
+        if (countAllPeerRows() != 0 || !verifiedChatPeersEmpty()) {
             throw new IllegalStateException("N5 requires no persisted or cached peer before first broadcast");
         }
-        if (!store.enqueueWithRecipientSnapshot(messageId, service.e4DeviceId(), body,
-                System.currentTimeMillis(), Collections.emptyMap())) {
+        if (!store.enqueueWithRecipientSnapshot(messageId, service.e4DeviceId(),
+                body, System.currentTimeMillis(), Collections.emptyMap())) {
             throw new IllegalStateException("empty-recipient Outbox admission failed");
         }
         if (!store.loadTargets(messageId).isEmpty()) {
             throw new IllegalStateException("N5 message unexpectedly acquired a preseeded recipient");
         }
+
+        // Isolate this Guest as a fresh first-discovery sender. These are test-only
+        // resets of in-memory cooldown/reservation state; no route or peer is fabricated.
+        setField("lastPeerDiscoveryAt", 0L);
+        ((java.util.concurrent.atomic.AtomicBoolean) field("peerDiscoveryInFlight")).set(false);
+        ((LanPeerDiscoveryBackoff) field("lanPeerDiscoveryBackoff")).clear();
+        java.util.Map<?, ?> pending = (java.util.Map<?, ?>) field("pendingPeerChallenges");
+        java.util.ArrayList<String> staleChallenges = new java.util.ArrayList<>();
+        for (Object key : pending.keySet()) staleChallenges.add(String.valueOf(key));
+        for (String nonce : staleChallenges) {
+            invoke("clearPendingPeerChallenge", new Class<?>[]{String.class}, nonce);
+        }
+        java.util.Set<String> pendingBefore = new java.util.HashSet<>();
+        pending = (java.util.Map<?, ?>) field("pendingPeerChallenges");
+        for (Object key : pending.keySet()) pendingBefore.add(String.valueOf(key));
+
         discoverySendFailure = "";
         ExecutorService immediate = (ExecutorService) field("lanChatImmediateExecutor");
         immediate.execute(() -> {
             try {
-                invoke("sendLocalUdpMessage", new Class<?>[]{String.class, String.class},
-                        body, messageId);
+                invoke("sendLocalUdpMessage", new Class<?>[]{String.class, String.class}, body, messageId);
             } catch (Exception failure) {
                 discoverySendFailure = failure.getClass().getSimpleName() + ":" + failure.getMessage();
             }
         });
+
+        long deadline = SystemClock.elapsedRealtime() + 10_000L;
+        java.util.ArrayList<String> challengeIds = new java.util.ArrayList<>();
+        while (SystemClock.elapsedRealtime() < deadline) {
+            pending = (java.util.Map<?, ?>) field("pendingPeerChallenges");
+            challengeIds.clear();
+            for (Object key : pending.keySet()) {
+                String nonce = String.valueOf(key);
+                if (!pendingBefore.contains(nonce)) challengeIds.add(nonce);
+            }
+            if (!challengeIds.isEmpty()) break;
+            SystemClock.sleep(100L);
+        }
+        if (challengeIds.isEmpty()) {
+            throw new IllegalStateException("production empty-recipient send did not register a fresh peer.hello challenge"
+                    + (discoverySendFailure.isEmpty() ? "" : "; sendFailure=" + discoverySendFailure));
+        }
         result.putString("messageId", messageId);
         result.putString("body", body);
         result.putInt("initialTargetCount", 0);
         result.putBoolean("discoveryPending", store.isDiscoveryPending(messageId));
-        result.putInt("initialPeerRowCount", countPeerRows(service.e4PeerId()));
+        result.putInt("initialPeerRowCount", countAllPeerRows());
         result.putBoolean("dispatchQueued", true);
+        result.putStringArrayList("challengeIds", challengeIds);
+        result.putBoolean("discoveryBroadcastTriggered", true);
     }
 
     private boolean verifiedChatPeersEmpty() throws Exception {
