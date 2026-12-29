@@ -309,7 +309,6 @@ jobs:
             echo "Android WIFI Network transport not found"; exit 1; }
           grep 'NetworkAgentInfo{' "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt" | grep 'InterfaceName: eth1' | grep -q 'Transports: ETHERNET' || {
             echo "Android ETHERNET Network on eth1 not found"; exit 1; }
-            echo "Android TAP-side Network transport not found"; exit 1; }
           NETWORK_COUNT="$(grep -c "NetworkAgentInfo{" "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt" || true)"
           test "$NETWORK_COUNT" -ge 2 || { echo "Expected at least two Android NetworkAgentInfo objects, found $NETWORK_COUNT"; exit 1; }
           grep -q "InterfaceName: wlan0" "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt"
