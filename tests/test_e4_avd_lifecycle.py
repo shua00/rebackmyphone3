@@ -45,7 +45,7 @@ class E4AvdLifecycleTests(unittest.TestCase):
             "OK (1 test)"
         )
         result = validate_instrumentation_result(
-            "observer", output, "abc123", "10.0.2.18"
+            "observer", output, "10.0.2.18"
         )
         self.assertEqual("e4_sender", result["peer"])
         self.assertEqual("wlan0", result["interface"])
@@ -57,7 +57,7 @@ class E4AvdLifecycleTests(unittest.TestCase):
             "OK (1 test)"
         )
         with self.assertRaisesRegex(LifecycleError, "unexpected interface"):
-            validate_instrumentation_result("sender", output, "abc123", "10.0.2.18")
+            validate_instrumentation_result("sender", output, "10.0.2.18")
 
     def test_cli_help_works_when_run_as_script(self):
         completed = subprocess.run(

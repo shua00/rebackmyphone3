@@ -108,13 +108,17 @@ public final class E4ThreeGuestRoleReadinessTest {
             String androidId = Settings.Secure.getString(
                     context.getContentResolver(), Settings.Secure.ANDROID_ID);
             assertNotNull(androidId);
-            System.out.println("E4_ROLE_READY role=" + role
+            String evidence = "E4_ROLE_READY role=" + role
                     + " peer=" + expectedPeer
                     + " pid=" + info.getInt("pid")
                     + " android_id=" + androidId
                     + " network=" + wifi.networkHandle
                     + " interface=wlan0"
-                    + " local=" + wifi.localIpv4);
+                    + " local=" + wifi.localIpv4;
+            Bundle status = new Bundle();
+            status.putString("E4_ROLE_READY", evidence);
+            InstrumentationRegistry.getInstrumentation().sendStatus(0, status);
+            System.out.println(evidence);
         } finally {
             context.unbindService(connection);
             // The service was explicitly startService()'d and intentionally remains alive
@@ -168,7 +172,9 @@ public final class E4ThreeGuestRoleReadinessTest {
 
         InetAddress gateway = null;
         for (RouteInfo route : links.getRoutes()) {
-            if (route.hasGateway() && route.getDestination().getPrefixLength() == 0) {
+            if (route.hasGateway()
+                    && route.getDestination().getPrefixLength() == 0
+                    && route.getGateway() instanceof java.net.Inet4Address) {
                 gateway = route.getGateway();
                 break;
             }

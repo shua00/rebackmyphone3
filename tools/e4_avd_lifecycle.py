@@ -54,7 +54,6 @@ def validate_guest_observations(observations: dict[str, dict[str, str]]) -> None
 
 
 def validate_instrumentation_result(role: str, output: str,
-                                    expected_android_id: str,
                                     expected_wlan_ip: str) -> dict[str, str]:
     """Validate one Guest's role service and explicitly Wi-Fi-bound UDP socket probe."""
     match = re.search(
@@ -72,8 +71,8 @@ def validate_instrumentation_result(role: str, output: str,
                      "observer": "e4_sender"}.get(role)
     if expected_peer is None or peer != expected_peer:
         raise LifecycleError(f"{role} reported unexpected peer identity: {peer}")
-    if android_id != expected_android_id:
-        raise LifecycleError(f"{role} instrumentation Android ID differs from ADB observation")
+    if not android_id:
+        raise LifecycleError(f"{role} instrumentation did not expose its app-scoped Android ID")
     if interface != "wlan0":
         raise LifecycleError(f"{role} selected Wi-Fi Network on unexpected interface: {interface}")
     if local_ip != expected_wlan_ip:
@@ -215,8 +214,7 @@ class AvdLifecycle:
         output_path = self.runner_temp / f"e4-observer-{role}-instrumentation.txt"
         output_path.write_text(result.stdout, encoding="utf-8")
         self.role_readiness[role] = validate_instrumentation_result(
-            role, result.stdout, self.observations[role]["android_id"],
-            self.observations[role]["wlan0_ipv4"],
+            role, result.stdout, self.observations[role]["wlan0_ipv4"],
         )
         print(f"E4_ROLE_APP_READY role={role} peer={self.role_readiness[role]['peer']} "
               f"pid={self.role_readiness[role]['pid']} network={self.role_readiness[role]['network']} "

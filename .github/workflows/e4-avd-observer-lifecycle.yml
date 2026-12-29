@@ -119,6 +119,8 @@ jobs:
           print("- Production protocol assertions: **NOT RUN**")
           for role, item in data.get("observations", {}).items():
               print(f"- {role}: AVD={item.get('avd_name')} serial={item.get('adb_serial')} Android ID={item.get('android_id')} wlan0={item.get('wlan0_ipv4')}")
+          for role, item in data.get("role_readiness", {}).items():
+              print(f"- {role} app readiness: peer={item.get('peer')} service_pid={item.get('pid')} Wi-Fi Network={item.get('network')} interface={item.get('interface')} bound_source={item.get('local_ipv4')}")
           if data.get("error"):
               print(f"- Error: {data['error']}")
           PY
@@ -141,5 +143,6 @@ jobs:
           path: |
             ${{ runner.temp }}/e4-observer-*-emulator.log
             ${{ runner.temp }}/e4-observer-*-diagnostics.txt
+            ${{ runner.temp }}/e4-observer-*-instrumentation.txt
             ${{ runner.temp }}/e4-observer-lifecycle.json
             ${{ runner.temp }}/e4-observer-cleanup.json
