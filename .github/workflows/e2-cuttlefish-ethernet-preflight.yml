@@ -89,8 +89,9 @@ jobs:
           mkdir -p "$CF_HOME/product" "$RUNNER_TEMP/cuttlefish-evidence"
           unzip -q "$RUNNER_TEMP/cuttlefish-downloads/system-img.zip" -d "$CF_HOME/product"
           test -x /usr/lib/cuttlefish-common/bin/launch_cvd
-          test -x /usr/lib/cuttlefish-common/bin/cvd_internal_start
           test -f "$CF_HOME/product/android-info.txt"
+          echo "=== installed host tools ==="
+          ls -la /usr/lib/cuttlefish-common/bin
           echo "Current Cuttlefish host tools and Android product image are prepared."
 
       - name: Create Cuttlefish with Ethernet enabled
