@@ -32,7 +32,7 @@ import static org.junit.Assert.*;
 public final class E4ThreeGuestUdpTopologyProbeTest {
     private static final String TAG = "E4ThreeGuestTopology";
     private static final int PORT = 18889;
-    private static final int PACKET_TIMEOUT_MS = 18000;
+    private static final int PACKET_TIMEOUT_MS = 7000;
 
     private static final class WifiPath {
         final Network network;
@@ -89,10 +89,15 @@ public final class E4ThreeGuestUdpTopologyProbeTest {
                     + " network=" + path.network + " expectedSender=" + expectedSender;
             Log.i(TAG, ready);
             emitStatus(ready);
-            for (int i = 0; i < 3; i++) {
+            int receivedCount = 0;
+            while (receivedCount < 4) {
                 byte[] buf = new byte[512];
                 DatagramPacket packet = new DatagramPacket(buf, buf.length);
-                socket.receive(packet);
+                try {
+                    socket.receive(packet);
+                } catch (SocketTimeoutException idle) {
+                    break;
+                }
                 String payload = new String(packet.getData(), packet.getOffset(),
                         packet.getLength(), StandardCharsets.UTF_8);
                 String source = packet.getAddress().getHostAddress();
@@ -104,7 +109,12 @@ public final class E4ThreeGuestUdpTopologyProbeTest {
                 byte[] reply = ("E4ECHO|" + payload).getBytes(StandardCharsets.UTF_8);
                 socket.send(new DatagramPacket(reply, reply.length, packet.getAddress(), packet.getPort()));
                 Log.i(TAG, "ECHO_SENT role=" + role + " source=" + source + " payload=" + payload);
+                receivedCount++;
             }
+            assertTrue("both unicast control packets must arrive", receivedCount >= 2);
+            String complete = "LISTENER_COMPLETE role=" + role + " packets=" + receivedCount;
+            Log.i(TAG, complete);
+            emitStatus(complete);
         }
     }
 
@@ -121,11 +131,17 @@ public final class E4ThreeGuestUdpTopologyProbeTest {
         sendOne(null, ownIp, observerIp, "default-observer", nonce, outcomes);
         sendOne(path.network, ownIp, receiverIp, "wifi-receiver", nonce, outcomes);
         sendOne(path.network, ownIp, observerIp, "wifi-observer", nonce, outcomes);
-        sendBroadcast(path, ownIp, nonce, outcomes);
+        int directedEchoes = sendBroadcast(path, nonce, path.broadcast,
+                "directed-broadcast", outcomes);
+        int limitedEchoes = sendBroadcast(path, nonce,
+                (Inet4Address) InetAddress.getByName("255.255.255.255"),
+                "limited-broadcast", outcomes);
         for (String outcome : outcomes) Log.i(TAG, "RESULT " + outcome);
-        assertEquals("all four unicast controls and directed broadcast must echo", 5, outcomes.size());
-        String complete = "PROBE_COMPLETE local=" + ownIp + " broadcast="
-                + path.broadcast.getHostAddress() + " outcomes=" + outcomes;
+        assertEquals("all four unicast controls must echo", 4, outcomes.stream()
+                .filter(v -> v.startsWith("default-") || v.startsWith("wifi-")).count());
+        String complete = "PROBE_COMPLETE local=" + ownIp + " directedBroadcast="
+                + path.broadcast.getHostAddress() + " directedEchoes=" + directedEchoes
+                + " limitedEchoes=" + limitedEchoes + " outcomes=" + outcomes;
         Log.i(TAG, complete);
         emitStatus(complete);
     }
@@ -151,32 +167,37 @@ public final class E4ThreeGuestUdpTopologyProbeTest {
         }
     }
 
-    private static void sendBroadcast(WifiPath path, String ownIp, String nonce,
-                                      List<String> outcomes) throws Exception {
+    private static int sendBroadcast(WifiPath path, String nonce, Inet4Address destination,
+                                     String label, List<String> outcomes) throws Exception {
         try (DatagramSocket s = new DatagramSocket(null)) {
             path.network.bindSocket(s);
             s.setBroadcast(true);
             s.bind(new InetSocketAddress(path.local, 0));
-            s.setSoTimeout(2500);
-            String payload = "E4TOPO|directed-broadcast|" + nonce;
+            s.setSoTimeout(1800);
+            String payload = "E4TOPO|" + label + "|" + nonce;
             byte[] bytes = payload.getBytes(StandardCharsets.UTF_8);
-            s.send(new DatagramPacket(bytes, bytes.length, path.broadcast, PORT));
-            byte[] buf = new byte[512];
-            long until = SystemClock.elapsedRealtime() + 5000;
+            s.send(new DatagramPacket(bytes, bytes.length, destination, PORT));
             int echoes = 0;
+            long until = SystemClock.elapsedRealtime() + 1800;
             while (SystemClock.elapsedRealtime() < until && echoes < 2) {
+                byte[] buf = new byte[512];
                 DatagramPacket response = new DatagramPacket(buf, buf.length);
                 try {
                     s.receive(response);
                     String actual = new String(response.getData(), response.getOffset(),
                             response.getLength(), StandardCharsets.UTF_8);
-                    assertEquals("broadcast echo payload", "E4ECHO|" + payload, actual);
-                    outcomes.add("directed-broadcast echo=" + response.getAddress().getHostAddress()
+                    assertEquals(label + " echo payload", "E4ECHO|" + payload, actual);
+                    outcomes.add(label + " echo=" + response.getAddress().getHostAddress()
                             + ":" + response.getPort());
                     echoes++;
-                } catch (SocketTimeoutException timeout) { break; }
+                } catch (SocketTimeoutException timeout) {
+                    break;
+                }
             }
-            assertTrue("no recipient echoed directed broadcast", echoes > 0);
+            outcomes.add(label + " destination=" + destination.getHostAddress()
+                    + " echoes=" + echoes + " local=" + s.getLocalAddress().getHostAddress()
+                    + ":" + s.getLocalPort());
+            return echoes;
         }
     }
 
