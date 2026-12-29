@@ -263,12 +263,15 @@ jobs:
           TAP_IP=""
           WIFI_IP=""
           TAP_MAC=""
+          DHCP_ACK_IP=""
           while (( SECONDS < deadline )); do
             timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell ip -o -4 addr show > "$RUNNER_TEMP/e2-guest-ip.txt" 2>&1 || true
             TAP_IP="$(awk '$2 != "wlan0" && $2 != "lo" {split($4,a,"/"); if (a[1] ~ /^192[.]168[.]77[.]/) {print a[1]; exit}}' "$RUNNER_TEMP/e2-guest-ip.txt" | tr -d '\r')"
             WIFI_IP="$(awk '$2 == "wlan0" {split($4,a,"/"); print a[1]; exit}' "$RUNNER_TEMP/e2-guest-ip.txt" | tr -d '\r')"
-            TAP_MAC="$(timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell ip -o link show dev eth0 2>/dev/null | sed -nE 's/.*link\/ether ([0-9a-f:]+).*/\1/p' | tr -d '\r' || true)"
-            if [[ -n "$TAP_IP" && -n "$WIFI_IP" && -n "$TAP_MAC" ]]; then break; fi
+            DHCP_ACK_LINE="$(grep 'DHCPACK(vethdfe2n)' "$RUNNER_TEMP/e2-dnsmasq.log" | tail -n 1 || true)"
+            DHCP_ACK_IP="$(awk '{print $(NF-1)}' <<< "$DHCP_ACK_LINE")"
+            TAP_MAC="$(awk '{print $NF}' <<< "$DHCP_ACK_LINE")"
+            if [[ -n "$TAP_IP" && -n "$WIFI_IP" && "$TAP_IP" == "$DHCP_ACK_IP" && -n "$TAP_MAC" ]]; then break; fi
             sleep 3
           done
           {
@@ -277,7 +280,9 @@ jobs:
             echo "=== Guest IPv4 ==="
             timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell ip -o -4 addr show || true
             echo "=== Guest eth0 MAC ==="
-            "$ADB" -s emulator-5554 shell ip -o link show dev eth0 || true
+            echo "Guest MAC read via sysfs (best effort); DHCP ACK is the authoritative lease correlation:"
+            timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell cat /sys/class/net/eth0/address || true
+            grep 'DHCPACK(vethdfe2n)' "$RUNNER_TEMP/e2-dnsmasq.log" || true
             echo "=== Guest routes ==="
             "$ADB" -s emulator-5554 shell ip route show table all || true
             echo "=== Guest rules ==="
@@ -305,7 +310,10 @@ jobs:
           grep -q "10.0.2.0/24 dev wlan0" "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt"
           grep -q "192.168.77.0/24 dev eth0" "$RUNNER_TEMP/e2-tap-single-avd-evidence.txt"
           test "$TAP_IP" != "$WIFI_IP"
+          test "$TAP_IP" = "$DHCP_ACK_IP" || {
+            echo "Guest TAP IPv4 does not match DHCP ACK: guest=$TAP_IP dhcp=$DHCP_ACK_IP"; exit 1; }
           test "$TAP_MAC" = "52:54:00:12:34:57" || {
+            echo "QEMU TAP DHCP MAC does not match configured MAC: $TAP_MAC"; exit 1; }
             echo "QEMU TAP MAC override did not take effect: $TAP_MAC"; exit 1; }
           echo "SINGLE_AVD_DUAL_NETWORK=PASS network_agents=$NETWORK_COUNT tap_ip=$TAP_IP tap_mac=$TAP_MAC wifi_ip=$WIFI_IP"
 
