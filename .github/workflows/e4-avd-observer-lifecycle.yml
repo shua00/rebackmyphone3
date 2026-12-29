@@ -45,8 +45,13 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.4
+
       - name: Build Debug app and instrumentation APKs
-        run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+        run: gradle --no-daemon assembleDebug assembleDebugAndroidTest --stacktrace
 
       - name: Validate role plan and lifecycle unit tests
         shell: bash
