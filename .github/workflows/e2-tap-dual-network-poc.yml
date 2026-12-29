@@ -172,18 +172,61 @@ jobs:
           EMULATOR_PID=$!
           # Distinguish transport discovery from authorization; never let an
           # unauthorized emulator block the whole job in wait-for-device.
+          capture_transport_failure() {
+            local out="$RUNNER_TEMP/e2-tap-transport-failure.txt"
+            {
+              echo "utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              echo "transport_state=$transport_state"
+              echo "emulator_pid=$EMULATOR_PID"
+              echo "=== adb devices -l ==="
+              "$ADB" devices -l 2>&1 || true
+              echo "=== adb server status (if supported) ==="
+              "$ADB" server-status 2>&1 || true
+              echo "=== adb server process ==="
+              pgrep -af 'adb.*server|/adb' || true
+              echo "=== emulator/qemu processes ==="
+              ps -eo pid,ppid,stat,etime,args | grep -E '[e]mulator|[q]emu' || true
+              echo "=== emulator pid state ==="
+              if [[ -n "$EMULATOR_PID" ]] && kill -0 "$EMULATOR_PID" 2>/dev/null; then
+                ps -p "$EMULATOR_PID" -o pid,ppid,stat,etime,args
+                cat "/proc/$EMULATOR_PID/status" 2>/dev/null || true
+              else
+                echo "EMULATOR_PROCESS_NOT_ALIVE"
+              fi
+              echo "=== listening ports ==="
+              ss -ltnp 2>&1 | grep -E ':(5037|5554|5555)\\b' || true
+              echo "=== host TAP and namespace ==="
+              ip -d link show tapdfe20 2>&1 || true
+              sudo ip netns exec df-e2-router ip addr 2>&1 || true
+              echo "=== DHCP log ==="
+              cat "$RUNNER_TEMP/e2-dnsmasq.log" 2>&1 || true
+              echo "=== emulator log ==="
+              tail -n 300 "$RUNNER_TEMP/e2-tap-emulator.log" 2>&1 || true
+            } > "$out"
+            cat "$out"
+          }
           transport_deadline=$((SECONDS + 180))
           transport_state="missing"
+          last_transport_state=""
           until [[ "$transport_state" == "device" ]]; do
-            transport_state="$("$ADB" devices | awk '$1=="emulator-5554" {print $2; exit}')"
+            # adb may temporarily fail while its server restarts. Treat that as
+            # a missing transport and continue to the bounded deadline instead
+            # of letting set -e abort the evidence-gathering path.
+            devices_output="$("$ADB" devices -l 2>&1 || true)"
+            transport_state="$(printf '%s\\n' "$devices_output" | awk '$1=="emulator-5554" {print $2; exit}')"
             transport_state="${transport_state:-missing}"
-            if [[ "$transport_state" == "unauthorized" || "$transport_state" == "offline" ]]; then
-              echo "TAP AVD ADB transport state: $transport_state"
+            if [[ "$transport_state" != "$last_transport_state" ]]; then
+              echo "TAP AVD ADB transport state changed: $last_transport_state -> $transport_state"
+              last_transport_state="$transport_state"
+            fi
+            if [[ "$transport_state" == "offline" || "$transport_state" == "unauthorized" || "$transport_state" == "missing" ]]; then
+              if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+                echo "Emulator process is no longer alive while transport=$transport_state"
+              fi
             fi
             if (( SECONDS >= transport_deadline )); then
               echo "TAP AVD ADB transport timeout; final state=$transport_state"
-              "$ADB" devices -l || true
-              tail -n 160 "$RUNNER_TEMP/e2-tap-emulator.log" || true
+              capture_transport_failure
               exit 1
             fi
             sleep 2
