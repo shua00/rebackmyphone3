@@ -217,7 +217,7 @@ jobs:
             # adb may temporarily fail while its server restarts. Treat that as
             # a missing transport and continue to the bounded deadline instead
             # of letting set -e abort the evidence-gathering path.
-            devices_output="$("$ADB" devices -l 2>&1 || true)"
+            devices_output="$(timeout --signal=TERM --kill-after=2s 8 "$ADB" devices -l 2>&1 || true)"
             transport_state="$(printf '%s\n' "$devices_output" | awk '$1=="emulator-5554" {print $2; exit}')"
             transport_state="${transport_state:-missing}"
             if [[ "$transport_state" != "$last_transport_state" ]]; then
@@ -244,7 +244,7 @@ jobs:
             # Keep boot probing bounded without allowing set -e to skip evidence.
             boot_output="$(timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell getprop sys.boot_completed 2>&1 || true)"
             boot_completed="$(printf '%s\n' "$boot_output" | tr -d '\r' | tail -n 1)"
-            current_state="$("$ADB" devices 2>&1 | awk '$1=="emulator-5554" {print $2; exit}' || true)"
+            current_state="$(timeout --signal=TERM --kill-after=2s 8 "$ADB" devices 2>&1 | awk '$1=="emulator-5554" {print $2; exit}' || true)"
             current_state="${current_state:-missing}"
             if [[ "$current_state" != "$last_boot_state" ]]; then
               echo "TAP AVD boot transport state: $last_boot_state -> $current_state; boot_completed=$boot_completed"
@@ -264,10 +264,10 @@ jobs:
           WIFI_IP=""
           TAP_MAC=""
           while (( SECONDS < deadline )); do
-            "$ADB" -s emulator-5554 shell ip -o -4 addr show || true > "$RUNNER_TEMP/e2-guest-ip.txt" 2>&1 || true
+            timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell ip -o -4 addr show > "$RUNNER_TEMP/e2-guest-ip.txt" 2>&1 || true
             TAP_IP="$(awk '$2 != "wlan0" && $2 != "lo" {split($4,a,"/"); if (a[1] ~ /^192[.]168[.]77[.]/) {print a[1]; exit}}' "$RUNNER_TEMP/e2-guest-ip.txt" | tr -d '\r')"
             WIFI_IP="$(awk '$2 == "wlan0" {split($4,a,"/"); print a[1]; exit}' "$RUNNER_TEMP/e2-guest-ip.txt" | tr -d '\r')"
-            TAP_MAC="$("$ADB" -s emulator-5554 shell ip -o link show dev eth0 2>/dev/null | sed -nE 's/.*link\/ether ([0-9a-f:]+).*/\1/p' | tr -d '\r')"
+            TAP_MAC="$(timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell ip -o link show dev eth0 2>/dev/null | sed -nE 's/.*link\/ether ([0-9a-f:]+).*/\1/p' | tr -d '\r' || true)"
             if [[ -n "$TAP_IP" && -n "$WIFI_IP" && -n "$TAP_MAC" ]]; then break; fi
             sleep 3
           done
@@ -275,7 +275,7 @@ jobs:
             echo "=== Emulator version ==="
             "$EMULATOR" -version
             echo "=== Guest IPv4 ==="
-            "$ADB" -s emulator-5554 shell ip -o -4 addr show
+            timeout --signal=TERM --kill-after=2s 8 "$ADB" -s emulator-5554 shell ip -o -4 addr show || true
             echo "=== Guest eth0 MAC ==="
             "$ADB" -s emulator-5554 shell ip -o link show dev eth0 || true
             echo "=== Guest routes ==="
