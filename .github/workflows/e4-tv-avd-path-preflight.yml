@@ -1,0 +1,99 @@
+name: E4 Android TV AVD Path Capability Preflight
+
+on:
+  push:
+    branches:
+      - integration/device-finder-mainline
+    paths:
+      - ".github/workflows/e4-tv-avd-path-preflight.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tv-path-preflight:
+    name: Single Android TV Guest network and LAN-path capability
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - name: Enable KVM group permissions
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install headless Emulator host libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpulse0 libasound2 libnss3 libglu1-mesa libglib2.0-0 libx11-6 libxcb1 libxcomposite1 libxcursor1 libxdamage1 libxext6 libxfixes3 libxi6 libxrandr2 libxrender1 libxtst6 libxkbcommon0
+
+      - name: Install Android TV API 30 image
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platform-tools" "emulator" "system-images;android-30;android-tv;x86"
+          "$ANDROID_HOME/emulator/emulator" -version
+
+      - name: Create and boot one TV AVD
+        env:
+          ANDROID_AVD_HOME: ${{ runner.temp }}/e4-tv-avd
+        run: |
+          set -euo pipefail
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name e4_tv_path_preflight --package "system-images;android-30;android-tv;x86" --device "tv_1080p" --force
+          "$ANDROID_HOME/emulator/emulator" -avd e4_tv_path_preflight -port 5560 -no-window -no-audio -no-boot-anim -no-snapshot-load -no-snapshot-save -wipe-data -gpu swiftshader_indirect -cores 2 -memory 2048 > "$RUNNER_TEMP/e4-tv-emulator.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/e4-tv-emulator.pid"
+          adb -s emulator-5560 wait-for-device
+          deadline=$((SECONDS+360))
+          until [[ "$(adb -s emulator-5560 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; do
+            if (( SECONDS >= deadline )); then
+              echo "TV AVD boot timeout"; exit 1
+            fi
+            sleep 3
+          done
+          adb -s emulator-5560 shell svc wifi enable || true
+          sleep 15
+
+      - name: Capture network and Android Network topology
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/e4-tv-path-evidence"
+          adb -s emulator-5560 shell getprop > "$RUNNER_TEMP/e4-tv-path-evidence/getprop.txt" 2>&1 || true
+          adb -s emulator-5560 shell ip -o addr show > "$RUNNER_TEMP/e4-tv-path-evidence/interfaces.txt" 2>&1 || true
+          adb -s emulator-5560 shell ip -o link show > "$RUNNER_TEMP/e4-tv-path-evidence/links.txt" 2>&1 || true
+          adb -s emulator-5560 shell ip route show table all > "$RUNNER_TEMP/e4-tv-path-evidence/routes-all.txt" 2>&1 || true
+          adb -s emulator-5560 shell ip rule show > "$RUNNER_TEMP/e4-tv-path-evidence/rules.txt" 2>&1 || true
+          adb -s emulator-5560 shell ip neigh show > "$RUNNER_TEMP/e4-tv-path-evidence/neighbors.txt" 2>&1 || true
+          adb -s emulator-5560 shell dumpsys connectivity > "$RUNNER_TEMP/e4-tv-path-evidence/connectivity.txt" 2>&1 || true
+          adb -s emulator-5560 shell dumpsys wifi > "$RUNNER_TEMP/e4-tv-path-evidence/wifi.txt" 2>&1 || true
+          adb -s emulator-5560 shell dumpsys ethernet > "$RUNNER_TEMP/e4-tv-path-evidence/ethernet.txt" 2>&1 || true
+          adb -s emulator-5560 shell dumpsys netd > "$RUNNER_TEMP/e4-tv-path-evidence/netd.txt" 2>&1 || true
+          adb -s emulator-5560 shell cmd package list features > "$RUNNER_TEMP/e4-tv-path-evidence/features.txt" 2>&1 || true
+          cp "$RUNNER_TEMP/e4-tv-emulator.log" "$RUNNER_TEMP/e4-tv-path-evidence/" 2>/dev/null || true
+          {
+            echo "## Android TV AVD path preflight"
+            echo
+            echo "- Guest: single API 30 Android TV x86 AVD"
+            echo "- wlan0: $(adb -s emulator-5560 shell ip -4 -o addr show dev wlan0 2>/dev/null | tr -d '\r' || true)"
+            echo "- interfaces:"
+            adb -s emulator-5560 shell ip -o addr show 2>/dev/null | tr -d '\r' || true
+            echo
+            echo "Raw evidence is attached as an artifact."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stop TV AVD
+        if: always()
+        run: |
+          adb -s emulator-5560 emu kill >/dev/null 2>&1 || true
+          if [[ -f "$RUNNER_TEMP/e4-tv-emulator.pid" ]]; then
+            kill "$(cat "$RUNNER_TEMP/e4-tv-emulator.pid")" >/dev/null 2>&1 || true
+          fi
+
+      - name: Upload TV path evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e4-tv-avd-path-preflight
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/e4-tv-path-evidence/
