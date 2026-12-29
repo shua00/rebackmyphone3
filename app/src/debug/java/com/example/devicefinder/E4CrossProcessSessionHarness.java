@@ -52,6 +52,7 @@ final class E4CrossProcessSessionHarness {
     static final int SEND_BROADCAST_DISCOVERY_MESSAGE = 15;
     static final int DISCOVERY_STATUS = 16;
     static final int KILL_PROCESS = 17;
+    static final int PEER_READINESS = 18;
 
     private static final int RECEIVER_PORT = 8888;
     private static final int SENDER_ACK_PORT = 8887;
@@ -148,6 +149,9 @@ final class E4CrossProcessSessionHarness {
                 break;
             case KILL_PROCESS:
                 scheduleProcessKill(result);
+                break;
+            case PEER_READINESS:
+                peerReadinessStatus(data, result);
                 break;
             default:
                 throw new IllegalArgumentException("Unknown E4 session command " + what);
@@ -460,7 +464,7 @@ final class E4CrossProcessSessionHarness {
             int rows = countPeerRows(peerId);
             boolean cacheContains = verified.containsKey(peerId);
             LanChatPathRegistry.RouteBinding binding = freshRouteBindingForPeer(peerId);
-            boolean ready = rows > 0 && cacheContains && binding != null;
+            boolean ready = isPeerReadinessSatisfied(rows, binding != null);
             if (ready) readyCount++;
             Bundle item = new Bundle();
             item.putString("peerId", peerId);
@@ -478,6 +482,21 @@ final class E4CrossProcessSessionHarness {
         result.putParcelableArrayList("peerReadiness", readiness);
         result.putInt("readyPeerCount", readyCount);
         result.putBoolean("allPeersReady", readyCount == peerIds.size());
+    }
+
+    static boolean isPeerReadinessSatisfied(int peerRowCount, boolean currentRouteBinding) {
+        // The Peer×Path RouteBinding is authoritative. verifiedChatPeers is only a
+        // peer-wide compatibility cache and may legitimately lose a CAS race.
+        return peerRowCount > 0 && currentRouteBinding;
+    }
+
+    private void peerReadinessStatus(Bundle data, Bundle result) throws Exception {
+        requireRole(true, "sender");
+        putPeerReadiness(data, result);
+        result.putString("senderDeviceId", service.e4DeviceId());
+        result.putBoolean("senderAckIngressCurrent", sessionSocket != null
+                && !sessionSocket.isClosed() && sessionContext != null
+                && sessionContext.isCurrent());
     }
 
     private void sendBroadcastDiscoveryMessage(Bundle data, Bundle result) throws Exception {

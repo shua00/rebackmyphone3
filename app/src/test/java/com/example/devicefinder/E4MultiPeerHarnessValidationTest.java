@@ -1,6 +1,8 @@
 package com.example.devicefinder;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertThrows;
 
 import java.util.Arrays;
@@ -43,6 +45,13 @@ public class E4MultiPeerHarnessValidationTest {
         assertThrows(IllegalArgumentException.class, () ->
                 E4CrossProcessSessionHarness.validatePeerIds(
                         Arrays.asList("e4_receiver", ""), "e4_sender"));
+    }
+
+    @Test
+    public void peerReadinessUsesCurrentPathBindingNotCompatibilityCache() {
+        assertTrue(E4CrossProcessSessionHarness.isPeerReadinessSatisfied(1, true));
+        assertFalse(E4CrossProcessSessionHarness.isPeerReadinessSatisfied(0, true));
+        assertFalse(E4CrossProcessSessionHarness.isPeerReadinessSatisfied(1, false));
     }
 
     @Test
