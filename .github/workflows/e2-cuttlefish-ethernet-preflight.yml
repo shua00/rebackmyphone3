@@ -100,12 +100,13 @@ jobs:
           unzip -q "$RUNNER_TEMP/cuttlefish-downloads/system-img.zip" -d "$CF_HOME"
           test -x "$CF_HOME/bin/launch_cvd"
           test -x "$CF_HOME/bin/stop_cvd"
-          test -x "$CF_HOME/bin/cvd"
+          test -x /usr/lib/cuttlefish-common/bin/cvd
+          export PATH="$CF_HOME/bin:/usr/lib/cuttlefish-common/bin:$PATH"
           echo "Cuttlefish launcher, cvd setup, and stop tools are present."
-          "$CF_HOME/bin/cvd" version > "$RUNNER_TEMP/cvd-version.txt" 2>&1 || true
-          "$CF_HOME/bin/cvd" help > "$RUNNER_TEMP/cvd-help.txt" 2>&1 || true
+          /usr/lib/cuttlefish-common/bin/cvd version > "$RUNNER_TEMP/cvd-version.txt" 2>&1 || true
+          /usr/lib/cuttlefish-common/bin/cvd help > "$RUNNER_TEMP/cvd-help.txt" 2>&1 || true
           set +e
-          "$CF_HOME/bin/cvd" setup > "$RUNNER_TEMP/cvd-setup.log" 2>&1
+          /usr/lib/cuttlefish-common/bin/cvd setup > "$RUNNER_TEMP/cvd-setup.log" 2>&1
           setup_rc=$?
           set -e
           echo "cvd setup exit=$setup_rc"
@@ -121,6 +122,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/cuttlefish-evidence"
           launch_rc=0
+          export PATH="$CF_HOME/bin:/usr/lib/cuttlefish-common/bin:$PATH"
           HOME="$CF_HOME" "$CF_HOME/bin/launch_cvd" \
             -daemon -memory_mb=4096 -cpus=2 -gpu_mode=guest_swiftshader \
             -enable_sandbox=false -report_anonymous_usage_stats=n -ethernet=true \
@@ -203,7 +205,7 @@ jobs:
           cp "$RUNNER_TEMP/cvd-setup.log" "$RUNNER_TEMP/cuttlefish-evidence/" 2>/dev/null || true
           "$ANDROID_HOME/platform-tools/adb" devices -l > "$RUNNER_TEMP/cuttlefish-evidence/adb-state.txt" 2>&1
           if [[ -x "$CF_HOME/bin/stop_cvd" ]]; then
-            HOME="$CF_HOME" "$CF_HOME/bin/stop_cvd" \
+            PATH="$CF_HOME/bin:/usr/lib/cuttlefish-common/bin:$PATH" HOME="$CF_HOME" "$CF_HOME/bin/stop_cvd" \
               > "$RUNNER_TEMP/cuttlefish-evidence/stop.log" 2>&1 || true
           fi
 
