@@ -3,7 +3,7 @@
 Date: 2026-12-29  
 Target branch: `integration/device-finder-mainline`  
 Design baseline: `d0016b65db972a6ada3ac46fdaceb6373716254d`  
-Status: **STAGES A–C VERIFIED / STAGE D PROTOCOL E2E NOT IMPLEMENTED**
+Status: **STAGES A–C VERIFIED / STAGE D1a VERIFIED / MULTI-PEER PROTOCOL E2E NOT IMPLEMENTED**
 
 ## 1. Purpose and non-goals
 
@@ -242,7 +242,7 @@ The missing proof is in the E4 fixture, not a demonstrated production data-model
 - `E4CrossProcessSessionHarness` still models one `sessionPeerAddress` and one `e4PeerId`.
 - The current long-message helper builds a `Collections.singletonMap(...)` recipient snapshot and asserts one target.
 - Sender status reports one peer's ACK bitmap.
-- Debug E4 process identities currently provide Sender and Receiver, not a third distinct Observer identity/SQLite namespace.
+- D1a now provides a distinct Observer Debug process and SQLite namespace. The E4 session harness still models one `sessionPeerAddress` and one `e4PeerId`.
 
 Therefore the existing multi-peer unit tests do not constitute a real three-Guest production UDP/ACK E2E test.
 
@@ -274,7 +274,8 @@ The scenario tests Sender↔Receiver and Sender↔Observer. It does not require 
 
 ### 13.4 Staged next implementation units
 
-- **D1 — Debug-only third identity and multi-peer harness:** add Observer process/SQLite identity; extend the E4 harness from one peer to an explicit peer map and per-target status. Keep existing dual-AVD commands backward-compatible. No production runtime change.
+- **D1a — Observer process/SQLite identity (VERIFIED):** add a third Debug-only process and prove three role IDs, PIDs and SQLite ledgers remain independent. Keep this separate from protocol assertions.
+- **D1b — multi-peer E4 session harness (NEXT):** extend the E4 harness from one peer to an explicit peer map and per-target status/ACK bitmap. Keep existing dual-AVD commands backward-compatible. No production runtime change.
 - **D2 — reusable three-Guest scenario runner:** compose the validated role plan and lifecycle manager with app install, role-specific instrumentation startup, Wi-Fi Network preflight/binding, per-role diagnostics and bounded cleanup.
 - **D3 — production multi-peer assertions:** natural authenticated discovery, two-recipient target snapshot, isolated ACK/fragment state, one-peer fault injection, Receiver process restart while Observer remains active, durable completion and payload hash.
 - Keep the two-AVD Gate 0/1/2 suite as a separate unchanged default profile. Do not expose `three_peer_isolation` until D3's actual protocol assertions and all applicable CI jobs are terminal success.
@@ -283,5 +284,17 @@ The scenario tests Sender↔Receiver and Sender↔Observer. It does not require 
 
 - Role-plan and three-role lifecycle platform additions: approximately +794/-11 lines across host tools, role configuration, tests and CI workflow (net +783); no production Android source changes.
 - Gate 2 diagnostic follow-up: approximately +140/-13 lines in Debug/test harness only (net +127); no production source change. The final diagnostic reads existing identity preferences without creating an ID and reads the database path without opening the database.
+- D1a Observer identity/isolation plus UDP smoke teardown correction: +90/-28 lines across Debug service, manifest, instrumentation and test (net +62); no production runtime source changes.
 - Three AVDs increase CI host CPU/RAM and run time; measured boot/readiness/cleanup times are above, but peak host resource use is not measured. No near-zero-energy claim is made from AVD results.
 - Integration only. No Production branch change, merge/promotion, deployment, APK installation, physical-device operation, service restart on a real device or Armbian operation. Stage-0/R2 remains IN_PROGRESS / NOT EXIT; WS-ARCH remains paused.
+
+### 13.6 D1a execution evidence (2026-12-29)
+
+- Code commit `8430fd9be5a354c0e9621dfbfe9bba2e40a112d1` adds `E4ObserverProcessService` in process `:e4_observer`, role ID `e4_observer`, peer ID `e4_sender`, and database prefix `e4_observer_`. `E4ProcessProbeService` now reports role identity metadata to Debug probes.
+- `E4IndependentProcessIsolationTest` now binds Sender, Receiver and Observer in one Guest and asserts three distinct Linux PIDs, three role identities, three SQLite paths, and bidirectional non-visibility of each role's committed marker. This validates process/storage isolation only; it does not validate three independent Guest network paths.
+- The first D1a Build run #52412826530 had 23/24 Jobs success. The new three-role process/SQLite test passed, but the existing direct UDP smoke receiver timed out waiting for a one-shot `DONE` teardown datagram after the sender had already received the UDP Echo. This was a test-harness teardown defect, not evidence of a production transport regression.
+- Corrective test-only commit `af59c995a727ad5dc27eac9cc250faee7170e03f` removes the non-essential `DONE` datagram: Receiver returns after validating the request and sending Echo; Sender verifies Echo payload, source IP and receiver listener port.
+- Final Build APK Run #52413999352 at SHA `af59c995a727ad5dc27eac9cc250faee7170e03f`: 24/24 Jobs success, 0 failed, 0 skipped. The direct UDP smoke passed on both Guest instrumentation sides (Sender 1/1; Receiver 1/1). Artifact `18100760125`.
+- Final dual-AVD Gate 1+2 Run #52413999298 at the same SHA: 1/1 Job success. Android TV dual-Guest Ethernet UDP Gate Run #52412826492: 1/1 Job success.
+- The E4 process/SQLite test report in the final Build run records the three-role isolation test as passed; the separate legacy long-message instrumentation case remains skipped by its own startup gate. No Production source, permissions, protocol or manifest was changed.
+- D1a cost: +87/-21 lines in the Observer/process-isolation commit and +3/-7 in the UDP smoke correction (combined +90/-28, net +62), all Debug/test only. No runtime polling/scans/timers/listeners/sockets/wake locks were added by D1a; the Observer process starts only when the test explicitly binds it.
