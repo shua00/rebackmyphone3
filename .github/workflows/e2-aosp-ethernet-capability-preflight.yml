@@ -109,7 +109,8 @@ jobs:
           deadline=$((SECONDS + 180))
           NIC_IFACE=""
           while (( SECONDS < deadline )); do
-            NIC_IFACE="$("$ADB" -s emulator-5562 shell 'for f in /sys/class/net/*/address; do [ "$(cat "$f" 2>/dev/null | tr A-F a-f)" = "52:54:00:31:00:01" ] && basename "$(dirname "$f")"; done' 2>/dev/null | tr -d '\r' | tail -n 1)"
+            NIC_RAW="$("$ADB" -s emulator-5562 shell 'for f in /sys/class/net/*/address; do [ "$(cat "$f" 2>/dev/null | tr A-F a-f)" = "52:54:00:31:00:01" ] && basename "$(dirname "$f")"; done' 2>/dev/null || true)"
+            NIC_IFACE="$(printf '%s\n' "$NIC_RAW" | tr -d '\r' | tail -n 1)"
             if [[ -n "$NIC_IFACE" ]]; then break; fi
             sleep 3
           done
@@ -160,9 +161,6 @@ jobs:
           cp "$RUNNER_TEMP/e2-aosp31-ethernet-evidence.txt" "$RUNNER_TEMP/e2-aosp31-evidence/" 2>/dev/null || true
           "$ANDROID_HOME/platform-tools/adb" -s emulator-5562 devices 2>&1 > "$RUNNER_TEMP/e2-aosp31-evidence/adb-state.txt"
           echo "Artifacts are diagnostic only; no application runtime code or TAP bridge is involved." > "$RUNNER_TEMP/e2-aosp31-evidence/scope.txt"
-          if [[ -f "$RUNNER_TEMP/e2-aosp31-adbkey" ]]; then :; fi
-          uses_placeholder=0
-        continue-on-error: true
 
       - name: Stop AOSP AVD
         if: always()
