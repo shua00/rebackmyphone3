@@ -57,7 +57,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 tools/e4_avd_role_plan.py --plan tools/e4_avd_three_role_roles.json --scenario three_role_lifecycle --apk app/build/outputs/apk/debug/app-debug.apk --test-apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk --format json
+          python3 tools/e4_avd_role_plan.py --plan tools/e4_avd_three_role_roles.json --scenario three_role_lifecycle --format json
           python3 -m unittest discover -s tests -p 'test_e4_avd_*.py' -v
 
       - name: Enable KVM group permissions
@@ -101,7 +101,9 @@ jobs:
           set -euo pipefail
           python3 tools/e4_avd_lifecycle.py \
             --plan tools/e4_avd_three_role_roles.json \
-            --scenario three_role_lifecycle
+            --scenario three_role_lifecycle \
+            --apk app/build/outputs/apk/debug/app-debug.apk \
+            --test-apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 
       - name: Publish lifecycle summary
         if: always()
