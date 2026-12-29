@@ -57,7 +57,7 @@ def validate_instrumentation_result(role: str, output: str,
                                     expected_wlan_ip: str) -> dict[str, str]:
     """Validate one Guest's role service and explicitly Wi-Fi-bound UDP socket probe."""
     match = re.search(
-        r"E4_ROLE_READY role=([a-z_]+) peer=([a-z_]+) pid=(\d+) "
+        r"E4_ROLE_READY role=([a-z_]+) peer=([a-z0-9_]+) pid=(\d+) "
         r"android_id=([0-9a-fA-F]+) network=(\d+) interface=([a-zA-Z0-9_.-]+) "
         r"local=([0-9.]+)",
         output,
