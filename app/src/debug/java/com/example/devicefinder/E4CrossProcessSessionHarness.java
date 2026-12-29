@@ -56,6 +56,7 @@ final class E4CrossProcessSessionHarness {
     private static final int RECEIVER_PORT = 8888;
     private static final int SENDER_ACK_PORT = 8887;
     private static final long ROUTE_TTL_MS = 120000L;
+    private static final int MAX_MULTI_PEER_TARGETS = 8;
 
     private final E4ProcessProbeService service;
     private LanNetworkPath sessionPath;
@@ -80,6 +81,26 @@ final class E4CrossProcessSessionHarness {
 
     E4CrossProcessSessionHarness(E4ProcessProbeService service) {
         this.service = service;
+    }
+
+    /** Validate an explicit multi-recipient request without consulting or mutating route state. */
+    static List<String> validatePeerIds(List<String> peerIds, String senderPeerId) {
+        if (peerIds == null || peerIds.size() < 2 || peerIds.size() > MAX_MULTI_PEER_TARGETS) {
+            throw new IllegalArgumentException("peerIds must contain 2.." + MAX_MULTI_PEER_TARGETS + " peers");
+        }
+        java.util.LinkedHashSet<String> unique = new java.util.LinkedHashSet<>();
+        for (String peerId : peerIds) {
+            if (!LanP2pProtocol.isValidPeerId(peerId)) {
+                throw new IllegalArgumentException("invalid peerId in multi-peer request");
+            }
+            if (peerId.equals(senderPeerId)) {
+                throw new IllegalArgumentException("sender cannot be a multi-peer recipient");
+            }
+            if (!unique.add(peerId)) {
+                throw new IllegalArgumentException("duplicate peerId in multi-peer request: " + peerId);
+            }
+        }
+        return Collections.unmodifiableList(new ArrayList<>(unique));
     }
 
     void handle(int what, Bundle data, Bundle result) throws Exception {
@@ -381,6 +402,84 @@ final class E4CrossProcessSessionHarness {
     }
 
     /** Start the production empty-recipient first-discovery path on the normal send executor. */
+    private LanChatPathRegistry.RouteBinding freshRouteBindingForPeer(String peerId) throws Exception {
+        if (peerId == null || peerId.isEmpty() || sessionSocket == null || sessionSocket.isClosed()
+                || sessionPathFingerprint == null) return null;
+        List<LanChatPathRegistry.RouteBinding> bindings =
+                pathRegistry().getFreshPeerRouteBindings(peerId, SystemClock.elapsedRealtime());
+        for (LanChatPathRegistry.RouteBinding binding : bindings) {
+            if (binding == null || !binding.isCurrentAndUsable() || binding.listener == null
+                    || binding.listener.socket != sessionSocket
+                    || !sessionPathFingerprint.equals(binding.route.pathFingerprint)
+                    || binding.route.endpoint == null || binding.route.endpoint.getAddress() == null
+                    || binding.route.endpoint.getPort() != RECEIVER_PORT) continue;
+            return binding;
+        }
+        return null;
+    }
+
+    private void putPeerTargetStatuses(Bundle result, LanChatStore store, String messageId)
+            throws Exception {
+        ArrayList<Bundle> peerTargets = new ArrayList<>();
+        int ackedCount = 0;
+        for (LanChatStore.Target target : store.loadTargets(messageId)) {
+            Bundle item = new Bundle();
+            item.putString("peerId", target.peerId);
+            item.putString("status", target.status);
+            item.putInt("attemptCount", target.attemptCount);
+            item.putString("lastAttemptEndpoint", target.lastAttemptEndpoint);
+            item.putLong("lastAttemptAtMs", target.lastAttemptAtMs);
+            item.putBoolean("acked", store.isTargetAcked(messageId, target.peerId));
+            if (LanChatDeliveryState.TARGET_ACKED.equals(target.status)) ackedCount++;
+            item.putString("fragmentAckBitmap",
+                    store.loadTargetFragmentAckBitmap(messageId, target.peerId));
+            LanChatPathRegistry.RouteBinding binding = freshRouteBindingForPeer(target.peerId);
+            item.putBoolean("routeBindingCurrent", binding != null);
+            if (binding != null) {
+                item.putString("routeEndpoint", binding.route.endpoint.toString());
+                item.putString("routePathFingerprint", binding.route.pathFingerprint);
+                item.putLong("listenerGeneration", binding.listener.generation);
+            }
+            peerTargets.add(item);
+        }
+        result.putParcelableArrayList("peerTargets", peerTargets);
+        result.putInt("targetCount", peerTargets.size());
+        result.putInt("ackedTargetCount", ackedCount);
+    }
+
+    private void putPeerReadiness(Bundle data, Bundle result) throws Exception {
+        ArrayList<String> requested = data == null ? null : data.getStringArrayList("peerIds");
+        if (requested == null) return;
+        List<String> peerIds = validatePeerIds(requested, service.e4DeviceId());
+        Object verifiedValue = field("verifiedChatPeers");
+        java.util.Map<?, ?> verified = verifiedValue instanceof java.util.Map
+                ? (java.util.Map<?, ?>) verifiedValue : Collections.emptyMap();
+        ArrayList<Bundle> readiness = new ArrayList<>();
+        int readyCount = 0;
+        for (String peerId : peerIds) {
+            int rows = countPeerRows(peerId);
+            boolean cacheContains = verified.containsKey(peerId);
+            LanChatPathRegistry.RouteBinding binding = freshRouteBindingForPeer(peerId);
+            boolean ready = rows > 0 && cacheContains && binding != null;
+            if (ready) readyCount++;
+            Bundle item = new Bundle();
+            item.putString("peerId", peerId);
+            item.putInt("peerRowCount", rows);
+            item.putBoolean("verifiedPeerCacheContains", cacheContains);
+            item.putBoolean("routeBindingCurrent", binding != null);
+            item.putBoolean("ready", ready);
+            if (binding != null) {
+                item.putString("endpoint", binding.route.endpoint.toString());
+                item.putString("pathFingerprint", binding.route.pathFingerprint);
+                item.putLong("listenerGeneration", binding.listener.generation);
+            }
+            readiness.add(item);
+        }
+        result.putParcelableArrayList("peerReadiness", readiness);
+        result.putInt("readyPeerCount", readyCount);
+        result.putBoolean("allPeersReady", readyCount == peerIds.size());
+    }
+
     private void sendBroadcastDiscoveryMessage(Bundle data, Bundle result) throws Exception {
         requireRole(true, "sender");
         if (sessionSocket == null || sessionSocket.isClosed() || sessionContext == null) {
@@ -450,6 +549,8 @@ final class E4CrossProcessSessionHarness {
         result.putInt("fragmentAckIngressPacketsObserved", fragmentAckIngressPacketsObserved.get());
         result.putBoolean("ackWorkerBlocked", ackWorkerBlocked);
         result.putString("sendFailure", discoverySendFailure);
+        putPeerTargetStatuses(result, store, messageId);
+        putPeerReadiness(data, result);
     }
 
     private void sendLongMessage(Bundle data, Bundle result) throws Exception {
@@ -463,20 +564,44 @@ final class E4CrossProcessSessionHarness {
             throw new IllegalArgumentException("messageId and body are required");
         }
 
-        java.util.Map<String, InetSocketAddress> routes = Collections.singletonMap(
-                service.e4PeerId(), new InetSocketAddress(sessionPeerAddress, RECEIVER_PORT));
+        ArrayList<String> requestedPeerIds = data == null ? null : data.getStringArrayList("peerIds");
+        List<String> targetPeerIds;
+        java.util.Map<String, InetSocketAddress> routes;
+        if (requestedPeerIds == null) {
+            // Backward-compatible two-AVD profile: the existing single receiver route.
+            targetPeerIds = Collections.singletonList(service.e4PeerId());
+            routes = Collections.singletonMap(service.e4PeerId(),
+                    new InetSocketAddress(sessionPeerAddress, RECEIVER_PORT));
+        } else {
+            targetPeerIds = validatePeerIds(requestedPeerIds, service.e4DeviceId());
+            java.util.LinkedHashMap<String, InetSocketAddress> multiRoutes =
+                    new java.util.LinkedHashMap<>();
+            for (String peerId : targetPeerIds) {
+                LanChatPathRegistry.RouteBinding binding = freshRouteBindingForPeer(peerId);
+                if (binding == null) {
+                    throw new IllegalStateException("no current authenticated route binding for peer " + peerId);
+                }
+                multiRoutes.put(peerId, binding.route.endpoint);
+            }
+            routes = multiRoutes;
+        }
+
         LanChatStore store = currentStore();
-        // This Debug Service may have accumulated incidental LAN peers during Android startup
-        // or a prior instrumentation method. E4 is a one-recipient protocol fixture: remove
-        // those unrelated discovery rows before freezing this message's explicit recipient set.
+        // Remove incidental rows before freezing exactly the explicit authenticated recipients.
+        // RouteRegistry and verifiedChatPeers remain intact; production dispatch still resolves
+        // every target through the current Path/Listener lease.
         store.getWritableDatabase().delete("lan_peers", null, null);
         boolean enqueued = store.enqueueWithRecipientSnapshot(
                 messageId, service.e4DeviceId(), body, System.currentTimeMillis(), routes);
         if (!enqueued) throw new IllegalStateException("durable sender Outbox admission failed");
         List<LanChatStore.Target> frozenTargets = store.loadTargets(messageId);
-        if (frozenTargets.size() != 1 || !service.e4PeerId().equals(frozenTargets.get(0).peerId)) {
-            throw new IllegalStateException("E4 sender Outbox must freeze only its explicit receiver; targets="
-                    + frozenTargets.size());
+        java.util.LinkedHashSet<String> actualPeerIds = new java.util.LinkedHashSet<>();
+        for (LanChatStore.Target target : frozenTargets) actualPeerIds.add(target.peerId);
+        java.util.LinkedHashSet<String> expectedPeerIds =
+                new java.util.LinkedHashSet<>(targetPeerIds);
+        if (frozenTargets.size() != targetPeerIds.size() || !actualPeerIds.equals(expectedPeerIds)) {
+            throw new IllegalStateException("E4 sender Outbox target snapshot differs from explicit peer set; expected="
+                    + expectedPeerIds + " actual=" + actualPeerIds);
         }
 
         Method send = TrackingService.class.getDeclaredMethod(
@@ -486,7 +611,8 @@ final class E4CrossProcessSessionHarness {
         result.putString("messageId", messageId);
         result.putInt("fragmentCount", LanP2pFragments.preflightMessageBody(body).fragmentCount);
         result.putString("senderPeerId", service.e4DeviceId());
-        result.putString("targetPeerId", service.e4PeerId());
+        result.putString("targetPeerId", targetPeerIds.size() == 1 ? targetPeerIds.get(0) : "");
+        result.putStringArrayList("targetPeerIds", new ArrayList<>(targetPeerIds));
         result.putInt("targetCount", frozenTargets.size());
     }
 
@@ -711,6 +837,7 @@ final class E4CrossProcessSessionHarness {
         java.util.Map<?, ?> endpointMap = (java.util.Map<?, ?>) endpoints.get(routeSnapshot);
         result.putInt("dispatchRouteCount", endpointMap.size());
         result.putString("dispatchRoutes", endpointMap.toString());
+        putPeerTargetStatuses(result, store, messageId);
     }
 
     private void receiverStatus(Bundle data, Bundle result) throws Exception {
