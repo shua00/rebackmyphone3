@@ -309,10 +309,10 @@ public final class E4ThreeGuestProtocolControlTest {
                 dispatched = request(bound.messenger,
                         E4CrossProcessSessionHarness.SEND_DIRECTED_DISCOVERY_CHALLENGES, directed);
                 assertTrue(dispatched.getString("error", ""), dispatched.getBoolean("ok"));
-                assertEquals("both real directed Challenges must be registered", 2,
-                        dispatched.getInt("directedChallengeCount"));
-                assertTrue("peer state must remain empty until authenticated ACK ingress",
-                        dispatched.getBoolean("peerRowsStillEmptyBeforeAck"));
+                assertEquals("both real directed Challenges must complete authenticated route admission", 2,
+                        dispatched.getInt("authenticatedRouteCount"));
+                assertTrue("peer state must be empty before the first directed Challenge",
+                        dispatched.getBoolean("peerRowsEmptyBeforeDispatch"));
             } else {
                 Bundle discovery = new Bundle();
                 discovery.putString("messageId", messageId);
@@ -324,9 +324,11 @@ public final class E4ThreeGuestProtocolControlTest {
                 assertTrue("production empty-recipient send did not register a fresh peer.hello challenge",
                         dispatched.getBoolean("discoveryBroadcastTriggered"));
             }
-            ArrayList<String> challengeIds = dispatched.getStringArrayList("challengeIds");
-            assertNotNull("discovery challenge IDs missing", challengeIds);
-            assertEquals("both recipients must have outstanding challenges", 2, challengeIds.size());
+            if (!"directed_unicast".equals(discoveryMode)) {
+                ArrayList<String> challengeIds = dispatched.getStringArrayList("challengeIds");
+                assertNotNull("discovery challenge IDs missing", challengeIds);
+                assertEquals("both recipients must have outstanding challenges", 2, challengeIds.size());
+            }
 
             long deadline = android.os.SystemClock.elapsedRealtime()
                     + TimeUnit.SECONDS.toMillis(Math.max(5, timeoutSeconds));

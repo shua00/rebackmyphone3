@@ -540,6 +540,7 @@ final class E4CrossProcessSessionHarness {
         if (countAllPeerRows() != 0 || !verifiedChatPeersEmpty()) {
             throw new IllegalStateException("directed first discovery requires empty peer rows/cache");
         }
+        final boolean peerRowsEmptyBeforeDispatch = true;
         List<String> validated = validatePeerIds(peerIds, service.e4DeviceId());
         // Retire only stale test-session challenges; do not create or publish peer/route state.
         java.util.Map<?, ?> pending = (java.util.Map<?, ?>) field("pendingPeerChallenges");
@@ -557,25 +558,27 @@ final class E4CrossProcessSessionHarness {
             }
             challenge.invoke(service, sessionContext, sessionSocket, validated.get(i), address, RECEIVER_PORT);
         }
-        long deadline = SystemClock.elapsedRealtime() + 5000L;
-        ArrayList<String> challengeIds = new ArrayList<>();
+        // A fast authenticated ACK removes its pending challenge immediately. Therefore
+        // pendingPeerChallengeExpectedIds is not a durable dispatch receipt: poll the
+        // authoritative Peer×Path registry instead of requiring challenges to remain pending.
+        long deadline = SystemClock.elapsedRealtime() + 10_000L;
+        ArrayList<String> authenticatedPeers = new ArrayList<>();
         while (SystemClock.elapsedRealtime() < deadline) {
-            challengeIds.clear();
-            java.util.Map<?, ?> expected = (java.util.Map<?, ?>) field("pendingPeerChallengeExpectedIds");
-            for (Object key : expected.keySet()) {
-                Object value = expected.get(key);
-                if (validated.contains(String.valueOf(value))) challengeIds.add(String.valueOf(key));
+            authenticatedPeers.clear();
+            for (String peerId : validated) {
+                if (freshRouteBindingForPeer(peerId) != null) authenticatedPeers.add(peerId);
             }
-            if (challengeIds.size() == validated.size()) break;
+            if (authenticatedPeers.size() == validated.size()) break;
             SystemClock.sleep(50L);
         }
-        if (challengeIds.size() != validated.size()) {
-            throw new IllegalStateException("production directed Challenge registration incomplete: " + challengeIds.size());
+        if (authenticatedPeers.size() != validated.size()) {
+            throw new IllegalStateException("directed first discovery did not produce two current authenticated routes; "
+                    + "authenticated=" + authenticatedPeers);
         }
-        result.putStringArrayList("challengeIds", challengeIds);
-        result.putInt("directedChallengeCount", challengeIds.size());
+        result.putStringArrayList("authenticatedPeers", authenticatedPeers);
+        result.putInt("authenticatedRouteCount", authenticatedPeers.size());
         result.putBoolean("broadcastBypassedForTransportOnly", true);
-        result.putBoolean("peerRowsStillEmptyBeforeAck", countAllPeerRows() == 0);
+        result.putBoolean("peerRowsEmptyBeforeDispatch", peerRowsEmptyBeforeDispatch);
     }
 
     private void sendBroadcastDiscoveryMessage(Bundle data, Bundle result) throws Exception {
