@@ -314,7 +314,6 @@ jobs:
             echo "Guest TAP IPv4 does not match DHCP ACK: guest=$TAP_IP dhcp=$DHCP_ACK_IP"; exit 1; }
           test "$TAP_MAC" = "52:54:00:12:34:57" || {
             echo "QEMU TAP DHCP MAC does not match configured MAC: $TAP_MAC"; exit 1; }
-            echo "QEMU TAP MAC override did not take effect: $TAP_MAC"; exit 1; }
           echo "SINGLE_AVD_DUAL_NETWORK=PASS network_agents=$NETWORK_COUNT tap_ip=$TAP_IP tap_mac=$TAP_MAC wifi_ip=$WIFI_IP"
 
       - name: Capture diagnostics and cleanup Host TAP namespace
