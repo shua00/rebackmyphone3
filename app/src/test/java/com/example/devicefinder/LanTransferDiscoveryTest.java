@@ -131,4 +131,43 @@ public class LanTransferDiscoveryTest {
         assertNull(LanTransferDiscovery.parseBeacon("OTHER|peer-B|38471|38473","peer-A"));
         assertNull(LanTransferDiscovery.parseBeacon("LTFD1|peer-B|38471|38473|extra","peer-A"));
     }
+
+    @Test public void sameIdentityAddressChangeUpdatesSnapshotWithoutReplacingReceiver()
+            throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        LanNetworkPath first = LanNetworkPath.localInterfaceCandidate("wlan-r3",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.50.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.50.255"));
+        LanNetworkPath next = LanNetworkPath.localInterfaceCandidate("wlan-r3",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.50.3"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.50.255"));
+        assertEquals(first.identity(), next.identity());
+        assertNotEquals(first.snapshotFingerprint(), next.snapshotFingerprint());
+
+        LanPathLifecycle lifecycle = new LanPathLifecycle("discovery-dynamic-snapshot");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(first)).current.versionFor(first.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        LanTransferDiscovery discovery = new LanTransferDiscovery(context, first, "peer-local",
+                first.localAddress, first.broadcastAddress, first.snapshotFingerprint(),
+                () -> 38471, owner, (pathVersion, pathOwner, socket, packet, guard) -> { });
+        try {
+            discovery.start();
+            assertTrue(discovery.isRunning());
+            LanPathVersion retained = lifecycle.reconcileCompletePlan(
+                    java.util.Collections.singletonList(next)).current.versionFor(next.identity());
+            assertEquals("Dynamic LinkProperties must not replace the logical Path Generation",
+                    version, retained);
+            assertTrue(owner.isActive());
+
+            discovery.updatePathSnapshot(next, next.snapshotFingerprint());
+            assertEquals(next.snapshotFingerprint(), discovery.snapshotFingerprint());
+            assertTrue("Snapshot update must retain the existing UDP receive runtime",
+                    discovery.isRunning());
+        } finally {
+            discovery.close();
+            owner.revoke();
+        }
+        assertFalse(discovery.isRunning());
+    }
 }
