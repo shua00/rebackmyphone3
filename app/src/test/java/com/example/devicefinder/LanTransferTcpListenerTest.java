@@ -131,4 +131,57 @@ public class LanTransferTcpListenerTest {
             store.closeStore();
         }
     }
+
+    @Test
+    public void tcpListenerCanBeReplacedAfterOldOwnerRevocation() throws Exception {
+        InetAddress address = nonLoopbackAddress();
+        assumeTrue("No non-loopback interface available in this test environment", address != null);
+        Context context = RuntimeEnvironment.getApplication();
+        context.deleteDatabase("lan_p2p_transfer.db");
+        LanTransferStore store = new LanTransferStore(context);
+        LanTransferFilesystem filesystem = new LanTransferFilesystem(context, store,
+                LanTransferFilesystem.DEFAULT_STAGING_QUOTA_BYTES,
+                new LanTransferFilesystem.DurableFileOps() {
+                    @Override public void syncDirectory(java.io.File directory) {}
+                    @Override public void atomicRename(java.io.File source, java.io.File target)
+                            throws java.io.IOException {
+                        if (!source.renameTo(target)) throw new java.io.IOException("rename failed");
+                    }
+                });
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("tcp-r3-replacement",
+                (java.net.Inet4Address) address, 24, null);
+        LanPathLifecycle lifecycle = new LanPathLifecycle("tcp-listener-replacement");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner oldOwner = new LanPathResourceOwner(version, lifecycle);
+        LanTransferTcpListener oldListener = new LanTransferTcpListener(context, store, filesystem,
+                "receiver", ignored -> "test-transfer-secret-0123456789", ignored -> true, null, oldOwner);
+        LanPathResourceOwner nextOwner = null;
+        LanTransferTcpListener nextListener = null;
+        try {
+            oldListener.start(path, address, 0);
+            assertTrue(oldListener.isRunning());
+            assertEquals(address, oldListener.getBoundAddress());
+
+            oldListener.close();
+            assertFalse(oldOwner.isActive());
+            assertFalse(oldListener.isRunning());
+
+            nextOwner = new LanPathResourceOwner(version, lifecycle);
+            nextListener = new LanTransferTcpListener(context, store, filesystem,
+                    "receiver", ignored -> "test-transfer-secret-0123456789",
+                    ignored -> true, null, nextOwner);
+            nextListener.start(path, address, 0);
+            assertTrue(nextListener.isRunning());
+            assertEquals(address, nextListener.getBoundAddress());
+            assertTrue(nextListener.getBoundPort() > 0);
+            assertTrue(nextOwner.isActive());
+        } finally {
+            if (nextListener != null) nextListener.close();
+            oldListener.close();
+            if (nextOwner != null) nextOwner.revoke();
+            oldOwner.revoke();
+            store.closeStore();
+        }
+    }
 }

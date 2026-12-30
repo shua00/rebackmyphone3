@@ -470,4 +470,55 @@ public class LanTransferPairingControlHostTest {
             host.close();
         }
     }
+
+    @Test public void sameIdentityAddressChangeReplacesPairingHostAndRevokesOldOwner()
+            throws Exception {
+        InetAddress firstAddress = InetAddress.getByName("127.0.0.1");
+        InetAddress nextAddress = InetAddress.getByName("127.0.0.2");
+        LanNetworkPath firstPath = LanNetworkPath.localInterfaceCandidate("lo-r3",
+                (java.net.Inet4Address) firstAddress, 8,
+                (java.net.Inet4Address) InetAddress.getByName("127.255.255.255"));
+        LanNetworkPath nextPath = LanNetworkPath.localInterfaceCandidate("lo-r3",
+                (java.net.Inet4Address) nextAddress, 8,
+                (java.net.Inet4Address) InetAddress.getByName("127.255.255.255"));
+        assertEquals(firstPath.identity(), nextPath.identity());
+        assertNotEquals(firstPath.snapshotFingerprint(), nextPath.snapshotFingerprint());
+
+        LanPathLifecycle lifecycle = new LanPathLifecycle("pairing-bind-address-replacement");
+        LanPathVersion firstVersion = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(firstPath)).current.versionFor(firstPath.identity());
+        LanPathResourceOwner oldOwner = new LanPathResourceOwner(firstVersion, lifecycle);
+        LanTransferPairingControlHost oldHost = new LanTransferPairingControlHost("receiver",
+                (sessionId, peerId, sas, expiresAt) -> { }, oldOwner);
+        LanPathResourceOwner nextOwner = null;
+        LanTransferPairingControlHost nextHost = null;
+        try {
+            oldHost.start(firstPath, firstAddress, 0);
+            assertTrue(oldHost.isRunning());
+            assertEquals(firstAddress, oldHost.getBoundAddress());
+
+            LanPathVersion retainedVersion = lifecycle.reconcileCompletePlan(
+                    java.util.Collections.singletonList(nextPath)).current.versionFor(nextPath.identity());
+            assertEquals("Address-only changes retain the logical Path Generation",
+                    firstVersion, retainedVersion);
+
+            oldHost.close();
+            assertFalse(oldOwner.isActive());
+            assertFalse(oldHost.isRunning());
+
+            nextOwner = new LanPathResourceOwner(retainedVersion, lifecycle);
+            nextHost = new LanTransferPairingControlHost("receiver",
+                    (sessionId, peerId, sas, expiresAt) -> { }, nextOwner);
+            nextHost.start(nextPath, nextAddress, 0);
+            assertTrue(nextHost.isRunning());
+            assertEquals(nextAddress, nextHost.getBoundAddress());
+            assertTrue(nextHost.getBoundPort() > 0);
+            assertTrue(nextOwner.isActive());
+        } finally {
+            if (nextHost != null) nextHost.close();
+            oldHost.close();
+            if (nextOwner != null) nextOwner.revoke();
+            oldOwner.revoke();
+        }
+    }
 }
