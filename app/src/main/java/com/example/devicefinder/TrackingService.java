@@ -4455,23 +4455,28 @@ public class TrackingService extends Service implements LocationListener {
                 stopLanTransferTcpListener("file-transfer feature disabled or unavailable");
                 return;
             }
-            LanPathSet paths = snapshot.pathSet();
-            logLanPathSetCandidates(paths, reason);
-            try { refreshLanTransferPairingControlHost(paths, reason); }
-            catch (Exception failure) {
-                FileLogger.logD("LAN_TRANSFER", "Pairing path consumer failed: "
-                        + failure.getClass().getSimpleName());
-            }
-            try { refreshLanTransferDiscovery(paths, reason); }
-            catch (Exception failure) {
-                FileLogger.logD("LAN_TRANSFER", "Discovery path consumer failed: "
-                        + failure.getClass().getSimpleName());
-            }
-            try { refreshLanTransferTcpListener(paths, reason); }
-            catch (Exception failure) {
-                FileLogger.logD("LAN_TRANSFER", "TCP path consumer failed: "
-                        + failure.getClass().getSimpleName());
-            }
+            reconcileLanTransferConsumers(snapshot.pathSet(), reason);
+        }
+    }
+
+    // Package-private dispatch boundary: tests observe the exact immutable Path Set
+    // admitted by the Service before any Transfer resource side effects occur.
+    void reconcileLanTransferConsumers(LanPathSet paths, String reason) {
+        logLanPathSetCandidates(paths, reason);
+        try { refreshLanTransferPairingControlHost(paths, reason); }
+        catch (Exception failure) {
+            FileLogger.logD("LAN_TRANSFER", "Pairing path consumer failed: "
+                    + failure.getClass().getSimpleName());
+        }
+        try { refreshLanTransferDiscovery(paths, reason); }
+        catch (Exception failure) {
+            FileLogger.logD("LAN_TRANSFER", "Discovery path consumer failed: "
+                    + failure.getClass().getSimpleName());
+        }
+        try { refreshLanTransferTcpListener(paths, reason); }
+        catch (Exception failure) {
+            FileLogger.logD("LAN_TRANSFER", "TCP path consumer failed: "
+                    + failure.getClass().getSimpleName());
         }
     }
 
