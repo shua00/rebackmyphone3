@@ -116,7 +116,7 @@ public class LanTransferTcpListenerTest {
                 java.util.Collections.singletonList(path)).current.versionFor(path.identity());
         LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
         LanTransferTcpListener listener = new LanTransferTcpListener(context, store, filesystem,
-                "receiver", "test-transfer-secret-0123456789", ignored -> true, null, owner);
+                "receiver", ignored -> "test-transfer-secret-0123456789", ignored -> true, null, owner);
         try {
             assertTrue(owner.revoke());
             try {
