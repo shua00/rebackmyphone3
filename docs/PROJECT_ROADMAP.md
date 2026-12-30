@@ -520,3 +520,24 @@ Code-Cost-01 已完成有界只读审计，状态为 `BOUNDED_REVIEW_CLOSED_NO_C
 - 能耗优化先测量，不用增加轮询或第二套 scheduler 作为替代。
 
 本次只读审计与文档归档；没有改 runtime/tests/workflow/build/schema，没有触发 CI、合并 PR、部署、安装 APK 或操作设备。生产 runtime 继续冻结。
+
+
+## 24.16 Code-Cost-02 调用方盘点与测试迁移顺序（2026-12-30）
+
+Code-Cost-02 已完成有界只读调用方盘点，报告：[CODE-COST-02-CALLER-INVENTORY-20261230.md](https://github.com/shua00/device-finder-audit-evidence/blob/main/CODE-COST-02-CALLER-INVENTORY-20261230.md)。基线为 Integration HEAD `760615d1740aa4e4aa2b47c68bb42bc2ed28789b` / Tree `8adb341a7e8c5ef86ff037e01cf13409f797a1a9`；扫描范围为 248 个 Java/Kotlin 文件和 18 个 build/workflow/Manifest 配置文件。
+
+### 盘点结论
+
+1. **旧 Selector 链暂不能删除：** API23+ compatibility test 通过反射引用旧 TrackingService helper。先迁移测试，再完成全 source/test/build/reflection inventory。SenderWorker.NetworkProvider 的同名接口方法是独立契约。
+2. **PathSet wrapper 可列候选：** 生产范围未发现消费者；12 个 wrapper tests 与共享 snapshot assertion 先迁移到 LanPathSet，保留行为覆盖，再重查调用方。
+3. **兼容构造器分开处置：** 测试使用的 Discovery/TCP/Pairing 构造方式暂留；生产完整 Path/Owner/per-peer secret provider 路径必须保留；外部消费者未完全确定。
+4. **IPv4 统一先补合同测试：** /1,/10,/20,/24,/30 广播，/31,/32 无广播，/0,/33 非法，CIDR overlap、非八位对齐和 unsigned-octet 边界；保留 Android Path 与 local candidate 的不同准入语义。
+
+### 建议执行顺序（不构成实施授权）
+
+- 独立批次 A：迁移 PathSet wrapper tests，验证后再评估删除 wrapper。
+- 独立批次 B：迁移 API compatibility reflection test，重做全引用盘点后再评估旧 Selector 删除。
+- 独立批次 C：补 IPv4 contract tests，再独立统一算法。
+- 构造器清理不与以上批次捆绑，需独立决策。
+
+所有实现批次仍需明确授权和 exact-SHA CI。此次不修改代码、测试或构建配置，不触发 CI。感知/能耗方面不增加扫描、轮询、定时器或资源；没有功耗实测，不作 near-zero energy 声明。生产 runtime 继续冻结。
