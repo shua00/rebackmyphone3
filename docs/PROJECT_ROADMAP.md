@@ -475,3 +475,26 @@ F65 is closed with evidence on Integration only: tested SHA `b7edfa6a009db601825
 F66 Core startup readiness was explicitly authorized on 2026-12-26 and is now being adapted on isolated Integration-derived branch `fix/f66-core-startup-readiness-20261226` (PR #22, open/unmerged). The implementation addresses foreground-first preference access, finite event-driven retry (maximum two attempts per Service instance), persisted stage/outcome/failure/instance/attempt state, process-wide owner/write serialization, Core/LAN readiness independence, and selfHeal coalescing. It reuses the existing one-shot startupThread and adds no second worker, scheduler, timer, polling loop or scan. Exact-head Build APK CI and E4 Gate 1 dual-AVD validation are still pending; F66 is not closed and no Production promotion is authorized.
 
 Production runtime remains unchanged. Integration CI is not a Production promotion gate; Production promotion requires its own explicit approval and acceptance.
+
+
+## 24.14 L3-B01 审计报告归档与后续工程队列（2026-12-30）
+
+L3-B01 的有界架构审查阶段已完成报告归档，状态为 `REVIEW_PHASE_CLOSED_WITH_LIMITATIONS`。详细证据、E1–E5、九场景矩阵、资源成本和未闭合项见独立审计报告：
+
+- [L3-B01-FINAL-CLOSEOUT-20261230.md](https://github.com/shua00/device-finder-audit-evidence/blob/main/L3-B01-FINAL-CLOSEOUT-20261230.md)
+- 生产权威状态摘要：`docs/GOVERNANCE_MASTER.md` §3.72
+- 工作线登记：`docs/WORKSTREAM_REGISTER.md` §1321
+
+### 保留的工程/验收任务
+
+1. **R1 — ACK Receipt 权限边界（已证实问题，OPEN）：** 迟到且已准入的 Receipt 除消息级 ACK 持久化外，还会改变 Peer 级探测/退避/Reservation 状态。需要隔离消息持久化与当前 Peer/Path 状态更新，并增加 retired Listener 回归。
+2. **R2 — Fingerprint/Snapshot 时序（竞态未证实，OPEN）：** 增加确定性并发 barrier 测试，覆盖 Fingerprint Guard、Snapshot publish、Listener bind/restart 与 send eligibility；不得用轮询规避。
+3. **R3 — Discovery 资源成本（OPEN）：** 活跃 Discovery 有 15 秒 Beacon 与 1 秒接收 timeout 唤醒；先建立 wakeup/traffic 代理测量，再评估资源生命周期或调度优化。没有测量前不宣称近零能耗。
+4. **R4 — OEM/物理网络验收（OPEN）：** STA/AP、VPN、漫游、AP-only、多接口与真实 Path A→B 场景需绑定安装 APK SHA、拓扑、Listener/Lease/Route、ACK 和消息结果。
+
+### 后续工作顺序与门禁
+
+- 按此前用户确认的顺序，L3-B01 报告归档后，下一工作线进入 **Code-Cost closeout**；先做成本、重复实现、兼容层和删除风险审计，再决定是否形成候选清理批次。
+- Code-Cost 审计不自动授权删除代码、修改 runtime/tests/workflow/schema/build、触发 CI、合并 PR、部署或设备操作。
+- 生产权威分支继续作为治理与生产状态基线；Integration 继续承载日常集成/候选开发。未经明确批准不得把 Integration 代码同步到生产。
+- 本节只登记审计顺序与残余任务，不覆盖其他已登记的 P0/Stage-0 门禁，也不把 L3-B01 的审查阶段结案写成整个项目架构冻结或 Stage-0 Exit。
