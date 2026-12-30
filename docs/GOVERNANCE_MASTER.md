@@ -2888,3 +2888,17 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - **处置：** 核心架构 KEEP；旧 selector 链与 Transfer wrapper 为有门槛清理候选；IPv4 逻辑统一为有测试前置条件的低风险重构候选；兼容构造器保留待盘点；线程超时/Beacon 周期优化延后测量。
 - **下一步门禁：** 先完成全调用方/反射/构建入口盘点和 IPv4 契约测试设计，再形成单独候选变更计划；任何 runtime/test/workflow/build 删除或重构均需另行明确授权及 exact-SHA CI。不得从本审计结论直接删代码。
 - **执行边界：** 本批仅源代码/测试只读审查与 Markdown 归档；未改 runtime、tests、workflow、schema、build；未触发 CI、合并 PR、部署、安装 APK、重启服务或操作设备。生产 runtime 继续冻结。
+
+
+## 3.74 Code-Cost-02 调用方盘点与测试迁移设计（2026-12-30）
+
+- **治理事件：** GOV-2026-12-30-03。状态：`BOUNDED_READ_ONLY_INVENTORY_COMPLETE`。本轮只完成调用方盘点与变更顺序设计，不是删除/重构批次。
+- **审计基线：** Integration `integration/device-finder-mainline` HEAD `760615d1740aa4e4aa2b47c68bb42bc2ed28789b`，Tree `8adb341a7e8c5ef86ff037e01cf13409f797a1a9`；盘点 248 个 Java/Kotlin 文件及 18 个 build/workflow/Manifest 配置文件。结论绑定该快照和扫描范围。
+- **详细报告：** 独立审计仓库 [CODE-COST-02-CALLER-INVENTORY-20261230.md](https://github.com/shua00/device-finder-audit-evidence/blob/main/CODE-COST-02-CALLER-INVENTORY-20261230.md)；审计 README 与 Manifest 已更新。
+- **旧 Selector 链：** `TrackingService.currentLanNetworkPath()` → `selectLanTransferPath()` → `LanTransferPathSelector` 仍被 `TrackingServiceApi23PlusNetworkCompatibilityTest` 反射引用。须先迁移该兼容性测试并重做全 source/test/build/reflection inventory，之后才可提议删除。不得误删 `LanTransferSenderWorker.NetworkProvider.currentLanNetworkPath()` 独立接口默认方法，也不得把单路径 Selector 机械替换为多路径 PathSet。
+- **Transfer PathSet wrapper：** `LanTransferPathSet` 仅委托 `LanPathSet`；审查范围内未发现生产消费者，但 `LanTransferPathSetTest` 有 12 个测试方法，`LanPathReconcileSnapshotTest` 还有共享快照转换断言。先迁移测试并保留覆盖，再重查引用，才可提议删除。
+- **兼容构造器：** Discovery 无 Owner/旧 tuple、TCP 固定 String secret、Pairing Host 无 Owner 构造方式分别处置；有测试用途者暂留，完整 Path/Owner 与 per-peer secret provider 生产构造路径必须保留。仓库内无生产调用不等于无外部消费者。
+- **IPv4 合同测试：** 统一算法前补 /1、/10、/20、/24、/30 广播，/31、/32 无广播，/0、/33 非法，CIDR 相同/嵌套/不相交，非八位对齐和无符号 octet 边界。保留 Android Path 可合法使用 /31-/32、local-interface candidate 必须有 directed broadcast 的不同准入语义。
+- **成本/能耗：** 测试迁移和确定性 IPv4 算法统一不应引入新扫描、定时器、网络活动、Listener、Socket 或 Worker。无 CPU/wakeup/battery/idle-power 实测，不作 near-zero energy 声明；不顺带调整 Discovery Beacon/timeout、TCP/Pairing worker 或 ResourceOwner 生命周期。
+- **建议执行顺序（非授权）：** ① PathSet wrapper 测试迁移与独立删除批次；② 兼容性测试迁移、完整重查后再提旧 Selector 删除；③ IPv4 contract tests 后单独统一算法；④ 构造器清理另行决策。每批需明确授权及 exact-SHA CI。
+- **边界：** 本轮仅只读审计与 Markdown 归档；无 runtime/test/build/workflow/schema 修改，无 CI、PR/merge、部署、APK 安装、服务或设备操作。生产 runtime 继续冻结。
