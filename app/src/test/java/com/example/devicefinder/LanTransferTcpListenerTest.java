@@ -93,4 +93,42 @@ public class LanTransferTcpListenerTest {
             store.closeStore();
         }
     }
+
+    @Test
+    public void revokedPathOwnerPreventsTcpListenerStart() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        context.deleteDatabase("lan_p2p_transfer.db");
+        LanTransferStore store = new LanTransferStore(context);
+        LanTransferFilesystem filesystem = new LanTransferFilesystem(context, store,
+                LanTransferFilesystem.DEFAULT_STAGING_QUOTA_BYTES,
+                new LanTransferFilesystem.DurableFileOps() {
+                    @Override public void syncDirectory(java.io.File directory) {}
+                    @Override public void atomicRename(java.io.File source, java.io.File target)
+                            throws java.io.IOException {
+                        if (!source.renameTo(target)) throw new java.io.IOException("rename failed");
+                    }
+                });
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan-r3",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.60.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.60.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("tcp-owner-revocation");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        LanTransferTcpListener listener = new LanTransferTcpListener(context, store, filesystem,
+                "receiver", "test-transfer-secret-0123456789", ignored -> true, null, owner);
+        try {
+            assertTrue(owner.revoke());
+            try {
+                listener.start(InetAddress.getLoopbackAddress(), 0);
+                fail("A revoked path owner must not start a TCP listener");
+            } catch (IllegalStateException expected) {
+                // Owner revocation is checked before validating or binding the local address.
+            }
+            assertFalse(listener.isRunning());
+        } finally {
+            listener.close();
+            store.closeStore();
+        }
+    }
 }
