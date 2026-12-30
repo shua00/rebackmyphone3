@@ -1579,3 +1579,21 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - **状态：** Integration E4 profile smoke/delivery/network/full 与 U01 API target api30/api35/both 已实施；Push/PR 固定完整 gate；Actions 尚待终态，故不登记 Phase C 完成。
 - **Production 隔离：** 仅治理索引更新；Production runtime/test/workflow/build/schema 未同步。
 - **证据边界：** G1 skipRouteBinding、单 Guest process isolation、OEM/真实无线/能耗限制均保留。
+
+## 1321. L3-B01 独立架构审计收尾与遗留项登记（2026-12-30）
+
+- **治理事件：** GOV-2026-12-30-01。**审计状态：** REVIEW_PHASE_CLOSED_WITH_LIMITATIONS；不是工程缺陷全部关闭，也不是设备验收完成。
+- **审计基线：** Integration 源码快照 `760615d1740aa4e4aa2b47c68bb42bc2ed28789b`。结论绑定该快照及报告所列证据范围，不自动代表后续 Integration HEAD 或生产运行时代码。
+- **独立审计最终报告：** [L3-B01-FINAL-CLOSEOUT-20261230.md](https://github.com/shua00/device-finder-audit-evidence/blob/main/L3-B01-FINAL-CLOSEOUT-20261230.md)。报告台账、Manifest 与审计仓库 README 已同步。
+- **E1–E3：** 共享 `LanPathSet/Lifecycle` 已用于主要 Chat Listener 与 Transfer 资源刷新路径；旧 `LanTransferPathSelector` → `currentLanNetworkPath()` 链在审查的 app Java/Kotlin 生产源码范围内未发现活跃调用；`LanTransferPathSet` 未发现活跃生产消费者。`selectWifiLanNetwork()` 仍有指纹/兼容用途，不得一并视为死代码。以上不是跨语言、反射及整个仓库的绝对无引用证明。
+- **E4：** Fingerprint Guard 与 Snapshot/Path Plan 有不同观察入口；五处调用点和缓存写/重置位置已核对。现有测试未直接覆盖所有 Guard/Snapshot/Listener 发布交错。竞态为合理风险模型，尚未证明实际错误发送或接收。
+- **E5：** 固定目标发送、Path A 真实失败到 Path B、Listener/Lease 和 ACK Receipt 主链已核对。发现已证实的 Receipt 权限契约不一致：迟到但已准入的 ACK 在完成消息级持久化之外，仍可清理 Peer 级 probe/backoff/reservation 状态。没有证据表明它复活旧 Lease/RouteBinding 或造成错误路径投递。
+- **九场景矩阵：** 单 Wi-Fi、Wi-Fi 切换、多非默认 Wi-Fi、STA+AP、Wi-Fi+VPN、local-only/AP-only、Path A→B、Generation/Lease revoke、Fingerprint/Snapshot 顺序均已登记证据等级；结构/loopback/AVD 证据不等于 OEM 真机验收。
+- **能耗：** Transfer Discovery 活动期间每 15 秒 Beacon，接收 Socket 使用 1 秒 timeout；有周期网络活动和接收线程唤醒。未测 CPU/wakeup/battery/idle power，不得宣称 near-zero energy。
+- **后续工程项（均 OPEN）：**
+  1. R1 ACK Receipt 权限边界：分离消息 ACK 持久化与当前 Peer/Path discovery 状态更新；增加 Listener retired 后状态不变测试。
+  2. R2 Fingerprint/Snapshot 并发：增加确定性 barrier 测试覆盖 stale Fingerprint、Snapshot publish、Listener bind/restart 与 send eligibility。
+  3. R3 Discovery 资源成本：测量活动实例数、Beacon 数和 receive-timeout wakeup proxy；先测量再优化，不引入第二套 scheduler。
+  4. R4 设备验收：STA/AP、VPN、漫游、AP-only、多接口及真实 Path A→B，绑定实际安装 APK SHA、拓扑和端到端日志。
+- **范围与授权：** 本批仅只读审计和文档归档；未修改 runtime/test/workflow/schema/build，未触发 CI，未合并/部署/安装 APK，未操作服务或真机。生产运行时代码继续冻结。
+- **下一工作线：** 按此前顺序，L3-B01 报告归档后进入 Code-Cost closeout；该工作仍需独立范围确认，不能据本条直接删除代码或实施 runtime 变更。
