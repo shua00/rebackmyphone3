@@ -26,7 +26,8 @@ public class LanTransferTcpListenerTest {
             Enumeration<InetAddress> addresses = network.getInetAddresses();
             while (addresses.hasMoreElements()) {
                 InetAddress address = addresses.nextElement();
-                if (!address.isLoopbackAddress() && !address.isAnyLocalAddress())
+                if (address instanceof java.net.Inet4Address
+                        && !address.isLoopbackAddress() && !address.isAnyLocalAddress())
                     return address;
             }
         }
