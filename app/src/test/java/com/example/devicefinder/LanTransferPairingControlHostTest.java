@@ -446,4 +446,28 @@ public class LanTransferPairingControlHostTest {
             host.close();
         }
     }
+
+    @Test public void revokedPathOwnerPreventsPairingHostStart() throws Exception {
+        LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("wlan-r3",
+                (java.net.Inet4Address) InetAddress.getByName("192.168.60.2"), 24,
+                (java.net.Inet4Address) InetAddress.getByName("192.168.60.255"));
+        LanPathLifecycle lifecycle = new LanPathLifecycle("pairing-owner-revocation");
+        LanPathVersion version = lifecycle.reconcileCompletePlan(
+                java.util.Collections.singletonList(path)).current.versionFor(path.identity());
+        LanPathResourceOwner owner = new LanPathResourceOwner(version, lifecycle);
+        LanTransferPairingControlHost host = new LanTransferPairingControlHost(
+                "receiver", (sessionId, peerId, sas, expiresAt) -> { }, owner);
+        try {
+            assertTrue(owner.revoke());
+            try {
+                host.start(InetAddress.getLoopbackAddress(), 0);
+                fail("A revoked path owner must not start a pairing listener");
+            } catch (IllegalStateException expected) {
+                // Owner revocation is checked before opening the server socket.
+            }
+            assertFalse(host.isRunning());
+        } finally {
+            host.close();
+        }
+    }
 }
