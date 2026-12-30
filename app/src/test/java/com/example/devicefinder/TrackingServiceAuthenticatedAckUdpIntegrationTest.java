@@ -102,12 +102,30 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
 
     @Test public void authenticatedAckArrivesThroughRealUdpSocketAndPersistsOutboxTarget()
             throws Exception {
+        LanPeerDiscoveryBackoff backoff =
+                (LanPeerDiscoveryBackoff) getField(service, "lanPeerDiscoveryBackoff");
+        long probeAt = android.os.SystemClock.elapsedRealtime();
+        assertTrue(backoff.recordMissIfDue(PEER_ID, probeAt));
+        long backoffDeadline = backoff.deadlineElapsedMs(PEER_ID);
+        String reservationToken = "current-ack-reservation";
+        assertTrue(backoff.reserve(PEER_ID, reservationToken, backoffDeadline));
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, Long> probeTimes =
+                (java.util.Map<String, Long>) getField(service, "lanChatRouteProbeLastAtElapsedMs");
+        probeTimes.put(PEER_ID, probeAt);
+
         sendAck(PEER_ID, MESSAGE_ID);
         DatagramPacket received = receiveActualUdpPacket();
         service.handleSecondaryLanRealtimePacket(ingressSocket, received,
                 android.os.SystemClock.elapsedRealtime(), ingressContext);
         awaitTargetAck(true);
         assertTrue(store.allTargetsAcked(MESSAGE_ID));
+        assertEquals("a current ACK with a current Peer×Path binding clears discovery backoff",
+                0, backoff.consecutiveMisses(PEER_ID));
+        assertFalse("a current verified ACK releases the matching discovery reservation",
+                backoff.release(PEER_ID, reservationToken));
+        assertFalse("a current verified ACK clears the Peer probe timestamp",
+                probeTimes.containsKey(PEER_ID));
 
         // A replay is still authenticated but the durable ACK transition is idempotent.
         sendAck(PEER_ID, MESSAGE_ID);
@@ -392,6 +410,18 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
         runtime.remove(lease);
         assertFalse("the listener context must now be stale", ingressContext.isCurrent());
 
+        LanPeerDiscoveryBackoff backoff =
+                (LanPeerDiscoveryBackoff) getField(service, "lanPeerDiscoveryBackoff");
+        long probeAt = android.os.SystemClock.elapsedRealtime();
+        assertTrue(backoff.recordMissIfDue(PEER_ID, probeAt));
+        long backoffDeadline = backoff.deadlineElapsedMs(PEER_ID);
+        String reservationToken = "retired-ack-reservation";
+        assertTrue(backoff.reserve(PEER_ID, reservationToken, backoffDeadline));
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, Long> probeTimes =
+                (java.util.Map<String, Long>) getField(service, "lanChatRouteProbeLastAtElapsedMs");
+        probeTimes.put(PEER_ID, probeAt);
+
         Class<?> receiptType = Class.forName("com.example.devicefinder.LanChatAckIngressReceipt");
         Method process = TrackingService.class.getDeclaredMethod(
                 "processAuthenticatedLanChatAck", String.class, String.class,
@@ -406,6 +436,14 @@ public class TrackingServiceAuthenticatedAckUdpIntegrationTest {
                 store.isTargetAcked(MESSAGE_ID, PEER_ID));
         assertTrue("the captured ACK must complete the durable Outbox target",
                 store.allTargetsAcked(MESSAGE_ID));
+        assertEquals("a retired Receipt must not clear Peer discovery backoff",
+                1, backoff.consecutiveMisses(PEER_ID));
+        assertEquals("a retired Receipt must preserve the existing Peer backoff deadline",
+                backoffDeadline, backoff.deadlineElapsedMs(PEER_ID));
+        assertTrue("a retired Receipt must not release a newer Peer probe reservation",
+                backoff.release(PEER_ID, reservationToken));
+        assertEquals("a retired Receipt must preserve the Peer probe timestamp",
+                Long.valueOf(probeAt), probeTimes.get(PEER_ID));
     }
 
     private void sendAck(String senderId, String messageId) throws Exception {
