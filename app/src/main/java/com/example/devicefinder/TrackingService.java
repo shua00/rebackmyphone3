@@ -4455,7 +4455,18 @@ public class TrackingService extends Service implements LocationListener {
                 stopLanTransferTcpListener("file-transfer feature disabled or unavailable");
                 return;
             }
-            reconcileLanTransferConsumers(snapshot.pathSet(), reason);
+            LanPathSet paths = snapshot.pathSet();
+            LanPathLifecycle.Snapshot currentPathSnapshot = lanPathLifecycle.currentSnapshot();
+            if (currentPathSnapshot == null
+                    || !currentPathSnapshot.snapshotFingerprint().equals(paths.snapshotFingerprint())) {
+                FileLogger.logD("LAN_TRANSFER", "Ignoring stale Transfer Path snapshot reason="
+                        + reason + " current="
+                        + (currentPathSnapshot == null ? "unavailable"
+                                : currentPathSnapshot.snapshotFingerprint())
+                        + " candidate=" + paths.snapshotFingerprint());
+                return;
+            }
+            reconcileLanTransferConsumers(paths, reason);
         }
     }
 
