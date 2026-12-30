@@ -10427,6 +10427,31 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    /**
+     * Peer-level discovery state is not covered by a message-scoped ACK Receipt.
+     * Serialize the mutation with Path/Listener retirement and revalidate the exact
+     * current Peer×Path binding inside the dispatch gate.
+     */
+    private void recordPeerDiscoveryVerifiedFromCurrentAck(String peerId,
+            LanChatDispatchContext ingressContext,
+            LanChatPathRegistry.RouteBinding routeBinding) {
+        if (peerId == null || peerId.isEmpty() || ingressContext == null
+                || routeBinding == null || routeBinding.route == null
+                || !peerId.equals(routeBinding.route.peerId)) return;
+        try {
+            ingressContext.dispatch(lanDispatchGate, lanPathLifecycle, () -> {
+                if (!routeBinding.isCurrentAndUsable()
+                        || !lanChatPathRegistry.isCurrentBinding(routeBinding)) return;
+                synchronized (lanChatRouteProbeLock) {
+                    lanChatRouteProbeLastAtElapsedMs.remove(peerId);
+                }
+                lanPeerDiscoveryBackoff.recordVerified(peerId);
+            });
+        } catch (Exception staleIngress) {
+            // A retired/replaced Listener must not use a message Receipt to clear Peer state.
+        }
+    }
+
     private void processAuthenticatedLanChatAck(String messageId, String senderId,
             java.net.InetAddress sourceAddress, int sourcePort, LanChatStore store,
             LanChatDispatchContext ingressContext, long packetReceivedAtElapsedMs, boolean allowDiscoveryGrace,
@@ -10524,9 +10549,10 @@ public class TrackingService extends Service implements LocationListener {
         boolean persistedAck = runLanChatTargetAckMutation(messageId, senderId,
                 () -> store.acknowledge(messageId, senderId));
         if (persistedAck) {
-            // A current, authenticated durable ACK is also proof of a working peer route.
-            synchronized (lanChatRouteProbeLock) { lanChatRouteProbeLastAtElapsedMs.remove(senderId); }
-            lanPeerDiscoveryBackoff.recordVerified(senderId);
+            // A durable message ACK may be admitted by a retired ingress Receipt. Peer-wide
+            // discovery state is separate authority: update it only under the exact current
+            // Listener Lease and current Peer×Path RouteBinding.
+            recordPeerDiscoveryVerifiedFromCurrentAck(senderId, ingressContext, routeBinding);
             boolean wasExpected = expected != null && expected.remove(senderId);
             // ACK acceptance is path-scoped; do not refresh the peer-wide compatibility cache.
             boolean discoveryBroadcastAck = !wasExpected && expected != null && expected.isEmpty()
