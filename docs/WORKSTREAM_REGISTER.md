@@ -1610,3 +1610,16 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - **资源成本：** 每个活动 Path 可有 Discovery/TCP/Pairing 独立线程；TCP/Pairing worker pool 的核心线程在使用后可能保留到资源关闭；Discovery 每秒 timeout 检查、每 15 秒 Beacon。未做功耗实测，不宣称 near-zero energy；多路径资源计数和 wakeup proxy 待测。
 - **后续：** caller inventory → IPv4 contract tests → exact-SHA CI。任何清理/重构均需独立明确授权。
 - **本批边界：** 只读审计与文档；无 runtime/test/workflow/build/schema 修改、CI、合并、部署、APK 安装或设备操作；生产 runtime 不变。
+
+
+## 1323. Code-Cost-02 全调用方盘点与测试迁移设计（2026-12-30）
+
+- **状态：** `BOUNDED_READ_ONLY_INVENTORY_COMPLETE`；无代码变更。详细报告：[CODE-COST-02-CALLER-INVENTORY-20261230.md](https://github.com/shua00/device-finder-audit-evidence/blob/main/CODE-COST-02-CALLER-INVENTORY-20261230.md)。
+- **基线：** Integration HEAD `760615d1740aa4e4aa2b47c68bb42bc2ed28789b`，Tree `8adb341a7e8c5ef86ff037e01cf13409f797a1a9`；扫描 248 个 Java/Kotlin 文件及 18 个 build/workflow/Manifest 配置文件。结论受该范围约束。
+- **Selector 链：** 旧 TrackingService helper 被 API23+ compatibility test 反射引用；迁移测试并完成最终全引用盘点前不得删除。SenderWorker.NetworkProvider 同名默认方法是独立接口，不随旧链删除。
+- **PathSet wrapper：** 无观察到生产消费者；12 个 wrapper 测试及一个 snapshot sharing assertion 必须先迁移到 LanPathSet 直接语义并保留覆盖，再决定删除。
+- **兼容构造器：** Discovery、TCP fixed-secret、Pairing 无 Owner 构造器分开处理；有测试用途者暂留，生产完整 Path/Owner/per-peer provider 构造器保留；外部 API 消费者仍是待核实项。
+- **IPv4：** 补齐 /1,/10,/20,/24,/30,/31,/32、/0,/33、CIDR overlap、非八位对齐和 unsigned-octet 边界合同测试；保留 Android Path 与 local candidate 不同广播准入语义后再统一实现。
+- **下一步建议（非授权）：** wrapper 测试迁移；旧 selector 兼容性测试迁移；IPv4 contract tests。每项独立小批次、明确授权、exact-SHA CI。
+- **能耗：** 不引入额外 sensing/timer/scan/network/resource；无实测，不宣称 near-zero energy。
+- **边界：** 只读审计/Markdown；未改 runtime/tests/build/workflow/schema，未触发 CI、未合并/部署/安装或操作设备；生产 runtime 冻结。
