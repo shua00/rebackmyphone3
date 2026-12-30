@@ -2872,3 +2872,19 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - **九场景矩阵：** 详见最终报告 §4；各场景分别标记结构测试、集成/loopback 证据和真实设备缺口，不合并成一个笼统“通过”。
 - **执行与授权边界：** 本批仅只读审计及 Markdown 文档归档。生产 runtime、测试、workflow、schema、build 均未改；未触发 CI、未合并 PR、未部署、未安装 APK、未重启服务或操作设备。生产运行时代码冻结状态不变。
 - **后续顺序：** L3-B01 报告已归档；按此前约定下一工作线为 Code-Cost closeout。它仍是独立审计任务，不因本条而授权删除代码、修改 runtime 或推进生产同步。
+
+
+## 3.73 Code-Cost closeout — LAN Path 与 Transfer 兼容层（2026-12-30）
+
+- **治理事件：** GOV-2026-12-30-02。**状态：** `BOUNDED_REVIEW_CLOSED_NO_CODE_CHANGE`。本轮是只读成本审计，不是代码清理批次。
+- **审计基线：** Integration HEAD `760615d1740aa4e4aa2b47c68bb42bc2ed28789b`；与 L3-B01 同一源码快照。结论不自动代表后续 Integration HEAD 或生产 runtime。
+- **详细报告：** 独立审计仓库 `main`：[CODE-COST-01-CLOSEOUT-20261230.md](https://github.com/shua00/device-finder-audit-evidence/blob/main/CODE-COST-01-CLOSEOUT-20261230.md)。审计 README、Manifest、报告台账已同步。
+- **保留核心边界：** `LanPathReconcileSnapshot`、`LanPathSet`、`LanPathValidator`、`LanPathIdentity`、`LanPathVersion`、`LanPathGenerationRegistry`、`LanPathLifecycle`、`LanPathResourceOwner` 职责不同，不因类数较多而合并。Snapshot 是观测边界；PathSet 是候选归一化；Lifecycle/Generation 是路径代际权威；Owner 是资源级撤销。
+- **清理候选 A：** 旧 `currentLanNetworkPath()` → `selectLanTransferPath()` → `LanTransferPathSelector` 链在审查的 app Java/Kotlin 生产范围内没有活跃入口。其私有辅助 `computeLanBroadcastAddress()`、`enumerateUnrepresentedLanCandidates()` 随旧链评估删除；但需最终全 source/test/build/reflection caller inventory。不得误删仍活跃的 `selectWifiLanNetwork()`、`isConfirmedLocalLanPathUnavailable()`、`captureLanPathReconcileSnapshot()` 或 `currentLanPathSet()`。
+- **清理候选 B：** `LanTransferPathSet` 只是 `LanPathSet` 的薄包装，审查范围内无活跃生产消费者。先把包装测试迁移为直接 PathSet 测试并检查全调用方，再决定删除；不能丢测试覆盖。
+- **算法合并：** Snapshot、Validator、旧 TrackingService selector 与 IPv4 utility 有重复广播地址公式；PathSet 另有子网重叠计算，IPv4 utility 已有 overlaps。建议统一 CIDR/broadcast 基础算法，但必须保留 Android /31-/32 Path 可合法存在且无 directed broadcast、local-interface candidate 必须有有效 broadcast 的差异契约。先补 /1、/10、/20、/24、/30、/31、/32、无效前缀、equal/nested/disjoint CIDR 测试，再实现。
+- **兼容构造器：** Discovery 的旧 Network/address/broadcast 构造器、TCP Listener 的固定 secret 构造器仍需全调用方/API 盘点；TrackingService 当前生产构造路径使用完整 Path/Owner 与 per-peer secret provider。暂不删除。
+- **资源/能耗：** 每条活动 Transfer Path 可分别拥有 Discovery receive thread、TCP accept thread、Pairing accept thread；TCP/Pairing 各自最多两个按需创建的核心 worker，使用后可保留至 Owner 资源关闭。Discovery 有 1 秒 receive timeout 和 15 秒 Beacon。未测 CPU、线程唤醒、电量或 idle power；不宣称 near-zero energy。多 Path 可能放大资源数量，需先做代理测量。
+- **处置：** 核心架构 KEEP；旧 selector 链与 Transfer wrapper 为有门槛清理候选；IPv4 逻辑统一为有测试前置条件的低风险重构候选；兼容构造器保留待盘点；线程超时/Beacon 周期优化延后测量。
+- **下一步门禁：** 先完成全调用方/反射/构建入口盘点和 IPv4 契约测试设计，再形成单独候选变更计划；任何 runtime/test/workflow/build 删除或重构均需另行明确授权及 exact-SHA CI。不得从本审计结论直接删代码。
+- **执行边界：** 本批仅源代码/测试只读审查与 Markdown 归档；未改 runtime、tests、workflow、schema、build；未触发 CI、合并 PR、部署、安装 APK、重启服务或操作设备。生产 runtime 继续冻结。

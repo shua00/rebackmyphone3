@@ -498,3 +498,25 @@ L3-B01 的有界架构审查阶段已完成报告归档，状态为 `REVIEW_PHAS
 - Code-Cost 审计不自动授权删除代码、修改 runtime/tests/workflow/schema/build、触发 CI、合并 PR、部署或设备操作。
 - 生产权威分支继续作为治理与生产状态基线；Integration 继续承载日常集成/候选开发。未经明确批准不得把 Integration 代码同步到生产。
 - 本节只登记审计顺序与残余任务，不覆盖其他已登记的 P0/Stage-0 门禁，也不把 L3-B01 的审查阶段结案写成整个项目架构冻结或 Stage-0 Exit。
+
+
+## 24.15 Code-Cost-01 成本审计结论与后续门禁（2026-12-30）
+
+Code-Cost-01 已完成有界只读审计，状态为 `BOUNDED_REVIEW_CLOSED_NO_CODE_CHANGE`。报告：[CODE-COST-01-CLOSEOUT-20261230.md](https://github.com/shua00/device-finder-audit-evidence/blob/main/CODE-COST-01-CLOSEOUT-20261230.md)。基线为 Integration `760615d1740aa4e4aa2b47c68bb42bc2ed28789b`，与 L3-B01 同一源码快照。
+
+### 处置结论
+1. **核心 Path 架构保留：** Snapshot、PathSet、Validator、Identity、Version、Generation Registry、Lifecycle、Resource Owner 的职责边界不同；不为减少文件数而合并。
+2. **旧单路径 Selector 链列为清理候选：** 先完成全调用方、反射、构建入口盘点；不得误删仍在使用的 Wi-Fi 选择器、失败分类器及 Snapshot/Lifecycle 主链。
+3. **Transfer PathSet 薄包装列为清理候选：** 先迁移包装测试到公共 PathSet 并检查外部/反射引用，再决定删除。
+4. **IPv4 算法统一列为重构候选：** 先补 /31-/32、无效前缀、广播准入及 CIDR overlap 边界测试，保留 Android Path 可无 directed broadcast、local-interface candidate 必须有 broadcast 的语义差异。
+5. **Discovery/TCP/Pairing 资源成本列为测量项：** 每 Path 资源和线程可能叠加；Discovery 1 秒 receive timeout / 15 秒 Beacon；TCP/Pairing core workers 可能保留到 Owner 关闭。没有 wakeup/CPU/电量测量，不作近零能耗声明。
+6. **旧兼容构造器保留待盘点：** 不在本批删除。
+
+### 下一批门禁
+- 完成 whole-scope caller/reflection/build inventory；
+- 设计并补齐 IPv4 contract tests；
+- 再形成一个依赖闭合、范围最小的清理/重构候选批次；
+- 实现需要另行授权，且必须完成 exact-SHA CI；
+- 能耗优化先测量，不用增加轮询或第二套 scheduler 作为替代。
+
+本次只读审计与文档归档；没有改 runtime/tests/workflow/build/schema，没有触发 CI、合并 PR、部署、安装 APK 或操作设备。生产 runtime 继续冻结。

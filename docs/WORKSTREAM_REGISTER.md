@@ -1597,3 +1597,16 @@ This register is a governance/status entry, not a runtime absorption authorizati
   4. R4 设备验收：STA/AP、VPN、漫游、AP-only、多接口及真实 Path A→B，绑定实际安装 APK SHA、拓扑和端到端日志。
 - **范围与授权：** 本批仅只读审计和文档归档；未修改 runtime/test/workflow/schema/build，未触发 CI，未合并/部署/安装 APK，未操作服务或真机。生产运行时代码继续冻结。
 - **下一工作线：** 按此前顺序，L3-B01 报告归档后进入 Code-Cost closeout；该工作仍需独立范围确认，不能据本条直接删除代码或实施 runtime 变更。
+
+
+## 1322. Code-Cost-01 LAN Path 架构与兼容层成本审计（2026-12-30）
+
+- **状态：** `BOUNDED_REVIEW_CLOSED_NO_CODE_CHANGE`。Integration 审计基线：`760615d1740aa4e4aa2b47c68bb42bc2ed28789b`（与 L3-B01 同一快照）。详细报告见独立审计仓库 [CODE-COST-01-CLOSEOUT-20261230.md](https://github.com/shua00/device-finder-audit-evidence/blob/main/CODE-COST-01-CLOSEOUT-20261230.md)。
+- **KEEP：** Snapshot、PathSet、Validator、Identity、Version、Generation Registry、Lifecycle、Resource Owner 分别承担观测、候选归一化、准入、逻辑身份、代际、发布与资源撤销职责，不建议为减少类数而合并。
+- **候选 A：** 旧单路径 Selector 链在审查的 app Java/Kotlin 生产范围内无活跃入口；删除前须完成全 source/test/build/reflection 调用方盘点。明确保留仍活跃的 `selectWifiLanNetwork()`、`isConfirmedLocalLanPathUnavailable()`、Snapshot/Lifecycle 主链和 `currentLanPathSet()`。
+- **候选 B：** `LanTransferPathSet` 为薄包装，审查范围内未见活跃生产消费者；先迁移其测试到公共 PathSet，再完成全调用方检查，才可删除。
+- **IPv4 合并：** 多处广播计算与 PathSet overlap 有重复；统一基础算法前必须补齐 /31-/32、无效前缀、local candidate broadcast 和 CIDR overlap 边界测试，保留 Android Path 与 local candidate 不同准入契约。
+- **兼容构造器：** Discovery 旧构造器、TCP Listener 固定 secret 构造器暂时保留，先盘点 API/test caller；当前 TrackingService 使用完整 Path/Owner 和 per-peer secret provider。
+- **资源成本：** 每个活动 Path 可有 Discovery/TCP/Pairing 独立线程；TCP/Pairing worker pool 的核心线程在使用后可能保留到资源关闭；Discovery 每秒 timeout 检查、每 15 秒 Beacon。未做功耗实测，不宣称 near-zero energy；多路径资源计数和 wakeup proxy 待测。
+- **后续：** caller inventory → IPv4 contract tests → exact-SHA CI。任何清理/重构均需独立明确授权。
+- **本批边界：** 只读审计与文档；无 runtime/test/workflow/build/schema 修改、CI、合并、部署、APK 安装或设备操作；生产 runtime 不变。
