@@ -2858,3 +2858,17 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - **关键边界：** E4 G1 仍含 skipRouteBinding；network profile 不证明 OEM 多接口/STA+AP/VPN/漫游或真实无线；process isolation 仍是独立单 Guest 证据。
 - **Production 隔离：** 本次只索引 Integration workflow 与治理文档；Production runtime、测试代码、workflow、build/schema 均未同步或修改。
 - **授权边界：** 不含 PR merge、部署、APK 安装、服务重启、Armbian 或真机操作。
+
+## 3.72 L3-B01 独立架构审计报告归档与后续边界（2026-12-30）
+
+- **治理事件：** GOV-2026-12-30-01。L3-B01 审查阶段标记为 `REVIEW_PHASE_CLOSED_WITH_LIMITATIONS`；此状态只表示本轮有界审查、证据分级和报告归档完成，不表示已知问题修复、全仓形式化审计或设备验收完成。
+- **审计基线：** Integration 源码快照 `760615d1740aa4e4aa2b47c68bb42bc2ed28789b`。所有结论均受最终报告中记录的源码范围和证据边界约束；不得自动外推到后续 Integration HEAD 或生产运行时代码。
+- **唯一详细报告：** 独立审计仓库 `shua00/device-finder-audit-evidence` 的 `main`： [L3-B01-FINAL-CLOSEOUT-20261230.md](https://github.com/shua00/device-finder-audit-evidence/blob/main/L3-B01-FINAL-CLOSEOUT-20261230.md)。其 Manifest、报告台账和 README 已同步。生产总控仅保留本摘要和证据指针。
+- **架构状态：** 主要 Chat Listener 与 Transfer 资源刷新路径共享 `LanPathSet/Lifecycle`；旧 `LanTransferPathSelector` → `currentLanNetworkPath()` 链在审查的 app Java/Kotlin 生产源码范围内未发现活跃调用，`LanTransferPathSet` 未发现活跃生产消费者；`selectWifiLanNetwork()` 仍有 Fingerprint/兼容用途。该结论不是跨语言、反射或全仓绝对无引用证明。
+- **已证实问题 R1：** ACK Receipt 声明的权限为消息级 ACK 持久化，但迟到且已准入的 ACK 还可能清理 Peer 级 probe/backoff/reservation 状态。未证明旧 Lease/RouteBinding 被复活，也未证明发生错误路径投递。R1 OPEN，需独立修复/测试批次。
+- **未证实竞态 R2：** Fingerprint Guard 与 Snapshot/Path Plan 发布存在不同观察入口；直接交错测试缺失。竞态风险保留，但不定性为已发生错误发送/接收；R2 OPEN。
+- **资源效率 R3：** Transfer Discovery 活动期间每 15 秒 Beacon，接收 Socket 使用 1 秒 timeout，存在周期网络活动和接收线程唤醒。未测 CPU/wakeup/battery/idle power，不得宣称 near-zero energy；R3 OPEN。
+- **设备验收 R4：** STA/AP、VPN、漫游、AP-only、多接口与真实 Path A→B 的 OEM/物理网络闭环未完成；R4 OPEN。结构测试、loopback 或 AVD 证据不得替代真机证据。
+- **九场景矩阵：** 详见最终报告 §4；各场景分别标记结构测试、集成/loopback 证据和真实设备缺口，不合并成一个笼统“通过”。
+- **执行与授权边界：** 本批仅只读审计及 Markdown 文档归档。生产 runtime、测试、workflow、schema、build 均未改；未触发 CI、未合并 PR、未部署、未安装 APK、未重启服务或操作设备。生产运行时代码冻结状态不变。
+- **后续顺序：** L3-B01 报告已归档；按此前约定下一工作线为 Code-Cost closeout。它仍是独立审计任务，不因本条而授权删除代码、修改 runtime 或推进生产同步。
