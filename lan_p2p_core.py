@@ -3026,7 +3026,9 @@ def assemble_chat_fragments(fragments):
 
 CHAT_FRAGMENT_SESSION_TTL_MS = 30 * 60 * 1000
 MAX_CHAT_FRAGMENT_SESSIONS = 32
+MAX_CHAT_FRAGMENT_SESSIONS_PER_PEER = 8
 MAX_CHAT_FRAGMENT_CACHE_CHARS = 2 * 1024 * 1024
+MAX_CHAT_FRAGMENT_CACHE_CHARS_PER_PEER = 512 * 1024
 MAX_FRAGMENT_DISCOVERY_TARGETS = 64
 
 
@@ -3157,7 +3159,11 @@ def store_incoming_chat_fragment(db_path, receiver_scope, sender_peer_id,
         if session is None:
             sessions = conn.execute(
                 "SELECT COUNT(*) FROM lan_chat_fragment_sessions").fetchone()[0]
-            if int(sessions or 0) >= MAX_CHAT_FRAGMENT_SESSIONS:
+            peer_sessions = conn.execute("""SELECT COUNT(*) FROM lan_chat_fragment_sessions
+                WHERE receiver_scope=? AND sender_peer_id=?""",
+                (receiver_scope, sender_peer_id)).fetchone()[0]
+            if (int(sessions or 0) >= MAX_CHAT_FRAGMENT_SESSIONS
+                    or int(peer_sessions or 0) >= MAX_CHAT_FRAGMENT_SESSIONS_PER_PEER):
                 _safe_rollback(conn)
                 _report_rejection("session_limit_reached")
                 return "rejected"
@@ -3182,7 +3188,11 @@ def store_incoming_chat_fragment(db_path, receiver_scope, sender_peer_id,
             return "complete_duplicate" if int(received) == count else "duplicate"
         cached_chars = conn.execute(
             "SELECT COALESCE(SUM(LENGTH(fragment_data)),0) FROM lan_chat_fragments").fetchone()[0]
-        if int(cached_chars or 0) + len(encoded) > MAX_CHAT_FRAGMENT_CACHE_CHARS:
+        peer_cached_chars = conn.execute("""SELECT COALESCE(SUM(LENGTH(fragment_data)),0)
+            FROM lan_chat_fragments WHERE receiver_scope=? AND sender_peer_id=?""",
+            (receiver_scope, sender_peer_id)).fetchone()[0]
+        if (int(cached_chars or 0) + len(encoded) > MAX_CHAT_FRAGMENT_CACHE_CHARS
+                or int(peer_cached_chars or 0) + len(encoded) > MAX_CHAT_FRAGMENT_CACHE_CHARS_PER_PEER):
             _safe_rollback(conn)
             _report_rejection("cache_limit_reached")
             return "rejected"

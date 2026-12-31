@@ -6961,6 +6961,42 @@ class LongChatFragmentProtocolTests(unittest.TestCase):
         self.assertEqual("rejected", store_incoming_chat_fragment(
             db_path, "server2", "peer-a", conflicting, now_ms=2_000_002))
 
+
+    def test_python_fragment_session_and_cache_quotas_are_peer_fair(self):
+        from lan_p2p_core import (
+            fragment_chat_message, store_incoming_chat_fragment,
+            MAX_CHAT_FRAGMENT_SESSIONS_PER_PEER,
+        )
+        fd, db_path = tempfile.mkstemp(prefix="lan-fragment-peer-quota-")
+        os.close(fd)
+        self.addCleanup(lambda: os.path.exists(db_path) and os.unlink(db_path))
+        one = fragment_chat_message("quota-a0", "peer-a", "a", 1)[0]
+        for i in range(MAX_CHAT_FRAGMENT_SESSIONS_PER_PEER):
+            packet = dict(one, message_id="quota-a-" + str(i))
+            self.assertEqual("completed", store_incoming_chat_fragment(
+                db_path, "server2", "peer-a", packet, now_ms=100 + i))
+        overflow = dict(one, message_id="quota-a-overflow")
+        self.assertEqual("rejected", store_incoming_chat_fragment(
+            db_path, "server2", "peer-a", overflow, now_ms=200))
+        peer_b = dict(one, message_id="quota-b-first")
+        self.assertEqual("completed", store_incoming_chat_fragment(
+            db_path, "server2", "peer-b", peer_b, now_ms=201))
+
+        # Exercise the byte cap with a small deterministic test limit.
+        fd2, cache_db = tempfile.mkstemp(prefix="lan-fragment-peer-cache-")
+        os.close(fd2)
+        self.addCleanup(lambda: os.path.exists(cache_db) and os.unlink(cache_db))
+        two_parts = fragment_chat_message("cache-a", "peer-a", "x" * 301, 1)
+        with patch("lan_p2p_core.MAX_CHAT_FRAGMENT_CACHE_CHARS_PER_PEER", 4):
+            self.assertEqual("stored", store_incoming_chat_fragment(
+                cache_db, "server2", "peer-a", two_parts[0], now_ms=300))
+            next_packet = dict(two_parts[1], message_id="cache-a-second")
+            self.assertEqual("rejected", store_incoming_chat_fragment(
+                cache_db, "server2", "peer-a", next_packet, now_ms=301))
+            peer_packet = dict(two_parts[0], message_id="cache-b-first")
+            self.assertEqual("stored", store_incoming_chat_fragment(
+                cache_db, "server2", "peer-b", peer_packet, now_ms=302))
+
     def test_python_incoming_fragment_store_rejects_metadata_drift_and_expires_sessions(self):
         from lan_p2p_core import (
             fragment_chat_message, store_incoming_chat_fragment,
