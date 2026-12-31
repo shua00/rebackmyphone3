@@ -3131,6 +3131,25 @@ def store_incoming_chat_fragment(db_path, receiver_scope, sender_peer_id,
             FROM lan_chat_fragment_sessions
             WHERE receiver_scope=? AND sender_peer_id=? AND message_id=?""",
             (receiver_scope, sender_peer_id, message_id)).fetchone()
+        # A completion probe can outlive the fragment-session TTL. Before
+        # recreating a partial session, consult the durable inbox and restore
+        # the final ACK only when the authenticated message key and body digest
+        # identify the exact message already committed by this receiver.
+        inbox_table = conn.execute("""SELECT 1 FROM sqlite_master
+            WHERE type='table' AND name='received_chat_messages'""").fetchone()
+        if inbox_table is not None:
+            delivered = conn.execute("""SELECT content FROM received_chat_messages
+                WHERE receiver_scope=? AND sender=? AND message_key=?""",
+                (receiver_scope, sender_peer_id, message_id)).fetchone()
+            if delivered is not None:
+                import hashlib
+                body_bytes = str(delivered[0]).encode("utf-8", errors="strict")
+                if len(body_bytes) != total or hashlib.sha256(body_bytes).hexdigest() != digest:
+                    _safe_rollback(conn)
+                    _report_rejection("delivered_message_conflict")
+                    return "rejected"
+                conn.commit()
+                return "delivered"
         if session is not None and session != (count, total, digest, created):
             _safe_rollback(conn)
             _report_rejection("session_metadata_conflict")

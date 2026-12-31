@@ -6926,6 +6926,41 @@ class LongChatFragmentProtocolTests(unittest.TestCase):
         self.assertEqual("complete_duplicate", store_incoming_chat_fragment(
             db_path, "rescue2", "peer-a", order[-1], now_ms=1004))
 
+
+    def test_python_completion_probe_after_session_ttl_recovers_final_ack_from_durable_inbox(self):
+        import hashlib
+        from lan_p2p_core import (
+            fragment_chat_message, store_incoming_chat_fragment,
+            load_incoming_chat_fragments,
+        )
+        fd, db_path = tempfile.mkstemp(prefix="lan-fragment-delivered-")
+        os.close(fd)
+        self.addCleanup(lambda: os.path.exists(db_path) and os.unlink(db_path))
+        body = "already delivered 🙂" * 30
+        message_id = "rx-delivered-after-ttl"
+        packet = fragment_chat_message(message_id, "peer-a", body, 123456)[-1]
+        conn = sqlite3.connect(db_path)
+        try:
+            conn.execute("""CREATE TABLE received_chat_messages (
+                receiver_scope TEXT NOT NULL, sender TEXT NOT NULL, message_key TEXT NOT NULL,
+                content TEXT NOT NULL, received_at REAL NOT NULL, display_time TEXT NOT NULL,
+                PRIMARY KEY(receiver_scope,sender,message_key))""")
+            conn.execute("""INSERT INTO received_chat_messages
+                (receiver_scope,sender,message_key,content,received_at,display_time)
+                VALUES(?,?,?,?,?,?)""",
+                ("server2", "peer-a", message_id, body, 1.0, "00:00:01"))
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertEqual("delivered", store_incoming_chat_fragment(
+            db_path, "server2", "peer-a", packet, now_ms=2_000_000))
+        self.assertEqual([], load_incoming_chat_fragments(
+            db_path, "server2", "peer-a", message_id, now_ms=2_000_001))
+        conflicting = dict(packet)
+        conflicting["sha256"] = hashlib.sha256(b"different").hexdigest()
+        self.assertEqual("rejected", store_incoming_chat_fragment(
+            db_path, "server2", "peer-a", conflicting, now_ms=2_000_002))
+
     def test_python_incoming_fragment_store_rejects_metadata_drift_and_expires_sessions(self):
         from lan_p2p_core import (
             fragment_chat_message, store_incoming_chat_fragment,

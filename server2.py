@@ -1823,6 +1823,15 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             return
         if stored == "rejected":
             return
+        if stored == "delivered":
+            final_ack = {"type": "chat.ack", "sender_peer_id": PEER_NODE_ID,
+                         "sender_peer_type": "server2", "service_id": PEER_NODE_ID,
+                         "target_peer_id": sender, "message_id": message_id, "status": "stored"}
+            try:
+                send_datagram_on_path(sock, encode_packet(final_ack, RESCUE_SECRET), addr, ingress_path)
+            except OSError:
+                return
+            return
         fragment_index = int(envelope.get("fragment_index", -1))
         fragment_ack = {"type": "chat.fragment.ack", "sender_peer_id": PEER_NODE_ID,
                         "sender_peer_type": "server2", "service_id": PEER_NODE_ID,
