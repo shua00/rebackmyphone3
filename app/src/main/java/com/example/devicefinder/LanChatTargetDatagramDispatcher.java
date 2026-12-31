@@ -10,6 +10,10 @@ final class LanChatTargetDatagramDispatcher {
         void send() throws Exception;
     }
 
+    interface DatagramAdmission {
+        boolean admit();
+    }
+
     private final LanChatTargetDispatchCoordinator coordinator;
 
     LanChatTargetDatagramDispatcher(LanChatTargetDispatchCoordinator coordinator) {
@@ -27,6 +31,17 @@ final class LanChatTargetDatagramDispatcher {
         if (send == null) throw new IllegalArgumentException("datagram sender required");
         return coordinator.dispatchIfPending(messageId, peerId, fragmentIndex,
                 completionProbe, () -> {
+                    send.send();
+                    return true;
+                });
+    }
+
+    boolean dispatchIfPending(String messageId, String peerId, int fragmentIndex,
+            boolean completionProbe, DatagramAdmission admission, DatagramSend send) throws Exception {
+        if (admission == null || send == null) throw new IllegalArgumentException("admission and sender required");
+        return coordinator.dispatchIfPending(messageId, peerId, fragmentIndex,
+                completionProbe, () -> {
+                    if (!admission.admit()) return false;
                     send.send();
                     return true;
                 });

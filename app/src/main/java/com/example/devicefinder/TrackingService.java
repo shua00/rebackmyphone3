@@ -8662,36 +8662,41 @@ public class TrackingService extends Service implements LocationListener {
                                     continue;
                                 }
                             }
-                            // markAttempt() durably records only the attempted endpoint; the
-                            // last_attempt_endpoint reservation is not ACK evidence. Only
-                            // last_sent_endpoint after a successful UDP send (or a verified route)
-                            // may authorize a delayed chat.ack / chat.fragment.ack.
-                            // Persist the exact endpoint before UDP dispatch and revalidate the
-                            // immutable recipient snapshot immediately before any datagram.
+                            // Charge the durable retry budget only after the target dispatch
+                            // gate confirms this datagram is still pending. An ACK that wins the
+                            // gate first must not consume an attempt that never reaches UDP.
                             if (!isCurrentLanChatTargetBinding(routeBinding, peerId, peer)) {
                                 FileLogger.logD("CHAT", "P2P route binding expired before dispatch peer=" + peerId);
                                 continue;
                             }
-                            long targetAttemptDbStartedAt = android.os.SystemClock.elapsedRealtime();
-                            boolean targetAttemptAllowed;
-                            try {
-                                targetAttemptAllowed = store != null
-                                        && store.markAttempt(messageId, peerId, attemptedEndpoint, "");
-                            } finally {
-                                long targetAttemptDbMs = android.os.SystemClock.elapsedRealtime() - targetAttemptDbStartedAt;
-                                if (targetAttemptDbMs >= 50L) {
-                                    FileLogger.log(this, "CHAT", "P2P SQLite target attempt message="
-                                            + messageId + " peer=" + peerId + " dbMs=" + targetAttemptDbMs);
+                            final java.util.concurrent.atomic.AtomicInteger attemptReservationState =
+                                    new java.util.concurrent.atomic.AtomicInteger(0);
+                            final LanChatTargetDatagramDispatcher.DatagramAdmission attemptAdmission = () -> {
+                                int state = attemptReservationState.get();
+                                if (state == 1) return true;
+                                if (state == 2) return false;
+                                long startedAt = android.os.SystemClock.elapsedRealtime();
+                                boolean admitted;
+                                try {
+                                    admitted = store != null
+                                            && store.markAttempt(messageId, peerId, attemptedEndpoint, "");
+                                } finally {
+                                    long elapsed = android.os.SystemClock.elapsedRealtime() - startedAt;
+                                    if (elapsed >= 50L) {
+                                        FileLogger.log(this, "CHAT", "P2P SQLite target attempt message="
+                                                + messageId + " peer=" + peerId + " dbMs=" + elapsed);
+                                    }
                                 }
-                            }
-                            if (!targetAttemptAllowed) continue;
+                                attemptReservationState.set(admitted ? 1 : 2);
+                                return admitted;
+                            };
                             if (peerData != null) {
                                 DatagramPacket p = new DatagramPacket(peerData, peerData.length,
                                         peer.getAddress(), peer.getPort());
                                 if (!isCurrentLanChatTargetBinding(routeBinding, peerId, peer))
                                     throw new java.net.SocketException("stale LAN route binding");
                                 dispatchedAny = dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, routeBinding, p,
-                                        verifiedRoutePeerIds.contains(peerId) ? "CHAT_UNICAST_VERIFIED" : "CHAT_UNICAST_CACHED_ENDPOINT", -1, false);
+                                        verifiedRoutePeerIds.contains(peerId) ? "CHAT_UNICAST_VERIFIED" : "CHAT_UNICAST_CACHED_ENDPOINT", -1, false, attemptAdmission);
                                 if (dispatchedAny) hadUdpDispatchAttempt.set(true);
                             } else {
                                 String bitmap = store.loadTargetFragmentAckBitmap(messageId, peerId);
@@ -8710,7 +8715,7 @@ public class TrackingService extends Service implements LocationListener {
                                         throw new java.net.SocketException("stale LAN route binding");
                                     dispatchedAny = dispatchLanChatTargetPacket(messageId, peerId, store,
                                             peerDispatchContext, routeBinding, p,
-                                            "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
+                                            "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true, attemptAdmission);
                                     if (dispatchedAny) hadUdpDispatchAttempt.set(true);
                                 } else {
                                     for (LanChatFragmentWindowBuilder.EncodedFragment encoded
@@ -8726,7 +8731,7 @@ public class TrackingService extends Service implements LocationListener {
                                                 verifiedRoutePeerIds.contains(peerId)
                                                         ? "CHAT_FRAGMENT_UNICAST_VERIFIED"
                                                         : "CHAT_FRAGMENT_UNICAST_CACHED_ENDPOINT",
-                                                fragmentIndex, false);
+                                                fragmentIndex, false, attemptAdmission);
                                         dispatchedAny |= fragmentDispatched;
                                         if (fragmentDispatched) hadUdpDispatchAttempt.set(true);
                                     }
@@ -9131,14 +9136,30 @@ public class TrackingService extends Service implements LocationListener {
             LanChatStore store, LanChatDispatchContext context,
             LanChatPathRegistry.RouteBinding binding, DatagramPacket packet,
             String kind, int fragmentIndex, boolean completionProbe) throws Exception {
+        return dispatchLanChatTargetPacket(messageId, peerId, store, context, binding,
+                packet, kind, fragmentIndex, completionProbe, null);
+    }
+
+    private boolean dispatchLanChatTargetPacket(String messageId, String peerId,
+            LanChatStore store, LanChatDispatchContext context,
+            LanChatPathRegistry.RouteBinding binding, DatagramPacket packet,
+            String kind, int fragmentIndex, boolean completionProbe,
+            LanChatTargetDatagramDispatcher.DatagramAdmission admission) throws Exception {
         if (store == null || store != lanChatStore || binding == null) return false;
         try {
-            boolean dispatched = lanChatTargetDatagramDispatcher.dispatchIfPending(
-                    messageId, peerId, fragmentIndex, completionProbe,
-                    () -> {
-                        traceLanChatFragmentDatagram(packet, kind, messageId, peerId, fragmentIndex);
-                        sendLanUdpPacket(context, packet, kind, binding, peerId);
-                    });
+            boolean dispatched = admission == null
+                    ? lanChatTargetDatagramDispatcher.dispatchIfPending(
+                            messageId, peerId, fragmentIndex, completionProbe,
+                            () -> {
+                                traceLanChatFragmentDatagram(packet, kind, messageId, peerId, fragmentIndex);
+                                sendLanUdpPacket(context, packet, kind, binding, peerId);
+                            })
+                    : lanChatTargetDatagramDispatcher.dispatchIfPending(
+                            messageId, peerId, fragmentIndex, completionProbe, admission,
+                            () -> {
+                                traceLanChatFragmentDatagram(packet, kind, messageId, peerId, fragmentIndex);
+                                sendLanUdpPacket(context, packet, kind, binding, peerId);
+                            });
             if (BuildConfig.DEBUG && kind != null && kind.startsWith("CHAT_FRAGMENT")) {
                 FileLogger.log(this, "CHAT", "E4_DIAG fragment dispatch message=" + messageId
                         + " peer=" + peerId + " index=" + fragmentIndex
