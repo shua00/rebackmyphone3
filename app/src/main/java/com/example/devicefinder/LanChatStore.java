@@ -32,9 +32,9 @@ public final class LanChatStore extends SQLiteOpenHelper {
     // Durable partial long-chat receive cache: strict per-message, session and global bounds.
     public static final long FRAGMENT_SESSION_TTL_MS = 30L * 60L * 1000L;
     public static final int MAX_FRAGMENT_SESSIONS = 32;
-    public static final int MAX_FRAGMENT_SESSIONS_PER_PEER = 8;
+    public static final int MAX_FRAGMENT_SESSIONS_PER_PEER = 16;
     public static final int MAX_FRAGMENT_CACHE_CHARS = 2 * 1024 * 1024;
-    public static final int MAX_FRAGMENT_CACHE_CHARS_PER_PEER = 512 * 1024;
+    public static final int MAX_FRAGMENT_CACHE_CHARS_PER_PEER = 1024 * 1024;
     public static final int MAX_PENDING_MESSAGES = LanChatRetryPolicy.MAX_PENDING_MESSAGES;
     public static final long MAX_PENDING_BODY_BYTES = LanChatRetryPolicy.MAX_PENDING_BODY_BYTES;
     public static final long OUTBOX_MESSAGE_TTL_MS = LanChatRetryPolicy.OUTBOX_MESSAGE_TTL_MS;
