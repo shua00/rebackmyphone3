@@ -32,7 +32,8 @@ public class LanChatDatagramTraceTest {
         DatagramPacket packet = new DatagramPacket(framed, 2, datagram.length,
                 InetAddress.getByName("127.0.0.1"), 8888);
 
-        String event = LanChatDatagramTrace.format(packet, "CHAT_FRAGMENT_UNICAST");
+        String event = LanChatDatagramTrace.format(packet, "CHAT_FRAGMENT_UNICAST",
+                "trace-message-1", "peer-7", 7);
         assertNotNull(event);
         assertTrue(event.contains("message_id=trace-message-1"));
         assertTrue(event.contains("fragment_index=7"));
@@ -48,7 +49,8 @@ public class LanChatDatagramTraceTest {
                 .getBytes(StandardCharsets.UTF_8);
         DatagramPacket packet = new DatagramPacket(datagram, datagram.length,
                 InetAddress.getByName("127.0.0.1"), 8888);
-        assertNull(LanChatDatagramTrace.format(packet, "CHAT_FRAGMENT_ACK_V2"));
+        assertNull(LanChatDatagramTrace.format(packet, "CHAT_FRAGMENT_ACK_V2",
+                "trace-message-1", "peer-7", 7));
     }
 
     private static String sha256(byte[] bytes) throws Exception {
