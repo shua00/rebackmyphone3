@@ -17,6 +17,7 @@ on:
       - "test/p0-primary-ingress-e2e-20261228"
       - "integration/device-finder-mainline"
       - "integration/rescue2-receive-regression-20261225"
+      - "fix/rescue2-datagram-correlation-20261231"
     paths:
       # Android source and build inputs
       - "app/**"
