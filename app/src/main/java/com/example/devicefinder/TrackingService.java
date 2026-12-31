@@ -9171,7 +9171,7 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
-    // TS 2026-12-31: one-off, build-gated exact datagram correlation; DEBUG/logcat only.
+    // TS 2026-12-31: one-off, build-gated exact datagram correlation; logcat only.
     private void traceLanChatFragmentDatagram(DatagramPacket packet, String kind,
             String messageId, String targetPeerId, int fragmentIndex) {
         if (!BuildConfig.LAN_CHAT_PACKET_TRACE_ENABLED || packet == null
