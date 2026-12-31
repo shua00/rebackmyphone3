@@ -8607,6 +8607,9 @@ public class TrackingService extends Service implements LocationListener {
                                             fragmentPacket.length,
                                             java.net.InetAddress.getByName(target), peerPort);
                                     hadUdpDispatchAttempt.set(true);
+                                    traceLanChatFragmentDatagram(p,
+                                            "CHAT_FRAGMENT_BROADCAST_WINDOW_" + peerPort,
+                                            messageId, "*", encoded.index);
                                     sendLanUdpPacket(socketDispatchContext, p, "CHAT_FRAGMENT_BROADCAST_WINDOW_" + peerPort);
                                 }
                             }
@@ -8706,7 +8709,8 @@ public class TrackingService extends Service implements LocationListener {
                                     if (!isCurrentLanChatTargetBinding(routeBinding, peerId, peer))
                                         throw new java.net.SocketException("stale LAN route binding");
                                     dispatchedAny = dispatchLanChatTargetPacket(messageId, peerId, store,
-                                            peerDispatchContext, routeBinding, p, "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
+                                            peerDispatchContext, routeBinding, p,
+                                            "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true, encoded.index);
                                     if (dispatchedAny) hadUdpDispatchAttempt.set(true);
                                 } else {
                                     for (LanChatFragmentWindowBuilder.EncodedFragment encoded
@@ -9127,11 +9131,23 @@ public class TrackingService extends Service implements LocationListener {
             LanChatStore store, LanChatDispatchContext context,
             LanChatPathRegistry.RouteBinding binding, DatagramPacket packet,
             String kind, int fragmentIndex, boolean completionProbe) throws Exception {
+        return dispatchLanChatTargetPacket(messageId, peerId, store, context, binding,
+                packet, kind, fragmentIndex, completionProbe, fragmentIndex);
+    }
+
+    private boolean dispatchLanChatTargetPacket(String messageId, String peerId,
+            LanChatStore store, LanChatDispatchContext context,
+            LanChatPathRegistry.RouteBinding binding, DatagramPacket packet,
+            String kind, int fragmentIndex, boolean completionProbe,
+            int traceFragmentIndex) throws Exception {
         if (store == null || store != lanChatStore || binding == null) return false;
         try {
             boolean dispatched = lanChatTargetDatagramDispatcher.dispatchIfPending(
                     messageId, peerId, fragmentIndex, completionProbe,
-                    () -> sendLanUdpPacket(context, packet, kind, binding, peerId));
+                    () -> {
+                        traceLanChatFragmentDatagram(packet, kind, messageId, peerId, traceFragmentIndex);
+                        sendLanUdpPacket(context, packet, kind, binding, peerId);
+                    });
             if (BuildConfig.DEBUG && kind != null && kind.startsWith("CHAT_FRAGMENT")) {
                 FileLogger.log(this, "CHAT", "E4_DIAG fragment dispatch message=" + messageId
                         + " peer=" + peerId + " index=" + fragmentIndex
@@ -9156,10 +9172,12 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     // TS 2026-12-31: one-off, build-gated exact datagram correlation; DEBUG/logcat only.
-    private void traceLanChatFragmentDatagram(DatagramPacket packet, String kind) {
+    private void traceLanChatFragmentDatagram(DatagramPacket packet, String kind,
+            String messageId, String targetPeerId, int fragmentIndex) {
         if (!BuildConfig.LAN_CHAT_PACKET_TRACE_ENABLED || packet == null
                 || kind == null || !kind.startsWith("CHAT_FRAGMENT")) return;
-        String event = LanChatDatagramTrace.format(packet, kind);
+        String event = LanChatDatagramTrace.format(packet, kind, messageId,
+                targetPeerId, fragmentIndex);
         if (event != null) FileLogger.logD("CHAT", event);
     }
 
@@ -9174,7 +9192,6 @@ public class TrackingService extends Service implements LocationListener {
                 || dispatchContext.socket.isClosed()) {
             throw new java.net.SocketException("UDP socket or Lease context unavailable before send");
         }
-        traceLanChatFragmentDatagram(packet, kind);
         long sendStarted = android.os.SystemClock.elapsedRealtime();
         lanChatPathDatagramSender.send(dispatchContext, packet);
         long sendMs = android.os.SystemClock.elapsedRealtime() - sendStarted;
@@ -9195,7 +9212,6 @@ public class TrackingService extends Service implements LocationListener {
                 || dispatchContext.socket.isClosed()) {
             throw new java.net.SocketException("UDP socket or Lease context unavailable before target send");
         }
-        traceLanChatFragmentDatagram(packet, kind);
         long sendStarted = android.os.SystemClock.elapsedRealtime();
         lanChatPathDatagramSender.sendTarget(dispatchContext, packet, lanChatPathRegistry, binding, peerId);
         long sendMs = android.os.SystemClock.elapsedRealtime() - sendStarted;
