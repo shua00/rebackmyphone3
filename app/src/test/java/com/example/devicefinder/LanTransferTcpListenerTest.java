@@ -165,6 +165,8 @@ public class LanTransferTcpListenerTest {
             oldListener.start(path, address, 0);
             assertTrue(oldListener.isRunning());
             assertEquals(address, oldListener.getBoundAddress());
+            assertTrue("old listener must own a real bound port before revocation",
+                    oldListener.getBoundPort() > 0);
 
             oldListener.close();
             assertFalse(oldOwner.isActive());
