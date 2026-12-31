@@ -207,6 +207,7 @@ _LAST_UDP_MSG = {}
 _LAST_UDP_MSG_TTL = 10
 _CHAT_DEDUP_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_dedup.sqlite3")
 _CHAT_DEDUP_LOCK = threading.Lock()
+_PACKET_TRACE_ENABLED = os.environ.get("RESCUE2_PACKET_TRACE", "").strip().lower() in ("1", "true", "yes", "on")
 print_lock = threading.Lock()  # v2.0.2 补丁：全局打印锁，防多线程输出错乱
 
 # Bounded local diagnostics: never write packet bodies, chat content or credentials.
@@ -224,6 +225,13 @@ if not _DIAG_LOGGER.handlers:
     _diag_handler.setFormatter(logging.Formatter(
         "%(asctime)s %(levelname)s [%(threadName)s] %(message)s"))
     _DIAG_LOGGER.addHandler(_diag_handler)
+
+
+def _packet_trace_fields(data):
+    """Return opt-in, payload-free correlation fields for one exact UDP datagram."""
+    if not _PACKET_TRACE_ENABLED:
+        return {}
+    return {"datagram_sha256": hashlib.sha256(bytes(data)).hexdigest()}
 
 
 def _diag_event(event, level=logging.INFO, **fields):
@@ -1069,6 +1077,10 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                         acknowledged=True)
         return
     if packet_type == "chat.fragment":
+        trace_fields = {}
+        datagram_sha256 = getattr(envelope, "datagram_sha256", None)
+        if _PACKET_TRACE_ENABLED and datagram_sha256:
+            trace_fields["datagram_sha256"] = datagram_sha256
         target = envelope.get("target_peer_id", "*")
         message_id = str(envelope.get("message_id") or "")
         fragment_index = envelope.get("fragment_index")
@@ -1096,7 +1108,8 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             return
         _diag_event("chat_fragment_store_result", peer_id=sender, message_id=message_id,
                     fragment_index=fragment_index, fragment_count=fragment_count,
-                    result=stored, source_ip=addr[0], source_port=addr[1])
+                    result=stored, source_ip=addr[0], source_port=addr[1],
+                    **trace_fields)
         if stored == "rejected":
             return
         if type(fragment_index) is not int:
@@ -1113,7 +1126,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                 send_datagram_on_path(sock, encode_packet(fragment_ack, RESCUE_SECRET), addr, ingress_path)
                 _diag_event("chat_fragment_ack_sent", peer_id=sender, message_id=message_id,
                             fragment_index=fragment_index, result="sent",
-                            source_ip=addr[0], source_port=addr[1])
+                            source_ip=addr[0], source_port=addr[1], **trace_fields)
             except OSError as exc:
                 _diag_event("chat_fragment_ack_send_failed", logging.WARNING,
                             peer_id=sender, message_id=message_id,
@@ -1399,17 +1412,26 @@ def udp_listener():
                         _diag_event("udp_v2_packet_rejected", logging.WARNING,
                                     source_ip=addr[0], source_port=addr[1],
                                     bytes=len(data), error_type=type(decode_error).__name__,
-                                    reason_code=_packet_rejection_reason(decode_error))
+                                    reason_code=_packet_rejection_reason(decode_error),
+                                    **_packet_trace_fields(data))
                         continue
                     packet_type = envelope.get("type", "unknown")
+                    trace_fields = _packet_trace_fields(data)
                     _diag_event("udp_v2_packet_received", source_ip=addr[0],
-                                source_port=addr[1], bytes=len(data), packet_type=packet_type)
-                    if not _V2_PACKET_DISPATCHER.submit(envelope, sock, addr, ingress_path=ingress_path):
+                                source_port=addr[1], bytes=len(data), packet_type=packet_type,
+                                **trace_fields)
+                    if not _V2_PACKET_DISPATCHER.submit(
+                            envelope, sock, addr, ingress_path=ingress_path,
+                            datagram_sha256=trace_fields.get("datagram_sha256")):
                         _diag_event("udp_v2_dispatch_queue_full", logging.WARNING,
                                     source_ip=addr[0], source_port=addr[1],
-                                    packet_type=packet_type)
+                                    packet_type=packet_type, **trace_fields)
                         print("⚠️ rescue2 LAN packet queue full; sender retry required: " + str(packet_type))
                     continue
+                elif _PACKET_TRACE_ENABLED:
+                    _diag_event("udp_non_json_datagram", logging.WARNING,
+                                source_ip=addr[0], source_port=addr[1], bytes=len(data),
+                                **_packet_trace_fields(data))
         except Exception as listener_error:
             UDP_OK = False
             if SERVICE_STOP_EVENT.is_set():
