@@ -239,6 +239,39 @@ public class LanChatTargetDatagramDispatcherTest {
     }
 
     @Test
+    public void ackThatWinsTargetGateDoesNotRunAttemptReservation() throws Exception {
+        Map<String, InetSocketAddress> routes = new LinkedHashMap<>();
+        routes.put("android-a", new InetSocketAddress(InetAddress.getLoopbackAddress(), 8888));
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "ack-before-reservation", "desktop-peer", "body", 1234L, routes));
+        assertTrue(store.acknowledge("ack-before-reservation", "android-a"));
+        LanChatTargetDispatchCoordinator coordinator =
+                new LanChatTargetDispatchCoordinator(new LanChatTargetDispatchGate(),
+                        new LanChatTargetDispatchCoordinator.TargetState() {
+                            @Override public boolean isTargetAcked(String id, String peerId) {
+                                return store.isTargetAcked(id, peerId);
+                            }
+                            @Override public boolean isTargetFragmentAcked(String id, String peerId, int index) {
+                                return store.isTargetFragmentAcked(id, peerId, index);
+                            }
+                        });
+        LanChatTargetDatagramDispatcher dispatcher = new LanChatTargetDatagramDispatcher(coordinator);
+        final int[] reservations = new int[]{0};
+        final int[] sends = new int[]{0};
+        boolean dispatched = dispatcher.dispatchIfPending(
+                "ack-before-reservation", "android-a", -1, false,
+                () -> {
+                    reservations[0]++;
+                    return store.markAttempt("ack-before-reservation", "android-a", "192.0.2.1:8888", "");
+                },
+                () -> sends[0]++);
+        assertFalse(dispatched);
+        assertEquals(0, reservations[0]);
+        assertEquals(0, sends[0]);
+        assertEquals(0, store.loadTargets("ack-before-reservation").get(0).attemptCount);
+    }
+
+    @Test
     public void socketClosedWhileTargetDispatchIsHeldFailsWithoutReportingSuccess() throws Exception {
         InetAddress loopback = InetAddress.getLoopbackAddress();
         DatagramSocket receiver = new DatagramSocket(0, loopback);

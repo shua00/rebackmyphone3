@@ -166,6 +166,22 @@ public class LanChatStoreFragmentSessionTest {
                 single.sha256, expiredAt, single.base64Data, expiredAt));
     }
 
+    @Test public void fragmentSessionQuotaIsFairAcrossPeers() {
+        LanP2pFragments.Fragment single = LanP2pFragments.split("a").get(0);
+        long now = 20_000L;
+        for (int i = 0; i < LanChatStore.MAX_FRAGMENT_SESSIONS_PER_PEER; i++) {
+            assertEquals("complete", store.storeIncomingFragment(
+                    RECEIVER, SENDER, "peer-a-session-" + i, 0, 1, 1,
+                    single.sha256, now, single.base64Data, now));
+        }
+        assertEquals("rejected", store.storeIncomingFragment(
+                RECEIVER, SENDER, "peer-a-overflow", 0, 1, 1,
+                single.sha256, now, single.base64Data, now));
+        assertEquals("complete", store.storeIncomingFragment(
+                RECEIVER, "peer-b", "peer-b-first", 0, 1, 1,
+                single.sha256, now, single.base64Data, now));
+    }
+
     private static List<LanP2pFragments.Fragment> toFragments(
             List<LanChatStore.IncomingFragment> cached) {
         java.util.ArrayList<LanP2pFragments.Fragment> result = new java.util.ArrayList<>();

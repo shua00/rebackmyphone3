@@ -160,17 +160,21 @@ public final class LanTransferSenderService extends Service {
         }
         LanTransferStore store=null;
         boolean retry=false;
+        String stage="load_credentials";
         try {
             LanTransferCredentials.Value credentials=LanTransferCredentials.load(this);
             if(credentials==null) throw new SecurityException("Transfer credentials are not provisioned");
+            stage="resolve_local_identity";
             String local=TrackingService.getUniqueDeviceId(this);
             LanTransferStore.Offer offer=new LanTransferStore.Offer(j.getString("id"),j.getString("sender"),
                 j.getString("target"),j.getString("filename"),j.getLong("size"),j.getString("sha"),
                 j.getLong("created"),j.getString("mime"));
             if(!local.equals(offer.senderPeerId)) throw new SecurityException("Outgoing task belongs to another local identity");
+            stage="validate_source_snapshot";
             File source=new File(j.getString("path")).getCanonicalFile();
             if(!source.getPath().startsWith(new File(getFilesDir(),"lan-transfer-outbox").getCanonicalPath()+File.separator))
                 throw new SecurityException("Snapshot path is outside private outbox");
+            stage="open_transfer_store";
             store=new LanTransferStore(this);
             LanTransferSenderWorker.NetworkProvider pathProvider = new LanTransferSenderWorker.NetworkProvider() {
                 @Override public Network currentWifiNetwork() throws java.io.IOException {
@@ -185,6 +189,7 @@ public final class LanTransferSenderService extends Service {
                     return new LanTransferSenderWorker.NetworkSnapshot(snapshot.pathSet().paths());
                 }
             };
+            stage="construct_worker";
             LanTransferSenderWorker worker=new LanTransferSenderWorker(store,credentials,pathProvider,
                 source,offer,local,new LanTransferSenderWorker.EndpointProvider() {
                     @Override public LanTransferSenderWorker.Endpoint currentEndpoint() throws java.io.IOException {
@@ -208,6 +213,7 @@ public final class LanTransferSenderService extends Service {
                 LanTransferSenderWorker.DEFAULT_MAX_TRANSFER_SESSIONS,LanTransferSenderWorker.DEFAULT_OFFER_WAIT_MS,
                 new LanTransferSenderWorker.Listener() {
                     @Override public void onState(String state) {
+                        lastWorkerState=state;
                         updateNotification("文件传输："+state);
                         Intent update=new Intent("ACTION_LAN_TRANSFER_UPDATED").setPackage(getPackageName());
                         update.putExtra("transfer_id",offer.transferId).putExtra("state",state);
@@ -218,13 +224,21 @@ public final class LanTransferSenderService extends Service {
                     }
                     @Override public void onProgress(int sent,int batch) { updateNotification("文件传输中："+sent+"/"+batch+" 块"); }
                 });
+            stage="execute_worker";
+            lastWorkerState=null;
             activeWorker=worker;
             worker.run();
             activeWorker=null;
+            String workerDiagnostic=worker.lastFailureDiagnostic();
+            String workerState=lastWorkerState==null?"none":lastWorkerState;
+            if(workerDiagnostic!=null && !workerDiagnostic.isEmpty())
+                FileLogger.log(this,"LAN_TRANSFER","Sender worker exited: state="+workerState+" diagnostic="+workerDiagnostic);
+            else
+                FileLogger.log(this,"LAN_TRANSFER","Sender worker exited: state="+workerState+" diagnostic=none");
             LanTransferStore.Transfer current=store.getTransfer(offer.transferId);
             retry=current!=null && ("offered".equals(current.state) || "paused".equals(current.state));
         } catch(Exception failure) {
-            FileLogger.log(this,"LAN_TRANSFER","Sender job failed: "+failure.getClass().getSimpleName());
+            FileLogger.log(this,"LAN_TRANSFER","Sender job failed: stage="+stage+" exception="+failure.getClass().getSimpleName());
             getSharedPreferences(PREFS,MODE_PRIVATE).edit().remove(JOB).commit();
             updateNotification("文件发送任务遇到不可恢复错误，请检查配对/文件后重新发起");
         } finally {

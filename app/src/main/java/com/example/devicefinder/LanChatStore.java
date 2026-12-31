@@ -32,7 +32,9 @@ public final class LanChatStore extends SQLiteOpenHelper {
     // Durable partial long-chat receive cache: strict per-message, session and global bounds.
     public static final long FRAGMENT_SESSION_TTL_MS = 30L * 60L * 1000L;
     public static final int MAX_FRAGMENT_SESSIONS = 32;
+    public static final int MAX_FRAGMENT_SESSIONS_PER_PEER = 16;
     public static final int MAX_FRAGMENT_CACHE_CHARS = 2 * 1024 * 1024;
+    public static final int MAX_FRAGMENT_CACHE_CHARS_PER_PEER = 1024 * 1024;
     public static final int MAX_PENDING_MESSAGES = LanChatRetryPolicy.MAX_PENDING_MESSAGES;
     public static final long MAX_PENDING_BODY_BYTES = LanChatRetryPolicy.MAX_PENDING_BODY_BYTES;
     public static final long OUTBOX_MESSAGE_TTL_MS = LanChatRetryPolicy.OUTBOX_MESSAGE_TTL_MS;
@@ -2193,7 +2195,14 @@ public final class LanChatStore extends SQLiteOpenHelper {
                 int sessions = 0;
                 try { if (cursor.moveToFirst()) sessions = cursor.getInt(0); }
                 finally { cursor.close(); cursor = null; }
-                if (sessions >= MAX_FRAGMENT_SESSIONS) return "rejected";
+                cursor = db.rawQuery("SELECT COUNT(*) FROM lan_chat_fragment_sessions " +
+                        "WHERE receiver_scope=? AND sender_peer_id=?",
+                        new String[]{receiverScope, senderPeerId});
+                int peerSessions = 0;
+                try { if (cursor.moveToFirst()) peerSessions = cursor.getInt(0); }
+                finally { cursor.close(); cursor = null; }
+                if (sessions >= MAX_FRAGMENT_SESSIONS
+                        || peerSessions >= MAX_FRAGMENT_SESSIONS_PER_PEER) return "rejected";
                 ContentValues session = new ContentValues();
                 session.put("receiver_scope", receiverScope);
                 session.put("sender_peer_id", senderPeerId);
@@ -2226,7 +2235,14 @@ public final class LanChatStore extends SQLiteOpenHelper {
             int cachedChars = 0;
             try { if (cursor.moveToFirst()) cachedChars = cursor.getInt(0); }
             finally { cursor.close(); cursor = null; }
-            if (cachedChars + base64Data.length() > MAX_FRAGMENT_CACHE_CHARS) return "rejected";
+            cursor = db.rawQuery("SELECT COALESCE(SUM(LENGTH(fragment_data)),0) " +
+                    "FROM lan_chat_fragments WHERE receiver_scope=? AND sender_peer_id=?",
+                    new String[]{receiverScope, senderPeerId});
+            int peerCachedChars = 0;
+            try { if (cursor.moveToFirst()) peerCachedChars = cursor.getInt(0); }
+            finally { cursor.close(); cursor = null; }
+            if (cachedChars + base64Data.length() > MAX_FRAGMENT_CACHE_CHARS
+                    || peerCachedChars + base64Data.length() > MAX_FRAGMENT_CACHE_CHARS_PER_PEER) return "rejected";
 
             ContentValues part = new ContentValues();
             part.put("receiver_scope", receiverScope);

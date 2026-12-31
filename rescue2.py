@@ -1123,6 +1123,20 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                     **trace_fields)
         if stored == "rejected":
             return
+        if stored == "delivered":
+            final_ack = {"type": "chat.ack", "sender_peer_id": PEER_NODE_ID,
+                         "sender_peer_type": "rescue2", "service_id": PEER_NODE_ID,
+                         "target_peer_id": sender, "message_id": message_id, "status": "stored"}
+            try:
+                send_datagram_on_path(sock, encode_packet(final_ack, RESCUE_SECRET), addr, ingress_path)
+                _diag_event("chat_final_ack_sent", peer_id=sender, message_id=message_id,
+                            result="sent", reason_code="durable_inbox_completion_probe",
+                            source_ip=addr[0], source_port=addr[1])
+            except OSError as exc:
+                _diag_event("chat_final_ack_send_failed", logging.WARNING,
+                            peer_id=sender, message_id=message_id,
+                            error_type=type(exc).__name__, source_ip=addr[0], source_port=addr[1])
+            return
         if type(fragment_index) is not int:
             _diag_event("chat_fragment_rejected", logging.WARNING,
                         peer_id=sender, message_id=message_id,
