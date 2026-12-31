@@ -16,11 +16,12 @@ public class LanChatDatagramTraceTest {
     @Test
     public void hashesOnlyTheExactDatagramRangeAndDoesNotLogPayload() throws Exception {
         String secretPayload = "private-fragment-data";
-        byte[] datagram = ("{\\\"type\\\":\\\"chat.fragment\\\","
-                + "\\\"message_id\\\":\\\"trace-message-1\\\","
-                + "\\\"fragment_index\\\":7,"
-                + "\\\"target_peer_id\\\":\\\"peer-7\\\","
-                + "\\\"fragment_data\\\":\\\"" + secretPayload + "\\\"}")
+        byte[] datagram = ("{"
+                + "\"type\":\"chat.fragment\","
+                + "\"message_id\":\"trace-message-1\","
+                + "\"fragment_index\":7,"
+                + "\"target_peer_id\":\"peer-7\","
+                + "\"fragment_data\":\"" + secretPayload + "\"}")
                 .getBytes(StandardCharsets.UTF_8);
         byte[] framed = new byte[datagram.length + 4];
         framed[0] = 0x55;
@@ -43,7 +44,7 @@ public class LanChatDatagramTraceTest {
 
     @Test
     public void ignoresNonFragmentDatagrams() throws Exception {
-        byte[] datagram = "{\\\"type\\\":\\\"chat.fragment.ack\\\"}"
+        byte[] datagram = "{\"type\":\"chat.fragment.ack\"}"
                 .getBytes(StandardCharsets.UTF_8);
         DatagramPacket packet = new DatagramPacket(datagram, datagram.length,
                 InetAddress.getByName("127.0.0.1"), 8888);
