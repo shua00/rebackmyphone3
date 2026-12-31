@@ -1,7 +1,5 @@
 package com.example.devicefinder;
 
-import org.json.JSONObject;
-
 import java.net.DatagramPacket;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -12,16 +10,14 @@ final class LanChatDatagramTrace {
 
     private LanChatDatagramTrace() {}
 
-    static String format(DatagramPacket packet, String kind) {
+    static String format(DatagramPacket packet, String kind, String messageId,
+            String targetPeerId, int fragmentIndex) {
         if (packet == null || packet.getData() == null || packet.getLength() <= 0) return null;
         byte[] data = packet.getData();
         int offset = packet.getOffset();
         int length = packet.getLength();
         if (offset < 0 || length < 0 || offset > data.length - length) return null;
         try {
-            JSONObject envelope = new JSONObject(
-                    new String(data, offset, length, StandardCharsets.UTF_8));
-            if (!"chat.fragment".equals(envelope.optString("type", ""))) return null;
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             digest.update(data, offset, length);
             StringBuilder hex = new StringBuilder(64);
@@ -31,10 +27,9 @@ final class LanChatDatagramTrace {
             }
             String endpoint = packet.getAddress() == null ? "unknown"
                     : packet.getAddress().getHostAddress();
-            return "CHAT_FRAGMENT_DATAGRAM_TX message_id="
-                    + envelope.optString("message_id", "")
-                    + " fragment_index=" + envelope.optInt("fragment_index", -1)
-                    + " target_peer_id=" + envelope.optString("target_peer_id", "")
+            return "CHAT_FRAGMENT_DATAGRAM_TX message_id=" + (messageId == null ? "" : messageId)
+                    + " fragment_index=" + fragmentIndex
+                    + " target_peer_id=" + (targetPeerId == null ? "" : targetPeerId)
                     + " bytes=" + length
                     + " datagram_sha256=" + hex
                     + " endpoint=" + endpoint + ":" + packet.getPort()
