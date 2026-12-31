@@ -738,7 +738,7 @@ def _resume_pending_v2_for_peer(sock, peer_id, addr, recovery_event=False):
                         (pending["endpoint_ip"], target_port), PEER_NODE_ID, "rescue2",
                         PEER_NODE_ID, RESCUE_SECRET, send_lock=UDP_CHAT_SEND_LOCK,
                         display_name="PC_Terminal", mark_attempt=True, allow_fast_retry=False,
-                        path_token=pending, diagnostic_callback=_trace_outgoing_fragment_datagram)
+                        path_token=pending, diagnostic_callback=globals().get("_trace_outgoing_fragment_datagram"))
                 else:
                     send_outgoing_packet(
                         sock, raw, (pending["endpoint_ip"], target_port),
@@ -792,7 +792,7 @@ def _advance_v2_fragment_windows(sock, peer_id, retry_round=False):
                 PEER_NODE_ID, "rescue2", PEER_NODE_ID, RESCUE_SECRET,
                 send_lock=UDP_CHAT_SEND_LOCK, display_name="PC_Terminal",
                 mark_attempt=retry_round, allow_fast_retry=False, path_token=row,
-                diagnostic_callback=_trace_outgoing_fragment_datagram)
+                diagnostic_callback=globals().get("_trace_outgoing_fragment_datagram"))
             if sent:
                 _diag_event("chat_fragment_window_advanced", peer_id=peer_id,
                             message_id=row["message_id"], sent=sent)
@@ -1090,7 +1090,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
     if packet_type == "chat.fragment":
         trace_fields = {}
         datagram_sha256 = getattr(envelope, "datagram_sha256", None)
-        if _PACKET_TRACE_ENABLED and datagram_sha256:
+        if globals().get("_PACKET_TRACE_ENABLED", False) and datagram_sha256:
             trace_fields["datagram_sha256"] = datagram_sha256
         target = envelope.get("target_peer_id", "*")
         message_id = str(envelope.get("message_id") or "")
@@ -1325,7 +1325,7 @@ def send_chat_v2(body, target_ips):
                             "rescue2", PEER_NODE_ID, RESCUE_SECRET,
                             send_lock=UDP_CHAT_SEND_LOCK, display_name="PC_Terminal",
                             mark_attempt=True, allow_fast_retry=True, path_token=peer,
-                            diagnostic_callback=_trace_outgoing_fragment_datagram)
+                            diagnostic_callback=globals().get("_trace_outgoing_fragment_datagram"))
             else:
                 send_outbox_to_active_peers(
                     sock, _CHAT_DEDUP_DB, "rescue2", message_id, probe, RESCUE_SECRET,
@@ -1338,7 +1338,7 @@ def send_chat_v2(body, target_ips):
                     sock, _CHAT_DEDUP_DB, "rescue2", message_id, body, created,
                     destinations, PEER_NODE_ID, "rescue2", PEER_NODE_ID, RESCUE_SECRET,
                     send_lock=UDP_CHAT_SEND_LOCK, display_name="PC_Terminal",
-                    diagnostic_callback=_trace_outgoing_fragment_datagram)
+                    diagnostic_callback=globals().get("_trace_outgoing_fragment_datagram"))
             else:
                 send_discovery_broadcast_with_retries(
                     sock, _CHAT_DEDUP_DB, "rescue2", message_id, broadcast_bytes, destinations,
@@ -1352,7 +1352,8 @@ def send_chat_v2(body, target_ips):
                 send_discovery_fragment_window(
                     sock, _CHAT_DEDUP_DB, "rescue2", message_id, body, created,
                     destinations, PEER_NODE_ID, "rescue2", PEER_NODE_ID, RESCUE_SECRET,
-                    send_lock=UDP_CHAT_SEND_LOCK, display_name="PC_Terminal")
+                    send_lock=UDP_CHAT_SEND_LOCK, display_name="PC_Terminal",
+                    diagnostic_callback=globals().get("_trace_outgoing_fragment_datagram"))
             else:
                 send_discovery_broadcast_with_retries(
                     sock, _CHAT_DEDUP_DB, "rescue2", message_id, broadcast_bytes, destinations,
@@ -1439,8 +1440,8 @@ def udp_listener():
                     _diag_event("udp_v2_packet_received", source_ip=addr[0],
                                 source_port=addr[1], bytes=len(data), packet_type=packet_type,
                                 **packet_identity_fields, **trace_fields)
-                    if not _V2_PACKET_DISPATCHER.submit(
-                            envelope, sock, addr, ingress_path=ingress_path,
+                    if not _V2_PACKET_DISPATCHER.submit(envelope, sock, addr,
+                            ingress_path=ingress_path,
                             datagram_sha256=trace_fields.get("datagram_sha256")):
                         _diag_event("udp_v2_dispatch_queue_full", logging.WARNING,
                                     source_ip=addr[0], source_port=addr[1],
