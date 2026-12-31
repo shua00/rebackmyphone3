@@ -93,11 +93,12 @@ class RecoverySnapshot:
 class DispatchedPacket(dict):
     """Authenticated envelope carrying OS-derived ingress metadata outside the wire fields."""
     def __init__(self, envelope, ingress_path=None, observation_sequence=0,
-                 prior_observation_sequence=0, listener_socket=None):
+                 prior_observation_sequence=0, listener_socket=None, datagram_sha256=None):
         super().__init__(envelope)
         self.ingress_path = ingress_path
         self.observation_sequence = int(observation_sequence)
         self.prior_observation_sequence = int(prior_observation_sequence)
+        self.datagram_sha256 = str(datagram_sha256 or "") or None
         self.listener_socket_id = id(listener_socket) if listener_socket is not None else None
         try:
             self.listener_socket_fd = listener_socket.fileno() if listener_socket is not None else None
@@ -163,7 +164,7 @@ class BoundedPacketDispatcher:
                     worker.start()
             return True
 
-    def submit(self, envelope, sock, addr, ingress_path=None):
+    def submit(self, envelope, sock, addr, ingress_path=None, datagram_sha256=None):
         if not isinstance(envelope, dict):
             return False
         with self._admission_lock:
@@ -194,7 +195,7 @@ class BoundedPacketDispatcher:
                             self._latest_observations.popitem(last=False)
             try:
                 target_queue.put_nowait((DispatchedPacket(envelope, ingress_path,
-                    observation_sequence, prior_observation_sequence, sock), sock, addr))
+                    observation_sequence, prior_observation_sequence, sock, datagram_sha256), sock, addr))
                 return True
             except queue.Full:
                 return False
@@ -1809,7 +1810,7 @@ def load_recovery_snapshot(db_path, sender_scope, message_id, peer_id, candidate
 
 def _dispatch_recovery_packets(sock, db_path, snapshot, packets, send_lock=None,
                                mark_attempt=True, allow_fast_retry=True,
-                               fragment_flight=False):
+                               fragment_flight=False, diagnostic_callback=None):
     """Authorize and emit one packet or one bounded eight-fragment flight atomically."""
     if sock is None or not isinstance(snapshot, RecoverySnapshot) or not packets:
         return 0
@@ -1919,6 +1920,12 @@ def _dispatch_recovery_packets(sock, db_path, snapshot, packets, send_lock=None,
             for index in indices:
                 try:
                     payload = packets[index]
+                    if diagnostic_callback is not None:
+                        try:
+                            diagnostic_callback(index, payload, snapshot.endpoint, snapshot.peer_id,
+                                                snapshot.message_id)
+                        except Exception:
+                            pass
                     result = send_datagram_on_path(sock, payload, snapshot.endpoint, snapshot.path)
                     if result is not None and int(result) != len(payload):
                         raise OSError("short path-bound UDP send")
@@ -1953,7 +1960,7 @@ def _dispatch_recovery_packets(sock, db_path, snapshot, packets, send_lock=None,
 def send_outgoing_fragment_window(sock, db_path, sender_scope, message_id, peer_id,
         body, created_at_ms, endpoint, sender_peer_id, sender_peer_type,
         service_id, secret, send_lock=None, display_name="", mark_attempt=False,
-        allow_fast_retry=False, path_token=None):
+        allow_fast_retry=False, path_token=None, diagnostic_callback=None):
     """Send one current missing eight-fragment flight under one final Route/target transaction."""
     if sock is None or not endpoint or len(endpoint) != 2:
         return 0
@@ -1968,13 +1975,13 @@ def send_outgoing_fragment_window(sock, db_path, sender_scope, message_id, peer_
     return _dispatch_recovery_packets(
         sock, db_path, snapshot, packets, send_lock=send_lock,
         mark_attempt=mark_attempt, allow_fast_retry=allow_fast_retry,
-        fragment_flight=True)
+        fragment_flight=True, diagnostic_callback=diagnostic_callback)
 
 
 
 def send_discovery_fragment_window(sock, db_path, sender_scope, message_id,
         body, created_at_ms, destinations, sender_peer_id, sender_peer_type,
-        service_id, secret, send_lock=None, display_name=""):
+        service_id, secret, send_lock=None, display_name="", diagnostic_callback=None):
     """Send only the first eight discovery fragments through explicit local Path bindings."""
     if sock is None or not db_path or not sender_scope or not message_id:
         return 0
@@ -1993,9 +2000,14 @@ def send_discovery_fragment_window(sock, db_path, sender_scope, message_id,
     sent = 0
     lock_context = send_lock if send_lock is not None else nullcontext()
     try:
-        for raw in packets[:8]:
+        for index, raw in enumerate(packets[:8]):
             for ip, port, path in targets:
                 try:
+                    if diagnostic_callback is not None:
+                        try:
+                            diagnostic_callback(index, raw, (ip, port), "*", message_id)
+                        except Exception:
+                            pass
                     with lock_context:
                         result = send_datagram_on_path(sock, raw, (ip, port), path)
                     if result is None or int(result) == len(raw):

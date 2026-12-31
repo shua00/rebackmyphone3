@@ -207,6 +207,7 @@ _LAST_UDP_MSG = {}
 _LAST_UDP_MSG_TTL = 10
 _CHAT_DEDUP_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_dedup.sqlite3")
 _CHAT_DEDUP_LOCK = threading.Lock()
+_PACKET_TRACE_ENABLED = os.environ.get("RESCUE2_PACKET_TRACE", "").strip().lower() in ("1", "true", "yes", "on")
 print_lock = threading.Lock()  # v2.0.2 补丁：全局打印锁，防多线程输出错乱
 
 # Bounded local diagnostics: never write packet bodies, chat content or credentials.
@@ -224,6 +225,23 @@ if not _DIAG_LOGGER.handlers:
     _diag_handler.setFormatter(logging.Formatter(
         "%(asctime)s %(levelname)s [%(threadName)s] %(message)s"))
     _DIAG_LOGGER.addHandler(_diag_handler)
+
+
+def _packet_trace_fields(data):
+    """Return opt-in, payload-free correlation fields for one exact UDP datagram."""
+    if not _PACKET_TRACE_ENABLED:
+        return {}
+    return {"datagram_sha256": hashlib.sha256(bytes(data)).hexdigest()}
+
+
+def _trace_outgoing_fragment_datagram(index, raw, endpoint, peer_id, message_id):
+    """Emit an opt-in digest for the exact fragment datagram immediately before send."""
+    if not _PACKET_TRACE_ENABLED:
+        return
+    _diag_event("chat_fragment_datagram_send_attempt", message_id=message_id,
+                peer_id=peer_id, fragment_index=index, bytes=len(raw),
+                datagram_sha256=hashlib.sha256(bytes(raw)).hexdigest(),
+                endpoint_ip=endpoint[0], endpoint_port=endpoint[1])
 
 
 def _diag_event(event, level=logging.INFO, **fields):
@@ -720,7 +738,7 @@ def _resume_pending_v2_for_peer(sock, peer_id, addr, recovery_event=False):
                         (pending["endpoint_ip"], target_port), PEER_NODE_ID, "rescue2",
                         PEER_NODE_ID, RESCUE_SECRET, send_lock=UDP_CHAT_SEND_LOCK,
                         display_name="PC_Terminal", mark_attempt=True, allow_fast_retry=False,
-                        path_token=pending)
+                        path_token=pending, diagnostic_callback=globals().get("_trace_outgoing_fragment_datagram"))
                 else:
                     send_outgoing_packet(
                         sock, raw, (pending["endpoint_ip"], target_port),
@@ -773,7 +791,8 @@ def _advance_v2_fragment_windows(sock, peer_id, retry_round=False):
                 row["body"], row["created_at_ms"], (endpoint_ip, endpoint_port),
                 PEER_NODE_ID, "rescue2", PEER_NODE_ID, RESCUE_SECRET,
                 send_lock=UDP_CHAT_SEND_LOCK, display_name="PC_Terminal",
-                mark_attempt=retry_round, allow_fast_retry=False, path_token=row)
+                mark_attempt=retry_round, allow_fast_retry=False, path_token=row,
+                diagnostic_callback=globals().get("_trace_outgoing_fragment_datagram"))
             if sent:
                 _diag_event("chat_fragment_window_advanced", peer_id=peer_id,
                             message_id=row["message_id"], sent=sent)
@@ -1069,6 +1088,10 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                         acknowledged=True)
         return
     if packet_type == "chat.fragment":
+        trace_fields = {}
+        datagram_sha256 = getattr(envelope, "datagram_sha256", None)
+        if globals().get("_PACKET_TRACE_ENABLED", False) and datagram_sha256:
+            trace_fields["datagram_sha256"] = datagram_sha256
         target = envelope.get("target_peer_id", "*")
         message_id = str(envelope.get("message_id") or "")
         fragment_index = envelope.get("fragment_index")
@@ -1096,7 +1119,8 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             return
         _diag_event("chat_fragment_store_result", peer_id=sender, message_id=message_id,
                     fragment_index=fragment_index, fragment_count=fragment_count,
-                    result=stored, source_ip=addr[0], source_port=addr[1])
+                    result=stored, source_ip=addr[0], source_port=addr[1],
+                    **trace_fields)
         if stored == "rejected":
             return
         if type(fragment_index) is not int:
@@ -1113,7 +1137,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
                 send_datagram_on_path(sock, encode_packet(fragment_ack, RESCUE_SECRET), addr, ingress_path)
                 _diag_event("chat_fragment_ack_sent", peer_id=sender, message_id=message_id,
                             fragment_index=fragment_index, result="sent",
-                            source_ip=addr[0], source_port=addr[1])
+                            source_ip=addr[0], source_port=addr[1], **trace_fields)
             except OSError as exc:
                 _diag_event("chat_fragment_ack_send_failed", logging.WARNING,
                             peer_id=sender, message_id=message_id,
@@ -1300,7 +1324,8 @@ def send_chat_v2(body, target_ips):
                             body, created, (endpoint_ip, endpoint_port), PEER_NODE_ID,
                             "rescue2", PEER_NODE_ID, RESCUE_SECRET,
                             send_lock=UDP_CHAT_SEND_LOCK, display_name="PC_Terminal",
-                            mark_attempt=True, allow_fast_retry=True, path_token=peer)
+                            mark_attempt=True, allow_fast_retry=True, path_token=peer,
+                            diagnostic_callback=globals().get("_trace_outgoing_fragment_datagram"))
             else:
                 send_outbox_to_active_peers(
                     sock, _CHAT_DEDUP_DB, "rescue2", message_id, probe, RESCUE_SECRET,
@@ -1312,7 +1337,8 @@ def send_chat_v2(body, target_ips):
                 send_discovery_fragment_window(
                     sock, _CHAT_DEDUP_DB, "rescue2", message_id, body, created,
                     destinations, PEER_NODE_ID, "rescue2", PEER_NODE_ID, RESCUE_SECRET,
-                    send_lock=UDP_CHAT_SEND_LOCK, display_name="PC_Terminal")
+                    send_lock=UDP_CHAT_SEND_LOCK, display_name="PC_Terminal",
+                    diagnostic_callback=globals().get("_trace_outgoing_fragment_datagram"))
             else:
                 send_discovery_broadcast_with_retries(
                     sock, _CHAT_DEDUP_DB, "rescue2", message_id, broadcast_bytes, destinations,
@@ -1326,7 +1352,8 @@ def send_chat_v2(body, target_ips):
                 send_discovery_fragment_window(
                     sock, _CHAT_DEDUP_DB, "rescue2", message_id, body, created,
                     destinations, PEER_NODE_ID, "rescue2", PEER_NODE_ID, RESCUE_SECRET,
-                    send_lock=UDP_CHAT_SEND_LOCK, display_name="PC_Terminal")
+                    send_lock=UDP_CHAT_SEND_LOCK, display_name="PC_Terminal",
+                    diagnostic_callback=globals().get("_trace_outgoing_fragment_datagram"))
             else:
                 send_discovery_broadcast_with_retries(
                     sock, _CHAT_DEDUP_DB, "rescue2", message_id, broadcast_bytes, destinations,
@@ -1399,17 +1426,32 @@ def udp_listener():
                         _diag_event("udp_v2_packet_rejected", logging.WARNING,
                                     source_ip=addr[0], source_port=addr[1],
                                     bytes=len(data), error_type=type(decode_error).__name__,
-                                    reason_code=_packet_rejection_reason(decode_error))
+                                    reason_code=_packet_rejection_reason(decode_error),
+                                    **_packet_trace_fields(data))
                         continue
                     packet_type = envelope.get("type", "unknown")
+                    trace_fields = _packet_trace_fields(data)
+                    packet_identity_fields = {}
+                    if _PACKET_TRACE_ENABLED and packet_type == "chat.fragment":
+                        packet_identity_fields = {
+                            "message_id": envelope.get("message_id", ""),
+                            "fragment_index": envelope.get("fragment_index", ""),
+                        }
                     _diag_event("udp_v2_packet_received", source_ip=addr[0],
-                                source_port=addr[1], bytes=len(data), packet_type=packet_type)
-                    if not _V2_PACKET_DISPATCHER.submit(envelope, sock, addr, ingress_path=ingress_path):
+                                source_port=addr[1], bytes=len(data), packet_type=packet_type,
+                                **packet_identity_fields, **trace_fields)
+                    if not _V2_PACKET_DISPATCHER.submit(envelope, sock, addr,
+                            ingress_path=ingress_path,
+                            datagram_sha256=trace_fields.get("datagram_sha256")):
                         _diag_event("udp_v2_dispatch_queue_full", logging.WARNING,
                                     source_ip=addr[0], source_port=addr[1],
-                                    packet_type=packet_type)
+                                    packet_type=packet_type, **trace_fields)
                         print("⚠️ rescue2 LAN packet queue full; sender retry required: " + str(packet_type))
                     continue
+                elif _PACKET_TRACE_ENABLED:
+                    _diag_event("udp_non_json_datagram", logging.WARNING,
+                                source_ip=addr[0], source_port=addr[1], bytes=len(data),
+                                **_packet_trace_fields(data))
         except Exception as listener_error:
             UDP_OK = False
             if SERVICE_STOP_EVENT.is_set():

@@ -95,6 +95,7 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
                 patch.object(rescue2, "_CHAT_DEDUP_DB", db_path),
                 patch.object(rescue2, "UDP_PORT", listener_port),
                 patch.object(rescue2, "_V2_PACKET_DISPATCHER", dispatcher),
+                patch.object(rescue2, "_PACKET_TRACE_ENABLED", True),
                 patch.object(rescue2, "_start_v2_recovery_retry_worker", lambda: None),
                 patch.object(rescue2, "send_startup_peer_beacon", return_value=True),
                 patch.object(rescue2, "directed_broadcast_addresses", return_value=[]),
@@ -164,6 +165,19 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
                 self.assertEqual(17, receive_packet("chat.fragment.ack").get("fragment_index"))
                 first_final_ack = receive_packet("chat.ack")
                 self.assertEqual(message_id, first_final_ack.get("message_id"))
+                received_fragment_events = [fields for name, fields in events
+                    if name == "udp_v2_packet_received" and fields.get("packet_type") == "chat.fragment"
+                    and fields.get("message_id") == message_id]
+                stored_fragment_events = [fields for name, fields in events
+                    if name == "chat_fragment_store_result" and fields.get("message_id") == message_id]
+                self.assertTrue(received_fragment_events)
+                self.assertTrue(stored_fragment_events)
+                received_by_index = {fields["fragment_index"]: fields["datagram_sha256"]
+                                     for fields in received_fragment_events}
+                stored_by_index = {fields["fragment_index"]: fields["datagram_sha256"]
+                                   for fields in stored_fragment_events}
+                self.assertRegex(received_by_index[377], r"^[0-9a-f]{64}$")
+                self.assertEqual(received_by_index[377], stored_by_index[377])
                 # Simulate loss of the first final ACK at the sender.
                 send_fragment(377)
                 retry_final_ack = receive_packet("chat.ack")
