@@ -6997,6 +6997,21 @@ class LongChatFragmentProtocolTests(unittest.TestCase):
             self.assertEqual("stored", store_incoming_chat_fragment(
                 cache_db, "server2", "peer-b", peer_packet, now_ms=302))
 
+    def test_all_python_receivers_restore_final_ack_for_durable_completion_probe(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        for filename, role in (("server2.py", "server2"),
+                               ("rescue2.py", "rescue2"),
+                               ("chat.py", "chat.py")):
+            source = (repo_root / filename).read_text(encoding="utf-8")
+            start = source.index('stored = store_incoming_chat_fragment')
+            end = source.find('if packet_type != "chat.message":', start)
+            if end < 0:
+                end = min(len(source), start + 12000)
+            receive = source[start:end]
+            self.assertIn('if stored == "delivered":', receive, filename)
+            self.assertIn('"type": "chat.ack"', receive, filename)
+            self.assertIn('"status": "stored"', receive, filename)
+
     def test_python_incoming_fragment_store_rejects_metadata_drift_and_expires_sessions(self):
         from lan_p2p_core import (
             fragment_chat_message, store_incoming_chat_fragment,
