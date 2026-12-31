@@ -9044,13 +9044,19 @@ public class TrackingService extends Service implements LocationListener {
                     fallback.route.pathFingerprint, fallback.route.listenerGeneration);
             if (context == null || !context.isCurrent()) continue;
             String endpointKey = endpoint.getAddress().getHostAddress() + ":" + endpoint.getPort();
-            if (chargeFallbackAttempt) {
-                if (!store.markAttempt(messageId, peerId, endpointKey, "primary-path-failed")) {
-                    // The endpoint may already have been tried in this retry tier or the
-                    // durable retry budget may have been exhausted; do not bypass that gate.
-                    continue;
-                }
-            } else {
+            final java.util.concurrent.atomic.AtomicInteger fallbackAttemptState =
+                    new java.util.concurrent.atomic.AtomicInteger(0);
+            final LanChatTargetDatagramDispatcher.DatagramAdmission fallbackAdmission =
+                    chargeFallbackAttempt ? () -> {
+                        int state = fallbackAttemptState.get();
+                        if (state == 1) return true;
+                        if (state == 2) return false;
+                        boolean admitted = store.markAttempt(
+                                messageId, peerId, endpointKey, "primary-path-failed");
+                        fallbackAttemptState.set(admitted ? 1 : 2);
+                        return admitted;
+                    } : null;
+            if (!chargeFallbackAttempt) {
                 // ACK continuation is still inside the already-charged message attempt.
                 // It may use a newly verified alternate path, but must not reserve another
                 // retry epoch or be blocked merely because Path B was used for the first window.
@@ -9062,7 +9068,7 @@ public class TrackingService extends Service implements LocationListener {
                     DatagramPacket packet = new DatagramPacket(peerData, peerData.length,
                             endpoint.getAddress(), endpoint.getPort());
                     if (!isCurrentLanChatTargetBinding(fallback, peerId, endpoint)) continue;
-                    dispatched = dispatchLanChatTargetPacket(messageId, peerId, store, context, fallback, packet, "CHAT_UNICAST_FALLBACK", -1, false);
+                    dispatched = dispatchLanChatTargetPacket(messageId, peerId, store, context, fallback, packet, "CHAT_UNICAST_FALLBACK", -1, false, fallbackAdmission);
                 } else {
                     if (peerFragments == null || peerFragments.fragments.isEmpty()
                             || !store.initializeTargetFragmentProgress(
@@ -9073,7 +9079,7 @@ public class TrackingService extends Service implements LocationListener {
                         byte[] bytes = peerFragments.fragments.get(0).copyPacket();
                         dispatched = dispatchLanChatTargetPacket(messageId, peerId, store, context, fallback,
                                 new DatagramPacket(bytes, bytes.length, endpoint.getAddress(), endpoint.getPort()),
-                                "CHAT_FRAGMENT_COMPLETION_FALLBACK", -1, true);
+                                "CHAT_FRAGMENT_COMPLETION_FALLBACK", -1, true, fallbackAdmission);
                     } else {
                         for (LanChatFragmentWindowBuilder.EncodedFragment encoded : peerFragments.fragments) {
                             int index = encoded.index;
@@ -9082,7 +9088,7 @@ public class TrackingService extends Service implements LocationListener {
                             byte[] bytes = encoded.copyPacket();
                             dispatched |= dispatchLanChatTargetPacket(messageId, peerId, store, context, fallback,
                                     new DatagramPacket(bytes, bytes.length, endpoint.getAddress(), endpoint.getPort()),
-                                    "CHAT_FRAGMENT_UNICAST_FALLBACK", index, false);
+                                    "CHAT_FRAGMENT_UNICAST_FALLBACK", index, false, fallbackAdmission);
                         }
                     }
                 }
