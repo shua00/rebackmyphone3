@@ -49,7 +49,7 @@ public class LanChatDatagramTraceTest {
                 .getBytes(StandardCharsets.UTF_8);
         DatagramPacket packet = new DatagramPacket(datagram, datagram.length,
                 InetAddress.getByName("127.0.0.1"), 8888);
-        assertNull(LanChatDatagramTrace.format(packet, "CHAT_FRAGMENT_ACK_V2",
+        assertNull(LanChatDatagramTrace.format(packet, "CHAT_ACK",
                 "trace-message-1", "peer-7", 7));
     }
 
