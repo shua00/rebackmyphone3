@@ -1429,9 +1429,15 @@ def udp_listener():
                         continue
                     packet_type = envelope.get("type", "unknown")
                     trace_fields = _packet_trace_fields(data)
+                    packet_identity_fields = {}
+                    if packet_type == "chat.fragment":
+                        packet_identity_fields = {
+                            "message_id": envelope.get("message_id", ""),
+                            "fragment_index": envelope.get("fragment_index", ""),
+                        }
                     _diag_event("udp_v2_packet_received", source_ip=addr[0],
                                 source_port=addr[1], bytes=len(data), packet_type=packet_type,
-                                **trace_fields)
+                                **packet_identity_fields, **trace_fields)
                     if not _V2_PACKET_DISPATCHER.submit(
                             envelope, sock, addr, ingress_path=ingress_path,
                             datagram_sha256=trace_fields.get("datagram_sha256")):
