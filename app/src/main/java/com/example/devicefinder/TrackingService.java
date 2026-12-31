@@ -9157,7 +9157,8 @@ public class TrackingService extends Service implements LocationListener {
 
     // TS 2026-12-31: one-off, build-gated exact datagram correlation; DEBUG/logcat only.
     private void traceLanChatFragmentDatagram(DatagramPacket packet, String kind) {
-        if (!BuildConfig.LAN_CHAT_PACKET_TRACE_ENABLED || packet == null) return;
+        if (!BuildConfig.LAN_CHAT_PACKET_TRACE_ENABLED || packet == null
+                || kind == null || !kind.startsWith("CHAT_FRAGMENT")) return;
         String event = LanChatDatagramTrace.format(packet, kind);
         if (event != null) FileLogger.logD("CHAT", event);
     }
