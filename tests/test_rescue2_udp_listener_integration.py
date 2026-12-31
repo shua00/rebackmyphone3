@@ -166,14 +166,18 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
                 first_final_ack = receive_packet("chat.ack")
                 self.assertEqual(message_id, first_final_ack.get("message_id"))
                 received_fragment_events = [fields for name, fields in events
-                    if name == "udp_v2_packet_received" and fields.get("packet_type") == "chat.fragment"]
+                    if name == "udp_v2_packet_received" and fields.get("packet_type") == "chat.fragment"
+                    and fields.get("message_id") == message_id]
                 stored_fragment_events = [fields for name, fields in events
                     if name == "chat_fragment_store_result" and fields.get("message_id") == message_id]
                 self.assertTrue(received_fragment_events)
                 self.assertTrue(stored_fragment_events)
-                self.assertRegex(received_fragment_events[0].get("datagram_sha256", ""), r"^[0-9a-f]{64}$")
-                self.assertEqual(received_fragment_events[0]["datagram_sha256"],
-                                 stored_fragment_events[-1].get("datagram_sha256"))
+                received_by_index = {fields["fragment_index"]: fields["datagram_sha256"]
+                                     for fields in received_fragment_events}
+                stored_by_index = {fields["fragment_index"]: fields["datagram_sha256"]
+                                   for fields in stored_fragment_events}
+                self.assertRegex(received_by_index[377], r"^[0-9a-f]{64}$")
+                self.assertEqual(received_by_index[377], stored_by_index[377])
                 # Simulate loss of the first final ACK at the sender.
                 send_fragment(377)
                 retry_final_ack = receive_packet("chat.ack")
