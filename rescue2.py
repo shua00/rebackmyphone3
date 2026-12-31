@@ -1337,7 +1337,8 @@ def send_chat_v2(body, target_ips):
                 send_discovery_fragment_window(
                     sock, _CHAT_DEDUP_DB, "rescue2", message_id, body, created,
                     destinations, PEER_NODE_ID, "rescue2", PEER_NODE_ID, RESCUE_SECRET,
-                    send_lock=UDP_CHAT_SEND_LOCK, display_name="PC_Terminal")
+                    send_lock=UDP_CHAT_SEND_LOCK, display_name="PC_Terminal",
+                    diagnostic_callback=_trace_outgoing_fragment_datagram)
             else:
                 send_discovery_broadcast_with_retries(
                     sock, _CHAT_DEDUP_DB, "rescue2", message_id, broadcast_bytes, destinations,
