@@ -7,6 +7,9 @@ plugins {
 // The test-only shared LAN P2P vectors are also exposed to instrumentation assets.
 def includeDiagnostics = providers.gradleProperty("includeDiagnostics")
         .map { it.toBoolean() }.getOrElse(true)
+// Enable only for a one-off field diagnostic build; normal builds hash no chat packets.
+def enableLanChatPacketTrace = providers.gradleProperty("enableLanChatPacketTrace")
+        .map { it.toBoolean() }.getOrElse(false)
 // Codec-only U01 ART tests must not launch the app boot service during instrumentation.
 def disableBootReceiverForU01 = providers.gradleProperty("u01DisableBootReceiver")
         .map { it.toBoolean() }.getOrElse(false)
@@ -26,6 +29,7 @@ android {
             bootReceiverEnabled: (!disableBootReceiverForU01).toString()
         ]
         buildConfigField "boolean", "DIAGNOSTICS_ENABLED", includeDiagnostics.toString()
+        buildConfigField "boolean", "LAN_CHAT_PACKET_TRACE_ENABLED", enableLanChatPacketTrace.toString()
 
         // GMT+8 build identity.
         def buildTimeFormat = new java.text.SimpleDateFormat("yyyyMMdd-HHmm")
