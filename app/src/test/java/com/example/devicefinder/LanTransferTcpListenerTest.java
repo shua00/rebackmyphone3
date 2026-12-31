@@ -151,6 +151,8 @@ public class LanTransferTcpListenerTest {
                 });
         LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("tcp-r3-replacement",
                 address, 24, null);
+        assertEquals("replacement path must preserve the selected IPv4 bind address",
+                address, path.localAddress);
         LanPathLifecycle lifecycle = new LanPathLifecycle("tcp-listener-replacement");
         LanPathVersion version = lifecycle.reconcileCompletePlan(
                 java.util.Collections.singletonList(path)).current.versionFor(path.identity());
