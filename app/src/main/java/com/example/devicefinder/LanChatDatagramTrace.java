@@ -12,7 +12,8 @@ final class LanChatDatagramTrace {
 
     static String format(DatagramPacket packet, String kind, String messageId,
             String targetPeerId, int fragmentIndex) {
-        if (packet == null || packet.getData() == null || packet.getLength() <= 0) return null;
+        if (packet == null || packet.getData() == null || packet.getLength() <= 0
+                || kind == null || !kind.startsWith("CHAT_FRAGMENT")) return null;
         byte[] data = packet.getData();
         int offset = packet.getOffset();
         int length = packet.getLength();
