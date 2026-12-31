@@ -135,8 +135,8 @@ public class LanTransferTcpListenerTest {
 
     @Test
     public void tcpListenerCanBeReplacedAfterOldOwnerRevocation() throws Exception {
-        InetAddress address = nonLoopbackAddress();
-        assumeTrue("No non-loopback interface available in this test environment", address != null);
+        java.net.Inet4Address address = nonLoopbackIpv4Address();
+        assumeTrue("No non-loopback IPv4 interface available in this test environment", address != null);
         Context context = RuntimeEnvironment.getApplication();
         context.deleteDatabase("lan_p2p_transfer.db");
         LanTransferStore store = new LanTransferStore(context);
