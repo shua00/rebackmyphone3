@@ -9155,6 +9155,14 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    // TS 2026-12-31: one-off, build-gated exact datagram correlation; DEBUG/logcat only.
+    private void traceLanChatFragmentDatagram(DatagramPacket packet, String kind) {
+        if (!BuildConfig.LAN_CHAT_PACKET_TRACE_ENABLED || packet == null
+                || kind == null || !kind.startsWith("CHAT_FRAGMENT")) return;
+        String event = LanChatDatagramTrace.format(packet, kind);
+        if (event != null) FileLogger.logD("CHAT", event);
+    }
+
     /**
      * DatagramSocket is thread-safe; do not serialize unrelated chat, ACK and peer sends
      * on the socket monitor. A concurrent close is surfaced as IOException and the durable
@@ -9166,6 +9174,7 @@ public class TrackingService extends Service implements LocationListener {
                 || dispatchContext.socket.isClosed()) {
             throw new java.net.SocketException("UDP socket or Lease context unavailable before send");
         }
+        traceLanChatFragmentDatagram(packet, kind);
         long sendStarted = android.os.SystemClock.elapsedRealtime();
         lanChatPathDatagramSender.send(dispatchContext, packet);
         long sendMs = android.os.SystemClock.elapsedRealtime() - sendStarted;
@@ -9186,6 +9195,7 @@ public class TrackingService extends Service implements LocationListener {
                 || dispatchContext.socket.isClosed()) {
             throw new java.net.SocketException("UDP socket or Lease context unavailable before target send");
         }
+        traceLanChatFragmentDatagram(packet, kind);
         long sendStarted = android.os.SystemClock.elapsedRealtime();
         lanChatPathDatagramSender.sendTarget(dispatchContext, packet, lanChatPathRegistry, binding, peerId);
         long sendMs = android.os.SystemClock.elapsedRealtime() - sendStarted;
