@@ -18,7 +18,7 @@ import static org.junit.Assume.assumeTrue;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
 public class LanTransferTcpListenerTest {
-    private static InetAddress nonLoopbackAddress() throws Exception {
+    private static java.net.Inet4Address nonLoopbackIpv4Address() throws Exception {
         Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
         while (interfaces != null && interfaces.hasMoreElements()) {
             NetworkInterface network = interfaces.nextElement();
@@ -28,7 +28,7 @@ public class LanTransferTcpListenerTest {
                 InetAddress address = addresses.nextElement();
                 if (address instanceof java.net.Inet4Address
                         && !address.isLoopbackAddress() && !address.isAnyLocalAddress())
-                    return address;
+                    return (java.net.Inet4Address) address;
             }
         }
         return null;
@@ -59,7 +59,7 @@ public class LanTransferTcpListenerTest {
 
     @Test
     public void listenerBindsConcreteAddressAndClosesAcceptLoop() throws Exception {
-        InetAddress address = nonLoopbackAddress();
+        java.net.Inet4Address address = nonLoopbackIpv4Address();
         assumeTrue("No non-loopback interface available in this test environment", address != null);
         Context context = RuntimeEnvironment.getApplication();
         context.deleteDatabase("lan_p2p_transfer.db");
@@ -150,7 +150,7 @@ public class LanTransferTcpListenerTest {
                     }
                 });
         LanNetworkPath path = LanNetworkPath.localInterfaceCandidate("tcp-r3-replacement",
-                (java.net.Inet4Address) address, 24, null);
+                address, 24, null);
         LanPathLifecycle lifecycle = new LanPathLifecycle("tcp-listener-replacement");
         LanPathVersion version = lifecycle.reconcileCompletePlan(
                 java.util.Collections.singletonList(path)).current.versionFor(path.identity());
