@@ -6987,7 +6987,7 @@ class LongChatFragmentProtocolTests(unittest.TestCase):
         os.close(fd2)
         self.addCleanup(lambda: os.path.exists(cache_db) and os.unlink(cache_db))
         two_parts = fragment_chat_message("cache-a", "peer-a", "x" * 301, 1)
-        with patch("lan_p2p_core.MAX_CHAT_FRAGMENT_CACHE_CHARS_PER_PEER", 4):
+        with patch("lan_p2p_core.MAX_CHAT_FRAGMENT_CACHE_CHARS_PER_PEER", 400):
             self.assertEqual("stored", store_incoming_chat_fragment(
                 cache_db, "server2", "peer-a", two_parts[0], now_ms=300))
             next_packet = dict(two_parts[1], message_id="cache-a-second")
