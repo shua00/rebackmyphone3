@@ -8710,7 +8710,7 @@ public class TrackingService extends Service implements LocationListener {
                                         throw new java.net.SocketException("stale LAN route binding");
                                     dispatchedAny = dispatchLanChatTargetPacket(messageId, peerId, store,
                                             peerDispatchContext, routeBinding, p,
-                                            "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true, encoded.index);
+                                            "CHAT_FRAGMENT_COMPLETION_PROBE", -1, true);
                                     if (dispatchedAny) hadUdpDispatchAttempt.set(true);
                                 } else {
                                     for (LanChatFragmentWindowBuilder.EncodedFragment encoded
@@ -9131,21 +9131,12 @@ public class TrackingService extends Service implements LocationListener {
             LanChatStore store, LanChatDispatchContext context,
             LanChatPathRegistry.RouteBinding binding, DatagramPacket packet,
             String kind, int fragmentIndex, boolean completionProbe) throws Exception {
-        return dispatchLanChatTargetPacket(messageId, peerId, store, context, binding,
-                packet, kind, fragmentIndex, completionProbe, fragmentIndex);
-    }
-
-    private boolean dispatchLanChatTargetPacket(String messageId, String peerId,
-            LanChatStore store, LanChatDispatchContext context,
-            LanChatPathRegistry.RouteBinding binding, DatagramPacket packet,
-            String kind, int fragmentIndex, boolean completionProbe,
-            int traceFragmentIndex) throws Exception {
         if (store == null || store != lanChatStore || binding == null) return false;
         try {
             boolean dispatched = lanChatTargetDatagramDispatcher.dispatchIfPending(
                     messageId, peerId, fragmentIndex, completionProbe,
                     () -> {
-                        traceLanChatFragmentDatagram(packet, kind, messageId, peerId, traceFragmentIndex);
+                        traceLanChatFragmentDatagram(packet, kind, messageId, peerId, fragmentIndex);
                         sendLanUdpPacket(context, packet, kind, binding, peerId);
                     });
             if (BuildConfig.DEBUG && kind != null && kind.startsWith("CHAT_FRAGMENT")) {
