@@ -1981,7 +1981,7 @@ def send_outgoing_fragment_window(sock, db_path, sender_scope, message_id, peer_
 
 def send_discovery_fragment_window(sock, db_path, sender_scope, message_id,
         body, created_at_ms, destinations, sender_peer_id, sender_peer_type,
-        service_id, secret, send_lock=None, display_name=""):
+        service_id, secret, send_lock=None, display_name="", diagnostic_callback=None):
     """Send only the first eight discovery fragments through explicit local Path bindings."""
     if sock is None or not db_path or not sender_scope or not message_id:
         return 0
@@ -2000,9 +2000,14 @@ def send_discovery_fragment_window(sock, db_path, sender_scope, message_id,
     sent = 0
     lock_context = send_lock if send_lock is not None else nullcontext()
     try:
-        for raw in packets[:8]:
+        for index, raw in enumerate(packets[:8]):
             for ip, port, path in targets:
                 try:
+                    if diagnostic_callback is not None:
+                        try:
+                            diagnostic_callback(index, raw, (ip, port), "*", message_id)
+                        except Exception:
+                            pass
                     with lock_context:
                         result = send_datagram_on_path(sock, raw, (ip, port), path)
                     if result is None or int(result) == len(raw):
