@@ -1431,7 +1431,7 @@ def udp_listener():
                     packet_type = envelope.get("type", "unknown")
                     trace_fields = _packet_trace_fields(data)
                     packet_identity_fields = {}
-                    if packet_type == "chat.fragment":
+                    if _PACKET_TRACE_ENABLED and packet_type == "chat.fragment":
                         packet_identity_fields = {
                             "message_id": envelope.get("message_id", ""),
                             "fragment_index": envelope.get("fragment_index", ""),
