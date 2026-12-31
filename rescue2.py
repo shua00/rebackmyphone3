@@ -234,6 +234,16 @@ def _packet_trace_fields(data):
     return {"datagram_sha256": hashlib.sha256(bytes(data)).hexdigest()}
 
 
+def _trace_outgoing_fragment_datagram(index, raw, endpoint, peer_id, message_id):
+    """Emit an opt-in digest for the exact fragment datagram immediately before send."""
+    if not _PACKET_TRACE_ENABLED:
+        return
+    _diag_event("chat_fragment_datagram_send_attempt", message_id=message_id,
+                peer_id=peer_id, fragment_index=index, bytes=len(raw),
+                datagram_sha256=hashlib.sha256(bytes(raw)).hexdigest(),
+                endpoint_ip=endpoint[0], endpoint_port=endpoint[1])
+
+
 def _diag_event(event, level=logging.INFO, **fields):
     """Write bounded structured diagnostics while filtering sensitive field names."""
     safe_fields = []
@@ -728,7 +738,7 @@ def _resume_pending_v2_for_peer(sock, peer_id, addr, recovery_event=False):
                         (pending["endpoint_ip"], target_port), PEER_NODE_ID, "rescue2",
                         PEER_NODE_ID, RESCUE_SECRET, send_lock=UDP_CHAT_SEND_LOCK,
                         display_name="PC_Terminal", mark_attempt=True, allow_fast_retry=False,
-                        path_token=pending)
+                        path_token=pending, diagnostic_callback=_trace_outgoing_fragment_datagram)
                 else:
                     send_outgoing_packet(
                         sock, raw, (pending["endpoint_ip"], target_port),
@@ -781,7 +791,8 @@ def _advance_v2_fragment_windows(sock, peer_id, retry_round=False):
                 row["body"], row["created_at_ms"], (endpoint_ip, endpoint_port),
                 PEER_NODE_ID, "rescue2", PEER_NODE_ID, RESCUE_SECRET,
                 send_lock=UDP_CHAT_SEND_LOCK, display_name="PC_Terminal",
-                mark_attempt=retry_round, allow_fast_retry=False, path_token=row)
+                mark_attempt=retry_round, allow_fast_retry=False, path_token=row,
+                diagnostic_callback=_trace_outgoing_fragment_datagram)
             if sent:
                 _diag_event("chat_fragment_window_advanced", peer_id=peer_id,
                             message_id=row["message_id"], sent=sent)
@@ -1313,7 +1324,8 @@ def send_chat_v2(body, target_ips):
                             body, created, (endpoint_ip, endpoint_port), PEER_NODE_ID,
                             "rescue2", PEER_NODE_ID, RESCUE_SECRET,
                             send_lock=UDP_CHAT_SEND_LOCK, display_name="PC_Terminal",
-                            mark_attempt=True, allow_fast_retry=True, path_token=peer)
+                            mark_attempt=True, allow_fast_retry=True, path_token=peer,
+                            diagnostic_callback=_trace_outgoing_fragment_datagram)
             else:
                 send_outbox_to_active_peers(
                     sock, _CHAT_DEDUP_DB, "rescue2", message_id, probe, RESCUE_SECRET,
