@@ -200,10 +200,11 @@ class LanPeerPathIdentityTests(unittest.TestCase):
         class FakeAdapter:
             def recvfrom_with_info(self, _max_bytes):
                 return b"packet", ("192.0.2.10", 4000), (7, "192.168.10.99")
-        with patch("lan_p2p_network_paths.sys.platform", "win32"), \\
-             patch("lan_p2p_network_paths._windows_adapter", return_value=FakeAdapter()), \\
-             patch("lan_p2p_network_paths.enumerate_ipv4_paths", return_value=(self.path_a,)):
-            _data, _addr, path = recv_datagram_with_path(
+        with (
+            patch("lan_p2p_network_paths.sys.platform", "win32"),
+            patch("lan_p2p_network_paths._windows_adapter", return_value=FakeAdapter()),
+            patch("lan_p2p_network_paths.enumerate_ipv4_paths", return_value=(self.path_a,)),
+        ):            _data, _addr, path = recv_datagram_with_path(
                 object(), diagnostics=lambda reason, **fields: events.append(reason))
         self.assertIsNone(path)
         self.assertEqual(["ingress_path_unresolved"], events)
