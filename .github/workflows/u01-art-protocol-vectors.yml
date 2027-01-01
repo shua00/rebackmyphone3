@@ -124,6 +124,8 @@ jobs:
           expected = {
               "artEncoderAndDecoderMatchAllSharedPythonVectors",
               "artV2OnlyDecoderRejectsV1AndLegacyPlainText",
+              "artDecoderRejectsDuplicateAndNonStandardJson",
+              "artDecoderEnforcesSixteenContainerLevels",
               "artDecoderRejectsMalformedUtf8BeforeJsonOrHmac",
           }
           found = {}
