@@ -1623,3 +1623,15 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - **下一步建议（非授权）：** wrapper 测试迁移；旧 selector 兼容性测试迁移；IPv4 contract tests。每项独立小批次、明确授权、exact-SHA CI。
 - **能耗：** 不引入额外 sensing/timer/scan/network/resource；无实测，不宣称 near-zero energy。
 - **边界：** 只读审计/Markdown；未改 runtime/tests/build/workflow/schema，未触发 CI、未合并/部署/安装或操作设备；生产 runtime 冻结。
+
+
+
+## 1324. Integration U02/U37、U09 与 U27 修复状态索引（2027-01-01）
+
+- **当前结论：** 三项修复均已在 Integration 达到各自约定的代码/CI 关闭层级；本条不表示 Production 已吸收，也不表示真实设备验收完成。
+- **U02/U37（R1-PY）：** commit `cf7ffe7e`；显式 IP 不再错误广播；Outbox 重试保留 display_name；U39 复核为不需生产代码修复。Run #5003 / `53067445386`：21 success、1 skipped、0 failures。
+- **U09：** bounded log upload 解压输出 32 MiB；超限 413，损坏/截断 gzip 400。Run #5005 / `53068523455`：24 jobs complete、23 success、1 条件跳过、0 failures；Python 766 passed / 3 skipped。
+- **U27：** 未知 session recovery control message 不再占用 ReplayGuard 容量；合法 recovery COMMIT 仍走持久凭据/receipt HMAC 验证。最终 Integration HEAD `ad612b650c5a3c8782a05e3d1c9f3f31173246c2`；Run `53073059173`：24/24 jobs complete、0 failures；Android unit 766 tests 全通过；Debug/Slim Release APK、双 AVD UDP topology、process/SQLite isolation、Windows BC-08A process E2E 通过。
+- **U27 代码成本：** 相对起始父提交 `5f1067bd`，约 +88/-12（生产 +41/-5，测试 +47/-7）；无新增后台轮询/周期定时器/扫描/常驻网络资源。
+- **边界：** active-session control message 的 ReplayGuard 顺序未被本修复全面重构；独立 E4 Gate 2 file-transfer 失败仍 OPEN。无 CPU/wakeup/battery 实测，无 near-zero-energy 或 OEM/真机通过声明。
+- **Production 隔离：** Production runtime/tests/workflow/build/schema 未修改、未合并/部署/安装/重启/操作设备。详细证据以 Integration `docs/WORKSTREAM_REGISTER.md §1364` 为准。
