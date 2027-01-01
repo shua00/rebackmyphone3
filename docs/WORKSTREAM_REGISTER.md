@@ -1674,3 +1674,16 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - **代码成本：** 相对 R5 基线 `ce826535` 至最终 SHA，5 files，+159/-28（净 +131）；生产源码 +74/-23，测试 +85/-5。
 - **能耗/验收边界：** 未新增后台轮询、周期定时器、全局扫描、Listener/Socket 或常驻 worker；无 CPU/wakeup/battery 实测，不作 near-zero-energy 声明。CI/双 AVD 不代表 OEM/真实设备或现场功耗验收。
 - **Production 保护：** Production runtime、tests、workflow、build/schema 未修改、未同步；未 merge、部署、安装 APK、重启服务或操作设备。此条不构成 Production promotion 授权。
+
+
+## 1328. Integration R6：U18/U31 输入与日志出口加固状态（2027-01-01）
+
+- **权威状态：** Integration R6 已完成约定范围实现与自动化验证；原定 R1–R6 六批完成。此条仅更新 Production 权威状态，不表示 Production 已吸收 Integration 代码、批准发布或完成现场验收。
+- **Integration 最终 SHA：** `55bdebf2f782966d41df78bb6694c67f40465b4b`；主要实现 `136f7dbd8b71803086cc2d814788cdd236255f40`，补充 C0/C1 测试 `dee0a4ab3411dab93ed69698525e9f60e585ffe3`，测试断言修正 `55bdebf2f782966d41df78bb6694c67f40465b4b`。详细实施证据见 Integration `docs/WORKSTREAM_REGISTER.md §1368`。
+- **U18：** Android/Python 的 message_id 统一拒绝空值、非法 Unicode scalar/UTF-8、C0、DEL、C1 控制字符；覆盖 chat.message、chat.ack、chat.fragment、chat.fragment.ack。保留 fragment 原有 128-byte 上限，不新增全局 message_id 长度限制。
+- **U31：** 日志 tag/message 在进入内存快照、持久化队列及 Logcat 前净化；DEBUG Logcat 入口同步净化，文件编码层保留防御性净化。CR/LF 沿用短转义，其余 ISO control 转为可见 `\\uXXXX`。
+- **CI/测试：** Run `53086493571` 24/24 jobs success、0 failures；Python 779 tests 全通过；Windows/Ubuntu process/lifecycle、U39 order、Android 双 AVD UDP smoke、Debug process/SQLite isolation 通过。该 Run 实际完成 `testDebugUnitTest`、Debug APK 与 Slim Release APK 构建并上传。E4 Gate 1+2 Run `53084879407` success；ART API30/API35 Run `53084879427` success。
+- **失败透明记录：** 初次 Build Run `53084879409` 有两项 FileLoggerTest 失败：行尾换行断言已修正；pending queue 内存上限测试最终完整 Build Run 通过但未确定首次失败根因，保留测试稳定性观察。不得把初次失败抹去，也不应将其归因于已证实的生产逻辑缺陷。
+- **代码成本：** R6 基线至最终 SHA：6 files，+202/-7，净增 +195；生产源码 +60/-7，测试 +142。未增加线程、定时器、轮询、全局扫描、Listener 或 Socket。
+- **边界：** 未测 CPU/wakeup/battery；不作 near-zero-energy 实测声明。CI/ART/AVD 不等于 OEM 真机、热点/STA+AP、VPN、漫游或现场功耗验收。
+- **Production 冻结：** Production runtime、tests、workflow、build/schema 未修改或同步；无 merge、部署、APK 安装、服务重启或设备操作。该记录不构成 Production promotion 授权。
