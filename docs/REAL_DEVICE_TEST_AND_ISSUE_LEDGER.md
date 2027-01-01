@@ -27,7 +27,7 @@
 
 | Issue ID | 首次测试编号 | 设备/场景 | 问题摘要 | 分类/严重度 | 状态 | 修复 commit | 完整 CI | 修复版测试编号 | 真机复验 |
 |---|---|---|---|---|---|---|---|---|---|
-| 暂无 | | | | | | | | | |
+| REAL-001 | PHONE-ROUND-2027-01-01-CHAT-REGRESSION | PC Rescue2 + Android ZTE/Redmi Note 8 | Integration 最新版 PC 收到 HELLO 但 ACK Path 不可用，未收到群聊 payload；同时发现 Peer ID mismatch | PRODUCTION_DEFECT（Integration runtime scope）/ S1（暂定） | INVESTIGATING | — | — | 待修复后 | 待复验 |
 
 状态统一使用：
 - `OPEN`：新发现，尚未完成归因。
@@ -133,3 +133,28 @@
 - 本台账建立时尚未登记新的真机测试编号；从下一轮新测试开始使用。
 - 不追补、不重审既有 `rz/1212`、`rz/1213`、`rz/1216/3973`。
 - INIT-04 候选的自动化 CI Run #4021（ID `49818170809`）10/10 Jobs 成功；ZTE A2023BH Android 11 真机验收仍待执行。该信息只作为建立台账时的当前任务指针，不构成真机问题关闭或验收通过。
+
+
+## 8. 2027-01-01 PC Rescue2 / Android 群聊回归
+
+### REAL-001 — Integration PC Rescue2 无法接收 Android 群聊消息
+
+- **状态：** `INVESTIGATING`；现场症状已观察，Path None 的具体子原因尚未确定；未实施修复。
+- **分类/严重度：** `PRODUCTION_DEFECT`（仅指 Integration 候选运行时代码缺陷，不表示 Production 权威分支已出现同一代码回归）；S1 暂定，待按影响范围复核。
+- **关联现场轮次：** `PHONE-ROUND-2027-01-01-CHAT-REGRESSION`；关联测试逃逸审查 `TEST-ESCAPE-PHONE-ISSUE-0002`。
+- **Android 版本：** ZTE A2023BH 与 Redmi Note 8 日志均标记 `20261229-0842-V2520 (协议 v2)`；用户确认 0842 为 UTC+8 构建时间。强关联 Integration Build APK #4953 / SHA `547cf256ac9ab8ddbf17491dd89a77dc1eac8fe8`（Job 08:41:59–08:44:23 UTC+8）；尚未取得 APK 内部 BuildInfo/字节哈希与 commit 的独立绑定。
+- **PC 版本：** 用户确认最后运行当前 Integration 集成分支最新版。PC 最新启动日志为 2027-01-01 13:38:39 UTC+8；源码时间映射基线 `9ac4fc65f6a7f54d3684d85f7c7c97e58aaaa3fd`。日志 `git_commit=unavailable`，所以 SHA 为时间/分支映射，不是日志内嵌证明。调查时 Integration HEAD 为 `22a4d80e35a045e675930876329c2305911e2b37`；本问题涉及的 PC 接收/Path 文件与 PC 启动时 Blob 相同。
+- **Production 对照：** Production 权威分支调查时 HEAD `aebdf74b02385f5a4c425c6039a76658a61dfccc`。该分支当前 PC 接收仍是普通 UDP `recvfrom/sendto`，并保留有限广播兜底；没有 Integration 12/26–27 的强制 ingress Path-bound ACK 变更。Production runtime 未修改、未同步、未部署。本次报告不能写成 Production 分支已实测复现同一代码故障；12/12–12/25 历史成功日志仅作为现场功能对照。
+- **历史对照：** 12/12、12/15、12/16、12/25 PC 日志在真实 LAN IP `192.168.1.178` 上均记录 chat.message/chat.fragment 接收与持久化；12/25 记录 19 条 chat.fragment、17 条分片 ACK、3 条最终 ACK 成功。
+- **本轮直接观察：** 1/1 PC 两次启动都看到 `192.168.1.178`，但 `subnet_broadcasts=` 为空、`beacon_sent=0`；共收到 27 条 `peer.hello`，54 条 `peer_hello_ack_send_failed`；HELLO ACK 失败原因包含 `PathMetadataUnavailable`；未观察到 `chat.fragment` 或 `chat.message` 处理事件。
+- **PC 代码关联：** Integration `lan_p2p_network_paths.py::enumerate_ipv4_paths()`依赖 psutil，导入失败/接口查询异常会静默返回空集合；Windows ingress Path 解析失败时数据仍可解码，但 `send_datagram_on_path()`拒绝空 Path。12/26–27 提交 `81a9b12c`、`6dc11e73`引入 Path metadata 与 Path-bound ACK，移除旧广播兜底。
+- **已确认部署契约缺口：** LAN-P2P requirements 有 psutil；Rescue2 admin requirements 不含；组件 ZIP 不携带第三方依赖，部署说明未强制安装/验证 LAN-P2P requirements。现场是否缺 psutil仍未知。
+- **重要排除：** Path None 不能单独解释 PC 没有任何 chat.fragment 事件，因为 Listener 在无 Path 时仍会向 dispatcher 提交已解码的数据报，分片存储发生在 ACK 尝试之前。需要结合 Android Route 准入解释 payload 未发出。
+- **Android 发送链：** V2520 的固定收件人必须有当前 Peer×Path RouteBinding 才能进入群聊 payload dispatch；数据库 endpoint 只是 challenge 候选。PC HELLO ACK 失败导致 Route admission 失败可解释没有 chat.fragment，但目前缺少同一 challenge nonce 的逐条关联日志，整体因果标记为 LIKELY。
+- **第二独立症状：** ZTE 日志记录旧 PC Peer ID `rescue2-e863f19023bb48eaad95b2b0ca20d100` 与新 Peer ID `rescue2-843e809e20c544aa82c9b6315fe13743`，并有 8 次 `DIRECTED_PEER_MISMATCH`。身份 mismatch 是直接事实；不同目录没有沿用同一 `chat_dedup.sqlite3`是合理解释，但尚未取得现场 DB 路径/文件身份佐证。
+- **用户确认环境背景：** `192.168.1.178` 是真实 PC LAN IP；PC 当时开启 v2rayN；PC 确实试过不同版本 Rescue2；最后运行的是 Integration 最新版。不得把虚拟接口 IP 擅自归属 v2rayN，也不得将 v2rayN 当作已证实根因。
+- **原始证据：** `shua00/tempfs/rz/270101/rescue2_runtime.log`；`ZTE_A2023BH_a631_20270101_133859_668202.log`；`Redmi_Note_8_9bbf_20270101_133900_011932.log`；`Redmi_4X_17ccf_20270101_134154_339472.log`；历史 PC 日志 `rz/1213`、`rz/1215/3857`、`rz/1216/3973`、`rz/1217/4029/1225`。
+- **专题分析：** Integration `docs/repair-reviews/REAL_DEVICE_PC_RESCUE2_GROUP_CHAT_REGRESSION_20270101.md`。
+- **修复方向（未授权实施）：** 明确 psutil 依赖与启动诊断；复用 Listener Path 快照并按网络事件更新；区分 Packet Info/ifIndex/Path 枚举失败；补 Windows 真实多接口 HELLO→ACK→Route→群聊 E2E；制定 Peer DB 升级/换目录迁移契约；验证 Android Route 恢复后 Outbox 及时重发。不得放宽身份校验或退回无条件 payload 广播。
+- **后续基线：** 修复必须从实施时最新 `integration/device-finder-mainline` HEAD 开始；Production 保持冻结，除非未来另行明确授权。
+- **修复/CI/复验：** 尚无修复 commit、CI Run、修复版 APK 或真机复验；不得关闭。
