@@ -38,6 +38,8 @@ class PythonComponentPackageTests(unittest.TestCase):
             (root / name).write_text(content, encoding="utf-8")
         for name in COMMON:
             (root / name).write_text("# fixture " + name + "\n", encoding="utf-8")
+        (root / "requirements-lan-p2p.txt").write_text(
+            "psutil>=5.9,<8\\n", encoding="utf-8")
         subprocess.run(["git", "-C", str(root), "init"], check=True, stdout=subprocess.DEVNULL)
         subprocess.run(["git", "-C", str(root), "config", "user.email", "ci@example.invalid"], check=True)
         subprocess.run(["git", "-C", str(root), "config", "user.name", "CI Test"], check=True)
@@ -55,14 +57,25 @@ class PythonComponentPackageTests(unittest.TestCase):
             archive, _, manifest = build_component_package(
                 root, output, "RS", build_time_gmt8=FIXED_TIME)
             with zipfile.ZipFile(archive) as package:
-                expected = {"rescue2.py", *COMMON, "build_identity.json",
-                            "DEPLOYMENT_README.md", "manifest.json", "SHA256SUMS"}
+                expected = {"rescue2.py", *COMMON, "requirements-lan-p2p.txt",
+                            "build_identity.json", "DEPLOYMENT_README.md",
+                            "manifest.json", "SHA256SUMS"}
                 self.assertEqual(set(package.namelist()), expected)
                 package.extractall(deploy)
+                readme = package.read("DEPLOYMENT_README.md").decode("utf-8")
+                self.assertIn("pip install -r requirements-lan-p2p.txt", readme)
+                self.assertIn("psutil>=5.9,<8",
+                              package.read("requirements-lan-p2p.txt").decode("utf-8"))
+                package_manifest = json.loads(package.read("manifest.json").decode("utf-8"))
+                self.assertEqual("requirements-lan-p2p.txt",
+                                 package_manifest["external_dependencies"]["requirements_file"])
+                self.assertNotIn("chat_dedup.sqlite3", package.namelist())
             identity = load_build_identity("RS", "rs-test-r1", 2, deploy / "rescue2.py",
                                            "runtime-1", "cfg")
             self.assertEqual(identity["build_identity_status"], "verified")
             self.assertEqual(set(manifest["runtime_files"]), {"rescue2.py", *COMMON})
+            self.assertEqual("requirements-lan-p2p.txt",
+                             manifest["external_dependencies"]["requirements_file"])
             for name, item in manifest["runtime_files"].items():
                 self.assertEqual(item["sha256"], hashlib.sha256((deploy / name).read_bytes()).hexdigest())
 
