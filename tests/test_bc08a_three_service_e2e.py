@@ -4,6 +4,7 @@ The harness starts the real chat.py, rescue2.py and server2.py UDP listeners in
 independent processes. It uses isolated temporary working directories and the
 same shared chat_dedup.sqlite3 topology used by Rescue2/server2 deployments.
 """
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -173,7 +174,7 @@ try:
                         started_at_ms = int(time.time() * 1000)
                         accepted = module.send_chat_v2(request["body"], request["target_ips"])
                         import sqlite3
-                        with sqlite3.connect(shared_db, timeout=5) as conn:
+                        with contextlib.closing(sqlite3.connect(shared_db, timeout=5)) as conn:
                             message_row = conn.execute(
                                 "SELECT message_id FROM lan_outbox WHERE sender_scope='rescue2' "
                                 "AND created_at_ms>=? ORDER BY created_at_ms DESC LIMIT 1",
@@ -444,8 +445,6 @@ class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
         return value["message_id"]
 
     def test_two_fresh_service_processes_complete_mutual_nonce_discovery_before_send(self):
-        from lan_p2p_core import load_incoming_chat_fragments, assemble_chat_fragments
-
         with tempfile.TemporaryDirectory() as temp_dir:
             shared_db = os.path.join(temp_dir, "shared.sqlite3")
             sender = receiver = None
@@ -479,7 +478,7 @@ class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
                 self._challenge_peer(receiver_command, receiver_result, _SENDER_ID, 8888)
 
                 def mutually_verified():
-                    with sqlite3.connect(shared_db, timeout=2) as conn:
+                    with contextlib.closing(sqlite3.connect(shared_db, timeout=2)) as conn:
                         rows = conn.execute(
                             "SELECT receiver_scope,peer_id,status,last_verified_at,lease_expires_at "
                             "FROM lan_peer_routes WHERE "
@@ -500,9 +499,12 @@ class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
                     sender_command, sender_result,
                     "bc08a-fresh-discovery-route-message", body)
                 self._wait_peer_acked(shared_db, message_id, _SERVER_ID, 1, timeout=45)
-                received = load_incoming_chat_fragments(
-                    shared_db, "server2", _SENDER_ID, message_id)
-                self.assertEqual(body, assemble_chat_fragments(received))
+                with contextlib.closing(sqlite3.connect(shared_db, timeout=5)) as conn:
+                    received = conn.execute(
+                        "SELECT sender,content FROM received_chat_messages "
+                        "WHERE receiver_scope='server2' AND message_key=?",
+                        (message_id,)).fetchone()
+                self.assertEqual((_SENDER_ID, body), received)
             finally:
                 _stop_process(sender)
                 _stop_process(receiver)
