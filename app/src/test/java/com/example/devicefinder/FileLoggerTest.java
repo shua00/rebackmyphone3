@@ -71,7 +71,7 @@ public class FileLoggerTest {
         assertEquals("tab\\u0009 nul\\u0000 esc\\u001b del\\u007f c1\\u0085", safe);
         assertFalse(safe.contains("\t"));
         assertFalse(safe.contains(String.valueOf((char) 0x1b)));
-        assertEquals("tag\\nmessage\\u0000\\n",
+        assertEquals("tag\\nmessage\\u0000\n",
                 FileLogger.encodeLineRecord("tag\nmessage" + ((char) 0)));
     }
 
