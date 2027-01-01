@@ -2954,3 +2954,15 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - **代码成本：** R5 基线至最终 SHA：5 files，+159/-28（净 +131）；生产源码 +74/-23，测试 +85/-5。没有新增轮询、周期定时器、全局扫描、Listener/Socket 或常驻 worker；无 CPU/wakeup/battery 实测，不作 near-zero-energy 声明。
 - **限制：** 不代表 OEM/真实设备、热点/STA+AP、VPN、漫游、现场功耗或 Production release 验收；U07 不承诺 HTTP server 原生关闭阶段绝对受统一 deadline 限制。
 - **Production 冻结：** Production runtime/tests/workflow/build/schema 未修改或同步；无 PR merge、部署、APK 安装、服务重启或设备操作。R6 仍按原计划为 U18 + U31，完成后再决定后续工作线。
+
+
+## 3.79 Integration R6（U18/U31）修复批次状态（2027-01-01）
+
+- **治理结论：** 原定 R1–R6 六批已在 Integration 完成约定范围实现与自动化验证。此条是 Production 治理状态索引，不代表 Production 吸收代码、release/promotion 或现场验收决定。
+- **Integration 证据：** 最终 SHA `55bdebf2f782966d41df78bb6694c67f40465b4b`；R6 详细事实见 Integration `docs/WORKSTREAM_REGISTER.md §1368`，Production 状态索引见 `docs/WORKSTREAM_REGISTER.md §1328`。
+- **范围：** U18 在 Android/Python 对 message_id 拒绝空值、非法 Unicode 与 C0/DEL/C1 控制字符，覆盖四类 chat message/ack/fragment 包；U31 在日志进入内存、文件队列、Logcat 前净化 tag/message，文件编码层继续防御性净化。
+- **验证：** Run `53086493571` 24/24 jobs success、0 failures；Python 779 tests 通过；Android `testDebugUnitTest`、Debug APK、Slim Release APK 构建成功；双 AVD direct UDP smoke、Debug process/SQLite isolation 通过。E4 Gate 1+2 Run `53084879407` success；ART API30/API35 Run `53084879427` success。
+- **失败透明度：** 初次 Build Run `53084879409` 的两项 FileLoggerTest 失败均保留记录：换行断言已修正；pending queue 内存上限测试在最终完整构建中通过，但首次失败原因未能独立定位，列为测试稳定性观察。
+- **成本与能耗：** R6 6 files +202/-7（净 +195）；生产源码 +60/-7，测试 +142。无新增线程、定时器、轮询、全局扫描、Listener/Socket；无 CPU/wakeup/battery 实测，不作 near-zero-energy 实测声明。
+- **验收限制：** 自动化验证不代表 OEM 真机、热点/STA+AP、VPN、漫游或现场功耗验收。
+- **Production 冻结：** Production runtime/tests/workflow/build/schema 未修改或同步；无 PR merge、部署、APK 安装、服务重启或设备操作。R1–R6 关闭不构成 Production promotion 授权；后续回到 U01–U39 审计/实测问题台账，不自动创建 R7。
