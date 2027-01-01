@@ -1635,3 +1635,15 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - **U27 代码成本：** 相对起始父提交 `5f1067bd`，约 +88/-12（生产 +41/-5，测试 +47/-7）；无新增后台轮询/周期定时器/扫描/常驻网络资源。
 - **边界：** active-session control message 的 ReplayGuard 顺序未被本修复全面重构；独立 E4 Gate 2 file-transfer 失败仍 OPEN。无 CPU/wakeup/battery 实测，无 near-zero-energy 或 OEM/真机通过声明。
 - **Production 隔离：** Production runtime/tests/workflow/build/schema 未修改、未合并/部署/安装/重启/操作设备。详细证据以 Integration `docs/WORKSTREAM_REGISTER.md §1364` 为准。
+
+
+
+## 1325. Integration Peer 观察序号竞争修复与 E4 Gate 1+2 状态（2027-01-01）
+
+- **当前结论：** Peer route observation ordering fix 已在 Integration 实施并通过单元测试、完整 Build APK CI 与 E4 Gate 1+2 双 AVD API30 自动化验收；Production 未吸收。
+- **Integration commit：** `2731ab7a8148a6210105d1ac0035b17131417557`。同 Peer/IP/port/network_scope 的较新 HELLO 不再阻断较新的有效 ACK；端点或 scope 变化仍拒绝旧挑战 ACK。
+- **Build APK Run #5010 / `53075956915`：** 24/24 jobs success；768 Android unit tests、0 failures/errors/skips；Debug 与 Slim Release APK 构建和上传成功。
+- **E4 Run #270 / `53075956896`：** 1/1 job success；G0/G1/N1/N2/G2 全部 passed。Gate 2 完成独立发现/配对、64 MiB/256 chunks TCP 传输、接收端进程重启恢复、SHA-256 验证和 Transfer OFF 后 Chat 收发。
+- **代码成本：** 2 files，+61/-2；生产 +13/-2，测试 +48/-0；未新增后台 polling/timer/scan/listener/socket。
+- **边界：** Integration API30 双 AVD 验收关闭不代表 OEM/真实设备全场景通过；无功耗测量，不作 near-zero-energy 声明。详细证据见 Integration `docs/WORKSTREAM_REGISTER.md §1365`。
+- **Production 隔离：** Production branch `fd4947c0aa58127ff1e4ce8cd8bd55b33cd6438b` 的 runtime/tests/workflow/build/schema 未修改、未合并/部署/安装/重启/操作设备；此条仅记录状态，不构成 promotion 决策。
