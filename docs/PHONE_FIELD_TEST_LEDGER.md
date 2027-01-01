@@ -182,3 +182,44 @@ If the team cannot reproduce the escape in simulation, do not silently waive the
 
 At each round closeout, review whether the same validation gap appears in other issues. Consolidate reusable harness improvements (for example, network fault injection, deterministic ACK/fragment replay, multi-process service orchestration, Android lifecycle simulation) without merging unrelated field symptoms into one issue. Track each prevention improvement to its own commit and CI evidence.
 
+
+
+## 6. 2027-01-01 PC Rescue2 / Android 群聊现场轮次
+
+### PHONE-ROUND-2027-01-01-CHAT-REGRESSION
+
+- **日期/时区：** 2027-01-01，日志时间按 UTC+8 记录。
+- **目的：** 调查 Integration 升级后 PC Rescue2 无法接收 Android 对讲群聊消息；只读分析历史/当前 PC 与 Android 日志及双端源码。
+- **设备：** ZTE A2023BH（Android 11 / MyOS 11.5.8）；Redmi Note 8；Redmi 4X；Windows PC Rescue2。
+- **Android 构建标签：** ZTE 与 Redmi Note 8 均为 `20261229-0842-V2520 (协议 v2)`。用户确认 0842 是 UTC+8；强关联 Build APK #4953 / SHA `547cf256ac9ab8ddbf17491dd89a77dc1eac8fe8`，尚非 APK 字节级 SHA 与 Git commit 的独立证明。
+- **PC 构建/运行：** 用户确认最后运行当前 Integration 最新版；最新 PC Listener 启动日志时间 13:38:39。源码映射到 Integration `9ac4fc65f6a7f54d3684d85f7c7c97e58aaaa3fd`；调查时最新 Integration HEAD `22a4d80e35a045e675930876329c2305911e2b37`。PC 日志未携带 git SHA。
+- **环境事实：** PC 真实 LAN IP 为 `192.168.1.178`；PC 当时运行 v2rayN；用户确认曾尝试不同目录/版本的 Rescue2。最后运行版本为当前 Integration 最新版。不要将 v2rayN 或虚拟接口地址当作已证实根因。
+- **结果：** PC 收到 27 条 `peer.hello`，54 条 HELLO ACK send failed（`PathMetadataUnavailable`）；两次 Listener 启动均 `subnet_broadcasts=` 空、`beacon_sent=0`；无 `chat.fragment` / `chat.message`处理事件。Android 日志显示旧/新 PC Peer ID mismatch，并出现 8 次 `DIRECTED_PEER_MISMATCH`。
+- **历史对照：** 12/12、12/15、12/16、12/25 历史 PC 日志在相同真实 LAN IP 上曾接收并持久化手机对讲消息；12/25 有分片 ACK 和最终 ACK 成功。
+- **原始证据路径：** `shua00/tempfs/rz/270101/rescue2_runtime.log`；ZTE `ZTE_A2023BH_a631_20270101_133859_668202.log`；Note 8 `Redmi_Note_8_9bbf_20270101_133900_011932.log`；Redmi 4X `Redmi_4X_17ccf_20270101_134154_339472.log`；历史 PC 日志 `rz/1213`、`rz/1215/3857`、`rz/1216/3973`、`rz/1217/4029/1225`。
+- **关联 Issue：** PHONE-ISSUE-0002 / REAL-001。
+- **结论边界：** 观察到的功能回归成立；Path None 的具体 Windows 子原因未确定；Android 不发固定目标 payload 与 Route admission 失败高度吻合但缺同 nonce 的完整跨端关联。此轮没有实施修复、CI、APK 安装或现场复测。
+
+### PHONE-ISSUE-0002 — Integration PC Rescue2 收到 HELLO 但无法完成群聊接收
+
+- **Status:** `OBSERVED` / `INVESTIGATING`。
+- **分类：** Integration 运行时回归（代码缺陷范围）；关联 `TEST-ESCAPE-PHONE-ISSUE-0002`。
+- **现场症状：** PC 收到 Android HELLO，但 ACK 因 ingress Path unavailable 失败；Android 未能形成对应有效 Peer×Path Route，PC 未收到群聊 payload。与此同时出现 PC Peer ID 漂移和旧身份定向挑战不匹配。
+- **根因判断：** Path-bound 改造与 ACK 失败为 HIGH correlation；psutil/接口枚举/ifIndex/IP_PKTINFO 的具体失败点 UNKNOWN。Android Route admission 导致 payload 不发送为 LIKELY。不同目录 DB 未迁移导致 Peer ID 漂移为 LIKELY；身份 mismatch 本身 CONFIRMED。
+- **Production 分支边界：** 当前 Production 源码仍使用普通 recvfrom/sendto 和旧广播兜底；本 Issue 记录的是 Integration 候选运行时回归，不宣称 Production branch 当前代码有同一 Path-bound defect。Production runtime 保持冻结。
+- **修复/复验：** 无修复 commit、无 CI、无修复版 APK、无真机复验。不得关闭。
+
+### TEST-ESCAPE-PHONE-ISSUE-0002 — Windows 多接口 LAN Path/ACK 集成覆盖缺口
+
+- **Review status:** OPEN。
+- **Expected earlier detection:** Windows OS-specific integration/E2E test，在真实 LAN 接口、多虚拟接口、wildcard UDP listener 与 Packet Info 同时存在时，运行完整 HELLO→ACK→Route→群聊分片闭环。
+- **Existing coverage inspected:** `tests/test_lan_p2p_network_paths.py`主要验证构造 Path、loopback Packet Info smoke、部分 Windows ingress/egress Path 解析；现有用例未证明真实多接口 Windows PC 场景的端到端正确性。
+- **Why it escaped:** 当前证据支持测试拓扑与现场拓扑不匹配；测试没有覆盖真实 LAN + 多虚拟接口 + 运行时 Path 枚举/ifIndex/IP_PKTINFO + Path-bound HELLO ACK 完整生产 Listener 链。psutil 缺失时静默返回空 Path 的部署场景也未成为必测门禁。
+- **Missing fidelity:** Windows wildcard bind、真实 LAN IPv4/广播、虚拟接口共存、ifIndex 映射、IP_PKTINFO 控制消息、网络接口变化、部署依赖缺失、实际 v2 HELLO/ACK 和 Android 固定目标群聊发送。
+- **Proposed deterministic reproduction:** 用 Windows runner/受控虚拟接口拓扑建立 LAN 与第二接口；运行实际 Rescue2 listener；发送认证 HELLO；记录 Packet Info 与本地 Path 对应；断言 ACK 通过精确接口回发；然后执行 Android 或可复用协议驱动的固定目标 fragment delivery 和 durable ACK。另对 psutil 缺失、ifIndex 失败、IP_PKTINFO 缺失/截断分别故障注入。
+- **Known-bad red proof:** 尚未完成。必须先在已知坏行为/受控 fault injection 下证明新测试失败，不能只新增一个绿色模拟测试。
+- **Corrected green proof:** 尚未完成。修复后同一拓扑、同一测试必须通过。
+- **Required gates:** Windows Python path/listener integration test、Python full suite、Android unit tests、Build APK workflow 全 Jobs 终态；按场景运行双端 E2E；最后真机复验。
+- **Resource/energy boundary:** 测试可创建受控虚拟接口和有界流量；生产实现不得新增 idle polling、每包全接口扫描、额外常驻线程/Listener/Socket/MulticastLock/WakeLock。
+- **Residual field-only risk:** OEM 路由策略、真实 Wi-Fi/热点共存、VPN 驱动行为、无线电切换和电量/wakeup 必须保留真机验收；AVD/Windows CI 不能替代。
+- **Next action:** 在 Integration 最新 HEAD 上制定最小 red/green test plan；本记录不授权立即修改测试或运行时代码。
