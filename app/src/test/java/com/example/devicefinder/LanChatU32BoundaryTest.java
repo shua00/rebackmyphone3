@@ -76,7 +76,12 @@ public class LanChatU32BoundaryTest {
             inboxCommits.incrementAndGet();
             assertEquals(body, received);
             firstCommitEntered.countDown();
-            return releaseFirstCommit.await(5, TimeUnit.SECONDS);
+            try {
+                return releaseFirstCommit.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
         };
         LanChatFragmentReceiveCoordinator.InboxCommitter unexpectedCommit = (received, name) -> {
             inboxCommits.incrementAndGet();
