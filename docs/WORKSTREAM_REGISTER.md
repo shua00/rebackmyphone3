@@ -1934,3 +1934,18 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **验收边界：** R6 的代码与 CI/ART/双 AVD 自动化范围关闭；不代表 OEM 真机、热点/STA+AP、VPN、漫游、后台功耗或 Production release 验收。
 - **Production 隔离：** Production runtime、tests、workflow、build/schema 未修改或同步；无 PR merge、部署、APK 安装、服务重启或设备操作。
 - **下一步：** R1–R6 修复批次关闭。后续回到 U01–U39 审计/实测问题台账，区分代码已修复、自动化已验证及仍需真实设备验证；不自动开启 R7。
+
+
+### §1369 真实设备 PC Rescue2 群聊接收回归调查（2027-01-01）
+
+- **状态：** READ-ONLY INVESTIGATION COMPLETE / FIELD ISSUE OPEN / NO FIX AUTHORIZED OR STARTED。此项是现场问题调查，不属于 U01–U39，不改变原审计闭合台账。
+- **Issue links：** Production 权威台账 `PHONE-ISSUE-0002` / `REAL-001`；测试逃逸审查 `TEST-ESCAPE-PHONE-ISSUE-0002`。
+- **双端基线：** Android V2520 `547cf256ac9ab8ddbf17491dd89a77dc1eac8fe8`（标签时间 2026-12-29 08:42 UTC+8，与 Build APK #4953 Job 时间吻合，尚非 APK 字节级 SHA 证明）；PC 最后启动源码按现场事实及时间映射到 `9ac4fc65f6a7f54d3684d85f7c7c97e58aaaa3fd`；调查时最新 Integration HEAD `22a4d80e35a045e675930876329c2305911e2b37`。PC 启动后与本问题相关的 `rescue2.py`、`lan_p2p_network_paths.py`、LAN-P2P requirements Blob 未变化。
+- **现场事实：** 历史 12/12、12/15、12/16、12/25 PC 日志在真实 LAN IP `192.168.1.178` 上均有 chat.message/chat.fragment 接收与持久化；1/1 最新 Integration PC 日志收到 27 个 `peer.hello`，出现 54 个 `peer_hello_ack_send_failed`，无 chat.fragment/chat.message 处理事件；两次启动均 `subnet_broadcasts=` 空、`beacon_sent=0`。
+- **Integration 运行时回归：** 12/26–27 的 ingress Path 元数据及 Path-bound ACK 改造后，PC 收到 HELLO 但 ACK 因 `ingress_path=None` 在发送前抛 `PathMetadataUnavailable`。这是高置信回归关联；psutil 缺失、接口枚举、ifIndex、IP_PKTINFO 哪一项导致 Path None 尚未证实。LAN-P2P requirements 含 psutil，但 Rescue2 admin requirements 不含，组件 ZIP 不打包第三方依赖，部署契约缺口已确认。
+- **跨端因果：** Android V2520 对固定收件人只允许当前有效 Peer×Path RouteBinding 进入 payload dispatch；数据库 endpoint 仅是 challenge 候选。PC ACK 无法完成 Route admission 可解释 Android 未发送 chat.fragment，但缺同一 challenge nonce 的逐事件关联，整体标记 LIKELY。不得放宽身份或 Path 安全校验来换取无条件发送。
+- **第二问题：** PC Peer ID 与目录下 `chat_dedup.sqlite3`绑定；现场出现旧/新 Peer ID 和 8 次 `DIRECTED_PEER_MISMATCH`。身份 mismatch 已确认；不同目录未沿用同一 DB 是合理解释，仍需现场 DB 文件证据。
+- **测试逃逸：** 现有 Windows Packet Info/Path 测试主要覆盖 loopback/构造 Path，未覆盖真实 LAN + 多虚拟接口 + wildcard listener + 完整 HELLO/ACK/群聊链。列为独立测试覆盖缺口，需 known-bad red proof 和修复 green proof。
+- **Production 对照：** 当前 Production HEAD `aebdf74b02385f5a4c425c6039a76658a61dfccc` 的 PC 旧路径仍使用普通 `recvfrom/sendto` 并保留有限广播兜底；本次 Path-bound 运行时回归不应误报为 Production 分支已有同一代码缺陷。Production runtime 保持冻结，历史成功日志只作为对照证据，不等于当前 Production 新一轮现场验收。
+- **报告：** `docs/repair-reviews/REAL_DEVICE_PC_RESCUE2_GROUP_CHAT_REGRESSION_20270101.md`（Integration 专题报告，包含证据分层、代码链、成本、四项验收与红/绿门禁）。
+- **后续基线规则：** 任何修复必须从实施时最新 `integration/device-finder-mainline` HEAD 开始；先刷新 HEAD 和源文件差异，不从 V2520 SHA、PC 旧现场 SHA 或 Production 分支分叉。当前仅完成文档归档，不改代码、不触发 CI、不创建分支。
