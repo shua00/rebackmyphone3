@@ -1918,3 +1918,19 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **验收边界：** R5 的代码与 CI/双 AVD 自动化范围关闭；不等于 OEM 真机、热点/STA+AP、VPN、漫游或功耗验收。U07 的严格总时限不覆盖 HTTP server 原生 shutdown/close 阻塞段。
 - **Production 隔离：** Production 分支 runtime、tests、workflow、build/schema 未修改或同步；无 PR merge、部署、APK 安装、服务重启或设备操作。
 - **下一步：** 按原计划进入 R6（U18 + U31），先核对两项问题的原始审计定义和当前代码证据，再决定一次合并实现范围；不得跳过 U18/U31 或另起临时批次。
+
+
+### §1368 R6：U18 message_id 控制字符校验、U31 日志多出口净化（2027-01-01）
+
+- **状态：** R6 已在 Integration 完成约定范围实现与自动化验证；原定 R1–R6 六批全部完成。本节记录代码与自动化证据，不代表 Production 吸收或真实设备验收。
+- **基线与最终 SHA：** R6 基线为 `fe2c2d873395cb20b6888e556dca8643451ef4d3`；最终 Integration HEAD `55bdebf2f782966d41df78bb6694c67f40465b4b`。主要实现提交 `136f7dbd8b71803086cc2d814788cdd236255f40`；补充 Python 全量 C0/C1 测试提交 `dee0a4ab3411dab93ed69698525e9f60e585ffe3`；修正日志行尾测试断言提交 `55bdebf2f782966d41df78bb6694c67f40465b4b`。中间空树提交不含文件变更，不计入代码成本。
+- **U18：** Android `LanP2pProtocol` 与 Python `lan_p2p_core.py` 增加统一 message_id 校验，拒绝空值、非法 Unicode scalar/UTF-8 及 C0、DEL、C1 控制字符；覆盖 `chat.message`、`chat.ack`、`chat.fragment`、`chat.fragment.ack`。保留原有 fragment 128-byte 上限，不额外引入全局 message_id 长度限制；合法 Unicode 仍接受。
+- **U31：** `FileLogger` 新增控制字符净化，CR/LF 保持既有可读转义，其余 ISO control 转为可见 `\\uXXXX`。INFO/WARN/ERROR 在进入内存快照、持久化队列和 Logcat 前净化 tag/message；DEBUG Logcat 入口同步净化；文件编码层保留防御性净化。避免仅文件 sink 安全而内存/Logcat 仍可被控制字符污染。
+- **测试覆盖：** Android 协议 admission tests 覆盖四类消息包的 C0/C1 拒绝与合法 Unicode；FileLogger tests 覆盖控制字符转义、内存快照及文件输出；Python `tests/test_r6_u18_u31.py` 覆盖全部 65 个 C0/C1 控制码对四类消息包的拒绝及合法 Unicode。最终 Python 验证 Run `53086493571` 中 779 tests 全部通过。
+- **最终 CI / Android：** Integration push Run `53086493571` 24/24 jobs success、0 failures；包含 Python 779 tests、Windows/Ubuntu service/process/lifecycle checks、U39 receive-order checks、Android E4 dual-AVD direct UDP smoke、Android Debug process/SQLite isolation。Build job 在该次运行实际执行：`testDebugUnitTest`、`assembleDebug`、Slim Release `assembleRelease` 均成功，Debug 与 Slim Release APK artifact 已上传。E4 Gate 1+2 双 AVD Run `53084879407` success；ART API30/API35 Run `53084879427` success。E4/ART workflow 在主要实现 SHA `136f7dbd` 上运行；随后仅有 Python 测试补充及 FileLogger 测试断言修正，生产源码未再变化。
+- **失败透明记录：** 初次 R6 Build Run `53084879409` 的 Android unit tests 有两项 FileLoggerTest 失败：一项为 `encodeLineRecord` 行尾换行断言写错，已在 `55bdebf2` 修正；另一项为 pending queue 内存上限测试在首次运行失败，但最终完整 `testDebugUnitTest` 与 Debug/Release 构建在 Run `53086493571` 全部成功，未再复现。该次单独失败未定位出确定根因，保留为测试稳定性观察，不宣称已证明其根因。首次运行的 Gradle cache restore 400 为缓存告警，非构建失败根因。
+- **代码成本：** 从 R6 基线 `fe2c2d873395cb20b6888e556dca8643451ef4d3` 到最终 SHA，6 个文件合计 +202/-7，净增 +195；生产源码（Java/Python）+60/-7，净增 +53；测试 +142/-0。没有新增线程、定时器、轮询、全局扫描、Listener 或 Socket。
+- **能耗/复杂度边界：** 本批仅输入校验与日志字符串净化，不引入后台活动；这是静态代码结构结论，不是 CPU/wakeup/battery 实测，不作 near-zero-energy 实测声明。
+- **验收边界：** R6 的代码与 CI/ART/双 AVD 自动化范围关闭；不代表 OEM 真机、热点/STA+AP、VPN、漫游、后台功耗或 Production release 验收。
+- **Production 隔离：** Production runtime、tests、workflow、build/schema 未修改或同步；无 PR merge、部署、APK 安装、服务重启或设备操作。
+- **下一步：** R1–R6 修复批次关闭。后续回到 U01–U39 审计/实测问题台账，区分代码已修复、自动化已验证及仍需真实设备验证；不自动开启 R7。
