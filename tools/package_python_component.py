@@ -52,6 +52,8 @@ def build_component_package(source_root, output_dir, component, build_time_gmt8=
     source_name = COMPONENTS[component]["source"]
     runtime_names = (source_name,) + COMMON_RUNTIME_FILES
     payload = {name: _safe_source(root, name) for name in runtime_names}
+    requirements_name = "requirements-lan-p2p.txt"
+    requirements_bytes = _safe_source(root, requirements_name)
     source_text = payload[source_name].decode("utf-8")
     match = BUILD_VERSION_PATTERN.search(source_text)
     if not match:
@@ -81,7 +83,12 @@ Python: 3.10+
 
 Required runtime files are listed in manifest.json. Keep build_identity.json
 beside the service script and shared modules so startup provenance is verified.
-Third-party packages are not bundled. Runtime databases, logs, uploads,
+
+Install the external LAN P2P dependency with:
+    python -m pip install -r requirements-lan-p2p.txt
+
+The requirements file is included as an installation contract. Third-party
+packages and wheels are not bundled. Runtime databases, logs, uploads,
 credentials and user data are excluded; preserve existing data separately.
 """.format(component=component, version=build_version)).encode("utf-8")
     runtime_info = {name: {"sha256": _sha256(data), "size_bytes": len(data)}
@@ -90,10 +97,17 @@ credentials and user data are excluded; preserve existing data separately.
         "package_format": 2, "component": component, "build_version": build_version,
         "build_identity": identity, "python_minimum": "3.10",
         "runtime_files": runtime_info,
+        "external_dependencies": {
+            "requirements_file": requirements_name,
+            "packages": ["psutil>=5.9,<8"],
+            "install_command": "python -m pip install -r requirements-lan-p2p.txt",
+            "requirements_sha256": _sha256(requirements_bytes),
+        },
         "excluded_runtime_data": ["SQLite databases", "logs", "uploads", "credentials"],
     }
     entries = dict(payload)
     entries["build_identity.json"] = identity_bytes
+    entries[requirements_name] = requirements_bytes
     entries["DEPLOYMENT_README.md"] = readme
     entries["manifest.json"] = _json_bytes(manifest)
     entries["SHA256SUMS"] = "".join(
