@@ -2915,3 +2915,17 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - **U27 成本：** 相对起始父提交 `5f1067bd`，约 +88/-12；生产源码 +41/-5，测试 +47/-7。未新增后台轮询/周期定时器/扫描/常驻网络资源。
 - **未关闭事项：** active-session pairing control message 仍先过 ReplayGuard，U27 不代表所有认证顺序问题消失；独立 E4 Gate 2 file-transfer 失败仍需单独处理。AVD/CI 不等于 OEM/真机验收；无电量/CPU/wakeup 实测，不作 near-zero-energy 声明。
 - **Production 保护：** Production runtime、tests、workflow、build/schema 均未变；无 PR merge、部署、APK 安装、服务重启或设备操作。本条是状态索引，不构成 Production promotion 决策。
+
+
+
+## 3.76 Integration Peer 观察序号竞争修复与 E4 Gate 1+2 状态（2027-01-01）
+
+- **权威状态：** Peer 路由验证观察序号竞争已在 Integration 修复并通过自动化验证；E4 Gate 1+2（含生产文件传输）在双 AVD API30 场景关闭。此状态不构成 Production 代码吸收、Release promotion 或 OEM/真机验收。
+- **Integration commit：** `2731ab7a8148a6210105d1ac0035b17131417557`。`LanChatStore.upsertPeer()` 现在区分挑战后的同端点观察与端点/网络范围变化：同路由较新 HELLO 不再阻断较新的有效 ACK；端点或 scope 已变化时仍拒绝旧 ACK；ACK 序号仍须严格递增。
+- **回归覆盖：** 新增同路由 HELLO→ACK 成功、端点迁移后旧 ACK 拒绝两项确定性测试。
+- **Build APK Run #5010 / ID `53075956915`：** 24/24 jobs success、0 failures；Android unit 768 tests / 0 failures / 0 errors / 0 skipped；Debug 与 Slim Release APK 构建及上传成功。
+- **E4 Run #270 / ID `53075956896`：** 1/1 job success；G0 UDP、G1 生产 Chat、N1 Wi-Fi recovery、N2 NetworkCallback burst、G2 生产文件传输均通过。G2 在两台独立 API30 AVD 上完成 64 MiB / 256 chunks，接收端中途进程重启后恢复，SHA-256 校验成功，Transfer OFF 后 Chat 继续工作。
+- **代码成本：** 两个文件 +61/-2（生产源码 +13/-2，测试 +48/-0）；没有新增后台轮询、周期定时器、扫描、Listener、Socket 或常驻网络资源。
+- **验收边界：** E4 Gate 2 的 Integration 双 AVD 自动化门禁关闭；OEM、真实设备、STA+AP、VPN、热点、漫游及电量/CPU/wakeup 测量仍未由此证明。无 near-zero-energy 声明。
+- **Production 保护：** Production branch 保持 `fd4947c0aa58127ff1e4ce8cd8bd55b33cd6438b`；runtime/tests/workflow/build/schema 未修改、未同步；未 merge、部署、安装 APK、重启服务或操作设备。本条仅为 Production 权威状态索引。
+- **详细证据：** Integration `docs/WORKSTREAM_REGISTER.md §1365`；E4 diagnostics artifact ID `18375708771`。
