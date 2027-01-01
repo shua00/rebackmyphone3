@@ -22,6 +22,16 @@ class PathMetadataUnavailable(OSError):
     """The OS did not provide enough trustworthy information to identify a local Path."""
 
 
+def _emit_path_diagnostic(callback, reason: str, **fields) -> None:
+    """Emit optional diagnostics without changing fail-closed Path decisions."""
+    if callback is None:
+        return
+    try:
+        callback(reason, **fields)
+    except Exception:
+        pass
+
+
 def _path_fingerprint(interface_name: str, address: str, prefix_length: int) -> str:
     normalized = (str(interface_name).strip(), str(ipaddress.IPv4Address(address)),
                   int(prefix_length))
@@ -60,24 +70,22 @@ class IngressPath:
                    path.path_fingerprint)
 
 
-def enumerate_ipv4_paths(psutil_module=None) -> tuple[IPv4InterfacePath, ...]:
-    """Return active usable IPv4 interfaces, deterministically ordered.
-
-    The psutil dependency is optional and injected in tests. Missing interface-inspection
-    support fails closed (empty tuple); it never guesses a subnet from an address suffix.
-    """
+def enumerate_ipv4_paths(psutil_module=None, diagnostics=None) -> tuple[IPv4InterfacePath, ...]:
+    """Return active usable IPv4 interfaces; report why enumeration is empty."""
     if psutil_module is None:
         try:
             import psutil as psutil_module  # type: ignore[no-redef]
-        except ImportError:
+        except ImportError as exc:
+            _emit_path_diagnostic(diagnostics, "psutil_missing",
+                                  error_type=type(exc).__name__)
             return ()
-
     try:
         stats = psutil_module.net_if_stats()
         addresses = psutil_module.net_if_addrs()
-    except Exception:
+    except Exception as exc:
+        _emit_path_diagnostic(diagnostics, "interface_query_failed",
+                              error_type=type(exc).__name__)
         return ()
-
     result: list[IPv4InterfacePath] = []
     for name in sorted(addresses):
         stat = stats.get(name)
@@ -112,7 +120,15 @@ def enumerate_ipv4_paths(psutil_module=None) -> tuple[IPv4InterfacePath, ...]:
                 broadcast = None
             result.append(IPv4InterfacePath(
                 name, str(address), prefix, broadcast, interface_index))
-    return tuple(result)
+    paths = tuple(result)
+    if not paths:
+        _emit_path_diagnostic(diagnostics, "no_usable_ipv4_interfaces")
+    elif any(path.interface_index <= 0 for path in paths):
+        _emit_path_diagnostic(
+            diagnostics, "interface_index_unavailable",
+            interfaces=",".join(path.interface_name for path in paths
+                                if path.interface_index <= 0))
+    return paths
 
 
 def directed_broadcast_addresses(paths: Iterable[IPv4InterfacePath]) -> tuple[str, ...]:
@@ -129,6 +145,8 @@ def resolve_linux_ingress_path(interface_index: int, local_address: str,
         local = str(ipaddress.IPv4Address(local_address))
     except (TypeError, ValueError):
         return None
+    if index <= 0:
+        return None
     candidates = tuple(enumerate_ipv4_paths() if paths is None else paths)
     matches = [p for p in candidates if p.interface_index == index and p.address == local]
     if len(matches) != 1:
@@ -138,15 +156,13 @@ def resolve_linux_ingress_path(interface_index: int, local_address: str,
 
 def resolve_windows_ingress_path(interface_index: int, destination_address: str,
                                  paths: Iterable[IPv4InterfacePath] | None = None) -> IngressPath | None:
-    """Resolve Windows IN_PKTINFO (ifindex + destination address) without guessing.
-
-    A limited-broadcast packet can be assigned only when the receiving interface has
-    exactly one usable IPv4 address. Multiple candidate addresses are ambiguous.
-    """
+    """Resolve Windows IN_PKTINFO (ifindex + destination address) without guessing."""
     try:
         index = int(interface_index)
         destination = str(ipaddress.IPv4Address(destination_address))
     except (TypeError, ValueError):
+        return None
+    if index <= 0:
         return None
     candidates = tuple(enumerate_ipv4_paths() if paths is None else paths)
     on_interface = [p for p in candidates if p.interface_index == index]
@@ -372,64 +388,100 @@ def _windows_adapter(sock):
 
 
 def recv_datagram_with_path(sock, max_bytes=4096,
-                            paths: Iterable[IPv4InterfacePath] | None = None):
-    """Receive one datagram and return (payload, remote_addr, exact_ingress_path_or_None).
+                            paths: Iterable[IPv4InterfacePath] | None = None,
+                            diagnostics=None):
+    """Receive a datagram with exact OS Path metadata when available.
 
-    A datagram without complete or unambiguous OS packet metadata is still returned for
-    durable ingress processing, but its Path is None and it cannot authorize unicast.
+    If paths is omitted, current interfaces are resolved for each datagram. Do not
+    pass a startup snapshot: Wi-Fi/VPN/adapter changes can make it stale.
     """
     if sys.platform.startswith("linux"):
         option = getattr(socket, "IP_PKTINFO", 8)
         ancillary_size = socket.CMSG_SPACE(struct.calcsize("=I4s4s"))
         data, ancillary, flags, addr = sock.recvmsg(int(max_bytes), ancillary_size)
         if flags & getattr(socket, "MSG_CTRUNC", 0):
+            _emit_path_diagnostic(diagnostics, "packet_info_truncated")
             return data, addr, None
         for level, kind, payload in ancillary:
-            if level == socket.IPPROTO_IP and kind == option and len(payload) >= 12:
+            if level == socket.IPPROTO_IP and kind == option:
+                if len(payload) < 12:
+                    _emit_path_diagnostic(diagnostics, "packet_info_malformed",
+                                          bytes=len(payload))
+                    return data, addr, None
                 interface_index, spec_dst, destination = struct.unpack("=I4s4s", payload[:12])
                 local_address = socket.inet_ntoa(spec_dst)
                 destination_address = socket.inet_ntoa(destination)
                 resolved = resolve_linux_ingress_path(
                     interface_index, local_address, destination_address, paths)
+                if resolved is None:
+                    reason = "invalid_ifindex" if int(interface_index) <= 0 else "ingress_path_unresolved"
+                    _emit_path_diagnostic(diagnostics, reason,
+                                          interface_index=interface_index,
+                                          destination_address=destination_address)
                 return data, addr, resolved
+        _emit_path_diagnostic(diagnostics, "packet_info_missing")
         return data, addr, None
     if sys.platform == "win32":
         data, addr, packet_info = _windows_adapter(sock).recvfrom_with_info(max_bytes)
         if packet_info is None:
+            _emit_path_diagnostic(diagnostics, "packet_info_missing")
             return data, addr, None
         interface_index, destination_address = packet_info
-        return data, addr, resolve_windows_ingress_path(
-            interface_index, destination_address, paths)
+        resolved = resolve_windows_ingress_path(interface_index, destination_address, paths)
+        if resolved is None:
+            reason = "invalid_ifindex" if int(interface_index) <= 0 else "ingress_path_unresolved"
+            _emit_path_diagnostic(diagnostics, reason,
+                                  interface_index=interface_index,
+                                  destination_address=destination_address)
+        return data, addr, resolved
     data, addr = sock.recvfrom(int(max_bytes))
+    _emit_path_diagnostic(diagnostics, "packet_info_unsupported")
     return data, addr, None
 
 
-def send_datagram_on_path(sock, payload: bytes, destination, path: IngressPath | IPv4InterfacePath):
+def send_datagram_on_path(sock, payload: bytes, destination,
+                          path: IngressPath | IPv4InterfacePath, diagnostics=None):
     """Send a UDP datagram on the exact local Path captured/verified for the route."""
     if sock is None or path is None:
+        _emit_path_diagnostic(diagnostics, "send_path_missing")
         raise PathMetadataUnavailable("socket and verified local Path are required")
     if not isinstance(destination, (tuple, list)) or len(destination) != 2:
         raise ValueError("UDP destination must be an (IPv4, port) pair")
     if int(path.interface_index) <= 0:
+        _emit_path_diagnostic(diagnostics, "send_ifindex_invalid",
+                              interface_index=path.interface_index)
         raise PathMetadataUnavailable("local Path has no valid interface index")
     try:
         current_name = socket.if_indextoname(int(path.interface_index))
     except (AttributeError, OSError, ValueError) as exc:
+        _emit_path_diagnostic(diagnostics, "send_ifindex_unavailable",
+                              interface_index=path.interface_index)
         raise PathMetadataUnavailable("local Path interface index is no longer valid") from exc
     if current_name != path.interface_name:
+        _emit_path_diagnostic(diagnostics, "send_interface_binding_changed",
+                              interface_index=path.interface_index,
+                              expected_name=path.interface_name, current_name=current_name)
         raise PathMetadataUnavailable("local Path interface index/name binding changed")
     if _path_fingerprint(path.interface_name, path.local_address if isinstance(path, IngressPath)
                          else path.address, path.prefix_length) != path.path_fingerprint:
+        _emit_path_diagnostic(diagnostics, "send_path_fingerprint_mismatch")
         raise PathMetadataUnavailable("local Path fingerprint does not match its interface identity")
-    if sys.platform.startswith("linux"):
-        option = getattr(socket, "IP_PKTINFO", 8)
-        local_address = path.local_address if isinstance(path, IngressPath) else path.address
-        packet_info = struct.pack("=I4s4s", int(path.interface_index),
-                                  socket.inet_aton(local_address), b"\0\0\0\0")
-        return sock.sendmsg([bytes(payload)],
-                            [(socket.IPPROTO_IP, option, packet_info)], 0,
-                            (str(destination[0]), int(destination[1])))
-    if sys.platform == "win32":
-        return _windows_adapter(sock).sendto_with_path(
-            payload, (str(destination[0]), int(destination[1])), path)
+    try:
+        if sys.platform.startswith("linux"):
+            option = getattr(socket, "IP_PKTINFO", 8)
+            local_address = path.local_address if isinstance(path, IngressPath) else path.address
+            packet_info = struct.pack("=I4s4s", int(path.interface_index),
+                                      socket.inet_aton(local_address), b"\0\0\0\0")
+            return sock.sendmsg([bytes(payload)],
+                                [(socket.IPPROTO_IP, option, packet_info)], 0,
+                                (str(destination[0]), int(destination[1])))
+        if sys.platform == "win32":
+            return _windows_adapter(sock).sendto_with_path(
+                payload, (str(destination[0]), int(destination[1])), path)
+    except OSError as exc:
+        _emit_path_diagnostic(diagnostics, "send_syscall_failed",
+                              error_type=type(exc).__name__, errno=getattr(exc, "errno", None),
+                              winerror=getattr(exc, "winerror", None))
+        raise
+    _emit_path_diagnostic(diagnostics, "send_platform_unsupported")
     raise PathMetadataUnavailable("path-bound UDP send is unsupported on this platform")
