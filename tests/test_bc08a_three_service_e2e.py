@@ -28,7 +28,7 @@ _LATE_ID = "bc08a-late-joiner"
 _ACTIVE_LOG_PATHS = []
 
 _PROCESS = r"""
-import importlib.util, json, os, socket, sys, threading, time, traceback, urllib.request
+import contextlib, importlib.util, json, os, socket, sys, threading, time, traceback, urllib.request
 role, repo, shared_db, chat_db, peer_id, secret, ready, command, result, server_url, tcp_port = sys.argv[1:]
 sys.path.insert(0, os.path.join(repo, "tests"))
 sys.path.insert(0, repo)
