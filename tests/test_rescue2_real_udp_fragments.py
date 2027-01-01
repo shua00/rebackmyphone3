@@ -143,12 +143,20 @@ class Rescue2RealUdpFragmentTests(unittest.TestCase):
                     1 for name, _ in events if name == "chat_final_ack_sent"
                 ]))
                 # 377 initial arrivals + duplicate fragment ACK retry + missing
-                # fragment completion + completed-session tail retransmission.
-                self.assertEqual(380, len([
+                # fragment completion + durable-Inbox tail completion probe.
+                # The tail retry is reported as "delivered", not complete_duplicate,
+                # because the Inbox fast path now restores the final ACK directly.
+                store_events = [fields for name, fields in events
+                                if name == "chat_fragment_store_result"]
+                self.assertEqual(380, len(store_events))
+                self.assertEqual(1, len([
+                    fields for fields in store_events
+                    if fields.get("result") == "delivered"
+                ]))
+                self.assertEqual(1, len([
                     1 for name, fields in events
-                    if name == "chat_fragment_store_result"
-                    and fields.get("result") in ("stored", "duplicate", "completed",
-                                                 "complete_duplicate")
+                    if name == "chat_final_ack_sent"
+                    and fields.get("reason_code") == "durable_inbox_completion_probe"
                 ]))
             finally:
                 stop.set()
