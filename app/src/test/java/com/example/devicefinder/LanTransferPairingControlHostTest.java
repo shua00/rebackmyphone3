@@ -8,6 +8,44 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.Assert.*;
 
 public class LanTransferPairingControlHostTest {
+    @Test public void unauthenticatedUnknownSessionCommitsDoNotExhaustReplayAdmission()
+            throws Exception {
+        final CountDownLatch requested = new CountDownLatch(1);
+        LanTransferPairingControlHost host = new LanTransferPairingControlHost("receiver",
+                (sessionId, peerId, sas, expiresAt) -> requested.countDown());
+        try {
+            host.start(InetAddress.getLoopbackAddress(), 0);
+            for (int i = 0; i < 300; i++) {
+                LanTransferPairingControlProtocol.Message invalidCommit =
+                        new LanTransferPairingControlProtocol.Message(
+                                LanTransferPairingControlProtocol.Type.COMMIT,
+                                UUID.randomUUID().toString(), "untrusted-" + i,
+                                "receiver", 1L, new byte[32]);
+                try {
+                    LanTransferPairingControlTransport.exchange(
+                            InetAddress.getLoopbackAddress(), host.getBoundPort(),
+                            invalidCommit, 2000, 3000);
+                    fail("unknown-session COMMIT without a valid proof must not be acknowledged");
+                } catch (java.io.IOException expected) {
+                    // Recovery rejects the unauthenticated message without reserving replay state.
+                }
+            }
+
+            LanTransferPairingHandshake.InitiatorStart legitimate =
+                    LanTransferPairingHandshake.begin("legitimate-peer", "receiver", 1L);
+            LanTransferPairingControlProtocol.Message response =
+                    LanTransferPairingControlTransport.exchange(
+                            InetAddress.getLoopbackAddress(), host.getBoundPort(),
+                            legitimate.request, 2000, 3000);
+            LanTransferPairingHandshake.completeInitiator(legitimate, response);
+            assertTrue("valid pairing must remain admissible after the invalid flood",
+                    requested.await(1, TimeUnit.SECONDS));
+            assertEquals(1, host.pendingSessions().size());
+        } finally {
+            host.close();
+        }
+    }
+
     @Test public void serviceHostCreatesPendingResponderSessionWithoutPersistingCredentials()
             throws Exception {
         final String local = "receiver";

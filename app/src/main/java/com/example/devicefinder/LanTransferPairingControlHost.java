@@ -104,8 +104,20 @@ public final class LanTransferPairingControlHost implements AutoCloseable {
 
     public synchronized void start(InetAddress bindAddress, int port) throws java.io.IOException {
         if (closed || !ownerActive() || server != null) throw new IllegalStateException("Pairing host is not startable");
+        LanTransferPairingControlTransport.Handler pairingHandler =
+                new LanTransferPairingControlTransport.Handler() {
+                    @Override public LanTransferPairingControlProtocol.Message onMessage(
+                            LanTransferPairingControlProtocol.Message request) throws Exception {
+                        return handle(request);
+                    }
+
+                    @Override public boolean shouldApplyReplayGuard(
+                            LanTransferPairingControlProtocol.Message request) {
+                        return requiresReplayGuard(request);
+                    }
+                };
         LanTransferPairingControlTransport.Server created =
-                new LanTransferPairingControlTransport.Server(localPeerId, this::handle, 120_000L);
+                new LanTransferPairingControlTransport.Server(localPeerId, pairingHandler, 120_000L);
         try {
             created.start(bindAddress, port);
             if (closed || !ownerActive())
@@ -284,6 +296,18 @@ public final class LanTransferPairingControlHost implements AutoCloseable {
         entry.session.cancel(now);
         if (entry.remoteConfirmationProof != null) java.util.Arrays.fill(entry.remoteConfirmationProof, (byte) 0);
         return secret;
+    }
+
+    /**
+     * Active provisional sessions retain strict transport replay protection. Unknown-session
+     * recovery messages are authenticated by the durable recovery callback; they must not
+     * consume bounded replay slots before that authentication runs.
+     */
+    private synchronized boolean requiresReplayGuard(
+            LanTransferPairingControlProtocol.Message request) {
+        if (request.type == LanTransferPairingControlProtocol.Type.REQUEST) return true;
+        pruneExpired(nowElapsedMs());
+        return pending.containsKey(key(request.sessionId, request.senderPeerId));
     }
 
     private synchronized LanTransferPairingControlProtocol.Message handle(

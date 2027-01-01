@@ -25,6 +25,12 @@ public final class LanTransferPairingControlTransport {
     public interface Handler {
         LanTransferPairingControlProtocol.Message onMessage(
                 LanTransferPairingControlProtocol.Message request) throws Exception;
+
+        /** Unknown-session recovery messages must authenticate before consuming replay slots. */
+        default boolean shouldApplyReplayGuard(
+                LanTransferPairingControlProtocol.Message request) {
+            return true;
+        }
     }
 
     private LanTransferPairingControlTransport() {}
@@ -220,10 +226,16 @@ public final class LanTransferPairingControlTransport {
                                 new DataInputStream(owned.getInputStream())));
                 long nowMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - monotonicOriginNanos);
                 if (!localPeerId.equals(request.targetPeerId)
-                        || request.senderPeerId.equals(localPeerId)
-                        || !replayGuard.accept(request.sessionId, request.senderPeerId,
-                                request.sequence, nowMs)) return;
-                LanTransferPairingControlProtocol.Message response = handler.onMessage(request);
+                        || request.senderPeerId.equals(localPeerId)) return;
+                final LanTransferPairingControlProtocol.Message response;
+                // Keep admission and handler transitions ordered for duplicate envelopes while
+                // letting the host authenticate unknown-session recovery before reserving a slot.
+                synchronized (handler) {
+                    if (handler.shouldApplyReplayGuard(request)
+                            && !replayGuard.accept(request.sessionId, request.senderPeerId,
+                                    request.sequence, nowMs)) return;
+                    response = handler.onMessage(request);
+                }
                 if (response == null) return;
                 LanTransferPairingControlProtocol.Type expectedType =
                         request.type == LanTransferPairingControlProtocol.Type.REQUEST
