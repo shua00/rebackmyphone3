@@ -35,8 +35,9 @@ class U18MessageIdControlCharacterTests(unittest.TestCase):
         return packet
 
     def test_all_message_packet_types_reject_c0_and_c1_controls(self):
-        invalid_ids = (
-            "bad\x00id", "bad\tid", "bad\x1bid", "bad\x7fid", "bad\x85id"
+        invalid_ids = tuple(
+            "id" + chr(codepoint) + "tail"
+            for codepoint in (*range(0x20), *range(0x7f, 0xa0))
         )
         packet_types = (
             "chat.message", "chat.ack", "chat.fragment", "chat.fragment.ack"
