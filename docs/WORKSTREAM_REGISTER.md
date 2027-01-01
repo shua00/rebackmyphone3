@@ -1901,3 +1901,20 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **关闭边界：** U13/U14 代码实现、Python 验证及 API30/API35 ART 协议向量验证通过；Integration R4 可按本批约定关闭。自动化结果不等于 OEM/真实设备、热点/STA+AP、VPN、漫游或功耗验收。Run #5016 首次 P0-3 失败与重跑通过均保留。
 - **Production 隔离：** Production 分支 runtime、tests、workflow、build/schema 未修改或同步；未合并 PR、部署、安装 APK、重启服务或操作设备。
 - **后续：** 回到 U01–U39 审计/真实设备问题台账，明确区分已修复、仅自动化验证、仍需真机验证的项目；P0 Windows 诊断 JSON 偶发空文件作为独立测试稳定性观察保留，不在 R4 范围内扩大修复。
+
+
+### §1367 R5：U07 关闭等待边界、U16 存储错误语义、U35 SQLite 热路径初始化（2027-01-01）
+
+- **状态：** R5 已在 Integration 完成约定范围实现与 CI 验证；R1–R5 完成，R6（U18、U31）仍待执行。本节是 Integration 实施证据，不代表 Production 吸收或现场验收。
+- **基线与最终 SHA：** R5 起始基线为 `ce826535c7ad56394eac2cfa0875ca848d745390`；最终 Integration HEAD 为 `757a6c64d44c5cbb7309648c601c50350f9b2b55`。同一分支连续 3 个提交：实现 `5b772bc6929d5fe4ea2b89dd99ec4122b211c782`、测试断言兼容修正 `8997b6072149daf3fa4045aa6227388ff19b4eac`、正则转义修正 `757a6c64d44c5cbb7309648c601c50350f9b2b55`。
+- **U07：** Chat 与 Rescue2 shutdown 的 worker stop、dispatcher close 和 listener join 使用共享 monotonic deadline，并向各阶段传递剩余时间，避免各阶段分别消耗完整 timeout。未改造 server2 生命周期。HTTP server shutdown/close 原有阻塞语义未纳入严格总时限保证，因此不能宣称整个进程关闭绝对受该 deadline 限制。
+- **U16：** `record_peer()` 将输入/业务拒绝与存储故障分开；正常无效/过期观察仍返回 `False`，数据库异常改为抛出 `LanP2PStorageError`，不再伪装成普通 peer rejection。既有调用方错误处理及测试同步调整。
+- **U35：** `ensure_outbox_retry_schema()` 增加线程安全 schema 初始化缓存，以绝对路径和文件身份（device/inode）识别数据库；初始化失败不缓存，文件替换会失效并重做初始化；`:memory:` 与 URI 数据库不缓存。复用 peer-route schema readiness 的路径状态时，数据库文件替换会使对应路径缓存失效。
+- **测试覆盖：** 新增 `tests/test_r5_u07_u16_u35.py` 覆盖 schema cache hit、文件替换失效、失败后重试、memory DB 不缓存、shutdown deadline 递减/归零和非法 timeout 默认值；同步更新 `record_peer()` 存储异常断言。最终 Python job 执行 776 tests，全部通过。
+- **最终 CI：** Build APK workflow Run ID `53083827963`（[GitHub Actions](https://github.com/shua00/rebackmyphone3/actions/runs/53083827963)）24/24 jobs 完成，23 success、1 conditional skipped、0 failures；skipped 为无 Android 源码变化时的 build job。Python 776 tests 通过；Windows/Ubuntu lifecycle 与 process checks、双 AVD direct UDP topology smoke、Android Debug process/SQLite isolation 均通过。该次 build job skipped，不宣称本次重新生成 APK。
+- **失败透明记录：** Run #5017 的 Python job 首次因旧静态断言要求单独导入行而失败；Run #5018 的修正断言又因 raw regex 转义多一层而失败。最终在 `757a6c64` 修正为正常的 `[^\n]*\b...` 正则后，Run `53083827963` 全部通过。两次失败均为测试断言表达问题，不是 R5 生产逻辑测试失败；失败记录保留，不以最终通过覆盖历史。
+- **代码成本：** 相对 R5 起始基线 `ce826535` 到最终 SHA `757a6c64`，5 个文件：`chat.py` +8/-8；`lan_p2p_core.py` +57/-6；`rescue2.py` +9/-9；`tests/test_lan_p2p_core.py` +5/-5；`tests/test_r5_u07_u16_u35.py` +80/-0。合计 +159/-28，净增 +131；生产源码 +74/-23（净 +51），测试 +85/-5（净 +80）。
+- **能耗/复杂度边界：** 未新增后台轮询、周期定时器、全局扫描、网络 Listener/Socket 或常驻 worker；schema cache 仅在初始化调用时同步命中，不构成后台活动。无 CPU/wakeup/battery 实测，不作 near-zero-energy 实测声明。
+- **验收边界：** R5 的代码与 CI/双 AVD 自动化范围关闭；不等于 OEM 真机、热点/STA+AP、VPN、漫游或功耗验收。U07 的严格总时限不覆盖 HTTP server 原生 shutdown/close 阻塞段。
+- **Production 隔离：** Production 分支 runtime、tests、workflow、build/schema 未修改或同步；无 PR merge、部署、APK 安装、服务重启或设备操作。
+- **下一步：** 按原计划进入 R6（U18 + U31），先核对两项问题的原始审计定义和当前代码证据，再决定一次合并实现范围；不得跳过 U18/U31 或另起临时批次。
