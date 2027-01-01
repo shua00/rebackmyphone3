@@ -453,3 +453,34 @@ The earlier report's 328 JobScheduler count is superseded by the raw-file recoun
 - **P2P identity history:** the archive references `rescue2-e863f19023bb48eaad95b2b0ca20d100` at `192.168.1.178:8889` and `rescue2-4cd4ca9d299f4bda82e3c213de8e7072` at `192.168.1.13/.14:8889`. It also contains several ZTE_A2023BH suffixes (`1dce`, `7ed8`, `2e9a`, `929b`, `a631`). This proves multiple identities/endpoints were observed over the archive window, not that they were simultaneous processes or one physical device. Keep the physical-device mapping unknown.
 - This remains an older Android API25 / `20261217-0125-V2520` comparison sample, not the same build as ZTE/Note 8 `20261229-0842-V2520`.
 
+
+
+## Addendum M — Cross-device Peer ID timeline and PC responder/process correlation
+
+### M1. ZTE Android Peer ID transition is now directly bracketed
+
+- Redmi Note 8's peer history first sees `ZTE_A2023BH_929b` at 2026-12-29 09:39:48; the last old-ID reference is a directed challenge timeout at 2027-01-01 13:37:40, expected endpoint `192.168.1.223:8888`.
+- The same Note 8 log first sees `ZTE_A2023BH_a631` at 2026-12-31 07:07:12 and continues to receive/verify it through 2027-01-01 13:36:54 at endpoint `192.168.1.137:38471`.
+- ZTE's own 12/30 runtime log starts with `device_id: ZTE_A2023BH_a631`, build `20261229-0842-V2520`, and IP `192.168.1.223`. At 16:03:31 it successfully verifies PC ID `rescue2-e863...` at `192.168.1.178:8889`.
+- Thus the old ZTE ID `929b` remains in other devices' peer/recipient state after the actual ZTE runtime identifies as `a631`. This is a concrete stale-identity/old-Outbox continuity problem, not merely an abstract possibility. The exact install event and whether Build #4953 alone caused the transition are still not directly logged.
+- The different Debug APK signing certificates, API30 ANDROID_ID signing-key scope, same package name, and uninstall/reinstall requirement remain the leading explanation for the ZTE transition. The per-device mapping to the exact APK artifact remains unproven.
+
+### M2. PC Peer ID changed at the same observed LAN endpoint
+
+- ZTE 12/30 verified `rescue2-e863f19023bb48eaad95b2b0ca20d100` at `192.168.1.178:8889`.
+- On 2027-01-01 ZTE receives `rescue2-843e809e20c544aa82c9b6315fe13743` from the same `192.168.1.178:8889` endpoint; a directed ACK bound to the old expected ID is rejected as `DIRECTED_PEER_MISMATCH`. The log contains 41 references to the new ID.
+- The PC's two recorded process starts are 13:05:33 (`runtime_instance_id=331e3deb...`) and 13:38:39 (`runtime_instance_id=c46e5889...`), both reporting build_version `20261126-1445`. The supplied PC log has no inbound HELLO events between 13:09 and 13:40; Android sees the new PC ID at 13:11–13:35 and 13:37:25, before the second recorded process starts.
+- Therefore PC identity drift at the same LAN endpoint is confirmed, but the responding process cannot be tied to either recorded runtime instance from current logs. Possible explanations include a different process/log, a logging gap/rotation, or a process launched from another directory. Do not state that simultaneous processes are proven.
+- The 4X archive independently observed `rescue2-e863...` at `.178:8889` and `rescue2-4cd4...` at `.13/.14:8889` across its multi-day window. This confirms multiple PC-side identities/endpoints were present in the environment over time, but not that they were the same physical PC or simultaneous.
+
+### M3. Port-sharing risk remains a separate code-level candidate
+
+- Integration and Production both set `SO_REUSEADDR=1` before wildcard UDP `0.0.0.0:8889` bind and do not set `SO_EXCLUSIVEADDRUSE`.
+- This is inherited behavior and can permit same-port multi-process binding on Windows with indeterminate packet distribution. It is a plausible explanation for the missing cross-process correlation, but the field evidence above proves identity drift and log/runtime ambiguity, not simultaneous binds.
+- Future test must run two distinct Rescue2 runtime instances on Windows and assert deterministic exclusive ownership / clear startup refusal, while preserving legitimate single-instance LAN operation. No PC field operation is requested.
+
+### M4. Identity/outbox investigation boundary
+
+- Preserve strict Peer ID and Path validation; do not accept an ACK for a different expected Peer ID merely because the IP/port matches.
+- Any future repair must distinguish: (a) same logical device after signing-key/build transition, (b) a genuinely different physical peer, and (c) another Rescue2 installation/database directory. An explicit trusted re-pair or identity migration policy is required before old fixed recipient snapshots can be reassigned.
+- The exact SQLite/SharedPreferences state from the field devices is unavailable. Do not assume database deletion or data loss as fact.

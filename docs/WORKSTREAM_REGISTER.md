@@ -2054,3 +2054,13 @@ This is a test-only Integration closeout; it does not change production runtime 
 - 4X 八份日志中没有 LAN_TRANSFER/文件传输事件，不能作为文件传输验收样本。
 - 4X 观察到 PC IDs `rescue2-e863...`（.178:8889）和 `rescue2-4cd4...`（.13/.14:8889），及多个 ZTE Peer ID suffix；身份与物理设备映射仍未知。
 - 4X 仍是 API25、2026-12-17 旧构建，只作历史对照。全量日志分析仍只读。
+
+
+## 1379. 跨设备 Peer ID 时间线与 PC responder 关联补充
+
+- Note 8 最早在 2026-12-29 09:39:48 看到 ZTE 旧 ID `ZTE_A2023BH_929b`；到 2027-01-01 13:37:40 仍有对旧 endpoint `192.168.1.223:8888` 的 challenge timeout。Note 8 在 12/31 07:07:12 已看到新 ID `ZTE_A2023BH_a631`，并持续到 1/1 13:36:54 在 `.137` endpoint 成功接收/验证。
+- ZTE 自身 12/30 日志从启动起就报告 `device_id=ZTE_A2023BH_a631`、build `20261229-0842-V2520`、IP `.223`；16:03:31 验证 PC 旧 ID `rescue2-e863...`。因此旧 ZTE ID 在其他设备的 Peer/收件人状态中继续残留，造成固定旧目标与新 ID 并存。
+- PC 端 ZTE 在 12/30 验证 `rescue2-e863...` 于 `.178:8889`；1/1 从同一 endpoint 收到新 ID `rescue2-843e...`，对旧 expectedPeer 的 ACK 因 `DIRECTED_PEER_MISMATCH` 被拒。PC 日志 13:05:33 与 13:38:39 有两个 runtime_instance_id 不同的启动记录，但 13:09–13:40 无入站 HELLO；Android 在 13:11–13:37 已看到新 PC ID。无法把响应进程归属到某个 runtime。
+- 结论：PC 与 ZTE 的身份漂移均有现场证据；签名证书变化/不同 SQLite 目录是高置信度机制解释，但具体安装事件、数据库路径及进程归属仍未知。不能将 Windows SO_REUSEADDR 风险直接写成“现场已证实多进程同时 bind”。
+- 4X 历史日志也观察到 `rescue2-e863...` 在 `.178:8889` 和 `rescue2-4cd4...` 在 `.13/.14:8889`；仅证明多个身份/endpoint 曾出现，不证明同一物理 PC 或并发进程。
+- 后续必须保留 Peer ID/Path 严格验证；任何旧收件人迁移都要区分同设备换签名、真实新设备和另一个 Rescue2 数据目录，并有明确可信重新配对/身份迁移策略。
