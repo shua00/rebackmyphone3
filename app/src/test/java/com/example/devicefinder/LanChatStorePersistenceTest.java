@@ -659,6 +659,92 @@ public class LanChatStorePersistenceTest {
     }
 
     @Test
+    public void concurrentIndependentHelpersFreezeExactlyOneRecipientSnapshot() throws Exception {
+        final LanChatStore secondStore = new LanChatStore(context);
+        final CountDownLatch ready = new CountDownLatch(2);
+        final CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Boolean> first = pool.submit(() -> {
+                ready.countDown();
+                if (!start.await(5, TimeUnit.SECONDS)) return false;
+                return store.enqueueWithRecipientSnapshot(
+                        "android-helper-snapshot-race", "desktop-peer", "snapshot race body",
+                        1234L, Collections.singletonMap("android-race-a",
+                                new InetSocketAddress("192.0.2.71", 8888)));
+            });
+            Future<Boolean> second = pool.submit(() -> {
+                ready.countDown();
+                if (!start.await(5, TimeUnit.SECONDS)) return false;
+                return secondStore.enqueueWithRecipientSnapshot(
+                        "android-helper-snapshot-race", "desktop-peer", "snapshot race body",
+                        1234L, Collections.singletonMap("android-race-b",
+                                new InetSocketAddress("192.0.2.72", 8888)));
+            });
+
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            assertTrue(first.get(10, TimeUnit.SECONDS));
+            assertTrue(second.get(10, TimeUnit.SECONDS));
+        } finally {
+            start.countDown();
+            pool.shutdownNow();
+            secondStore.closeStore();
+        }
+
+        List<LanChatStore.Target> targets =
+                store.loadTargets("android-helper-snapshot-race");
+        assertEquals("independent helpers must not union competing snapshots", 1, targets.size());
+        assertTrue("the committed snapshot must belong wholly to one contender",
+                "android-race-a".equals(targets.get(0).peerId)
+                        || "android-race-b".equals(targets.get(0).peerId));
+    }
+
+    @Test
+    public void concurrentIndependentHelpersReserveOneTargetAttemptOnlyOnce() throws Exception {
+        assertTrue(store.enqueueWithRecipientSnapshot(
+                "android-helper-attempt-race", "desktop-peer", "attempt race body", 1234L,
+                Collections.singletonMap("android-attempt-race",
+                        new InetSocketAddress("192.0.2.73", 8888))));
+
+        final LanChatStore secondStore = new LanChatStore(context);
+        final CountDownLatch ready = new CountDownLatch(2);
+        final CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        boolean firstResult;
+        boolean secondResult;
+        try {
+            Future<Boolean> first = pool.submit(() -> {
+                ready.countDown();
+                if (!start.await(5, TimeUnit.SECONDS)) return false;
+                return store.markAttempt("android-helper-attempt-race", "android-attempt-race",
+                        "192.0.2.73:8888", "");
+            });
+            Future<Boolean> second = pool.submit(() -> {
+                ready.countDown();
+                if (!start.await(5, TimeUnit.SECONDS)) return false;
+                return secondStore.markAttempt("android-helper-attempt-race", "android-attempt-race",
+                        "192.0.2.73:8888", "");
+            });
+
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            firstResult = first.get(10, TimeUnit.SECONDS);
+            secondResult = second.get(10, TimeUnit.SECONDS);
+        } finally {
+            start.countDown();
+            pool.shutdownNow();
+            secondStore.closeStore();
+        }
+
+        assertTrue("exactly one helper must reserve the attempt", firstResult ^ secondResult);
+        List<LanChatStore.Target> targets =
+                store.loadTargets("android-helper-attempt-race");
+        assertEquals(1, targets.size());
+        assertEquals(1, targets.get(0).attemptCount);
+    }
+
+    @Test
     public void concurrentIdenticalInboxDeliveriesCommitExactlyOneDurableRow() throws Exception {
         final int workers = 6;
         final int deliveries = 12;
