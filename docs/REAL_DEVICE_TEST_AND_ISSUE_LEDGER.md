@@ -169,3 +169,8 @@
 - **新增独立候选（暂不分配新 REAL/PHONE issue ID）：** Note 8 持续无定位；PC 日志上传 URL 首次选错接口地址；HTTP 200 返回 HTML 导致下行 JSON 解析失败；多重周期唤醒成本；hotspot/STA+AP/Android VPN 场景覆盖缺口。均以 Integration 主报告的证据和置信度为准。
 - **当前状态：** `REAL-001` 与 `PHONE-ISSUE-0002` 继续 OPEN / INVESTIGATING；Phase A 全量只读分析尚未冻结。待全部日志问题盘点完成后统一更新 Production issue 台账。
 - **边界：** 本轮仅文档登记；Production runtime/tests/workflow/build/schema 保持冻结；不实施修复、不触发 CI/AVD、不要求用户 PC 现场操作；不把现场问题混入 U01–U39。
+
+
+### REAL-001 补充 — Windows UDP 多进程共享端口风险
+
+Integration 与 Production 的 `rescue2.py` 均在 UDP 8889 wildcard bind 前设置 `SO_REUSEADDR=1`，无 `SO_EXCLUSIVEADDRUSE`。Microsoft 文档指出 Windows 上多个 sockets 共享端口时收包行为不确定。结合 PC 多目录/多版本背景及 Android 端在 PC 日志空档验证 .178:8889 的现象，旧 Production Listener 与 Integration Listener 可能竞争同一 UDP 端口；旧版 `recvfrom/sendto` 可成功 ACK，而 Integration Path gate 失败。此为高优先级关联候选，尚未证明现场并发进程。Production runtime 继续冻结；无代码修复。

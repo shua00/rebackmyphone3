@@ -238,3 +238,10 @@ At each round closeout, review whether the same validation gap appears in other 
 - **其他现场观察：** Note 8 77 次成功上报均无定位；PC 第一次广告 172.18.0.1 导致日志上传超时，第二次启动广告 192.168.1.178 但未有修正后成功样本；Note 8 两次 HTTP 200/HTML 下行解析失败；多重周期唤醒需评估；当前日志没有 hotspot/STA+AP/Android VPN 证据。
 - **主报告：** Integration `docs/repair-reviews/REAL_DEVICE_FULL_LOG_ANALYSIS_20270101.md`；完整计数、源码基线、身份时间线、置信度和续接点以该报告为准。
 - **状态：** Phase A 仍在进行；无代码修复、无 CI/AVD、无 APK 安装、无现场复测；不新增 U 编号或 Production issue ID。
+
+
+### PHONE-ROUND-2027-01-01-FULL-LOG-ANALYSIS 补充 — Windows UDP 多进程端口共享
+
+- Integration 与 Production 的 PC Listener 均在 UDP 8889 wildcard bind 前设置 `SO_REUSEADDR=1`，未设置 `SO_EXCLUSIVEADDRUSE`。
+- Windows 文档明确允许通过 `SO_REUSEADDR` 共享同一地址端口，第二次 bind 后行为不确定。PC 多目录/多版本运行背景与 Android 收到未在当前 PC 日志中出现的 ACK 相吻合。
+- 这是源代码风险 + 现场相关性，不是多进程并发已证实；没有 PC 现场验证。详见 Integration 主报告 Addendum G。

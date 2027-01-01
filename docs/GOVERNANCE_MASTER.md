@@ -3002,3 +3002,13 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - **编号边界：** 以上 F-* 仅为 Integration 分析候选编号；不新增 U 编号，不在 Phase A 结束前分配新的 Production issue ID。既有 `PHONE-ISSUE-0002` / `REAL-001` 和 `TEST-ESCAPE-PHONE-ISSUE-0002` 继续 OPEN / INVESTIGATING。
 - **Production 冻结：** Production runtime/tests/workflow/build/schema 不修改、不同步、不部署；本次 Production 更新仅为权威状态文档。Integration 也只增加分析文档，未修改代码或测试。
 - **下一步：** 完成跨端 nonce/runtime 与多进程关联、Peer ID 历史映射、Note 8 定位根因、日志上传/HTML 响应来源、资源唤醒去重及 4X 对照；冻结最终分析台账后再提交修复批次建议。未经明确授权不实施修复、不触发 CI/AVD、不要求用户 PC 现场操作。
+
+
+## 3.82 Windows UDP 8889 多进程共享端口风险（现场关联待证）
+
+- **源码事实：** Integration 与 Production 的 `rescue2.py` 都在绑定 UDP `0.0.0.0:8889` 前设置 `SO_REUSEADDR=1`，没有设置 `SO_EXCLUSIVEADDRUSE`。这是继承行为，不是 Integration 新引入的差异。
+- **平台语义：** Microsoft 文档说明 Windows `SO_REUSEADDR` 允许另一个 socket 绑定已占用端口；第二次 bind 成功后，同端口 sockets 的数据分发行为不确定。独占绑定由 `SO_EXCLUSIVEADDRUSE` 提供。
+- **现场关联：** 用户确认 PC 试过多个版本/目录；Android 在 13:33/13:34/13:37 从 `192.168.1.178:8889` 验证 PC 新 ID，但所提供 PC Integration 日志 13:09–13:40 无对应入站 HELLO。旧 Production `recvfrom/sendto` Listener 若同时占用 8889，可能接收部分 HELLO 并成功 ACK，而 Integration Listener 对收到的包因 Path None 失败。
+- **证据边界：** 当前只能确认源码风险与现场时间线相容；不能证明当时确有多个进程同时运行，也不能识别具体响应进程。没有 PC 可用，不要求用户现场操作。
+- **治理决定：** 登记为高优先级现场关联候选；Production 运行时代码继续冻结。未来如获授权，只在 Integration 评估单实例/独占端口策略与 Windows 多进程测试；不在此阶段修改。
+- **参考：** Microsoft Learn: https://learn.microsoft.com/windows/win32/winsock/using-so-reuseaddr-and-so-exclusiveaddruse ; https://learn.microsoft.com/windows/win32/winsock/so-exclusiveaddruse
