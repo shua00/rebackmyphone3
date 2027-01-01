@@ -70,8 +70,34 @@ class LanNetworkPathEnumerationTests(unittest.TestCase):
         self.assertEqual(("p2p",), tuple(p.interface_name for p in paths))
         self.assertEqual((), directed_broadcast_addresses(paths))
 
-    def test_missing_psutil_fails_closed(self):
-        self.assertEqual((), enumerate_ipv4_paths(object()))
+    def test_missing_psutil_fails_closed_with_distinct_diagnostic(self):
+        import builtins
+        original_import = builtins.__import__
+        def import_without_psutil(name, *args, **kwargs):
+            if name == "psutil":
+                raise ImportError("psutil deliberately unavailable")
+            return original_import(name, *args, **kwargs)
+        events = []
+        with patch("builtins.__import__", side_effect=import_without_psutil):
+            self.assertEqual((), enumerate_ipv4_paths(
+                diagnostics=lambda reason, **fields: events.append((reason, fields))))
+        self.assertEqual("psutil_missing", events[0][0])
+
+    def test_interface_query_exception_is_distinct_from_empty_interfaces(self):
+        broken = SimpleNamespace(
+            net_if_stats=lambda: (_ for _ in ()).throw(RuntimeError("query failed")),
+            net_if_addrs=lambda: {})
+        events = []
+        self.assertEqual((), enumerate_ipv4_paths(
+            broken, diagnostics=lambda reason, **fields: events.append((reason, fields))))
+        self.assertEqual("interface_query_failed", events[0][0])
+
+    def test_valid_empty_interface_set_has_no_usable_path_diagnostic(self):
+        events = []
+        empty = SimpleNamespace(net_if_stats=lambda: {}, net_if_addrs=lambda: {})
+        self.assertEqual((), enumerate_ipv4_paths(
+            empty, diagnostics=lambda reason, **fields: events.append((reason, fields))))
+        self.assertEqual("no_usable_ipv4_interfaces", events[0][0])
 
 
 class LanPeerPathIdentityTests(unittest.TestCase):
@@ -104,6 +130,12 @@ class LanPeerPathIdentityTests(unittest.TestCase):
         self.assertEqual(7, paths[0].interface_index)
         self.assertEqual(64, len(paths[0].path_fingerprint))
 
+    def test_zero_interface_index_never_resolves_a_path(self):
+        zero_path = IPv4InterfacePath("eth-zero", "192.168.10.2", 24,
+                                      "192.168.10.255", 0)
+        self.assertIsNone(resolve_linux_ingress_path(0, "192.168.10.2", paths=(zero_path,)))
+        self.assertIsNone(resolve_windows_ingress_path(0, "192.168.10.2", paths=(zero_path,)))
+
     def test_linux_ingress_requires_exact_interface_and_local_address(self):
         resolved = resolve_linux_ingress_path(
             7, "192.168.10.2", "192.168.10.255", (self.path_a, self.path_b))
@@ -112,6 +144,62 @@ class LanPeerPathIdentityTests(unittest.TestCase):
             7, "192.168.10.99", "192.168.10.255", (self.path_a, self.path_b)))
         self.assertIsNone(resolve_linux_ingress_path(
             99, "192.168.10.2", "192.168.10.255", (self.path_a, self.path_b)))
+
+    def test_receive_reports_truncated_and_missing_linux_packet_info(self):
+        class FakeSocket:
+            def __init__(self, flags, ancillary):
+                self.flags, self.ancillary = flags, ancillary
+            def recvmsg(self, *_args):
+                return b"packet", self.ancillary, self.flags, ("192.0.2.10", 4000)
+        events = []
+        with patch("lan_p2p_network_paths.sys.platform", "linux"):
+            _data, _addr, path = recv_datagram_with_path(
+                FakeSocket(getattr(socket, "MSG_CTRUNC", 8), ()),
+                diagnostics=lambda reason, **fields: events.append(reason))
+            self.assertIsNone(path)
+            self.assertEqual("packet_info_truncated", events[-1])
+            _data, _addr, path = recv_datagram_with_path(
+                FakeSocket(0, ()), diagnostics=lambda reason, **fields: events.append(reason))
+            self.assertIsNone(path)
+            self.assertEqual("packet_info_missing", events[-1])
+
+    def test_each_datagram_resolves_against_current_interface_set(self):
+        import struct
+        path_b = IPv4InterfacePath("eth-test-b", "192.168.20.2", 24,
+                                   "192.168.20.255", 8)
+        class FakeSocket:
+            def __init__(self):
+                self.calls = 0
+            def recvmsg(self, *_args):
+                self.calls += 1
+                local = "192.168.10.2" if self.calls == 1 else "192.168.20.2"
+                index = 7 if self.calls == 1 else 8
+                ancillary = [(socket.IPPROTO_IP, getattr(socket, "IP_PKTINFO", 8),
+                              struct.pack("=I4s4s", index, socket.inet_aton(local),
+                                          socket.inet_aton(local)))]
+                return b"packet", ancillary, 0, ("192.0.2.10", 4000)
+        fake_socket = FakeSocket()
+        with patch("lan_p2p_network_paths.sys.platform", "linux"), \\
+             patch("lan_p2p_network_paths.enumerate_ipv4_paths",
+                   side_effect=[(self.path_a,), (path_b,)]) as enumerate_paths:
+            first = recv_datagram_with_path(fake_socket, paths=None)[2]
+            second = recv_datagram_with_path(fake_socket, paths=None)[2]
+        self.assertEqual(self.path_a.path_fingerprint, first.path_fingerprint)
+        self.assertEqual(path_b.path_fingerprint, second.path_fingerprint)
+        self.assertEqual(2, enumerate_paths.call_count)
+
+    def test_windows_ingress_reports_destination_mismatch(self):
+        events = []
+        class FakeAdapter:
+            def recvfrom_with_info(self, _max_bytes):
+                return b"packet", ("192.0.2.10", 4000), (7, "192.168.10.99")
+        with patch("lan_p2p_network_paths.sys.platform", "win32"), \\
+             patch("lan_p2p_network_paths._windows_adapter", return_value=FakeAdapter()), \\
+             patch("lan_p2p_network_paths.enumerate_ipv4_paths", return_value=(self.path_a,)):
+            _data, _addr, path = recv_datagram_with_path(
+                object(), diagnostics=lambda reason, **fields: events.append(reason))
+        self.assertIsNone(path)
+        self.assertEqual(["ingress_path_unresolved"], events)
 
     def test_windows_ingress_resolves_unicast_and_directed_broadcast(self):
         unicast = resolve_windows_ingress_path(
