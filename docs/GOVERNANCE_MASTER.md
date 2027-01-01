@@ -3012,3 +3012,24 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - **证据边界：** 当前只能确认源码风险与现场时间线相容；不能证明当时确有多个进程同时运行，也不能识别具体响应进程。没有 PC 可用，不要求用户现场操作。
 - **治理决定：** 登记为高优先级现场关联候选；Production 运行时代码继续冻结。未来如获授权，只在 Integration 评估单实例/独占端口策略与 Windows 多进程测试；不在此阶段修改。
 - **参考：** Microsoft Learn: https://learn.microsoft.com/windows/win32/winsock/using-so-reuseaddr-and-so-exclusiveaddruse ; https://learn.microsoft.com/windows/win32/winsock/so-exclusiveaddruse
+
+
+## 3.83 2027-01-01 真机全量日志分析 Phase A 冻结（只读）
+
+- **分析状态：** Integration 已完成对 PC Rescue2、ZTE A2023BH、Redmi Note 8、Redmi 4X 现有日志与可用源码的全量离线分析；Phase A 对当前证据范围达到可冻结状态。剩余未知项均明确标为缺少外部证据，不再反复重扫日志。
+- **Integration 报告：** `docs/repair-reviews/REAL_DEVICE_FULL_LOG_ANALYSIS_20270101.md`；续接索引 `docs/WORKSTREAM_REGISTER.md §1370–§1382`。当前 Integration HEAD `8511457cb3f2acdabfce525229880b3c0af3e039`（docs-only）。分析运行时代码基线 `251e35b8ea7615bffa2ea5e3fbfbfa6d4db7a72a`。
+- **Production 运行时代码基线：** `815e646ed6a6fa73601e24daaa037cc265a458ca`；本次 Production 分支只更新本权威状态文档，运行时代码/测试/workflow/build/schema 继续冻结。
+- **关键结论：**
+  1. PC Path ingress/HELLO ACK 失败 27 次实际事件；当前 Integration 代码仍保留相同 Path 发送门风险。
+  2. PC 与 ZTE Peer ID 漂移在相同 endpoint 有现场证据；Android Debug signing key 变化与 PC 不同 SQLite 目录是高置信度机制解释，但具体安装/DB 操作未知。
+  3. Windows UDP 8889 `SO_REUSEADDR` 是多进程共享端口风险；现场并发 bind 未证实，不能写成确定根因。
+  4. PC 日志上传 URL 选择算法会取公网默认路由出口，首次广告 172.18.0.1 导致超时；第二次广告 192.168.1.178 后没有成功上传样本。
+  5. Note 8 两次 HTTP 200 + HTML 下行响应解析失败；服务端/代理来源与 report body 是否入库未知。
+  6. 15m Alarm、JobScheduler、Report Alarm 与内存 timer 并存；同秒重叠已计数，但无受控功耗数据。
+  7. ZTE/Note8 Listener “已死”文案会在 no-LAN-Path 时误报；Peer store/registry 拒绝日志原因不够精确。
+  8. Redmi 4X 八份旧构建日志无 FATAL/ANR/OOM/SQLiteException；25 次 Socket closed 均与 Path retirement 同步；无 LAN_TRANSFER 文件传输事件。
+  9. 本轮证明 Wi-Fi 切换、offline 及 ZTE 一次 Wi-Fi/mobile 转换；没有 hotspot/SoftAP、STA+AP 或 Android VPN 测试证据。
+- **用户范围决定：** Redmi Note 8 定位问题长期存在且与系统有关，本轮明确排除；保留 F-LOC-01 历史证据，不再分析、不列入修复候选。Note 8 其他问题仍在范围。
+- **未决项：** PC responder/runtime/nonce 无法归属；APK安装历史和 SQLite/SharedPreferences 实际路径未知；PC 地址修正后上传结果缺失；HTML 服务端来源未知；真实功耗无测量；文件传输未端到端验收。
+- **编号边界：** 不新增 U 编号；不新增 REAL/PHONE issue ID。既有 `REAL-001`、`PHONE-ISSUE-0002`、`TEST-ESCAPE-PHONE-ISSUE-0002` 继续 OPEN；分析冻结不等于修复完成或问题关闭。
+- **下一阶段：** 基于冻结台账提出统一修复优先级和批次/测试方案；不得边分析边修复。未经用户明确授权不改代码、不触发 CI/AVD、不创建 PR、不要求 PC 现场操作。

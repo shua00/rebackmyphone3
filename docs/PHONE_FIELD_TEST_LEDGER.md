@@ -245,3 +245,12 @@ At each round closeout, review whether the same validation gap appears in other 
 - Integration 与 Production 的 PC Listener 均在 UDP 8889 wildcard bind 前设置 `SO_REUSEADDR=1`，未设置 `SO_EXCLUSIVEADDRUSE`。
 - Windows 文档明确允许通过 `SO_REUSEADDR` 共享同一地址端口，第二次 bind 后行为不确定。PC 多目录/多版本运行背景与 Android 收到未在当前 PC 日志中出现的 ACK 相吻合。
 - 这是源代码风险 + 现场相关性，不是多进程并发已证实；没有 PC 现场验证。详见 Integration 主报告 Addendum G。
+
+
+### PHONE-ROUND-2027-01-01-FULL-LOG-ANALYSIS — Phase A 冻结状态补充
+
+- **状态更新：** 既有现场日志的全量离线分析已完成并冻结可用证据；不是新的真机运行轮次，也不表示现场复测或修复验收。
+- **主报告：** Integration `docs/repair-reviews/REAL_DEVICE_FULL_LOG_ANALYSIS_20270101.md`；分析与续接状态以报告 §8/§9、WORKSTREAM_REGISTER §1370–§1382 为准。
+- **Note 8 定位排除：** 用户明确要求本轮不再分析 Note 8 长期系统定位问题；原始 F-LOC-01 证据保留，不进入修复候选。Note 8 的身份、群聊、HTTP、上传、资源和网络问题继续在范围。
+- **关键补充：** PC/ZTE identity 时间线；PC get_local_ip 默认路由出口导致错误临时上传 URL；HTTP 200 + HTML 响应解析异常；4X 25 次 Socket closed 均为 no-path Path retirement；4X JobScheduler dispatch 245（此前 328 计数作废）；周期唤醒同秒去重统计。
+- **当前状态：** Phase A 分析冻结；`REAL-001` 与 `PHONE-ISSUE-0002` 仍 OPEN；未实施修复、未触发 CI/AVD、未安装 APK、未进行新的现场测试。Production 运行时代码保持冻结。

@@ -174,3 +174,14 @@
 ### REAL-001 补充 — Windows UDP 多进程共享端口风险
 
 Integration 与 Production 的 `rescue2.py` 均在 UDP 8889 wildcard bind 前设置 `SO_REUSEADDR=1`，无 `SO_EXCLUSIVEADDRUSE`。Microsoft 文档指出 Windows 上多个 sockets 共享端口时收包行为不确定。结合 PC 多目录/多版本背景及 Android 端在 PC 日志空档验证 .178:8889 的现象，旧 Production Listener 与 Integration Listener 可能竞争同一 UDP 端口；旧版 `recvfrom/sendto` 可成功 ACK，而 Integration Path gate 失败。此为高优先级关联候选，尚未证明现场并发进程。Production runtime 继续冻结；无代码修复。
+
+
+### REAL-001 — Phase A 全量现场日志分析冻结补充（2027-01-01）
+
+- **状态：** 现有现场日志和可用源码的离线分析已完成并冻结；`REAL-001` 仍 OPEN，等待下一阶段修复批次决策，不得关闭为已解决。
+- **证据主报告：** Integration `docs/repair-reviews/REAL_DEVICE_FULL_LOG_ANALYSIS_20270101.md`，当前 Integration HEAD `8511457cb3f2acdabfce525229880b3c0af3e039`（文档归档）；分析运行时代码基线 `251e35b8`。Production 运行时代码基线 `815e646e`，继续冻结。
+- **本轮分析候选：** PC Path/ACK；PC/ZTE Peer ID 漂移与旧 Outbox recipient；Windows UDP 多进程共享端口风险（并发未证）；PC 日志上传 URL 默认路由选择；HTTP 200 + HTML；周期唤醒成本；Listener no-path 误报；Peer store/registry 拒绝原因精度；文件传输/网络场景覆盖缺口。
+- **Note 8 定位排除：** 用户确认其为长期系统问题，本轮暂不分析，不进入修复候选；保留原始证据。Note 8 其他问题仍在范围。
+- **未决边界：** PC responder/runtime/nonce 无法从现有日志归属；现场 APK安装与DB状态未知；PC上传地址纠正后无成功样本；HTML来源需服务端/代理证据；没有真实耗电测量；文件传输未端到端验收。
+- **问题状态：** `REAL-001`、`PHONE-ISSUE-0002`、`TEST-ESCAPE-PHONE-ISSUE-0002` 保持 OPEN / INVESTIGATING。未新增新的 REAL/PHONE issue ID。
+- **治理：** Production runtime/tests/workflow/build/schema 不修改、不部署；本轮仅更新权威文档。下一步先出统一修复批次建议，未经用户明确授权不实施、不触发 CI/AVD、不要求用户 PC 现场操作。
