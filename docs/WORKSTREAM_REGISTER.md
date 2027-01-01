@@ -2126,3 +2126,15 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **WP2B：** 可信重新配对和旧 Outbox 收件人迁移仍未授权。
 - **现场边界：** 不迁移 PC 现场数据库、不安装 APK、不安排真机验证；无轮询/扫描/新唤醒源。
 - **专题记录：** `docs/repair-reviews/WP2A-NON-SIGNING-CLOSEOUT-20270101.md`。
+
+
+## 1386. WP2A 非签名范围验证关闭（2027-01-01）
+
+- **实现提交：** Integration `c9a9d25712e56a8f8ddcdc84283f826131620c23`；父提交 `18e918834d17246b05919deb1ca240cebc97a3e4`。
+- **CI 完成：** Build APK 主工作流 Run `53156436110`，24/24 Job success；E4 Three-Guest Authenticated Discovery Run `53156436035` success；E4 Three-Role Observer Lifecycle Run `53156436095` success。三者 head SHA 均为 `c9a9d25712e56a8f8ddcdc84283f826131620c23`。
+- **Android 验证：** API 30 Debug E4 independent-process instrumentation 通过；测试在独立进程内写入非默认 `saved_device_id`，终止并重建服务进程后，生产 `TrackingService.getUniqueDeviceId()` 仍解析出相同 Peer ID。
+- **PC 验证：** `DF_RESCUE_DB_PATH` 路径统一实现及测试随 `18e9188` 提交，完整 CI Run `53155256710` 24/24 success；默认路径保持兼容，无效覆盖 fail closed。
+- **本轮边界：** WP2A 非签名范围已完成。Debug 固定签名、CI Secrets、证书指纹、API30/API35 APK 覆盖安装测试仍按用户明确指示暂缓；未改 Gradle signingConfig / 签名 workflow。没有现场数据库迁移、APK 安装或真机验收。
+- **WP2B：** 可信重新配对和旧 Outbox 收件人迁移仍未获单独审批，不实施。
+- **后续授权边界：** 本批已关闭 WP2A 当前批准的非签名范围；不自动把 WP3 日志上传 URL、WP4 HTTP 响应契约、WP5 Listener/Peer 诊断精度或 WP6 idle wake source 优化视为已获实施授权。需要另行确认后再进入这些修复批次。
+- **专题记录：** `docs/repair-reviews/WP2A-NON-SIGNING-CLOSEOUT-20270101.md`。

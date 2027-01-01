@@ -2,8 +2,8 @@
 
 **日期：** 2027-01-01  
 **实现分支：** `integration/device-finder-mainline`  
-**基线：** `18e918834d17246b05919deb1ca240cebc97a3e4`  
-**状态：** 非签名范围已实现；本次新增 Android 自动化验证待 CI 完成。
+**实现提交：** `c9a9d25712e56a8f8ddcdc84283f826131620c23`  
+**状态：** <badge>非签名范围自动化验证已通过</badge>；WP2A 整体仍因签名连续性暂缓而部分完成。
 
 ## 已完成
 
@@ -21,9 +21,10 @@
 ## 验收边界
 
 - 上一提交 `18e9188` 的 CI Run `53155256710` 已完成，24 个 Job 全部成功。
-- 本次 Android 进程重启身份测试由现有 `android-e4-process-isolation` Job 在 API 30 instrumentation 中执行；本次提交的 CI 必须完整结束且该测试必须被明确报告为通过，方可关闭这一新增自动化验证。
+- 本次 Android 进程重启身份测试由现有 `android-e4-process-isolation` Job 在 API 30 instrumentation 中执行，已通过。
+- 提交 `c9a9d25` 主 CI Run `53156436110`：24/24 Job success；E4 三 Guest 认证发现 Run `53156436035` success；E4 三角色 Observer 生命周期 Run `53156436095` success。三条工作流均对应同一提交 SHA。
 - 不引入轮询、后台扫描、额外定时器或新的唤醒源；新增逻辑仅在 Debug E4 测试服务和测试执行时运行。
 
 ## 结果判定
 
-本阶段可在本次 CI 全绿后标记为：**WP2A 非签名部分已完成（自动化验证通过）**。WP2A 整体仍因签名连续性暂缓而保持部分完成；WP2B 保持未授权。
+**结论：WP2A 非签名部分已完成（自动化验证通过）。** WP2A 整体仍因签名连续性暂缓而保持部分完成；WP2B 保持未授权。CI/AVD 结果不等于 PC 现场迁移、Android APK 跨构建覆盖升级或真机验收。
