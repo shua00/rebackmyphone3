@@ -13,6 +13,33 @@ from dataclasses import dataclass
 from lan_p2p_network_paths import IPv4InterfacePath, send_datagram_on_path
 
 
+def resolve_sqlite_database_path(script_file, env_var, default_filename):
+    """Resolve one durable SQLite path; reject ambiguous overrides and never fall back."""
+    configured = os.environ.get(env_var)
+    if configured is None:
+        candidate = os.path.join(
+            os.path.dirname(os.path.abspath(script_file)), default_filename)
+    else:
+        if not isinstance(configured, str) or not configured.strip():
+            raise ValueError("{} must be a non-empty absolute file path".format(env_var))
+        configured = os.path.expanduser(configured.strip())
+        if not os.path.isabs(configured):
+            raise ValueError("{} must be an absolute file path".format(env_var))
+        candidate = configured
+
+    resolved = os.path.realpath(os.path.abspath(candidate))
+    if os.path.isdir(resolved):
+        raise ValueError("SQLite database path points to a directory")
+    parent = os.path.dirname(resolved)
+    try:
+        os.makedirs(parent, exist_ok=True)
+    except OSError as exc:
+        raise RuntimeError("cannot prepare SQLite database directory") from exc
+    if not os.path.isdir(parent):
+        raise RuntimeError("SQLite database parent is not a directory")
+    return resolved
+
+
 _ACK_ENDPOINT_LOCK = threading.RLock()
 # Fixed-size lock striping serializes discovery dispatches for the same message
 # without retaining an unbounded per-message lock registry.

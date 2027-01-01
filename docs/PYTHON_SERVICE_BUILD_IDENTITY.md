@@ -163,3 +163,21 @@ Run #3561 / 49088120286，候选 HEAD d6da312fadd9bab9fa4c7d2179cf32de69b2ad22�
 Run #3560 的第一次尝试暴露了验收脚本的 TCP 检查误判：HTTP 请求刚结束时，TIME_WAIT 可能使 bind() 失败，即使 listener 已关闭。该次失败不是服务运行故障。脚本随后改为 TCP connect_ex 探测 listener、UDP 重新 bind 检查 socket 释放；Run #3561 最终通过。
 
 本批证明的是 GitHub Ubuntu runner 中临时目录的真实进程启动/Ready/退出，不等于 Windows PC、Termux 或 Armbian 现场部署验收。未安装候选包到任何现有服务目录，未迁移数据库，未触碰生产进程。候选未合入；生产 runtime 继续冻结，Stage 0 仍 IN_PROGRESS / NOT PASSED / NOT EXIT。
+
+
+## 9. RS 数据库路径覆盖与身份连续性（WP2A，2027-01-01）
+
+DF_RESCUE_DB_PATH 现由 rescue2.py 在初始化稳定 Peer ID 之前解析，且同一个解析结果同时供 PEER_NODE_ID 与全部 RS 持久化逻辑使用。
+
+- 未设置 DF_RESCUE_DB_PATH：继续使用 rescue2.py 所在目录的 chat_dedup.sqlite3，与旧版本默认位置一致。
+- 已设置：必须提供非空绝对文件路径；支持 ~ 展开，并规范化为真实绝对路径。
+- 自动创建缺失的父目录；路径指向目录、变量为空、路径为相对路径或父目录不可用时，初始化明确失败，不回退到旧数据库。
+- Peer ID、Peer/Path、去重记录、Outbox、ACK 与恢复状态必须继续使用同一个数据库文件。不同目录中的数据库保持独立；不按 IP 推断身份，不自动复制或合并数据库。
+
+### 9.1 迁移现有数据库
+
+迁移必须在 Rescue2 停止后执行。先备份旧数据库；若存在 SQLite -wal / -shm 文件，必须按 SQLite 安全备份流程处理，不能在服务运行时只复制主数据库文件。优先使用 SQLite Backup API；迁移后执行 PRAGMA integrity_check，并核对 lan_service_identity、Peer/Route、待发送 Outbox、收件人 ACK/分片 ACK 等状态。验证通过前保留原数据库和回滚路径。应用启动不会自动迁移、合并或清空旧库。
+
+### 9.2 本轮授权边界
+
+本轮仅实施 PC 数据库路径统一及自动化验证。Android Debug 固定签名暂不启用：不配置 CI Secrets、不生成或发布稳定签名密钥、不宣称不同 Debug APK 可覆盖升级。Release/Production 签名和 Production runtime 均不修改。WP2B 的可信重配对及旧 Outbox 收件人迁移仍需单独审批。
