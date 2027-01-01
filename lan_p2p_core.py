@@ -831,10 +831,23 @@ def _validate_peer_id_fields(packet):
             raise ValueError("invalid " + field)
 
 
+def is_valid_message_id(message_id):
+    """Message IDs are opaque UTF-8 identifiers, but must not carry log/control characters."""
+    if not isinstance(message_id, str) or not message_id:
+        return False
+    try:
+        message_id.encode("utf-8", errors="strict")
+    except UnicodeError:
+        return False
+    return not any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in message_id)
+
+
 def _require_packet_string(packet, field, allow_empty=False):
     value = packet.get(field)
     if not isinstance(value, str) or (not allow_empty and not value):
         raise ValueError("invalid or missing " + field)
+    if field == "message_id" and not is_valid_message_id(value):
+        raise ValueError("invalid message_id")
 
 
 def _require_packet_integer(packet, field, minimum=0, maximum=(1 << 63) - 1):
@@ -1054,7 +1067,7 @@ def chat_fragment_rejection_reason(packet):
     created = packet.get("created_at_ms", 0)
     encoded = packet.get("fragment_data")
     try:
-        valid_message_id = (isinstance(message_id, str) and bool(message_id)
+        valid_message_id = (is_valid_message_id(message_id)
                             and len(message_id.encode("utf-8", errors="strict")) <= 128)
     except UnicodeError:
         valid_message_id = False

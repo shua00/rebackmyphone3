@@ -64,6 +64,38 @@ public class FileLoggerTest {
         assertTrue(combined.endsWith("\n"));
     }
 
+    @Test public void allIsoControlCharactersAreEscapedForLogSinks() {
+        String raw = "tab" + '\t' + " nul" + ((char) 0) + " esc"
+                + ((char) 0x1b) + " del" + ((char) 0x7f) + " c1" + ((char) 0x85);
+        String safe = FileLogger.sanitizeLogField(raw);
+        assertEquals("tab\\u0009 nul\\u0000 esc\\u001b del\\u007f c1\\u0085", safe);
+        assertFalse(safe.contains("\t"));
+        assertFalse(safe.contains(String.valueOf((char) 0x1b)));
+        assertEquals("tag\\nmessage\\u0000\\n",
+                FileLogger.encodeLineRecord("tag\nmessage" + ((char) 0)));
+    }
+
+    @Test public void logSanitizesBeforeMemorySnapshotAndPersistentQueue() throws Exception {
+        String marker = "r6-log-sink-" + System.nanoTime();
+        FileLogger.log(context, "R6" + ((char) 0x1b) + "TAG",
+                marker + "-line1\nline2\tend" + ((char) 0));
+        String snapshot = FileLogger.getMemoryLogs();
+        assertTrue(snapshot.contains("R6\\u001bTAG"));
+        assertTrue(snapshot.contains(marker + "-line1\\nline2\\u0009end\\u0000"));
+        assertFalse(snapshot.contains(marker + "-line1\nline2\tend"));
+        File current = new File(logDir, "device_log.txt");
+        long deadline = System.currentTimeMillis() + 5000L;
+        String content = "";
+        while (System.currentTimeMillis() < deadline) {
+            if (current.exists()) {
+                content = new String(Files.readAllBytes(current.toPath()), StandardCharsets.UTF_8);
+                if (content.contains(marker)) break;
+            }
+            Thread.sleep(20L);
+        }
+        assertTrue(content.contains(marker + "-line1\\nline2\\u0009end\\u0000"));
+    }
+
     @Test public void batchUsesOneOpenAndOneFlushForMultipleRecordsAndPreservesOrder() throws Exception {
         long now = System.currentTimeMillis();
         List<String> lines = Arrays.asList("first", "second", "third");

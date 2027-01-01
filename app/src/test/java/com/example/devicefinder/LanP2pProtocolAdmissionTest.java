@@ -53,6 +53,50 @@ public class LanP2pProtocolAdmissionTest {
                 identity, "message-id") <= LanP2pProtocol.MAX_DATAGRAM_BYTES);
     }
 
+    @Test
+    public void messageIdsRejectC0AndC1ControlCharactersAcrossAllMessagePacketTypes() throws Exception {
+        String[] packetTypes = {
+                "chat.message", "chat.ack", "chat.fragment", "chat.fragment.ack"
+        };
+        String[] invalidIds = {
+                "bad" + ((char) 0) + "id",
+                "bad" + '\t' + "id",
+                "bad" + ((char) 0x1b) + "id",
+                "bad" + ((char) 0x7f) + "id",
+                "bad" + ((char) 0x85) + "id"
+        };
+        for (String type : packetTypes) {
+            for (String messageId : invalidIds) {
+                JSONObject packet = LanP2pProtocol.create(
+                        type, "sender-peer", "android", "android-main");
+                packet.put("target_peer_id", "target-peer");
+                packet.put("message_id", messageId);
+                if ("chat.message".equals(type)) {
+                    packet.put("body", "body");
+                } else if ("chat.ack".equals(type)) {
+                    packet.put("status", "stored");
+                } else if ("chat.fragment".equals(type)) {
+                    packet.put("fragment_data", "AA");
+                    packet.put("sha256", repeat('a', 64));
+                    packet.put("fragment_index", 0);
+                    packet.put("fragment_count", 1);
+                    packet.put("total_bytes", 1);
+                } else {
+                    packet.put("fragment_index", 0);
+                    packet.put("status", "received");
+                }
+                assertThrows(type + " must reject control characters in message_id",
+                        IllegalArgumentException.class,
+                        () -> LanP2pProtocol.encode(packet, "r6-message-id-test-secret"));
+            }
+        }
+        assertTrue(LanP2pProtocol.validateWorstCaseChatFragmentEnvelope(
+                "sender-peer", "message-id-你好") > 0);
+        assertThrows(IllegalArgumentException.class, () ->
+                LanP2pProtocol.validateWorstCaseChatFragmentEnvelope(
+                        "sender-peer", "bad" + ((char) 0x1b) + "id"));
+    }
+
     private static String repeat(char value, int count) {
         StringBuilder result = new StringBuilder(count);
         for (int i = 0; i < count; i++) result.append(value);

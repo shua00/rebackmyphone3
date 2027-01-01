@@ -409,13 +409,21 @@ public final class LanP2pProtocol {
         return peerId.getBytes(StandardCharsets.UTF_8).length <= MAX_PEER_ID_BYTES;
     }
 
+    private static boolean isValidMessageId(String messageId) {
+        if (messageId == null || messageId.isEmpty()
+                || !isValidUnicodeScalarString(messageId)) return false;
+        for (int i = 0; i < messageId.length(); i++) {
+            if (Character.isISOControl(messageId.charAt(i))) return false;
+        }
+        return true;
+    }
+
     /**
      * TS 2026-12-24 ZL03-A: cheap upper bound for the largest authenticated fragment envelope.
      * Counts canonical JSON UTF-8 bytes without splitting, hashing, Base64, JSON or HMAC work.
      */
     public static int validateWorstCaseChatFragmentEnvelope(String senderPeerId, String messageId) {
-        if (messageId == null || messageId.isEmpty()
-                || !isValidUnicodeScalarString(messageId)) {
+        if (!isValidMessageId(messageId)) {
             throw new IllegalArgumentException("Missing or invalid message ID");
         }
         if (!isValidPeerId(senderPeerId)) {
@@ -493,6 +501,9 @@ public final class LanP2pProtocol {
         if (!packet.has(field) || !(packet.get(field) instanceof String)
                 || (!allowEmpty && ((String) packet.get(field)).isEmpty())) {
             throw new IllegalArgumentException("Missing or invalid " + field);
+        }
+        if ("message_id".equals(field) && !isValidMessageId(packet.getString(field))) {
+            throw new IllegalArgumentException("Invalid message_id");
         }
     }
 

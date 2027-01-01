@@ -95,6 +95,8 @@ public class FileLogger {
      * coalesced on the existing single writer thread.
      */
     public static void log(Context context, String tag, String msg) {
+        final String safeTag = sanitizeLogField(tag);
+        final String safeMsg = sanitizeLogField(msg);
         final String line;
         final Context appCtx = context.getApplicationContext();
         boolean scheduleDrain = false;
@@ -104,7 +106,7 @@ public class FileLogger {
             synchronized (sdfTime) {
                 time = sdfTime.format(new Date());
             }
-            line = time + " | " + tag + " | " + msg;
+            line = time + " | " + safeTag + " | " + safeMsg;
 
             memoryLogs.add(line);
             if (memoryLogs.size() > MAX_MEMORY_LOGS) {
@@ -119,7 +121,7 @@ public class FileLogger {
             }
         }
 
-        Log.i("DF_" + tag, msg);
+        Log.i("DF_" + safeTag, safeMsg);
         if (scheduleDrain) {
             try {
                 fileExecutor.schedule(() -> drainPendingLogs(appCtx),
@@ -135,11 +137,38 @@ public class FileLogger {
 
     /** DEBUG: logcat only; intentionally excluded from file and cloud reporting. */
     public static void logD(String tag, String msg) {
-        Log.d("DF_" + tag, msg);
+        Log.d("DF_" + sanitizeLogField(tag), sanitizeLogField(msg));
+    }
+
+    /**
+     * Escape ISO control characters before data reaches memory, Logcat or persistent files.
+     * CR/LF retain their established short escapes; other C0/C1 controls use \\uXXXX.
+     */
+    static String sanitizeLogField(String value) {
+        if (value == null || value.isEmpty()) return value;
+        StringBuilder safe = new StringBuilder(value.length());
+        final char[] hex = "0123456789abcdef".toCharArray();
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\r') {
+                safe.append("\\r");
+            } else if (c == '\n') {
+                safe.append("\\n");
+            } else if (Character.isISOControl(c)) {
+                safe.append("\\u");
+                safe.append(hex[(c >>> 12) & 0x0f]);
+                safe.append(hex[(c >>> 8) & 0x0f]);
+                safe.append(hex[(c >>> 4) & 0x0f]);
+                safe.append(hex[c & 0x0f]);
+            } else {
+                safe.append(c);
+            }
+        }
+        return safe.toString();
     }
 
     static String encodeLineRecord(String line) {
-        String safe = line == null ? "" : line.replace("\r", "\\r").replace("\n", "\\n");
+        String safe = sanitizeLogField(line == null ? "" : line);
         return safe + "\n";
     }
 
