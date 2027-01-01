@@ -1867,3 +1867,19 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **剩余边界：** U27 只关闭未知 session 消息预占 ReplayGuard 容量这一 DoS 风险；active-session 消息仍先过 ReplayGuard，不能宣称所有 pairing control-plane 认证顺序问题均已解决。此前独立 E4 Gate 2 file-transfer run 的失败仍是独立未结项；双 AVD direct UDP topology smoke 不等于 E4 生产文件传输 Gate 2 关闭。无 CPU/wakeup/battery 实测，不作 near-zero-energy 声明；无 OEM/真机验收结论。
 - **Production 隔离：** 本批 U02/U37、U09、U27 runtime/test 变更仅在 Integration；Production 分支 runtime、tests、workflow、build/schema 未同步或修改，未合并 PR、未部署、未安装 APK、未重启服务或操作设备。
 - **后续：** 保留 E4 Gate 2 独立问题边界；后续回到真实设备问题台账/审计问题复核时，逐项绑定当前 Integration SHA 与对应证据，不以 CI/AVD 代替现场验收。
+
+
+
+### §1365 E4 Peer 观察序号竞争修复与 Gate 1+2 关闭（2027-01-01）
+
+- **Integration 基线与提交：** `integration/device-finder-mainline`；实现提交 `2731ab7a8148a6210105d1ac0035b17131417557`。本节仅登记 Integration 实施与验证，不代表 Production 同步或发布。
+- **缺陷机制：** `LanChatStore.upsertPeer()` 原先只要数据库的 `previousObservationSequence > challengeBaselineSequence` 就拒绝 ACK 写入，没有区分观察是否仍指向相同 Peer/IP/port/network_scope。挑战发出后，同一 Peer 的正常 HELLO 可先推进观察序号；随后到达、且自身序号更新的 nonce-bound ACK 因该条件被误拒绝，产生 `peer_store/write_failed`，阻止有效路由完成持久化/Registry admission。
+- **最小修复：** upsert 查询当前 endpoint_ip、endpoint_port、network_scope；只有同 Peer 的当前观察仍指向完全相同端点和网络范围时，允许较新的有效 ACK 越过挑战基线竞争；仍要求 ACK observation sequence 严格大于数据库当前值。若 IP、port 或 network_scope 已变化，旧挑战 ACK 仍被拒绝。未放宽身份、nonce、Ingress Path/Generation 或 Registry Admission 校验。
+- **确定性回归测试：** `LanChatStoreCachedRouteTest` 新增 2 项：① challenge baseline=100 后，同一路由 HELLO seq=101、ACK seq=102 可成功持久化并完成 Registry admission；②观察已迁移到另一 IP 后，旧 IP 的 ACK 被拒绝且不能成为可用路由。两项均在最终 Robolectric 单元测试报告中通过。
+- **实现成本：** 相对父提交 `77ea2c3b`，2 个文件：`LanChatStore.java` +13/-2；`LanChatStoreCachedRouteTest.java` +48/-0；合计 +61/-2（净 +59）。没有新增后台轮询、周期定时器、扫描、Listener、Socket 或常驻网络资源。
+- **Build APK CI：** Run #5010 / ID `53075956915`（[GitHub Actions](https://github.com/shua00/rebackmyphone3/actions/runs/53075956915)）24/24 jobs success、0 failures；Android unit tests 768 tests、0 failures、0 errors、0 skipped；Debug APK 与 Slim Release APK 构建、标签和上传均成功。新加的两个 `LanChatStoreCachedRouteTest` 用例均通过。
+- **E4 Gate 1+2：** Run #270 / ID `53075956896`（[GitHub Actions](https://github.com/shua00/rebackmyphone3/actions/runs/53075956896)）1/1 job success。G0 direct UDP、G1 production long-message delivery/durable ACK、N1 Wi-Fi loss/recovery、N2 NetworkCallback burst、G2 production file transfer 全部 passed。
+- **Gate 2 证据：** 两台独立 API30 AVD；独立发现与认证配对；64 MiB / 256 chunks；接收端在收到部分 chunks 后重启，恢复并完成全部传输；最终 SHA-256 verified；Sender 队列清空、服务停止和资源释放；Transfer OFF 后 Chat 再次成功收发。G2 E2E phase 约 39.166 秒。诊断 artifact `18375708771`（`e4-dual-avd-production-transport-diagnostics`）。
+- **关闭边界：** E4 Gate 2 现在在当前 Integration SHA 上达到双 AVD API30 自动化验收关闭；不等于 OEM/真实设备、热点/STA+AP/VPN/漫游或 Release 现场验收。此前失败日志包含 peer_store write_failed；本批精确覆盖同路由观察序号竞争，但不声称排除了所有可能的测试进程身份/环境因素。无 CPU/wakeup/battery 实测，不作 near-zero-energy 声明。
+- **Production 隔离：** Production branch 仍为 `fd4947c0aa58127ff1e4ce8cd8bd55b33cd6438b`；runtime/tests/workflow/build/schema 未同步或修改；无 PR merge、部署、APK 安装、服务重启或真机操作。
+- **后续：** 归档后可回到 U01–U39/真实设备问题台账，优先核查剩余真实设备和网络切换场景；不要把本次 AVD 通过扩大解释为 OEM 全场景通过。
