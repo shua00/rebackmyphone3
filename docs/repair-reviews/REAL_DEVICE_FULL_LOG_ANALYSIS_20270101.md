@@ -248,10 +248,10 @@ These additions refine F-IDENTITY-01 and F-RESOURCE-01. They do not change the r
 
 Two retained GitHub Actions artifacts were downloaded and their diagnostic Debug APK certificates were inspected with `keytool -printcert`:
 
-| Build | Commit | Workflow run | Artifact | Debug APK certificate SHA-256 |
+| Build | Commit | Workflow run | Artifact | Diagnostic APK SHA-256 | Debug APK certificate SHA-256 |
 |---|---|---:|---:|---|
-| Build APK #4552 (2026-12-24) | `a5dda4174f0ca779728ca1deaf7e092f70313d0a` | `51685111361` | `17809240947` | `F8:C8:47:FE:01:EC:20:57:BF:4E:31:D8:F3:F5:E0:5C:06:22:6C:E4:92:29:4B:0F:8D:B8:B1:B2:94:C1:E3:F8` |
-| Build APK #4953 (2026-12-29; V2520) | `547cf256ac9ab8ddbf17491dd89a77dc1eac8fe8` | `52418447889` | `18100689451` | `24:26:8F:08:7B:03:EF:E1:21:E3:C8:20:3A:CD:5B:47:FF:FE:16:3B:6D:54:39:60:02:56:64:C4:D6:E0:54:E9` |
+| Build APK #4552 (2026-12-24) | `a5dda4174f0ca779728ca1deaf7e092f70313d0a` | `51685111361` | `17809240947` | `13265a7ef5292c1a5f31c2c915e28e78bee9deee07c9daf9cf1948ce8b76a5ed` | `F8:C8:47:FE:01:EC:20:57:BF:4E:31:D8:F3:F5:E0:5C:06:22:6C:E4:92:29:4B:0F:8D:B8:B1:B2:94:C1:E3:F8` |
+| Build APK #4953 (2026-12-29; V2520) | `547cf256ac9ab8ddbf17491dd89a77dc1eac8fe8` | `52418447889` | `18100689451` | `b0ad723300d5b93550218cbdea2512fa86b0880c696a5315daa331e74821975c` | `24:26:8F:08:7B:03:EF:E1:21:E3:C8:20:3A:CD:5B:47:FF:FE:16:3B:6D:54:39:60:02:56:64:C4:D6:E0:54:E9` |
 
 The certificate fingerprints are different. Both certificates identify as `CN=Android Debug`; their validity start times align with their respective build runs. This is direct artifact evidence that the Debug signing identity was not stable across these two CI builds.
 
@@ -286,3 +286,6 @@ The Redmi 4X is API25 and retained `Redmi_4X_17cc` in its archive; this is consi
 - This is a build-pipeline / identity-continuity finding, not a reason to weaken Peer ID authentication or automatically rebind old messages to a different identity.
 - A stable diagnostic signing key or an explicit identity migration contract may be considered only after the full field-log analysis is complete and the user authorizes implementation.
 - No workflow, signing configuration, keystore, source code or APK was modified in this investigation.
+
+
+**Build configuration file hashes:** `.github/workflows/build.yml` Blob `91f466df4c5ee6f779cf342584222379ef200309`; `app/build.gradle` Blob `9647a6812c03707626669cc463cea15ab35eae0f`. The workflow and Gradle file were read from the same Integration source baseline used in this analysis.

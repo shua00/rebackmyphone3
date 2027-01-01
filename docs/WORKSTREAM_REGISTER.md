@@ -1979,3 +1979,10 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **当前判断：** CI Debug 签名密钥跨构建变化，是 ZTE API30 / Note8 API35 Peer ID 漂移的高置信度解释；但每个历史 ID 与具体 APK run 的一一映射仍待证。Redmi 4X API25 身份稳定与 Android pre-26 ID 语义相容。
 - **影响：** 新签名 APK 通常不能原地覆盖旧签名 APK；卸载重装后偏好文件丢失，新 ANDROID_ID 生成新 Peer ID；旧 Peer/Outbox target 不自动迁移。
 - **禁止事项：** 仅登记根因证据，不修改签名配置、keystore、build workflow、Android 代码或 Outbox 身份校验；待全量分析完成并获明确授权后再讨论修复。
+
+
+### 1372 补充：签名证书可复核哈希
+
+- Build #4552 diagnostic APK SHA-256：`13265a7ef5292c1a5f31c2c915e28e78bee9deee07c9daf9cf1948ce8b76a5ed`；证书 SHA-256：`F8:C8:47:FE:...`。
+- Build #4953 diagnostic APK SHA-256：`b0ad723300d5b93550218cbdea2512fa86b0880c696a5315daa331e74821975c`；证书 SHA-256：`24:26:8F:08:...`。
+- 签名配置源码 Blob：`.github/workflows/build.yml` = `91f466df4c5ee6f779cf342584222379ef200309`；`app/build.gradle` = `9647a6812c03707626669cc463cea15ab35eae0f`。
