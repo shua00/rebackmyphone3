@@ -332,3 +332,14 @@ The persistent 60-second Fused subscription is an additional periodic location-r
 - Sparse battery temperature samples: ZTE 36.0°C while charging at start and 33.2°C after unplugged; Note 8 32.0°C at start and 27.2°C later. These are only two samples per device, not continuous thermal monitoring.
 - The earlier ZTE #4029 “system security service high power use” observation is not repeated in the current 1/1 ZTE log. Keep it as a historical prior-round observation, not a confirmed recurrence in this round.
 - Battery percentages and these sparse temperatures do not establish App-attributable drain. The periodic wake-source counts remain a resource-cost candidate requiring controlled comparison.
+
+
+### C5. Historical build-source cross-check
+
+The two APKs are from the same Integration commit lineage: Build #4552 commit `a5dda4174f0ca779728ca1deaf7e092f70313d0a` is an ancestor of Build #4953 commit `547cf256ac9ab8ddbf17491dd89a77dc1eac8fe8` (comparison reports 686 commits ahead from #4552 to #4953).
+
+At both build commits:
+- Build #4552 `.github/workflows/build.yml` Blob `a10a5ec345236dca39f13d004e305897f9906738` invokes `assembleDebug`; `app/build.gradle` Blob `aa609d080b1fc09fc025d0f7c38af4a57369258b` has no explicit signing configuration.
+- Build #4953 `.github/workflows/build.yml` Blob `91f466df4c5ee6f779cf342584222379ef200309` invokes `assembleDebug`; `app/build.gradle` Blob `24f4bb19e4ad49683ee55569d3a579f316862843` has no explicit signing configuration.
+
+Thus the different Debug certificates are not explained by a deliberate signing-config change between these two commits. Both build paths rely on the default Debug signing setup, while the resulting certificates differ. This further supports an unstable CI Debug keystore as the cause.

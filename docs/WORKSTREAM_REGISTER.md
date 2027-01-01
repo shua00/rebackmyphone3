@@ -2010,3 +2010,11 @@ This is a test-only Integration closeout; it does not change production runtime 
 - 稀疏温度样本：ZTE 充电时 36.0°C、拔电后 33.2°C；Note 8 起始 32.0°C、后续 27.2°C。每台仅两个样本，不是连续温度监测。
 - 旧 ZTE #4029 的 “system security service high power use” 本轮没有复现；保留为历史轮次现象，不记作本轮已复现问题。
 - 电量/温度样本不能归因 App 耗电；周期唤醒成本仍需受控测量。
+
+
+### 1372 补充：历史构建源码交叉验证
+
+- Build #4552 commit `a5dda417` 是 Build #4953 commit `547cf256` 的祖先（compare ahead_by=686）。
+- #4552 时的 `.github/workflows/build.yml` Blob `a10a5ec345236dca39f13d004e305897f9906738` 使用 `assembleDebug`；`app/build.gradle` Blob `aa609d080b1fc09fc025d0f7c38af4a57369258b` 无显式 signing config。
+- #4953 时的 `.github/workflows/build.yml` Blob `91f466df4c5ee6f779cf342584222379ef200309` 使用 `assembleDebug`；`app/build.gradle` Blob `24f4bb19e4ad49683ee55569d3a579f316862843` 无显式 signing config。
+- 两次同一 Integration lineage 的构建均依赖默认 Debug signing，但实际 APK 证书不同；进一步支持 CI Debug keystore 不稳定，而非源码中主动切换 signing config。
