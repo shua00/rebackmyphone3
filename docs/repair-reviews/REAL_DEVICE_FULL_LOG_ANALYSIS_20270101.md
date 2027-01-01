@@ -343,3 +343,8 @@ At both build commits:
 - Build #4953 `.github/workflows/build.yml` Blob `91f466df4c5ee6f779cf342584222379ef200309` invokes `assembleDebug`; `app/build.gradle` Blob `24f4bb19e4ad49683ee55569d3a579f316862843` has no explicit signing configuration.
 
 Thus the different Debug certificates are not explained by a deliberate signing-config change between these two commits. Both build paths rely on the default Debug signing setup, while the resulting certificates differ. This further supports an unstable CI Debug keystore as the cause.
+
+
+### C6. Same Android package identity across the compared builds
+
+At both Build #4552 and #4953 commits, `app/build.gradle` declares the same `applicationId "com.example.devicefinder"`, `versionCode 1`, and `versionName "1.0"`; no `applicationIdSuffix` is present. Thus these diagnostic Debug APKs target the same Android package, not parallel installable packages. Because their signing certificates differ, Android cannot accept the new APK as a normal in-place update; the usual installation path requires uninstalling the previous package first, which removes `saved_device_id` SharedPreferences. On the next launch, the new signing-key-scoped `ANDROID_ID` produces a new Peer ID.

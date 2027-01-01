@@ -2018,3 +2018,8 @@ This is a test-only Integration closeout; it does not change production runtime 
 - #4552 时的 `.github/workflows/build.yml` Blob `a10a5ec345236dca39f13d004e305897f9906738` 使用 `assembleDebug`；`app/build.gradle` Blob `aa609d080b1fc09fc025d0f7c38af4a57369258b` 无显式 signing config。
 - #4953 时的 `.github/workflows/build.yml` Blob `91f466df4c5ee6f779cf342584222379ef200309` 使用 `assembleDebug`；`app/build.gradle` Blob `24f4bb19e4ad49683ee55569d3a579f316862843` 无显式 signing config。
 - 两次同一 Integration lineage 的构建均依赖默认 Debug signing，但实际 APK 证书不同；进一步支持 CI Debug keystore 不稳定，而非源码中主动切换 signing config。
+
+
+### 1372 补充：包名一致性
+
+- Build #4552 与 #4953 的 `app/build.gradle` 均为 `applicationId=com.example.devicefinder`、`versionCode=1`、`versionName=1.0`，没有 diagnostic 专用 applicationIdSuffix。它们是同一 Android package 的不同 Debug 签名 APK；签名不同时不能原地升级，通常需要卸载旧包，SharedPreferences 中的 `saved_device_id` 随之清除。
