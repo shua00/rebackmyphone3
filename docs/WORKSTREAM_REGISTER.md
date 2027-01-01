@@ -1994,3 +1994,11 @@ This is a test-only Integration closeout; it does not change production runtime 
 - 三台 Android 日志均无明确 hotspot/SoftAP、STA+AP 或 VPN 状态标记；不同 Wi-Fi 子网不能仅凭 IP 推断为热点或路由器。PC v2rayN 是 PC 侧背景，不代表 Android VPN 场景已测。
 - Note 8 定位：API35、coarse、GPS enabled、FUSED provider present、NETWORK provider disabled；当前 fresh-location 等待约 3 秒。3 秒超时 + Provider/ROM/后台节流是待验证根因，不能仅凭 provider present 宣称可取得 fix。
 - 本轮网络覆盖范围和定位结论已写入主报告 Addendum D；全量分析继续保持只读。
+
+
+## 1374. PC Path 失败计数与跨端关联可观测性缺口
+
+- PC 日志汇总计数 `udp_packet_info_unavailable=0`、`udp_path_metadata_unavailable=0`，但同一日志有 27 次实际 `PathMetadataUnavailable` HELLO ACK 发送异常。不能把两个零计数当作 Path 元数据正常；最终 Path 解析/发送门的异常没有被当前计数覆盖，或异常分支未更新计数。
+- PC 接收/ACK 失败日志未记录 challenge nonce；Android 日志未记录响应 PC 的 `runtime_instance_id`、PID、可执行文件路径。无法把 Route verified 事件逐条归属到某个 PC 进程。
+- 后续可观测性要求（未实施）：双端记录 packet type、challenge nonce、源/目的 endpoint、本地 Path fingerprint、ifIndex、runtime_instance_id、PID、Peer ID；分别标记 Packet Info 缺失、Path 枚举空、ifIndex 未映射、destination mismatch、send syscall failure。
+- 仍处于只读分析阶段，不修改日志代码。

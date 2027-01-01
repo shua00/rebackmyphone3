@@ -315,3 +315,12 @@ The repeated `NETWORK status update` lines are not all network switches; Path Ge
 ### D3. Resource review refinement
 
 The persistent 60-second Fused subscription is an additional periodic location-request cost candidate. This does not prove a 60-second GPS radio wake: Android providers control actual delivery and may batch/throttle. Resource review must distinguish API request cadence, callback cadence, radio activity and CPU wakeups; no battery-cost attribution is available in this log set.
+
+
+## Addendum E — PC Path failure counters and cross-end correlation observability
+
+- The PC summary counters report `udp_packet_info_unavailable=0` and `udp_path_metadata_unavailable=0`, while the same log contains 27 actual `PathMetadataUnavailable` exceptions when sending HELLO ACKs.
+- This means the current counters do not expose the failure observed at the final Path resolution/send gate, or the counter update is skipped on that branch. Do not treat zero counter values as evidence that ingress Path metadata was healthy.
+- The PC log also does not emit the peer's challenge nonce on `peer_hello_received` / ACK failure, and Android logs do not include the responding PC `runtime_instance_id`, PID or executable path. This prevents exact matching of Android Route verified events to a PC process.
+- Recommended future observability requirements (not implemented): log packet type + challenge nonce + source/destination endpoint + local Path fingerprint + ifIndex + runtime_instance_id + process PID + Peer ID on both receive and ACK result; distinguish Packet Info missing, Path enumeration empty, ifIndex unmapped, destination mismatch, and send syscall failure.
+- No code or logging changes were made in this analysis.
