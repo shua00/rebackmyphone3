@@ -2048,12 +2048,12 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertIn('state = c.getString(0);', method)
         self.assertIn('if (discoveryOpen || total == 0) return false;', method)
 
-    def test_record_peer_fails_closed_when_database_cannot_be_opened(self):
-        from lan_p2p_core import record_peer as _record_peer
+    def test_record_peer_propagates_storage_error_when_database_cannot_be_opened(self):
         directory_path = os.path.join(self.temp_dir.name, "not-a-database-file")
         os.mkdir(directory_path)
-        self.assertFalse(record_peer(directory_path, "server2", "android-a",
-                                     "android", "android-main", "192.168.1.10", 8888, "suspect"))
+        with self.assertRaises(LanP2PStorageError):
+            record_peer(directory_path, "server2", "android-a",
+                        "android", "android-main", "192.168.1.10", 8888, "suspect")
 
 
     def test_historical_peer_snapshot_includes_expired_offline_members(self):

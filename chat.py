@@ -63,7 +63,7 @@ _V2_RECOVERY_FAILURE_BACKOFF_SECONDS = 1.0
 
 
 RESCUE_SECRET = "your_private_secret_key"  # ⚠️ 必须与手机端一致
-from lan_p2p_core import LanP2PStorageError, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, max_peer_id_budget_probe, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, list_known_peers, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, is_outgoing_discovery_pending, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, load_active_pending_targets, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, next_outgoing_retry_at_ms, list_due_outgoing_peers, packet_service_identity_matches
+from lan_p2p_core import shutdown_deadline, remaining_shutdown_time, LanP2PStorageError, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, max_peer_id_budget_probe, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, list_known_peers, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, is_outgoing_discovery_pending, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, load_active_pending_targets, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, next_outgoing_retry_at_ms, list_due_outgoing_peers, packet_service_identity_matches
 PEER_NODE_ID = load_stable_peer_id(os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_history.sqlite3"), "chat.py")
 SERVER2_URL = "http://127.0.0.1:8080"      # server2.py 的地址
 # ==========================================
@@ -874,13 +874,14 @@ def udp_listener():
 
 
 def shutdown_chat_service(http_server=None, timeout=5.0):
-    """Stop admission first, then drain UDP dispatch/recovery before releasing sockets."""
+    """Stop admission and spend one total deadline across blocking shutdown waits."""
     global UDP_LISTENER_SOCKET, UDP_LISTENER_THREAD
+    deadline = shutdown_deadline(timeout, default_seconds=5.0)
     SERVICE_STOP_EVENT.set()
-    worker_stopped = stop_v2_recovery_retry_worker(timeout=timeout)
-    # Stop admission and drain accepted packets while the listener socket remains
-    # open; only then wake the blocking receive and let its finally close the socket.
-    dispatcher_stopped = _V2_PACKET_DISPATCHER.close(timeout_seconds=timeout)
+    worker_stopped = stop_v2_recovery_retry_worker(
+        timeout=remaining_shutdown_time(deadline))
+    dispatcher_stopped = _V2_PACKET_DISPATCHER.close(
+        timeout_seconds=remaining_shutdown_time(deadline))
     udp_sock = UDP_LISTENER_SOCKET
     if udp_sock is not None:
         try:
@@ -893,7 +894,7 @@ def shutdown_chat_service(http_server=None, timeout=5.0):
             pass
     listener = UDP_LISTENER_THREAD
     if listener is not None and listener is not threading.current_thread():
-        listener.join(max(0.0, float(timeout)))
+        listener.join(remaining_shutdown_time(deadline))
     if http_server is not None:
         try:
             http_server.server_close()
@@ -901,7 +902,6 @@ def shutdown_chat_service(http_server=None, timeout=5.0):
             pass
     return bool(worker_stopped and dispatcher_stopped
                 and (listener is None or not listener.is_alive()))
-
 
 class RequestHandler(BaseHTTPRequestHandler):
     def do_GET(self):

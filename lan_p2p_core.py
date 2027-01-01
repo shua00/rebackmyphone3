@@ -27,6 +27,8 @@ OUTBOX_RETRY_RECOVERY_COOLDOWN_MS = 60_000
 _PEER_ROUTE_SCHEMA_VERSION = 2
 _PEER_ROUTE_SCHEMA_LOCK = threading.RLock()
 _PEER_ROUTE_SCHEMA_READY = set()
+_OUTBOX_SCHEMA_INIT_LOCK = threading.RLock()
+_OUTBOX_SCHEMA_READY = {}
 
 
 def _read_system_boot_id():
@@ -45,6 +47,17 @@ def _read_system_boot_id():
             return "boot-time:" + str(boot_time)
         except Exception:
             return ""
+
+def shutdown_deadline(timeout_seconds, default_seconds=5.0):
+    try:
+        timeout = float(timeout_seconds)
+    except (TypeError, ValueError, OverflowError):
+        timeout = float(default_seconds)
+    return time.monotonic() + max(0.0, timeout)
+
+
+def remaining_shutdown_time(deadline):
+    return max(0.0, float(deadline) - time.monotonic())
 
 
 class LanP2PStorageError(RuntimeError):
@@ -660,11 +673,14 @@ def record_peer(db_path, receiver_scope, peer_id, peer_type, service_id,
     if not peer_id or not receiver_scope:
         return False
     try:
+        observation_sequence = int(observation_sequence or time.monotonic_ns())
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if observation_sequence < 0:
+        return False
+    try:
         _ensure_peer_route_schema(db_path)
         now = time.time()
-        observation_sequence = int(observation_sequence or time.monotonic_ns())
-        if observation_sequence < 0:
-            return False
         conn = sqlite3.connect(db_path, timeout=10)
         try:
             conn.execute("PRAGMA busy_timeout=10000")
@@ -738,8 +754,10 @@ def record_peer(db_path, receiver_scope, peer_id, peer_type, service_id,
             return True
         finally:
             _safe_close(conn)
-    except Exception:
-        return False
+    except LanP2PStorageError:
+        raise
+    except Exception as exc:
+        raise LanP2PStorageError("failed to record LAN peer observation") from exc
 
 
 def load_stable_peer_id(db_path, service_name):
@@ -1181,7 +1199,7 @@ def persist_outgoing_message(db_path, sender_scope, sender_peer_id, message_id,
         _safe_close(conn)
 
 
-def ensure_outbox_retry_schema(db_path):
+def _initialize_outbox_retry_schema(db_path):
     """Create/migrate the durable per-target retry ledger before recovery workers start."""
     conn = None
     try:
@@ -1256,6 +1274,39 @@ def ensure_outbox_retry_schema(db_path):
     finally:
         if conn is not None:
             _safe_close(conn)
+
+
+def ensure_outbox_retry_schema(db_path):
+    """Initialize retry schema once per database file identity."""
+    try:
+        raw_path = os.fspath(db_path)
+    except TypeError:
+        raw_path = str(db_path)
+    if not isinstance(raw_path, str):
+        raw_path = os.fsdecode(raw_path)
+    if raw_path == ":memory:" or raw_path.startswith("file:"):
+        return _initialize_outbox_retry_schema(db_path)
+    route_schema_key = os.path.abspath(raw_path)
+    canonical_path = os.path.realpath(route_schema_key)
+    with _OUTBOX_SCHEMA_INIT_LOCK:
+        try:
+            stat = os.stat(canonical_path)
+            identity = (stat.st_dev, stat.st_ino)
+        except OSError:
+            identity = None
+        previous_identity = _OUTBOX_SCHEMA_READY.get(route_schema_key)
+        if identity is not None and previous_identity == identity:
+            return True
+        if previous_identity is not None and previous_identity != identity:
+            with _PEER_ROUTE_SCHEMA_LOCK:
+                _PEER_ROUTE_SCHEMA_READY.discard(route_schema_key)
+        result = _initialize_outbox_retry_schema(db_path)
+        try:
+            stat = os.stat(canonical_path)
+            _OUTBOX_SCHEMA_READY[route_schema_key] = (stat.st_dev, stat.st_ino)
+        except OSError:
+            _OUTBOX_SCHEMA_READY.pop(route_schema_key, None)
+        return result
 
 
 def prepare_outgoing_peer_recovery(db_path, sender_scope, peer_id, now_ms=None):

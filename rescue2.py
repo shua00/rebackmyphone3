@@ -132,7 +132,7 @@ RESCUE_SECRET = "your_private_secret_key"
 from lan_p2p_network_paths import (enumerate_ipv4_paths, directed_broadcast_addresses,
                                     enable_packet_info, recv_datagram_with_path,
                                     send_datagram_on_path)
-from lan_p2p_core import LanP2PStorageError, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, max_peer_id_budget_probe, is_outgoing_discovery_pending, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, list_known_peers, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, load_active_pending_targets, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, next_outgoing_retry_at_ms, list_due_outgoing_peers, packet_service_identity_matches, chat_fragment_rejection_reason
+from lan_p2p_core import shutdown_deadline, remaining_shutdown_time, LanP2PStorageError, assemble_chat_fragments, store_incoming_chat_fragment, load_incoming_chat_fragments, record_outgoing_fragment_ack, load_outgoing_fragment_targets_for_peer, send_outgoing_fragment_window, build_authenticated_chat_fragment_packets, send_discovery_fragment_window, build_chat_discovery_destinations, max_peer_id_budget_probe, is_outgoing_discovery_pending, load_stable_peer_id, record_peer, decode_packet, encode_packet, persist_outgoing_message, acknowledge_outgoing_message, load_pending_outgoing_for_peer, mark_outgoing_attempt, send_outgoing_packet, BoundedPacketDispatcher, list_known_peers, peer_endpoint_matches, outgoing_ack_endpoint_matches, list_known_peer_snapshot, send_startup_peer_beacon, complete_peer_challenge, send_directed_peer_challenge, validate_incoming_message_claim, send_outbox_to_active_peers, send_broadcast_packet_with_retries, send_discovery_broadcast_with_retries, load_active_pending_targets, begin_outgoing_discovery_window, ensure_outbox_retry_schema, prepare_outgoing_peer_recovery, next_peer_recovery_eligible_at_ms, next_outgoing_retry_at_ms, list_due_outgoing_peers, packet_service_identity_matches, chat_fragment_rejection_reason
 PEER_NODE_ID = load_stable_peer_id(os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_dedup.sqlite3"), "rescue2")
 DEFAULT_SERVER_URL = "http://dingwei.bai001.de5.net/api/report"
 DEFAULT_CONFIG_URL = "https://your-config-url.com/config.txt"
@@ -1489,14 +1489,15 @@ def udp_listener():
 
 
 def shutdown_rescue2_service(timeout=8.0):
-    """Drain HTTP and LAN work before releasing listener sockets and process resources."""
+    """Drain HTTP and LAN work using one total monotonic shutdown deadline."""
     global UDP_LISTENER_SOCKET, LOG_HTTP_SERVER, RECEIVER_OK, UDP_OK
+    deadline = shutdown_deadline(timeout, default_seconds=8.0)
     SERVICE_STOP_EVENT.set()
     http_server = LOG_HTTP_SERVER
-    worker_stopped = stop_v2_recovery_retry_worker(timeout=timeout)
-    # Drain accepted UDP work before waking the blocking listener; this keeps
-    # the socket available for final ACKs and avoids periodic readiness polling.
-    dispatcher_stopped = _V2_PACKET_DISPATCHER.close(timeout_seconds=timeout)
+    worker_stopped = stop_v2_recovery_retry_worker(
+        timeout=remaining_shutdown_time(deadline))
+    dispatcher_stopped = _V2_PACKET_DISPATCHER.close(
+        timeout_seconds=remaining_shutdown_time(deadline))
     udp_sock = UDP_LISTENER_SOCKET
     if udp_sock is not None:
         try:
@@ -1514,10 +1515,10 @@ def shutdown_rescue2_service(timeout=8.0):
             pass
     udp_thread = UDP_LISTENER_THREAD
     if udp_thread is not None and udp_thread is not threading.current_thread():
-        udp_thread.join(max(0.0, float(timeout)))
+        udp_thread.join(remaining_shutdown_time(deadline))
     receiver_thread = LOG_RECEIVER_THREAD
     if receiver_thread is not None and receiver_thread is not threading.current_thread():
-        receiver_thread.join(max(0.0, float(timeout)))
+        receiver_thread.join(remaining_shutdown_time(deadline))
     if http_server is not None:
         try:
             http_server.server_close()
@@ -1541,7 +1542,6 @@ def shutdown_rescue2_service(timeout=8.0):
     return bool(worker_stopped and dispatcher_stopped
                 and (udp_thread is None or not udp_thread.is_alive())
                 and (receiver_thread is None or not receiver_thread.is_alive()))
-
 # ===== ARP 查询 / 局域网扫描 =====
 def _try_ip_neigh(prefix):
     ips = set()
