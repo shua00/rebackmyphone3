@@ -32,11 +32,11 @@ class BoundedLogUploadDecodeTests(unittest.TestCase):
         self.decode = _load_decoder()
 
     def test_plain_text_log_is_preserved(self):
-        payload = b"device log\\nsecond line\\n"
+        payload = b"device log\nsecond line\n"
         self.assertEqual(self.decode(payload), payload)
 
     def test_valid_gzip_log_is_decoded(self):
-        payload = b"device log\\n" * 100
+        payload = b"device log\n" * 100
         self.assertEqual(self.decode(gzip.compress(payload)), payload)
 
     def test_plain_body_over_limit_is_rejected(self):

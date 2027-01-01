@@ -185,7 +185,7 @@ HTTP_MAX_LOG_UPLOAD_BYTES = 32 * 1024 * 1024
 def _decode_uploaded_log_body(body, max_output_bytes=HTTP_MAX_LOG_UPLOAD_BYTES):
     """Decode a legacy plain/gzip log body with a strict output-size bound."""
     body = bytes(body)
-    if not body.startswith(b"\\x1f\\x8b"):
+    if not body.startswith(b"\x1f\x8b"):
         if len(body) > max_output_bytes:
             raise OverflowError("log upload exceeds output limit")
         return body
@@ -1899,7 +1899,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             CHAT_MESSAGES.append({"time": ts, "sender": display_sender, "content": body})
             if len(CHAT_MESSAGES) > 100: CHAT_MESSAGES.pop(0)
         with print_lock:
-            print(f"\\n🗣️ [对讲机] {display_sender} (来自IP: {addr[0]}) 说: {body}")
+            print(f"\n🗣️ [对讲机] {display_sender} (来自IP: {addr[0]}) 说: {body}")
         return
     if packet_type != "chat.message":
         return
@@ -1939,7 +1939,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
         CHAT_MESSAGES.append({"time": ts, "sender": display_sender, "content": body})
         if len(CHAT_MESSAGES) > 100: CHAT_MESSAGES.pop(0)
     with print_lock:
-        print(f"\\n🗣️ [对讲机] {display_sender} (来自IP: {addr[0]}) 说: {body}")
+        print(f"\n🗣️ [对讲机] {display_sender} (来自IP: {addr[0]}) 说: {body}")
 
 
 def send_udp_chat_from_listener(command_str, target_ip):
@@ -2943,10 +2943,10 @@ def handle_client(client_conn, client_addr):
                 try:
                     log_data = _decode_uploaded_log_body(body_part)
                 except OverflowError:
-                    client_conn.sendall(b"HTTP/1.1 413 Payload Too Large\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n")
+                    client_conn.sendall(b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                     return
                 except (gzip.BadGzipFile, EOFError, OSError, zlib.error):
-                    client_conn.sendall(b"HTTP/1.1 400 Bad Request\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n")
+                    client_conn.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                     return
                 ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
                 safe_id = "".join(c for c in device_id if c.isalnum() or c in "_-")
@@ -4577,7 +4577,7 @@ function showCloudLogs(devId) {
     fetch('/api/cloud_logs?device_id=' + encodeURIComponent(devId))
     .then(function(res) { return res.json(); })
     .then(function(info) {
-        var logs = (info && info.cloud_logs) ? info.cloud_logs : "该设备尚未上传日志。\\n请先在【高级设置】中开启「云端日志」，并在手机端等待下一次上报。";
+        var logs = (info && info.cloud_logs) ? info.cloud_logs : "该设备尚未上传日志。\n请先在【高级设置】中开启「云端日志」，并在手机端等待下一次上报。";
         var logTime = (info && info.cloud_logs_time) ? new Date(info.cloud_logs_time).toLocaleString() : "未知";
         document.getElementById('modalTitle').innerText = "📄 运行日志 - " + devId;
         // ★ 修复 XSS 注入：对 logs 做实体转义
@@ -4888,15 +4888,15 @@ function cleanSingleDeviceByIndex(idx) {
     detailLines.push("", "只从设备管理列表移除，历史定位与上报记录保留。", "设备再次正常上报后会重新出现在列表。");
     if (info.pending > 0) {
         detailLines.push("", "待确认指令：" + info.pending + " 条");
-        if (confirm(detailLines.join("\\n") + "\\n\\n现在打开该设备的指令队列？")) openDeviceQueue(dev.id);
+        if (confirm(detailLines.join("\n") + "\n\n现在打开该设备的指令队列？")) openDeviceQueue(dev.id);
         return;
     }
-    if (!confirm(detailLines.join("\\n"))) return;
+    if (!confirm(detailLines.join("\n"))) return;
     sendCmd('clean_device', dev.id);
 }
 
 function confirmCleanAllOffline() {
-    if (!confirm("确认清理所有【超过当前离线阈值未上报】的设备？\\n\\n注意：\\n- 只从设备管理列表移除，历史数据完整保留\\n- 有待确认指令的设备会跳过，不会静默丢弃队列\\n- 设备再次正常上报后会重新出现")) return;
+    if (!confirm("确认清理所有【超过当前离线阈值未上报】的设备？\n\n注意：\n- 只从设备管理列表移除，历史数据完整保留\n- 有待确认指令的设备会跳过，不会静默丢弃队列\n- 设备再次正常上报后会重新出现")) return;
     sendCmd('clean_offline');
 }
 
@@ -5069,10 +5069,10 @@ function openDeviceQueue(devId) {
 }
 
 function confirmDeleteDevice(devId, pendingCount) {
-    var msg = '确认从设备管理列表删除设备：' + devId + '？\\n\\n历史定位与上报记录会保留；设备再次正常上报后会重新出现在列表。';
+    var msg = '确认从设备管理列表删除设备：' + devId + '？\n\n历史定位与上报记录会保留；设备再次正常上报后会重新出现在列表。';
     if (pendingCount > 0) {
-        msg += '\\n\\n该设备还有 ' + pendingCount + ' 条待确认指令。请先点击队列数量进入指令管理，撤回或处理完毕后再删除。';
-        if (confirm(msg + '\\n\\n现在打开该设备的指令队列？')) openDeviceQueue(devId);
+        msg += '\n\n该设备还有 ' + pendingCount + ' 条待确认指令。请先点击队列数量进入指令管理，撤回或处理完毕后再删除。';
+        if (confirm(msg + '\n\n现在打开该设备的指令队列？')) openDeviceQueue(devId);
         return;
     }
     if (confirm(msg)) sendCmd('clean_device', devId);
@@ -5790,7 +5790,7 @@ def start_server():
                 try: conn.close()
                 except Exception: pass
     except KeyboardInterrupt:
-        print("\\n👋 server2.py 收到中断，开始优雅关闭")
+        print("\n👋 server2.py 收到中断，开始优雅关闭")
     except Exception as e:
         print(f"❌ server2 accept loop failed: {type(e).__name__}: {e}")
     finally:
