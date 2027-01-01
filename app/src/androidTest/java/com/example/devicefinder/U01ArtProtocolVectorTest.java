@@ -98,6 +98,55 @@ public class U01ArtProtocolVectorTest {
         }
     }
 
+    private static void assertDecodeRejected(String raw, String secret) throws Exception {
+        try {
+            LanP2pProtocol.decode(raw.getBytes(StandardCharsets.UTF_8), secret);
+            fail("strict JSON preflight should reject: " + raw);
+        } catch (IllegalArgumentException expected) {
+            // Expected before packet authentication.
+        }
+    }
+
+    @Test
+    public void artDecoderRejectsDuplicateAndNonStandardJson() throws Exception {
+        String secret = fixture().getString("secret");
+        assertDecodeRejected("{\"v\":2,\"v\":2}", secret);
+        assertDecodeRejected("{\"v\":2,\"\\u0076\":2}", secret);
+        assertDecodeRejected("{'v':2}", secret);
+        assertDecodeRejected("{\"v\":2} trailing", secret);
+        assertDecodeRejected("{\"v\":NaN}", secret);
+
+        // A rejected input must not leave parser state that affects the next valid packet.
+        JSONObject root = fixture();
+        JSONObject vector = root.getJSONArray("vectors").getJSONObject(0);
+        assertEquals(2, LanP2pProtocol.decode(
+                fromHex(vector.getString("wire_hex")), secret).getInt("v"));
+    }
+
+    @Test
+    public void artDecoderEnforcesSixteenContainerLevels() throws Exception {
+        JSONObject fields = LanP2pProtocol.create(
+                "peer.hello", "depth-peer", "android", "android-main");
+        fields.put("nonce", "depth-check");
+
+        Object accepted = "leaf";
+        for (int i = 0; i < 15; i++) accepted = new JSONArray().put(accepted);
+        fields.put("nested", accepted);
+        byte[] validAtLimit = LanP2pProtocol.encode(fields, fixture().getString("secret"));
+        assertEquals(2, LanP2pProtocol.decode(validAtLimit,
+                fixture().getString("secret")).getInt("v"));
+
+        Object rejected = "leaf";
+        for (int i = 0; i < 16; i++) rejected = new JSONArray().put(rejected);
+        fields.put("nested", rejected);
+        try {
+            LanP2pProtocol.encode(fields, fixture().getString("secret"));
+            fail("seventeen container levels must be rejected");
+        } catch (IllegalArgumentException expected) {
+            assertEquals("JSON nesting depth exceeds limit", expected.getMessage());
+        }
+    }
+
     @Test
     public void artDecoderRejectsMalformedUtf8BeforeJsonOrHmac() throws Exception {
         byte[] malformed = new byte[]{(byte) 0xC3, (byte) 0x28};
