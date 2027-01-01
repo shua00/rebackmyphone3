@@ -1961,3 +1961,11 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **重要纠正：** PC 实际 HELLO ACK 发送失败为 27 次，不是此前 54 次（27 条 traceback 标题被重复计数）。Android 端另有 14 次对 PC 新身份的 Route verified，跨端 nonce/runtime 关联仍未解决。
 - **禁止事项：** 当前只读分析和文档记录；不修改代码、不触发 CI/AVD、不创建分支/PR、不要求用户 PC 现场操作；不把现场问题转为 U 编号；不放宽身份或 Path 安全边界。
 - **下一步：** 继续完成跨端 nonce/runtime 关联、身份漂移与 Outbox 影响、Note8 定位根因、上报/上传响应、资源唤醒成本和 4X 对照分析；全量分析完成后再冻结最终台账并提出修复批次。
+
+
+## 1371. 2027-01-01 真机全量日志分析补充：历史身份时间线与跨进程线索
+
+- **新增证据：** Redmi 4X 的 8 份历史日志显示多个 ZTE Peer ID（`_1dce`、`_929b`、`_a631`），历史 Note 8 ID `_3225)，PC/Rescue2 ID `e863...` 与 `4cd4...`；当前 1/1 设备日志另见 ZTE `_a631`、Note 8 `_9bbf`、PC `843e...`。同型号不等于同一物理设备，必须结合 endpoint 和时间线判断。
+- **跨进程线索：** Note 8 在 13:33/13:34/13:37 从 `192.168.1.178:8889` 验证 PC 新 ID，但所提供 PC runtime log 在 13:09–13:40 无对应入站 HELLO，第二个有记录的 PC 进程 13:38:39 才启动。高度提示另有未记录的 Rescue2 listener/process 或日志覆盖不全；尚不能识别响应进程。
+- **资源补充：** Redmi 4X 旧构建日志约 157 小时内记录 590 次 15m keepalive Alarm、328 次 JobScheduler fallback wake、250 次 report-related Alarm；这些不是去重后的 CPU wake-lock 次数。4X 未见 FATAL/ANR/OOM/SecurityException/SQLiteException 标记。
+- **分析主报告已追加 Addendum B。** 下一步优先完成 Peer ID 物理映射不确定性、PC runtime/process 相关性、旧 Outbox target 影响和资源触发去重；仍处于只读分析阶段。

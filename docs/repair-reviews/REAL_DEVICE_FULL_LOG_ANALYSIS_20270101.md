@@ -135,8 +135,8 @@ Redmi 4X 压缩包元数据：`runtimeLogTruncated=false`、`runtimeLogFlushComp
 **状态：周期机制和现场触发计数已确认；实际耗电量未测量。**
 
 - `KeepAliveJobService` 注册持久化 15 分钟 JobScheduler 周期任务；`TrackingService.scheduleKeepAliveJob()` 另设 15 分钟 `AlarmManager.setAndAllowWhileIdle(RTC_WAKEUP)` 心跳；同时存在定时上报 Alarm。
-- ZTE 约 45.7 小时内记录：15 分钟 Alarm 140 次、JobScheduler 34 次、上报 Alarm 48 次。
-- Redmi Note 8 约 76 小时内记录：15 分钟 Alarm 184 次、JobScheduler 101 次、上报 Alarm 63 次。
+- ZTE 约 45.7 小时内记录：15 分钟 Alarm 140 次、JobScheduler 保底唤醒 34 次、上报相关 Alarm 48 次（其中 46 次为定时上报闹钟、2 次为内存级周期计时器触发）。
+- Redmi Note 8 约 76 小时内记录：15 分钟 Alarm 184 次、JobScheduler 保底唤醒 101 次、上报相关 Alarm 63 次。
 - 这些是日志触发计数，不等于精确 CPU wake-lock 计数；多种触发可能时间重叠。仅凭电池百分比无法归因 App 耗电。
 - 该机制与“near-zero idle / event-driven / 避免重复定时唤醒”的项目原则存在需要审查的张力，列为资源成本候选项，不在本轮直接修改。
 
@@ -201,3 +201,43 @@ Redmi 4X 压缩包元数据：`runtimeLogTruncated=false`、`runtimeLogFlushComp
 - 当前阶段：全量只读日志分析尚未完成；未开始代码修复。
 - 不要要求用户启动 PC、运行命令、重现或现场验证；PC 暂不可用。
 - 不把现场问题并入 U01–U39；不另起群聊架构；不放宽 Peer ID/Path 安全边界。
+
+
+## Addendum B — Historical identity timeline, unlogged PC responder, and Redmi 4X resource evidence
+
+### B1. Identity timeline expansion from the Redmi 4X archive
+
+The 8-file Redmi 4X archive provides a longer peer-history window than the 1/1 snapshots. Its route-verified peers include:
+
+| Peer ID | First/last observed route verification | Endpoint(s) in 4X log | Interpretation limit |
+|---|---|---|---|
+| `ZTE_A2023BH_1dce` | 12/25 00:18 – 12/26 16:57 | 192.168.1.8 / .4 / .6 | Same model label; physical unit not proven. |
+| `ZTE_A2023BH_929b` | 12/26 17:42 – 12/30 08:14 | 192.168.1.4 / .6 / .8 / .52 / .35 / .5 / .223 | Same model label; later Note 8 still targets this old ID. |
+| `ZTE_A2023BH_a631` | 12/31 19:08 – 12/31 21:36 | 192.168.1.35 / .5 | Matches the 1/1 ZTE log identity; .35 was also used by `_929b` earlier. |
+| `rescue2-e863...` | 12/25 08:05 – 12/28 17:45 | 192.168.1.178:8889 | Historical PC identity at the user-confirmed PC LAN address. |
+| `rescue2-4cd4...` | 12/25 20:23 – 12/31 21:36 | 192.168.1.13/.14:8889 | Could be another PC, another interface, or another Rescue2 installation; do not map to the .178 PC without evidence. |
+| `Redmi_Note_8_3225` | 12/25 11:32 | 192.168.1.187:8888 | Historical Note 8 model identity; current 1/1 Note 8 log uses `Redmi_Note_8_9bbf`. |
+
+The 4X itself continues to use `Redmi_4X_17cc` throughout its archive. Additional ZTE IDs `_7ed8` and `_2e9a` appear in peer observations but have no route-verified entry in this summary; they are not counted as verified identity transitions.
+
+The same-model IDs and overlapping/reused endpoints strongly suggest identity churn for at least some test devices, but the log set does not contain serial numbers or an authoritative physical-device inventory. Multiple physical devices of the same model remain possible. The PC identities at .178 and .13/.14 may also represent separate hosts or different installations; they must not be merged by assumption.
+
+### B2. Strong evidence of an unlogged PC responder during the 1/1 route-verification window
+
+- Redmi Note 8 verifies the new PC ID `rescue2-843e...` from `192.168.1.178:8889` at approximately 13:33, 13:34 and 13:37.
+- The supplied PC `rescue2_runtime.log` has no inbound `peer.hello_received` events in the 13:09–13:40 gap. Its second logged process starts at 13:38:39; the 13:33/13:34/13:37 Android route verifications predate that start.
+- The PC log contains only the 13:05 and 13:38 starts, while the Android endpoint sees a responder at .178:8889 during the gap. The `rz/270101` folder contains only this one PC runtime log; the tempfs tree search found no second 1/1 PC runtime log.
+- This strongly suggests another/unlogged listener or process, or an incomplete log source. The user's confirmed history of running multiple Rescue2 versions/directories makes this plausible, but the responding executable and its Peer ID persistence file cannot be identified from available logs.
+- Do not attribute every Android Route verified event to the logged Integration process. Future evidence should correlate challenge nonce, PC `runtime_instance_id`, PID, executable path, Peer ID and listener port.
+
+### B3. Upload timing correction
+
+The last observed Redmi 4X upload attempt to `172.18.0.1:9090` is at approximately 13:38:16, before the second PC process advertises `192.168.1.178` at 13:38:39. Thus none of the supplied Android logs verifies upload success after the PC corrected its advertised address.
+
+### B4. Resource and stability extension
+
+- Redmi 4X (older 20261217-0125 build) records about 590 15-minute keepalive Alarm events, 328 JobScheduler fallback wake events and 250 report-related Alarm events across roughly 157 hours. These are trigger-log counts, not deduplicated CPU wake locks; some may overlap.
+- The 4X archive contains no FATAL EXCEPTION, ANR, OOM, SecurityException or SQLiteException markers. Its logged memory field ranges about 4–12MB; battery samples move from about 84% to 65% over the archive, but charging and user activity are uncontrolled.
+- Current Android code also requests a persistent Fused location subscription with a 60-second minimum interval and 0m distance in the relevant mode. This is an additional resource-review candidate, not proof of actual 60-second radio use or battery drain.
+
+These additions refine F-IDENTITY-01 and F-RESOURCE-01. They do not change the read-only boundary or authorize implementation.
