@@ -189,7 +189,7 @@ try:
                                                          "peers": peer_snapshot,
                                                          "targets": target_rows}))
                 time.sleep(0.02)
-        elif role == "server2":
+        elif role == "server2" and os.path.basename(command).startswith("discovery-server-"):
             while True:
                 if os.path.exists(command):
                     with open(command, "r", encoding="utf-8") as stream:
