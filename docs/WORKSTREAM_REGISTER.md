@@ -1647,3 +1647,16 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - **代码成本：** 2 files，+61/-2；生产 +13/-2，测试 +48/-0；未新增后台 polling/timer/scan/listener/socket。
 - **边界：** Integration API30 双 AVD 验收关闭不代表 OEM/真实设备全场景通过；无功耗测量，不作 near-zero-energy 声明。详细证据见 Integration `docs/WORKSTREAM_REGISTER.md §1365`。
 - **Production 隔离：** Production branch `fd4947c0aa58127ff1e4ce8cd8bd55b33cd6438b` 的 runtime/tests/workflow/build/schema 未修改、未合并/部署/安装/重启/操作设备；此条仅记录状态，不构成 promotion 决策。
+
+
+
+## 1326. Integration R4：U13/U14 严格 JSON 与 U01 ART 验证状态（2027-01-01）
+
+- **当前结论：** R4 已在 Integration 完成约定范围实现与自动化验证；Production 未吸收、未发布。
+- **Integration commits：** 实现 `4b6563e18d40f10ff5202ba1e7f2934225e940f7`；测试运行器兼容性修正 `d54d81ce1613fea65887b31d5efc94e0bf0f3716`。
+- **修复范围：** U13 在 Python 与 Android 严格拒绝重复 JSON 键、非标准宽松语法、尾随内容及 NaN/Infinity；U14 最大 JSON 深度 16（根对象深度 1）；U01 ART API30/API35 协议向量验证。
+- **CI 证据：** ART API30/API35 Run `53078407365` success；E4 双 AVD Gate 1+2 Run #272 / `53078407377` success；Build APK Run #5016 / `53079607137` attempt 2 conclusion success，23 jobs success、1 conditional skip、0 failures，Python 与 Android E4 smoke/process isolation jobs 通过。Build job 在该次运行中 skipped（无 Android 源码变化），不代表重新生成 APK。
+- **失败透明度：** Run #5016 attempt 1 Windows P0-3 因诊断 JSON 文件为空而失败；单独重跑该 job 后通过，attempt 2 整体成功。此为既有测试稳定性观察，不归因于 R4 实现。
+- **成本与能耗：** 实现提交 4 个文件，执行记录约 +332/-1；unittest 兼容性调整额外 +38/-34。未增加轮询/周期定时器/后台线程/网络扫描；无 CPU/wakeup/battery 实测，不作 near-zero-energy 声明。
+- **验收边界：** R4 的代码/自动化验证层关闭，不代表 OEM/真实设备、热点/STA+AP、VPN、漫游、功耗或 Production release 验收。
+- **Production 保护：** Production runtime/tests/workflow/build/schema 未修改或同步；无 PR merge、部署、APK 安装、服务重启或设备操作。详细记录见 Integration `docs/WORKSTREAM_REGISTER.md §1366`。
