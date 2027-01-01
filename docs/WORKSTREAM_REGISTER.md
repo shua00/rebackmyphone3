@@ -1969,3 +1969,13 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **跨进程线索：** Note 8 在 13:33/13:34/13:37 从 `192.168.1.178:8889` 验证 PC 新 ID，但所提供 PC runtime log 在 13:09–13:40 无对应入站 HELLO，第二个有记录的 PC 进程 13:38:39 才启动。高度提示另有未记录的 Rescue2 listener/process 或日志覆盖不全；尚不能识别响应进程。
 - **资源补充：** Redmi 4X 旧构建日志约 157 小时内记录 590 次 15m keepalive Alarm、328 次 JobScheduler fallback wake、250 次 report-related Alarm；这些不是去重后的 CPU wake-lock 次数。4X 未见 FATAL/ANR/OOM/SecurityException/SQLiteException 标记。
 - **分析主报告已追加 Addendum B。** 下一步优先完成 Peer ID 物理映射不确定性、PC runtime/process 相关性、旧 Outbox target 影响和资源触发去重；仍处于只读分析阶段。
+
+
+## 1372. Android Peer ID 漂移的 CI Debug 签名根因证据
+
+- **新证据：** 下载并检查了 Build APK #4552（commit `a5dda417`）和 #4953（V2520，commit `547cf256`）的实际 diagnostic Debug APK 证书。SHA-256 指纹不同：#4552 为 `F8:C8:47:FE:...`，#4953 为 `24:26:8F:08:...`。
+- **源码证据：** 当前 `.github/workflows/build.yml` 使用 `assembleDebug`；`app/build.gradle` 没有显式 signingConfig，workflow 也没有固定 Debug keystore。Release artifact 是 unsigned。
+- **机制证据：** Android 官方文档说明 API26+ 的 ANDROID_ID 按 app-signing key/user/device 作用域；签名密钥变化可使 ANDROID_ID 变化。应用 Peer ID 使用 Android ID 后四位，并存入 SharedPreferences。
+- **当前判断：** CI Debug 签名密钥跨构建变化，是 ZTE API30 / Note8 API35 Peer ID 漂移的高置信度解释；但每个历史 ID 与具体 APK run 的一一映射仍待证。Redmi 4X API25 身份稳定与 Android pre-26 ID 语义相容。
+- **影响：** 新签名 APK 通常不能原地覆盖旧签名 APK；卸载重装后偏好文件丢失，新 ANDROID_ID 生成新 Peer ID；旧 Peer/Outbox target 不自动迁移。
+- **禁止事项：** 仅登记根因证据，不修改签名配置、keystore、build workflow、Android 代码或 Outbox 身份校验；待全量分析完成并获明确授权后再讨论修复。

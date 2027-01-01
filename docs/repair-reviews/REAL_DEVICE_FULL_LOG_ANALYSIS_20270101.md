@@ -241,3 +241,48 @@ The last observed Redmi 4X upload attempt to `172.18.0.1:9090` is at approximate
 - Current Android code also requests a persistent Fused location subscription with a 60-second minimum interval and 0m distance in the relevant mode. This is an additional resource-review candidate, not proof of actual 60-second radio use or battery drain.
 
 These additions refine F-IDENTITY-01 and F-RESOURCE-01. They do not change the read-only boundary or authorize implementation.
+
+## Addendum C — CI Debug signing-key comparison explains Android Peer ID churn
+
+### C1. Actual APK certificate evidence
+
+Two retained GitHub Actions artifacts were downloaded and their diagnostic Debug APK certificates were inspected with `keytool -printcert`:
+
+| Build | Commit | Workflow run | Artifact | Debug APK certificate SHA-256 |
+|---|---|---:|---:|---|
+| Build APK #4552 (2026-12-24) | `a5dda4174f0ca779728ca1deaf7e092f70313d0a` | `51685111361` | `17809240947` | `F8:C8:47:FE:01:EC:20:57:BF:4E:31:D8:F3:F5:E0:5C:06:22:6C:E4:92:29:4B:0F:8D:B8:B1:B2:94:C1:E3:F8` |
+| Build APK #4953 (2026-12-29; V2520) | `547cf256ac9ab8ddbf17491dd89a77dc1eac8fe8` | `52418447889` | `18100689451` | `24:26:8F:08:7B:03:EF:E1:21:E3:C8:20:3A:CD:5B:47:FF:FE:16:3B:6D:54:39:60:02:56:64:C4:D6:E0:54:E9` |
+
+The certificate fingerprints are different. Both certificates identify as `CN=Android Debug`; their validity start times align with their respective build runs. This is direct artifact evidence that the Debug signing identity was not stable across these two CI builds.
+
+### C2. Build-pipeline source evidence
+
+- `.github/workflows/build.yml` builds the diagnostic APK using `gradle testDebugUnitTest assembleDebug` (around line 889); the AVD job also invokes `assembleDebug`.
+- `app/build.gradle` defines no explicit `signingConfigs` or `signingConfig`; the workflow does not install or restore a fixed debug keystore. The release artifact is explicitly `app-release-unsigned.apk`.
+- Therefore the diagnostic artifact uses the Android Gradle Plugin's default Debug signing configuration, and the retained artifacts prove that its signing certificate differs between at least Build #4552 and #4953.
+
+### C3. Android ID consequence and confidence
+
+Android's official documentation states that on API 26+ `ANDROID_ID` is unique to the combination of app-signing key, user and device, and may change when the APK signing key changes or after a factory reset. On pre-API-26 devices it is not scoped by app-signing key in the same way. References:
+- https://developer.android.com/reference/android/provider/Settings.Secure#ANDROID_ID
+- https://developer.android.com/about/versions/oreo/android-8.0-changes
+
+The app's `getUniqueDeviceId()` builds the Peer ID from the model and the last four characters of `ANDROID_ID`, then saves it in SharedPreferences. The following chain is therefore strongly supported:
+
+1. A new CI Debug APK has a different signing certificate.
+2. Android will not install an APK signed by a different certificate as an in-place update; switching signing keys normally requires uninstall/reinstall.
+3. Uninstall removes the app's `saved_device_id` preference.
+4. The new installation reads the new signing-key-scoped `ANDROID_ID` and generates a new Peer ID on API30/API35 devices.
+5. Existing peers and frozen Outbox recipient snapshots continue to reference the old Peer ID.
+
+This is now the **highest-confidence explanation for at least part of the ZTE/Note 8 identity churn**, subject to mapping each old/new Peer ID to the exact installed build. It is not yet proof that every observed ID transition came from Build #4552 → #4953; other signing-key changes, factory resets, Android users or multiple physical devices remain possible.
+
+The Redmi 4X is API25 and retained `Redmi_4X_17cc` in its archive; this is consistent with pre-API-26 Android ID behavior but is not, by itself, proof of which APK builds were installed on it.
+
+**Correction to the earlier wording in F-IDENTITY-01:** clearing app data or reinstalling with the *same* signing key does not normally change ANDROID_ID on API26+; the official docs say the value remains stable across uninstall/reinstall when the signing key is unchanged (with a legacy OTA exception). The demonstrated signing-key change is the more relevant mechanism here.
+
+### C4. Impact and boundary
+
+- This is a build-pipeline / identity-continuity finding, not a reason to weaken Peer ID authentication or automatically rebind old messages to a different identity.
+- A stable diagnostic signing key or an explicit identity migration contract may be considered only after the full field-log analysis is complete and the user authorizes implementation.
+- No workflow, signing configuration, keystore, source code or APK was modified in this investigation.
