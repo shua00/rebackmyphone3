@@ -1040,6 +1040,76 @@ class LanP2PCoreTests(unittest.TestCase):
             self.db_path, "server2", invalid_id, "m-invalid-sender",
             "hello", ["android-a"]))
 
+    def test_python_outbox_concurrent_connections_freeze_one_recipient_snapshot(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from lan_p2p_core import persist_outgoing_message
+
+        barrier = threading.Barrier(2)
+
+        def persist(peer):
+            barrier.wait(timeout=5)
+            return persist_outgoing_message(
+                self.db_path, "server2", "python-u26-sender",
+                "u26-python-concurrent-message", "same immutable body", [peer],
+                created_at_ms=int(time.time() * 1000),
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(persist, ["python-peer-a", "python-peer-b"]))
+        self.assertEqual([True, True], sorted(results))
+
+        with sqlite3.connect(self.db_path, timeout=10) as conn:
+            targets = conn.execute(
+                "SELECT peer_id FROM lan_outbox_targets WHERE message_id=?",
+                ("u26-python-concurrent-message",),
+            ).fetchall()
+        self.assertEqual(1, len(targets))
+        self.assertIn(targets[0][0], {"python-peer-a", "python-peer-b"})
+
+        # Re-entry must preserve the winner and never append a late third peer.
+        self.assertTrue(persist_outgoing_message(
+            self.db_path, "server2", "python-u26-sender",
+            "u26-python-concurrent-message", "same immutable body",
+            ["python-peer-c"], created_at_ms=int(time.time() * 1000) + 1,
+        ))
+        with sqlite3.connect(self.db_path, timeout=10) as conn:
+            targets = conn.execute(
+                "SELECT peer_id FROM lan_outbox_targets WHERE message_id=?",
+                ("u26-python-concurrent-message",),
+            ).fetchall()
+        self.assertEqual(1, len(targets))
+        self.assertNotIn("python-peer-c", {row[0] for row in targets})
+
+    def test_python_outbox_concurrent_connections_reserve_one_attempt_when_backoff_applies(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from lan_p2p_core import persist_outgoing_message, mark_outgoing_attempt
+
+        self.assertTrue(persist_outgoing_message(
+            self.db_path, "server2", "python-u26-sender",
+            "u26-python-attempt-race", "attempt race body", ["python-peer-a"],
+        ))
+        barrier = threading.Barrier(2)
+
+        def reserve():
+            barrier.wait(timeout=5)
+            return mark_outgoing_attempt(
+                self.db_path, "u26-python-attempt-race", "python-peer-a",
+                "192.0.2.81", 8888, allow_fast_retry=False,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: reserve(), range(2)))
+        self.assertEqual(1, sum(bool(result) for result in results))
+
+        with sqlite3.connect(self.db_path, timeout=10) as conn:
+            row = conn.execute(
+                "SELECT attempt_count,status FROM lan_outbox_targets "
+                "WHERE message_id=? AND peer_id=?",
+                ("u26-python-attempt-race", "python-peer-a"),
+            ).fetchone()
+        self.assertEqual((1, "sent"), row)
+
+
     def test_python_outbox_requires_every_fixed_recipient_ack(self):
         from lan_p2p_core import persist_outgoing_message, acknowledge_outgoing_message
         self.assertTrue(persist_outgoing_message(self.db_path, "server2", "server2-id",
