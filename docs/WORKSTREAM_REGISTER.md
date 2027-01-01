@@ -2032,3 +2032,13 @@ This is a test-only Integration closeout; it does not change production runtime 
 - 用户确认 PC 试过多个目录/版本；旧 Production `recvfrom/sendto` 进程若与 Integration 共用 8889，可能收到部分 HELLO 并成功 ACK，而 Integration 进程对收到的其他包因 Path None 失败。这与 Android 端在 PC 日志空档仍验证 .178:8889 的现象吻合。
 - 当前只能确认源码风险与现场时间线相容，不能证明现场确有两个同时运行的进程或具体分包方式。无 PC 可用，不要求现场复现；只读调查继续。
 - 参考：Microsoft Learn `Using SO_REUSEADDR and SO_EXCLUSIVEADDRUSE`、`SO_EXCLUSIVEADDRUSE socket option`。
+
+
+## 1377. 真机全量分析继续：Note 8 定位排除、PC 上传 URL 源码链、HTTP 响应与唤醒机制
+
+- **用户范围决定：** Redmi Note 8 定位问题长期存在且与系统有关，本轮暂不分析；F-LOC-01 保留原始证据但从本轮修复候选/待办移除。Note 8 的其他问题仍在范围内。
+- **PC 上传 URL：** `rescue2.py:get_local_ip()` 通过 UDP connect 公网目标取得默认路由出口地址；`main()` 启动时只计算一次并传给菜单，`pull_logs_multi()` 将其写入 Android 临时上传 URL。源码链确认算法未按 Android 所在 LAN Path 选址。现场 172.18.0.1 上传超时已确认；第二次启动改为 192.168.1.178 后没有后续成功上传证据。
+- **HTTP 200/HTML：** Note 8 12/29 11:33:54 与 11:50:02 两次返回以 `<!DOCTYPE` 开头的 HTML。当前 sendReport 在 HTTP 200 后先标记 success，再解析 JSON；解析失败不重排 report。服务器/代理来源及 body 是否入库未知。离线补发反馈不可读则单独保留 command_feedback，不应与 HTML 响应混为一谈。
+- **PC 接收端观测缺口：** LogReceiver 收到上传后只更新内存计数并打印；标准 HTTP access log 被关闭，runtime log 不记录逐请求结果，无法据现有 PC log 证明或否定上传请求到达。
+- **周期唤醒执行关系：** 15m AlarmManager、15m JobScheduler、report Alarm 与进程内 Runnable 并存；reportInFlight/2秒防撞和 selfHeal in-flight 合并部分工作，但各调度源仍可能产生独立系统唤醒。report worker 最多持有 60 秒 PARTIAL_WAKE_LOCK，WifiLock 依配置获取并在 finally 释放。现场触发次数不是精确耗电数据。
+- **基线：** 本轮补充分析读取 Integration HEAD `f62fba56bd56ae883371b133beda10ae3f1e0b22`；源码读取文件 Blob：`TrackingService.java cb17b026`、`KeepAliveJobService.java 8564efea`、`rescue2.py 1842091d`。本次仅追加分析文档，未改代码/测试/workflow。

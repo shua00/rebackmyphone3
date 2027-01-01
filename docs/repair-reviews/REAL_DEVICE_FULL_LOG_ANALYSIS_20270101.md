@@ -172,7 +172,7 @@ Redmi 4X 压缩包元数据：`runtimeLogTruncated=false`、`runtimeLogFlushComp
 |---|---|---|
 | P1 candidate | F-CHAT-01 PC Path/HELLO ACK | 现场接收后 ACK 实际失败；当前 Integration 仍有同一源码路径。 |
 | P1 candidate | F-IDENTITY-01 Peer ID 漂移 + 固定收件人 Outbox | PC 与 ZTE 均出现旧/新身份；旧 target 不会自动改绑新身份，直接影响群聊送达。 |
-| P1 candidate | F-LOC-01 Redmi Note 8 无定位 | 77 次成功上报均无定位，且 164 次主动刷新超时。 |
+| 暂不纳入本轮 | F-LOC-01 Redmi Note 8 无定位 | 用户确认是长期存在的系统问题，明确要求本轮暂不分析；保留历史证据，不进入本轮修复候选。 |
 | P2 candidate | F-UPLOAD-01 PC 日志上传地址选择 | 首次 PC 启动广告 172.18.0.1 导致设备上传超时；重启后广告地址已变为 192.168.1.178，尚无重测。 |
 | P2 candidate | F-REPORT-01 HTTP 200 + HTML 下行解析失败 | 影响命令/反馈处理；仅两次，服务器端原因未知。 |
 | P2 candidate | F-RESOURCE-01 周期唤醒成本 | 双 15 分钟保活 + 周期上报；需测量，不得凭电量百分比归因。 |
@@ -186,7 +186,6 @@ Redmi 4X 压缩包元数据：`runtimeLogTruncated=false`、`runtimeLogFlushComp
 
 1. **P2P 跨端 nonce / runtime 关联：** 解释 Android 日志中 14 次对 PC 新 ID 的 Route verified 与 PC 当前日志 27 次 ACK send failure 的相关性差异；检查是否有其他进程/版本、不同 HELLO 交换或日志字段缺失。PC runtime_instance_id 未写入 Android 日志是当前关联缺口。
 2. **身份漂移完整时间线：** 对 PC、ZTE、Note 8、4X 的旧/新 Peer ID 做统一时间线；确认旧 Outbox target 的影响范围。现场 DB/SharedPreferences 不可用，不能假定数据清除原因。
-3. **Note 8 定位根因：** 只读核对 Android 15 ROM、Fused Provider、coarse/fine 授权与请求回调日志；明确“权限 granted”不等于 Provider 能产出 fix。
 4. **REPORT/日志上传：** 追查 HTML 响应的服务器/代理来源；区分 PC 首次错误广告地址与 13:38 后正确地址，明确没有 post-correction upload 验证。
 5. **资源成本：** 将 15m Alarm、15m Job、report alarm、定位订阅、Wi-Fi scan、FAST_POLL 按时间轴去重；当前触发计数不是精确 CPU wake 次数。
 6. **Redmi 4X：** 已解包并盘点 8 个运行日志；后续再补充 crash/ANR、网络切换和 transfer 事件细节，始终把它作为旧构建/API25 对照样本。
@@ -373,3 +372,48 @@ Microsoft documents that on Windows `SO_REUSEADDR` allows another socket to bind
 - The 4X archive also sees two Rescue2 IDs at different endpoints (.178 and .13/.14), but this does not prove they are two processes on the same physical PC.
 
 **Assessment:** high-priority Windows multi-instance bind hazard; actual simultaneous process count and packet distribution are not proven because no complete per-process logs or Windows socket table are available. This should be investigated before attributing all ACK/Route results to one executable. No code was changed.
+
+
+## Addendum H — PC 临时日志上传 URL 的源头与可复现代码链
+
+### H1. 源码链
+
+- Integration `rescue2.py:get_local_ip()`（约 377–404 行）先用 UDP socket `connect(8.8.8.8:80)` / `connect(114.114.114.114:53)`，再返回 `getsockname()`。这取得的是操作系统到公网目标的路由出口地址，不保证是与 Android 设备同网段、可从 Android 访问的 LAN 地址。
+- Windows 上如果默认路由选择了 VPN/虚拟接口，返回值可能是虚拟接口地址；但本次不能仅凭 `172.18.0.1` 认定具体由 v2rayN 创建。
+- `main()` 启动时只计算一次 `local_ip`，并将其传给菜单；菜单 [1]/[2]/[3] 及 C-4 生成临时 HTTP URL 时使用该启动值。
+- `pull_logs_multi(target_ips, temp_url, clear_after)` 将该 URL 放进 `FIND_ME_UPLOAD_LOG` UDP 指令，Android 收到后把它作为 `tempUrl` 优先于已配置的云端 URL。
+
+### H2. 现场时间线
+
+- PC 第一次启动 13:05:33，receiver 广告 `172.18.0.1:9090`；Note 8 在 12:58:33、13:07:17、13:37:40 的上传指令日志仍使用 `http://172.18.0.1:9090/api/report`，其中 13:30:51 明确连接超时 15 秒。
+- PC 第二次启动 13:38:39，receiver 广告改为 `192.168.1.178:9090`；Android 最后一条可见的上传 URL 仍在 13:37:40，早于第二次启动。没有第二次启动后使用 `192.168.1.178` 的上传结果。
+- 因此，**地址选择算法缺少 LAN Path/目标网段约束已由源码确认；本次错误地址及连接超时由现场日志确认；修正后的上传成功尚未验证。**
+
+### H3. 接收端日志缺口
+
+- PC `LogReceiver` 的 `/api/upload_log` 成功处理后会更新内存 `RECEIVED_LOGS` 并打印收到日志，但 `log_message()` 被覆盖为空实现；收到 HTTP 请求不会形成标准 access log。
+- 现有 PC runtime log 只记录 receiver 启动，不记录每个上传请求的接收结果。因此缺少接收记录不能单独证明请求未到达；当前提供的日志中也没有可核实的 `RECEIVED_LOGS` 计数或控制台输出。
+- 后续需在本机接收端增加低成本、可关联的上传完成事件（设备ID、客户端IP、字节数、结果、request ID），但本轮不改代码。
+
+## Addendum I — HTTP 200 非 JSON 与离线反馈回执语义
+
+- Note 8 在 2026-12-29 11:33:54、11:50:02 两次记录 `上报已成功，但下行响应解析失败`，异常正文以 `<!DOCTYPE` 开头。这是两次 HTTP 200 返回 HTML 而非预期 JSON 的直接客户端证据。
+- 当前 Integration `TrackingService.sendReport()` 在收到 HTTP 200 后先设置 `success=true`，再尝试 JSON 解析；解析失败只记日志，不会将该上报重新排入离线队列。该策略将“上报 body 已被 HTTP 端点接受”与“下行命令响应可解析”分开，但若 200 实际来自登录页、反向代理错误页或默认站点，则可能误把未处理的 body 视为成功。服务器/代理来源和 body 是否入库均未知。
+- 两次 HTML 响应发生在 PC 本地 receiver 现场轮次之前；PC receiver 的 `/api/report` 路由源码会返回 JSON，不能把这两次响应归因于本地 PC receiver。更可能来自默认云端 URL 或中间代理，但没有服务器侧证据，不能定案。
+- Note 8 10:55:32 的三条“离线补发成功但反馈确认不可读”是另一条代码路径：`postReportDirectly()` 对 HTTP 200 返回 true、允许删除已发送的离线 report 项，但 JSON/反馈确认失败时会保留 `command_feedback` 本地回执以便幂等补交。它不等同于两次 HTML 解析错误，也不能据此判定回执丢失。
+- PC 本地 receiver 的 `/api/report` 与 `/api/upload_log` 都返回 JSON；当前客户端缺少 Content-Type/响应结构诊断，建议未来按 endpoint、HTTP code、Content-Type、response prefix/hash、request ID 区分 JSON、HTML、空响应及代理错误页。不得把完整敏感响应体写入常规日志。
+
+## Addendum J — 15 分钟唤醒机制的源码执行关系（不等于耗电测量）
+
+- TrackingService 启动阶段同时注册：15 分钟 AlarmManager keep-alive（`scheduleKeepAliveJob()`）、15 分钟持久化 JobScheduler（`KeepAliveJobService.scheduleJob()`）、周期上报 Alarm；进程存活期间还运行 in-memory report Runnable。
+- `ACTION_KEEP_ALIVE` 会执行 maintenance/self-heal 并重新安排下一次 keep-alive Alarm；`ACTION_JOB_WAKE_UP` 走独立 self-heal 路径。两者不是同一个系统调度器，也不是同一 PendingIntent。
+- 报告执行使用 `reportInFlight` 防重；硬件 Alarm 与内存计时器有 2 秒撞车保护；自愈路径另有 in-flight 合并。因此日志中不同唤醒计数不能直接相加为同等数量的完整服务启动/报告。
+- 每次 report worker 最多持有 60 秒 PARTIAL_WAKE_LOCK；WifiLock 仅在 `enableWifiLock` 配置启用时获取，均在 worker finally 释放。它不是常驻持锁，但重复调度可能增加 CPU/无线电唤醒机会。
+- 现场 ZTE 约 45.7h 记录 Alarm 140、Job 34、report-related 48；Note 8 约 76h 记录 Alarm 184、Job 101、report-related 63；4X 旧构建约 157h 记录 Alarm 590、Job 328、report-related 250。均为事件日志计数，存在同刻合并/重叠，不能作为精确 CPU wake-lock 次数或电池耗电归因。
+- Note 8 12-29 11:33:50 同一秒出现两次 JobService 收到调度并分别启动 TrackingService 的日志（startId 27/28）。这是一条值得保留的重复调度/日志观察，尚不能判断是系统重复投递、日志重复，还是应用重复启动请求。
+
+## Addendum K — 用户明确排除 Note 8 定位问题
+
+- 用户于 2027-01-01 明确说明 Redmi Note 8 定位问题与系统有关、长期存在，本轮暂不分析。
+- 原始 F-LOC-01 证据和此前观察保留作为历史材料；本轮不再查 ROM、Fused Provider、权限、定位超时或定位修复方案。
+- F-LOC-01 从本轮优先级表和待办任务中移除，不进入本轮修复批次。此排除只针对 Note 8 定位，不排除该设备的群聊、身份、HTTP、上传、资源及网络问题。
