@@ -166,7 +166,7 @@ public class LanChatStoreFragmentSessionTest {
                 single.sha256, expiredAt, single.base64Data, expiredAt));
     }
 
-    @Test public void fragmentSessionQuotaIsFairAcrossPeers() {
+    @Test public void fragmentSessionQuotaIsFairAcrossPeers() throws Exception {
         LanP2pFragments.Fragment single = LanP2pFragments.split("a").get(0);
         long now = 20_000L;
         for (int i = 0; i < LanChatStore.MAX_FRAGMENT_SESSIONS_PER_PEER; i++) {
