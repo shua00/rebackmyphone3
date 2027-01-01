@@ -18,7 +18,7 @@ class Rescue2UdpSocketBindingTests(unittest.TestCase):
             policy = rescue2._configure_udp_listener_socket(FakeSocket(), platform="win32")
         self.assertEqual("windows_exclusive", policy)
         self.assertEqual([
-            (socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1),
+            (socket.SOL_SOCKET, 0x100, 1),
             (socket.SOL_SOCKET, socket.SO_BROADCAST, 1),
         ], calls)
 
