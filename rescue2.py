@@ -1389,13 +1389,35 @@ _V2_PACKET_DISPATCHER = BoundedPacketDispatcher(
     on_error=_on_v2_dispatch_error)
 
 
+def _configure_udp_listener_socket(sock, platform=None):
+    """Configure deterministic listener ownership before binding UDP 8889."""
+    platform = sys.platform if platform is None else platform
+    if platform == "win32":
+        exclusive_option = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive_option is None:
+            raise OSError("Windows SO_EXCLUSIVEADDRUSE is unavailable; refusing shared UDP bind")
+        sock.setsockopt(socket.SOL_SOCKET, exclusive_option, 1)
+        policy = "windows_exclusive"
+    else:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        policy = "reuseaddr"
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    return policy
+
+
+def _path_diagnostic_event(prefix):
+    def emit(reason, **fields):
+        _diag_event(prefix + "_" + reason, logging.WARNING, **fields)
+    return emit
+
+
 def udp_listener():
     global UDP_OK, UDP_LISTENER_SOCKET
     while not SERVICE_STOP_EVENT.is_set():
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            socket_policy = _configure_udp_listener_socket(sock)
+            _diag_event("udp_listener_socket_policy", policy=socket_policy)
             sock.bind(('0.0.0.0', UDP_PORT))
             try:
                 packet_info_enabled = enable_packet_info(sock)
@@ -1412,7 +1434,8 @@ def udp_listener():
             UDP_OK = True
             _diag_event("udp_listener_bound", bind="0.0.0.0", port=UDP_PORT,
                         socket_fd=sock.fileno())
-            interface_paths = enumerate_ipv4_paths()
+            interface_paths = enumerate_ipv4_paths(
+                diagnostics=_path_diagnostic_event("udp_path_enumeration"))
             subnet_broadcasts = list(directed_broadcast_addresses(interface_paths))
             announced = send_startup_peer_beacon(
                 sock, PEER_NODE_ID, "rescue2", PEER_NODE_ID, RESCUE_SECRET,
@@ -1427,7 +1450,9 @@ def udp_listener():
                 # Blocking receive avoids periodic idle wakeups. The stop path
                 # sends one loopback datagram after dispatcher drain.
                 if packet_info_enabled:
-                    data, addr, ingress_path = recv_datagram_with_path(sock, 4096)
+                    # paths=None intentionally resolves the current interface set per datagram.
+                    data, addr, ingress_path = recv_datagram_with_path(
+                        sock, 4096, diagnostics=_path_diagnostic_event("udp_ingress_path"))
                 else:
                     data, addr = sock.recvfrom(4096)
                     ingress_path = None
@@ -1471,6 +1496,8 @@ def udp_listener():
             if SERVICE_STOP_EVENT.is_set():
                 break
             _diag_exception("udp_listener_failed", bind="0.0.0.0", port=UDP_PORT,
+                            socket_policy=("windows_exclusive" if sys.platform == "win32"
+                                           else "reuseaddr"),
                             error_type=type(listener_error).__name__,
                             error=str(listener_error),
                             errno=getattr(listener_error, "errno", None),
