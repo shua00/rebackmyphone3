@@ -2942,3 +2942,15 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - **成本：** R4 实现提交 4 个文件，执行记录约 +332/-1；后续 unittest 兼容性提交单独 +38/-34（仅 Python 测试文件）。无新增轮询、定时器、后台线程或网络扫描；无 CPU/wakeup/battery 实测，不作 near-zero-energy 声明。
 - **Production 保护：** Production runtime/tests/workflow/build/schema 未修改、未同步；无 merge、部署、APK 安装、服务重启或设备操作。
 - **详细证据：** Integration `docs/WORKSTREAM_REGISTER.md §1366`；实现 commit `4b6563e1`、测试兼容性 commit `d54d81ce`、Build APK Run `53079607137`、ART Run `53078407365`、E4 Run `53078407377`。
+
+
+## 3.78 Integration R5（U07/U16/U35）修复批次状态（2027-01-01）
+
+- **治理结论：** Integration R5 已完成代码实现及约定 CI 验证；R1–R5 完成，R6（U18、U31）待执行。该条只更新 Production 权威状态，不代表 Integration 已合并至 Production，也不构成 release/promotion 决策。
+- **Integration 证据基线：** 起始 SHA `ce826535c7ad56394eac2cfa0875ca848d745390`；最终 SHA `757a6c64d44c5cbb7309648c601c50350f9b2b55`。详细事实见 Integration `docs/WORKSTREAM_REGISTER.md §1367`，状态索引见 Production `docs/WORKSTREAM_REGISTER.md §1327`。
+- **范围：** U07 为 Chat/Rescue2 多阶段关闭共享 monotonic deadline（不覆盖 HTTP server 原生 shutdown/close 阻塞语义）；U16 为 `record_peer()` 的 DB 异常明确抛出 `LanP2PStorageError`、业务拒绝仍返回 False；U35 为 Outbox retry schema 按 DB 文件身份缓存，失败不缓存、文件替换失效、memory/URI 不缓存。
+- **最终 CI：** Run `53083827963`：24 jobs complete，23 success、1 conditional skipped、0 failures；Python 776 tests 通过；双 AVD UDP smoke、Android Debug process/SQLite isolation 与 Windows/Ubuntu lifecycle/process checks 通过。Build job 因无 Android 源码变化跳过，不宣称该次重新构建 APK。
+- **测试失败透明度：** Run #5017 和 #5018 分别因静态导入断言与 regex 过度转义失败；两者均为测试断言表达问题，修正后最终 Run `53083827963` 通过。保留失败历史。
+- **代码成本：** R5 基线至最终 SHA：5 files，+159/-28（净 +131）；生产源码 +74/-23，测试 +85/-5。没有新增轮询、周期定时器、全局扫描、Listener/Socket 或常驻 worker；无 CPU/wakeup/battery 实测，不作 near-zero-energy 声明。
+- **限制：** 不代表 OEM/真实设备、热点/STA+AP、VPN、漫游、现场功耗或 Production release 验收；U07 不承诺 HTTP server 原生关闭阶段绝对受统一 deadline 限制。
+- **Production 冻结：** Production runtime/tests/workflow/build/schema 未修改或同步；无 PR merge、部署、APK 安装、服务重启或设备操作。R6 仍按原计划为 U18 + U31，完成后再决定后续工作线。
