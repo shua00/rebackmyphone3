@@ -324,3 +324,11 @@ The persistent 60-second Fused subscription is an additional periodic location-r
 - The PC log also does not emit the peer's challenge nonce on `peer_hello_received` / ACK failure, and Android logs do not include the responding PC `runtime_instance_id`, PID or executable path. This prevents exact matching of Android Route verified events to a PC process.
 - Recommended future observability requirements (not implemented): log packet type + challenge nonce + source/destination endpoint + local Path fingerprint + ifIndex + runtime_instance_id + process PID + Peer ID on both receive and ACK result; distinguish Packet Info missing, Path enumeration empty, ifIndex unmapped, destination mismatch, and send syscall failure.
 - No code or logging changes were made in this analysis.
+
+
+## Addendum F — Current-round power/thermal observations
+
+- The current 1/1 ZTE and Redmi Note 8 logs contain no explicit “high power”, “system security service high power”, thermal warning, CPU, Doze or WakeLock diagnostic event.
+- Sparse battery temperature samples: ZTE 36.0°C while charging at start and 33.2°C after unplugged; Note 8 32.0°C at start and 27.2°C later. These are only two samples per device, not continuous thermal monitoring.
+- The earlier ZTE #4029 “system security service high power use” observation is not repeated in the current 1/1 ZTE log. Keep it as a historical prior-round observation, not a confirmed recurrence in this round.
+- Battery percentages and these sparse temperatures do not establish App-attributable drain. The periodic wake-source counts remain a resource-cost candidate requiring controlled comparison.

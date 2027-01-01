@@ -2002,3 +2002,11 @@ This is a test-only Integration closeout; it does not change production runtime 
 - PC 接收/ACK 失败日志未记录 challenge nonce；Android 日志未记录响应 PC 的 `runtime_instance_id`、PID、可执行文件路径。无法把 Route verified 事件逐条归属到某个 PC 进程。
 - 后续可观测性要求（未实施）：双端记录 packet type、challenge nonce、源/目的 endpoint、本地 Path fingerprint、ifIndex、runtime_instance_id、PID、Peer ID；分别标记 Packet Info 缺失、Path 枚举空、ifIndex 未映射、destination mismatch、send syscall failure。
 - 仍处于只读分析阶段，不修改日志代码。
+
+
+## 1375. 当前轮功耗/温度日志复核
+
+- 1/1 ZTE 与 Note 8 日志没有出现“高耗电 / 系统安全服务高功耗”、thermal warning、CPU、Doze 或 WakeLock 诊断事件。
+- 稀疏温度样本：ZTE 充电时 36.0°C、拔电后 33.2°C；Note 8 起始 32.0°C、后续 27.2°C。每台仅两个样本，不是连续温度监测。
+- 旧 ZTE #4029 的 “system security service high power use” 本轮没有复现；保留为历史轮次现象，不记作本轮已复现问题。
+- 电量/温度样本不能归因 App 耗电；周期唤醒成本仍需受控测量。
