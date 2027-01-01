@@ -484,3 +484,27 @@ The earlier report's 328 JobScheduler count is superseded by the raw-file recoun
 - Preserve strict Peer ID and Path validation; do not accept an ACK for a different expected Peer ID merely because the IP/port matches.
 - Any future repair must distinguish: (a) same logical device after signing-key/build transition, (b) a genuinely different physical peer, and (c) another Rescue2 installation/database directory. An explicit trusted re-pair or identity migration policy is required before old fixed recipient snapshots can be reassigned.
 - The exact SQLite/SharedPreferences state from the field devices is unavailable. Do not assume database deletion or data loss as fact.
+
+
+## Addendum N — Listener self-heal and Peer admission failure reason precision
+
+### N1. “UDP listener dead” is a confirmed false-positive condition
+
+- Current Integration `TrackingService.selfHeal()` reads only `isListeningForRescue`; when false it logs `自愈: UDP 监听已死，重新拉起` and calls `triggerRescueListener()` (around lines 2019–2028).
+- But the same current source models `UNAVAILABLE_NO_PATH` as a valid state, and `triggerRescueListener()` defers when no primary LAN Path exists. In a mobile-only/offline window, `isListeningForRescue=false` is expected; it does not mean the Listener thread/socket died.
+- The ZTE/Note8 field logs contain 39/91 “UDP listener dead” self-heal messages, while explicit `UNAVAILABLE_NO_PATH` states are present and Listener bind/start failures are zero. The log wording is therefore not a reliable failure signal.
+- Current source should distinguish: `UNAVAILABLE_NO_PATH`, `STARTING`, `READY`, `FAILED`, and `DESTROYED`; only a failed listener while a valid Path exists should trigger “listener dead” recovery.
+
+### N2. `peer_store reason=write_failed` conflates freshness rejection and storage failure
+
+- Current `LanChatStore.upsertPeer()` returns false for several non-I/O reasons, including observation-epoch/sequence freshness fences; it also catches SQLite/runtime exceptions and returns false.
+- Current `TrackingService` maps every false result to `stage=peer_store reason=write_failed` (around lines 9768–9772). The field log's single such event cannot prove an actual SQLite write failure.
+- There is no captured SQLiteException/database-locked/corruption evidence in the supplied ZTE/Note8 runtime logs. The event may be a legitimate stale-observation rejection, especially around repeated HELLOs; exact cause is unavailable.
+- Future diagnostics should return/record a typed result such as `stale_observation`, `invalid_context`, `constraint_rejected`, `sqlite_error`, `other_storage_error`, without logging sensitive database content.
+
+### N3. Registry IllegalStateException is a protected admission rejection with insufficient detail
+
+- Current `LanChatPathRegistry.recordVerifiedPeerLocked()` can throw when there is no active Path listener, the ingress listener epoch changed, or a newer peer observation superseded the challenge ingress.
+- Current `TrackingService` catches RuntimeException and records only `registryFailure.getClass().getSimpleName()`; therefore field logs show only `reason=IllegalStateException`, not which invariant rejected the route.
+- The Note8 event at 2026-12-31 20:47:49 coincides with Path Generation 11→12. This strongly fits a stale listener/Path-epoch rejection, but cannot prove the exact exception message.
+- These events should not be counted as route/database corruption without a typed reason. Add tests for each protected rejection and assert no stale RouteBinding is published.

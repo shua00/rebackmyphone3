@@ -2064,3 +2064,11 @@ This is a test-only Integration closeout; it does not change production runtime 
 - 结论：PC 与 ZTE 的身份漂移均有现场证据；签名证书变化/不同 SQLite 目录是高置信度机制解释，但具体安装事件、数据库路径及进程归属仍未知。不能将 Windows SO_REUSEADDR 风险直接写成“现场已证实多进程同时 bind”。
 - 4X 历史日志也观察到 `rescue2-e863...` 在 `.178:8889` 和 `rescue2-4cd4...` 在 `.13/.14:8889`；仅证明多个身份/endpoint 曾出现，不证明同一物理 PC 或并发进程。
 - 后续必须保留 Peer ID/Path 严格验证；任何旧收件人迁移都要区分同设备换签名、真实新设备和另一个 Rescue2 数据目录，并有明确可信重新配对/身份迁移策略。
+
+
+## 1380. Listener 自愈误报与 Peer admission 拒绝原因精度
+
+- 当前 Integration `TrackingService.selfHeal()` 只看 `isListeningForRescue`；false 时记录“UDP 监听已死”并调用 `triggerRescueListener()`。但在 `UNAVAILABLE_NO_PATH` 下 false 是预期状态，trigger 会 defer。ZTE/Note8 现场共 39/91 条“监听已死”日志，同期无 Path 状态存在且 Listener bind/start failure 为 0；该文案是已确认误报，不能当作真实 Listener crash。
+- 当前 `LanChatStore.upsertPeer()` 对 freshness fence 等非数据库错误也会返回 false，异常时同样返回 false；TrackingService 把所有 false 都记录成 `peer_store reason=write_failed`。现场一条 write_failed 不能证明 SQLite 写失败；没有 SQLiteException/database locked/corruption 证据。
+- 当前 `LanChatPathRegistry.recordVerifiedPeerLocked()` 会因 listener missing、listener epoch changed、observation advanced 等保护条件抛 IllegalStateException；TrackingService 只记录异常类名。Note8 12/31 20:47:49 与 Generation 11→12 同秒，倾向于 Path 代际过期保护，但没有异常消息无法确证。
+- 这些属于诊断分类/可观测性缺口；未来测试应覆盖 no-path 与真正 Listener death 的区别、store freshness rejection 与 SQLite error 的区别、registry 三类保护性拒绝。仍未授权修复。
