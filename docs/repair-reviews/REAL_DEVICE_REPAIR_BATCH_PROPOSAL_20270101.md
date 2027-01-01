@@ -42,7 +42,7 @@ LOC and file ranges are planning estimates, not a code diff commitment. They may
 
 **Proposed changes**
 1. Make the `psutil` runtime dependency explicit and diagnosable. Missing dependency must not silently look like “no LAN interface”.
-2. Reuse the listener's immutable Path snapshot for ingress resolution; do not re-enumerate interfaces on every packet without need.
+2. Preserve fresh per-datagram Path resolution: the listener blocks while idle and `recv_datagram_with_path(..., paths=None)` enumerates interfaces only when a datagram arrives. Do not pass the startup beacon's static Path snapshot into receive; that snapshot can become stale after network changes. Any future cache must have explicit network-change invalidation and regression tests.
 3. Keep strict ingress Path validation for HELLO ACK, chat ACK and fragment ACK. No unauthenticated `sendto()` fallback.
 4. On Windows, make UDP 8889 single-instance ownership deterministic. Evaluate `SO_EXCLUSIVEADDRUSE` or an explicit process lock before bind; a second instance should fail with an actionable message instead of sharing the port ambiguously.
 5. Add reason-coded diagnostics: Packet Info missing/truncated, Path enumeration empty, ifIndex unmapped, destination mismatch, Path fingerprint mismatch, and actual send syscall failure.
@@ -65,10 +65,10 @@ LOC and file ranges are planning estimates, not a code diff commitment. They may
 - APK certificate, upgrade-install, peer identity and Outbox recipient-snapshot tests
 
 **Proposed changes**
-1. Use a fixed diagnostic Debug signing identity across CI builds; keep it separate from Production/release signing material.
-2. Make PC identity DB location stable across supported upgrades and explain how multiple portable directories behave. Do not silently merge unrelated DBs.
+1. Use a fixed diagnostic Debug signing identity across trusted Integration CI builds; keep it separate from Production/release signing material. Current Gradle/workflow does not define one. Verify the APK certificate fingerprint; builds without protected signing secrets are test-only and not field-upgrade compatible.
+2. Implement the already-documented `DF_RESCUE_DB_PATH` override (currently absent from `rescue2.py`) while preserving the existing script-directory default. Explain how multiple portable directories behave. Do not silently merge unrelated DBs.
 3. Do not automatically rewrite old recipient snapshots because an endpoint/IP matches. Provide an explicit authenticated re-pair or identity replacement flow, with user confirmation and audit trail, if the product requires continuity after a trusted device reinstall/signing change.
-4. Keep strict directed Peer ID and nonce checks.
+4. Keep strict directed Peer ID and nonce checks. Split old-Outbox trusted re-pair/migration into a separate WP2B design gate; it is not part of WP2A and must never auto-migrate by IP.
 
 **Red/green acceptance**
 - Consecutive CI diagnostic APKs have the same certificate fingerprint and can update-install without clearing app data.
@@ -169,3 +169,8 @@ LOC and file ranges are planning estimates, not a code diff commitment. They may
 ## 6. Approval boundary
 
 This proposal is ready for review only. It does **not** authorize code edits, commits, PRs, CI/AVD runs, APK builds/installs or real-device tests. Implementation should begin only after the user approves the batch scope and the current Integration HEAD is revalidated.
+
+
+## Addendum — WP1/WP2 file-level plan
+
+The detailed, current file list and red/green test matrix are maintained in `docs/repair-reviews/REAL_DEVICE_WP1_WP2_FILE_TEST_PLAN_20270101.md`. It supersedes the earlier static Path snapshot suggestion: current receive-time enumeration is fresh per datagram and incurs no periodic idle polling. It also records the `DF_RESCUE_DB_PATH` documentation/code mismatch and separates WP2A stable identity from WP2B trusted re-pair/Outbox migration.

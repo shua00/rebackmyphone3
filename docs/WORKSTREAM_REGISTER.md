@@ -2101,3 +2101,16 @@ This is a test-only Integration closeout; it does not change production runtime 
 - 建议顺序：WP1 PC Path/ACK + Windows UDP 单实例；WP2 稳定身份 + 显式可信重新配对/Outbox 连续性；WP3 PC 日志上传 URL；WP4 HTTP 200/HTML 响应契约；WP5 Listener/Peer admission 诊断精度；WP6 先测量再减少 idle wake sources。
 - 方案包含逐文件范围、收益/成本估计、红绿测试、能源约束和验收条件。Note 8 定位明确排除。
 - **状态：** 仅文档方案；无代码改动、无测试/CI/AVD、无分支/PR、无 APK 构建/安装。必须由用户另行授权后才实施。
+
+
+## 1384. WP1/WP2 文件级范围与红绿测试计划
+
+- **当前复核基线：** Integration `5c45c22ba3ce2c23a0a5d2d784e4924148007f99`；Production runtime 继续冻结。
+- **新增细化文档：** `docs/repair-reviews/REAL_DEVICE_WP1_WP2_FILE_TEST_PLAN_20270101.md`。
+- **关键纠正 1：** PC 当前不是把启动时静态 Path 用于每个入站包；`recv_datagram_with_path(..., paths=None)` 会在每个实际入站 datagram 到达时重新枚举接口。该行为是事件触发、无 idle polling；WP1 保留它，不引入可能过期的静态快照。
+- **关键纠正 2：** requirements 文件已有 psutil，但包生成器不把 requirements/安装指引放进包；缺少 psutil 与合法无 Path 被折叠成同一个空集合。WP1 要补诊断和部署契约，不 vendoring。
+- **关键纠正 3：** Windows UDP 8889 当前使用 SO_REUSEADDR；现场并发 bind 未证明，WP1 以 Windows exclusive bind 和双进程测试关闭风险。
+- **关键发现 4：** 文档声称 `DF_RESCUE_DB_PATH` 可覆盖 PC DB 路径，当前 `rescue2.py` 未实现。WP2A 实现已文档化的覆盖，同时保留旧默认位置；数据库迁移需完整保留 Peer/Outbox/ACK 数据，禁止自动合并。
+- **WP2A：** 固定可信 Integration diagnostic Debug 签名；检查 APK cert fingerprint；PC DB path 稳定。Android `saved_device_id` 的 ANDROID_ID 来源与签名关系属于高置信度机制解释，尚无 APK cert 指纹证据证明现场就是该原因。
+- **WP2B：** 旧 Outbox 收件人可信迁移另设安全/产品设计审批，不属于 WP2A；严禁按 IP 自动迁移。
+- **状态：** 仅只读源码核验和文档计划；没有代码/测试/workflow 改动、CI/AVD、APK、PR 或现场操作。
