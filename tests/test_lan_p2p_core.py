@@ -2466,14 +2466,16 @@ class LanP2PCoreTests(unittest.TestCase):
         send_method = extract_java_method(
             tracking, "private void transmitLocalUdpMessageInternal("
         )
-        attempt_pos = send_method.index("targetAttemptAllowed = store != null")
-        skip_pos = send_method.index("continue;", attempt_pos)
+        admission_pos = send_method.index(
+            "final LanChatTargetDatagramDispatcher.DatagramAdmission attemptAdmission")
+        attempt_pos = send_method.index("store.markAttempt(messageId, peerId, attemptedEndpoint", admission_pos)
         udp_pos = send_method.index("dispatchLanChatTargetPacket(messageId, peerId, store, peerDispatchContext, routeBinding, p,")
         endpoint_pos = send_method.index("lanChatPeerExecutor.execute(", udp_pos)
         self.assertNotIn("lanChatControlExecutor.execute(", send_method)
-        self.assertLess(attempt_pos, skip_pos)
-        self.assertLess(skip_pos, udp_pos)
+        self.assertLess(admission_pos, attempt_pos)
+        self.assertLess(attempt_pos, udp_pos)
         self.assertLess(udp_pos, endpoint_pos)
+        self.assertIn("attemptAdmission", send_method[udp_pos:endpoint_pos])
         self.assertNotIn("store.recordSuccessfulSendEndpoint(", send_method)
         self.assertIn("endpointStore.recordSuccessfulSendEndpoint(", send_method)
         self.assertIn("if (!endpointPersisted)", send_method)
@@ -5115,8 +5117,11 @@ class AndroidFixedTargetImmediateDispatchTests(unittest.TestCase):
         self.assertIn("endpoint.equals(binding.route.endpoint)", target_guard)
         self.assertIn("isDispatchEligible(", target_guard)
         self.assertNotIn("store.hasFreshVerifiedPeerRoute", target_guard)
-        target_dispatch = extract_java_method(source, "private boolean dispatchLanChatTargetPacket(")
+        dispatch_start = source.index("private boolean dispatchLanChatTargetPacket(")
+        dispatch_end = source.index("private void traceLanChatFragmentDatagram(", dispatch_start)
+        target_dispatch = source[dispatch_start:dispatch_end]
         self.assertIn("binding == null", target_dispatch)
+        self.assertIn("lanChatTargetDatagramDispatcher.dispatchIfPending(", target_dispatch)
         self.assertIn("sendLanUdpPacket(context, packet, kind, binding, peerId)", target_dispatch)
         self.assertIn("sendTarget(", sender_source)
         self.assertIn("registry.isCurrentDispatchBinding(", sender_source)
@@ -5225,7 +5230,9 @@ class AndroidLanInstantRouteRecoveryTests(unittest.TestCase):
         self.assertLess(udp, persist)
         self.assertNotIn("lanChatControlExecutor.execute(", send)
         self.assertNotIn("store.recordSuccessfulSendEndpoint(", send)
-        self.assertIn("markAttempt() durably records only the attempted endpoint", send)
+        self.assertIn("Charge the durable retry budget only after the target dispatch", send)
+        self.assertIn("final LanChatTargetDatagramDispatcher.DatagramAdmission attemptAdmission", send)
+        self.assertIn("store.markAttempt(messageId, peerId, attemptedEndpoint", send)
         self.assertIn("endpointStore.recordSuccessfulSendEndpoint(", send)
         self.assertIn("if (!endpointPersisted)", send)
 
@@ -7100,10 +7107,15 @@ class LongChatReceiveAndRescueDiagnosticsTests(unittest.TestCase):
                                 receive.index("send_datagram_on_path(sock, encode_packet(fragment_ack"))
                 self.assertLess(receive.index("send_datagram_on_path(sock, encode_packet(fragment_ack"),
                                 receive.index("assemble_chat_fragments("))
+                self.assertIn('if stored == "delivered":', receive)
+                delivered_ack = receive[receive.index('if stored == "delivered":'):
+                                         receive.index('if type(fragment_index) is not int:')]
+                self.assertIn("encode_packet(final_ack", delivered_ack)
+                self.assertIn("return", delivered_ack)
                 self.assertLess(receive.index("assemble_chat_fragments("),
                                 receive.index("_claim_chat_message("))
                 self.assertLess(receive.index("_claim_chat_message("),
-                                receive.index("send_datagram_on_path(sock, encode_packet(final_ack"))
+                                receive.rindex("send_datagram_on_path(sock, encode_packet(final_ack"))
                 ack = handler[handler.index('if packet_type == "chat.fragment.ack":'):
                               handler.index('if packet_type == "chat.ack":')]
                 self.assertIn("record_outgoing_fragment_ack(", ack)
@@ -9532,7 +9544,9 @@ while True:
             service[second_failure_handler:], failure_signature
         )
         fallback = extract_java_method(service, "private boolean tryLanChatFallbackDispatch(")
-        target_dispatch = extract_java_method(service, "private boolean dispatchLanChatTargetPacket(")
+        dispatch_start = service.index("private boolean dispatchLanChatTargetPacket(")
+        dispatch_end = service.index("private void traceLanChatFragmentDatagram(", dispatch_start)
+        target_dispatch = service[dispatch_start:dispatch_end]
         self.assertIn("catch (Exception e)", internal)
         self.assertIn("handleLanChatPrimaryDispatchFailure(", internal)
         self.assertIn("tryLanChatFallbackDispatch(", failure_handler)
