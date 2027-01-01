@@ -152,7 +152,11 @@ class LanPeerPathIdentityTests(unittest.TestCase):
             def recvmsg(self, *_args):
                 return b"packet", self.ancillary, self.flags, ("192.0.2.10", 4000)
         events = []
-        with patch("lan_p2p_network_paths.sys.platform", "linux"):
+        with (
+            patch("lan_p2p_network_paths.sys.platform", "linux"),
+            patch("lan_p2p_network_paths.socket.CMSG_SPACE", return_value=12, create=True),
+            patch("lan_p2p_network_paths.socket.MSG_CTRUNC", 8, create=True),
+        ):
             _data, _addr, path = recv_datagram_with_path(
                 FakeSocket(getattr(socket, "MSG_CTRUNC", 8), ()),
                 diagnostics=lambda reason, **fields: events.append(reason))
@@ -179,9 +183,12 @@ class LanPeerPathIdentityTests(unittest.TestCase):
                                           socket.inet_aton(local)))]
                 return b"packet", ancillary, 0, ("192.0.2.10", 4000)
         fake_socket = FakeSocket()
-        with patch("lan_p2p_network_paths.sys.platform", "linux"), \\
-             patch("lan_p2p_network_paths.enumerate_ipv4_paths",
-                   side_effect=[(self.path_a,), (path_b,)]) as enumerate_paths:
+        with (
+            patch("lan_p2p_network_paths.sys.platform", "linux"),
+            patch("lan_p2p_network_paths.socket.CMSG_SPACE", return_value=12, create=True),
+            patch("lan_p2p_network_paths.enumerate_ipv4_paths",
+                  side_effect=[(self.path_a,), (path_b,)]) as enumerate_paths,
+        ):
             first = recv_datagram_with_path(fake_socket, paths=None)[2]
             second = recv_datagram_with_path(fake_socket, paths=None)[2]
         self.assertEqual(self.path_a.path_fingerprint, first.path_fingerprint)
