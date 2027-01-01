@@ -151,18 +151,19 @@ public class LanChatStoreFragmentSessionTest {
         long now = 10_000L;
         for (int i = 0; i < LanChatStore.MAX_FRAGMENT_SESSIONS; i++) {
             assertEquals("complete", store.storeIncomingFragment(
-                    RECEIVER, SENDER, "session-" + i, 0, 1, 1,
+                    RECEIVER, SENDER + (i / LanChatStore.MAX_FRAGMENT_SESSIONS_PER_PEER),
+                    "session-" + i, 0, 1, 1,
                     single.sha256, now, single.base64Data, now));
         }
         assertEquals("rejected", store.storeIncomingFragment(
-                RECEIVER, SENDER, "session-overflow", 0, 1, 1,
+                RECEIVER, SENDER + "-overflow", "session-overflow", 0, 1, 1,
                 single.sha256, now, single.base64Data, now));
 
         long expiredAt = now + LanChatStore.FRAGMENT_SESSION_TTL_MS;
         assertTrue(store.loadIncomingFragments(
                 RECEIVER, SENDER, "session-0", expiredAt).isEmpty());
         assertEquals("complete", store.storeIncomingFragment(
-                RECEIVER, SENDER, "session-overflow", 0, 1, 1,
+                RECEIVER, SENDER + "-overflow", "session-overflow", 0, 1, 1,
                 single.sha256, expiredAt, single.base64Data, expiredAt));
     }
 
