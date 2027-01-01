@@ -2072,3 +2072,13 @@ This is a test-only Integration closeout; it does not change production runtime 
 - 当前 `LanChatStore.upsertPeer()` 对 freshness fence 等非数据库错误也会返回 false，异常时同样返回 false；TrackingService 把所有 false 都记录成 `peer_store reason=write_failed`。现场一条 write_failed 不能证明 SQLite 写失败；没有 SQLiteException/database locked/corruption 证据。
 - 当前 `LanChatPathRegistry.recordVerifiedPeerLocked()` 会因 listener missing、listener epoch changed、observation advanced 等保护条件抛 IllegalStateException；TrackingService 只记录异常类名。Note8 12/31 20:47:49 与 Generation 11→12 同秒，倾向于 Path 代际过期保护，但没有异常消息无法确证。
 - 这些属于诊断分类/可观测性缺口；未来测试应覆盖 no-path 与真正 Listener death 的区别、store freshness rejection 与 SQLite error 的区别、registry 三类保护性拒绝。仍未授权修复。
+
+
+## 1381. 周期唤醒计数的时间戳去重补充
+
+- 重新按原始事件时间戳去重后：
+  - ZTE（约45.7h）：KeepAlive Alarm 140、JobScheduler 34、Report Alarm 46、内存 Report Timer 7；事件记录 227，唯一秒级时间戳 212，其中 14 个时间戳有两个以上来源重叠。
+  - Note 8（约76h）：184、101、63、2；事件记录 350，唯一秒级时间戳 262，其中 64 个时间戳多来源重叠。
+  - Redmi 4X（约157h）：590、245、250、0；事件记录 1,085，唯一秒级时间戳 859，其中 175 个时间戳多来源重叠。
+- 同秒重叠说明 App 的 `reportInFlight` / self-heal 合并机制会合并部分工作，但独立 AlarmManager/JobScheduler 仍可能分别唤醒系统；唯一秒级时间戳只是下界，不是实际 CPU wake-lock 次数，也不是耗电测量。
+- 此次纠正 ZTE 上报触发数为 46 个 Report Alarm + 7 个内存 timer（53）；Note 8 为 63 + 2（65）。不再使用先前的 48/63 合并口径。

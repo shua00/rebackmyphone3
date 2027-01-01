@@ -135,8 +135,8 @@ Redmi 4X 压缩包元数据：`runtimeLogTruncated=false`、`runtimeLogFlushComp
 **状态：周期机制和现场触发计数已确认；实际耗电量未测量。**
 
 - `KeepAliveJobService` 注册持久化 15 分钟 JobScheduler 周期任务；`TrackingService.scheduleKeepAliveJob()` 另设 15 分钟 `AlarmManager.setAndAllowWhileIdle(RTC_WAKEUP)` 心跳；同时存在定时上报 Alarm。
-- ZTE 约 45.7 小时内记录：15 分钟 Alarm 140 次、JobScheduler 保底唤醒 34 次、上报相关 Alarm 48 次（其中 46 次为定时上报闹钟、2 次为内存级周期计时器触发）。
-- Redmi Note 8 约 76 小时内记录：15 分钟 Alarm 184 次、JobScheduler 保底唤醒 101 次、上报相关 Alarm 63 次。
+- ZTE 约 45.7 小时内记录：15 分钟 Alarm 140 次、JobScheduler 保底唤醒 34 次、定时上报 Alarm 46 次、内存级周期计时器 7 次（合计上报触发 53 次）。
+- Redmi Note 8 约 76 小时内记录：15 分钟 Alarm 184 次、JobScheduler 保底唤醒 101 次、定时上报 Alarm 63 次、内存级周期计时器 2 次（合计上报触发 65 次）。
 - 这些是日志触发计数，不等于精确 CPU wake-lock 计数；多种触发可能时间重叠。仅凭电池百分比无法归因 App 耗电。
 - 该机制与“near-zero idle / event-driven / 避免重复定时唤醒”的项目原则存在需要审查的张力，列为资源成本候选项，不在本轮直接修改。
 
@@ -508,3 +508,21 @@ The earlier report's 328 JobScheduler count is superseded by the raw-file recoun
 - Current `TrackingService` catches RuntimeException and records only `registryFailure.getClass().getSimpleName()`; therefore field logs show only `reason=IllegalStateException`, not which invariant rejected the route.
 - The Note8 event at 2026-12-31 20:47:49 coincides with Path Generation 11→12. This strongly fits a stale listener/Path-epoch rejection, but cannot prove the exact exception message.
 - These events should not be counted as route/database corruption without a typed reason. Add tests for each protected rejection and assert no stale RouteBinding is published.
+
+
+## Addendum O — Scheduled wake timestamp de-duplication
+
+The following counts are derived from exact timestamped trigger records, not battery or CPU measurements:
+
+| Device | Keep-alive Alarm | JobScheduler | Report Alarm | In-memory report timer | Total trigger records | Unique trigger timestamps | Timestamps with 2+ source types |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| ZTE (≈45.7h) | 140 | 34 | 46 | 7 | 227 | 212 | 14 |
+| Note 8 (≈76h) | 184 | 101 | 63 | 2 | 350 | 262 | 64 |
+| Redmi 4X (≈157h) | 590 | 245 | 250 | 0 | 1,085 | 859 | 175 |
+
+Same-second overlaps:
+- ZTE: Alarm+report 14; Alarm+Job 1; Job+report 1 (one triple-source timestamp).
+- Note 8: Alarm+report 52; Alarm+Job 12; Job+report 13 (two timestamps include all three sources).
+- Redmi 4X: Alarm+report 142; Alarm+Job 25; Job+report 19.
+
+This shows that some sources fire at exactly the same second and application-level `reportInFlight` / self-heal guards can coalesce work. It does not mean the OS only woke once: separate AlarmManager/JobScheduler deliveries may still cause wakeups before the app merges them. The unique timestamp count is only a lower bound on distinct wake episodes because events separated by a few seconds may belong to the same maintenance window. No battery attribution is made.
