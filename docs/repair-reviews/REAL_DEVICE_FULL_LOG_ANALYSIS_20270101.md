@@ -289,3 +289,29 @@ The Redmi 4X is API25 and retained `Redmi_4X_17cc` in its archive; this is consi
 
 
 **Build configuration file hashes:** `.github/workflows/build.yml` Blob `91f466df4c5ee6f779cf342584222379ef200309`; `app/build.gradle` Blob `9647a6812c03707626669cc463cea15ab35eae0f`. The workflow and Gradle file were read from the same Integration source baseline used in this analysis.
+
+## Addendum D — Network-scenario coverage and Redmi Note 8 location-provider analysis
+
+### D1. Network transitions actually present in the logs
+
+| Device | Network log lines | Path Generation advances | Observed IP/path changes | What is not evidenced |
+|---|---:|---:|---|---|
+| ZTE A2023BH | 1,198 | 22 | Wi-Fi `192.168.1.223`, mobile `10.8.172.26`, later Wi-Fi `192.168.1.137`; one clear Wi-Fi→mobile→Wi-Fi transition is present. | No explicit hotspot/SoftAP, STA+AP or VPN state. |
+| Redmi Note 8 | 223 | 17 | Wi-Fi `192.168.249.97` → OFFLINE → Wi-Fi `192.168.71.11` → later `192.168.1.77`. | No mobile, hotspot/SoftAP, STA+AP or VPN state. |
+| Redmi 4X | 179 | 25 | Wi-Fi subnets/addresses include `192.168.10.3`, `192.168.1.4`, `.90`, `.9`, `.42`; 25 OFFLINE state events. | No mobile, hotspot/SoftAP, STA+AP or VPN state. |
+
+The repeated `NETWORK status update` lines are not all network switches; Path Generation changes are the more useful topology-change signal. The logs do not include SSID/BSSID or an AP-role marker, so the different Wi-Fi subnets cannot be classified as home routers, phone hotspots, STA+AP, or roaming between known APs.
+
+**Coverage conclusion:** this round provides evidence of Wi-Fi network changes, offline windows, and one ZTE Wi-Fi/mobile transition. It does **not** provide evidence that hotspot/AP, STA+AP, Android VPN, or mixed router+hotspot scenarios were tested. PC v2rayN being enabled is a confirmed PC-side background condition, not proof that an Android VPN scenario was exercised. This is a field-test coverage gap, not a demonstrated product defect.
+
+### D2. Redmi Note 8 location: provider presence versus an actual fix
+
+- The Note 8 log shows API35, coarse accuracy mode, GPS enabled, `FUSED_PROVIDER` present and `NETWORK_PROVIDER` disabled.
+- The current code's `acquireFreshLocation()` waits only about **3 seconds** for a fresh fix. `startLocationUpdates()` registers a Fused update request with a 60-second minimum interval and 0m minimum distance.
+- Android's LocationManager documentation says `FUSED_PROVIDER` was added in API31 and, if present, may combine inputs from other providers; provider presence does not guarantee that a location fix will arrive within this app's 3-second wait. GPS fix responsiveness also depends on GNSS signal conditions. Reference: https://developer.android.com/reference/android/location/LocationManager#FUSED_PROVIDER
+- With coarse mode and no enabled Network Provider, Fused is the principal viable source in the observed state. A 3-second timeout may be too short for a cold/slow fix; a ROM/provider issue or background throttling is also possible.
+- The logs do not record provider callback latency, per-provider request exceptions, or why each request returned no fix. Therefore the current conclusion is: **location outage confirmed; 3-second deadline/provider behavior is a leading hypothesis, not a proven sole root cause.**
+
+### D3. Resource review refinement
+
+The persistent 60-second Fused subscription is an additional periodic location-request cost candidate. This does not prove a 60-second GPS radio wake: Android providers control actual delivery and may batch/throttle. Resource review must distinguish API request cadence, callback cadence, radio activity and CPU wakeups; no battery-cost attribution is available in this log set.

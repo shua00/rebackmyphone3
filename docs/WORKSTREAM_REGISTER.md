@@ -1986,3 +1986,11 @@ This is a test-only Integration closeout; it does not change production runtime 
 - Build #4552 diagnostic APK SHA-256：`13265a7ef5292c1a5f31c2c915e28e78bee9deee07c9daf9cf1948ce8b76a5ed`；证书 SHA-256：`F8:C8:47:FE:...`。
 - Build #4953 diagnostic APK SHA-256：`b0ad723300d5b93550218cbdea2512fa86b0880c696a5315daa331e74821975c`；证书 SHA-256：`24:26:8F:08:...`。
 - 签名配置源码 Blob：`.github/workflows/build.yml` = `91f466df4c5ee6f779cf342584222379ef200309`；`app/build.gradle` = `9647a6812c03707626669cc463cea15ab35eae0f`。
+
+
+## 1373. 真机网络场景覆盖与 Note 8 定位 Provider 分析补充
+
+- ZTE 日志有 22 次 Path Generation advance，明确出现 Wi-Fi `192.168.1.223` → Mobile `10.8.172.26` → Wi-Fi `192.168.1.137`；Note 8 有 17 次 Generation advance 和 Wi-Fi→OFFLINE→Wi-Fi；Redmi 4X 有 25 次 Generation advance、多个 Wi-Fi 子网及 OFFLINE 窗口。
+- 三台 Android 日志均无明确 hotspot/SoftAP、STA+AP 或 VPN 状态标记；不同 Wi-Fi 子网不能仅凭 IP 推断为热点或路由器。PC v2rayN 是 PC 侧背景，不代表 Android VPN 场景已测。
+- Note 8 定位：API35、coarse、GPS enabled、FUSED provider present、NETWORK provider disabled；当前 fresh-location 等待约 3 秒。3 秒超时 + Provider/ROM/后台节流是待验证根因，不能仅凭 provider present 宣称可取得 fix。
+- 本轮网络覆盖范围和定位结论已写入主报告 Addendum D；全量分析继续保持只读。
