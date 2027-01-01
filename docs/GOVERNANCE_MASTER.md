@@ -2929,3 +2929,16 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - **验收边界：** E4 Gate 2 的 Integration 双 AVD 自动化门禁关闭；OEM、真实设备、STA+AP、VPN、热点、漫游及电量/CPU/wakeup 测量仍未由此证明。无 near-zero-energy 声明。
 - **Production 保护：** Production branch 保持 `fd4947c0aa58127ff1e4ce8cd8bd55b33cd6438b`；runtime/tests/workflow/build/schema 未修改、未同步；未 merge、部署、安装 APK、重启服务或操作设备。本条仅为 Production 权威状态索引。
 - **详细证据：** Integration `docs/WORKSTREAM_REGISTER.md §1365`；E4 diagnostics artifact ID `18375708771`。
+
+
+
+## 3.77 Integration R4：U13/U14 严格 JSON 与 U01 ART 验证状态索引（2027-01-01）
+
+- **权威状态：** R4 已在 Integration 完成约定范围的实现及自动化验证；本条只记录 Integration 状态，不代表 Production 已吸收、发布或通过 OEM/真机验收。
+- **Integration commits：** 实现 `4b6563e18d40f10ff5202ba1e7f2934225e940f7`；Python 测试改用标准库 unittest `d54d81ce1613fea65887b31d5efc94e0bf0f3716`。
+- **范围：** U13 Python/Android 严格 JSON（重复键、宽松语法、尾随内容、NaN/Infinity 拒绝）；U14 最大嵌套深度 16（根对象深度为 1）；U01 Android ART API30/API35 协议向量验证。
+- **验证：** ART API30/API35 Run `53078407365` 均通过；R4 双 AVD E4 Gate 1+2 Run #272 / `53078407377` 通过；Build APK Run #5016 / `53079607137` attempt 2 conclusion success，23 jobs success、1 conditional skip、0 failures，Python、双 AVD UDP topology、Debug process/SQLite isolation 通过。该次 Build job 因无 Android 源码变化而 skipped，不宣称重新构建 APK。
+- **失败透明记录：** Run #5016 attempt 1 的 Windows P0-3 子测试因空诊断 JSON 失败；只重跑该 job 后通过，attempt 2 整体 success。该现象归为既有 P0 测试稳定性观察，不作为 R4 生产代码缺陷证据。
+- **成本：** R4 实现提交 4 个文件，执行记录约 +332/-1；后续 unittest 兼容性提交单独 +38/-34（仅 Python 测试文件）。无新增轮询、定时器、后台线程或网络扫描；无 CPU/wakeup/battery 实测，不作 near-zero-energy 声明。
+- **Production 保护：** Production runtime/tests/workflow/build/schema 未修改、未同步；无 merge、部署、APK 安装、服务重启或设备操作。
+- **详细证据：** Integration `docs/WORKSTREAM_REGISTER.md §1366`；实现 commit `4b6563e1`、测试兼容性 commit `d54d81ce`、Build APK Run `53079607137`、ART Run `53078407365`、E4 Run `53078407377`。
