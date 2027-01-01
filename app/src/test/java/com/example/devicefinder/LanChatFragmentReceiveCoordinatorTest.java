@@ -136,6 +136,48 @@ public class LanChatFragmentReceiveCoordinatorTest {
                 store.loadIncomingFragments(RECEIVER, SENDER, MESSAGE, NOW).isEmpty());
     }
 
+    @Test public void lateTailDuplicateOnTwentyNineFragmentsRepeatsFinalAckWithoutInboxRewrite()
+            throws Exception {
+        String body = repeat('l', 8_700);
+        List<LanP2pFragments.Fragment> parts = LanP2pFragments.split(body);
+        assertEquals("8700 bytes must exercise the 29-fragment boundary", 29, parts.size());
+
+        AtomicBoolean current = new AtomicBoolean(true);
+        AtomicInteger fragmentAcks = new AtomicInteger();
+        AtomicInteger finalAcks = new AtomicInteger();
+        AtomicInteger inboxCommits = new AtomicInteger();
+        AtomicBoolean finalAckResult = new AtomicBoolean(false);
+        AtomicBoolean inboxCommitResult = new AtomicBoolean(true);
+
+        LanChatFragmentReceiveCoordinator.Result completed = null;
+        for (LanP2pFragments.Fragment part : parts) {
+            completed = receive(part, current, fragmentAcks, finalAcks,
+                    finalAckResult, inboxCommits, inboxCommitResult);
+        }
+
+        assertNotNull(completed);
+        assertEquals(LanChatFragmentReceiveCoordinator.Status.INBOX_COMMITTED, completed.status);
+        assertEquals(29, fragmentAcks.get());
+        assertEquals(1, finalAcks.get());
+        assertEquals(1, inboxCommits.get());
+        assertTrue("committed Inbox must have no partial fragment session",
+                store.loadIncomingFragments(RECEIVER, SENDER, MESSAGE, NOW).isEmpty());
+
+        finalAckResult.set(true);
+        LanChatFragmentReceiveCoordinator.Result lateTailDuplicate =
+                receive(parts.get(28), current, fragmentAcks, finalAcks,
+                        finalAckResult, inboxCommits, inboxCommitResult);
+
+        assertEquals(LanChatFragmentReceiveCoordinator.Status.ALREADY_DELIVERED,
+                lateTailDuplicate.status);
+        assertTrue(lateTailDuplicate.finalAckSent);
+        assertEquals("duplicate tail must receive its fragment ACK", 30, fragmentAcks.get());
+        assertEquals("duplicate tail must retry the final ACK", 2, finalAcks.get());
+        assertEquals("Inbox must be committed exactly once", 1, inboxCommits.get());
+        assertTrue("late-tail completion probe must not recreate cached fragments",
+                store.loadIncomingFragments(RECEIVER, SENDER, MESSAGE, NOW).isEmpty());
+    }
+
     @Test public void inboxCommitFailureWithholdsFinalAckAndRetainsFragmentsForRetry() throws Exception {
         // Exactly two full 300-byte fragments, so the second receive reaches Inbox commit.
         String body = repeat('q', 600);
