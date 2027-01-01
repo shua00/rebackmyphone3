@@ -1940,6 +1940,13 @@ def send_udp_chat_from_listener(command_str, target_ip):
         return 0
 
 
+def _is_explicit_chat_target(target_ip):
+    """Return True for a concrete IP selection; global broadcast is explicit opt-in."""
+    values = target_ip if isinstance(target_ip, (list, tuple)) else [target_ip]
+    values = [str(value).strip() for value in values if value is not None and str(value).strip()]
+    return bool(values) and not (len(values) == 1 and values[0] in ("all", "255.255.255.255"))
+
+
 def send_server2_v2_chat_from_outbox(command_str, fixed_target_ids):
     """Send persisted server2 chat via the short packet fast path or selective fragments."""
     sock = UDP_LISTENER_SOCKET
@@ -3269,8 +3276,14 @@ def handle_client(client_conn, client_addr):
                         chat_message_id, PEER_NODE_ID, "Web_Console", str(payload))
                     # Try the durable P2P Outbox first; a failure or >1200-byte packet does not
                     # disable the existing authenticated HTTP fallback.
-                    chat_packets = _build_version_aware_commands(
-                        target_devs, "chat_msg", payload, message_id=chat_message_id)
+                    explicit_chat_target = _is_explicit_chat_target(target_ip)
+                    if explicit_chat_target and not target_devs:
+                        # An unresolved explicit IP is not an invitation to discover/broadcast.
+                        chat_packets = []
+                        extra_msg = "所选 IP 尚无已认证 Peer 映射；未扩大为局域网广播"
+                    else:
+                        chat_packets = _build_version_aware_commands(
+                            target_devs, "chat_msg", payload, message_id=chat_message_id)
 
                     fallback_queued_count = 0
                     for dev_id in target_devs:

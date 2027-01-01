@@ -38,6 +38,19 @@ class Server2ActivePeerDiscoveryUiTests(unittest.TestCase):
         self.assertIn("destinations.append((ip, port, path))", core)
         self.assertIn("send_datagram_on_path(sock, packet_bytes, (ip, port), path)", core)
 
+    def test_explicit_chat_ip_without_peer_mapping_never_falls_back_to_broadcast(self):
+        source = SERVER.read_text(encoding="utf-8")
+        self.assertIn("def _is_explicit_chat_target(target_ip):", source)
+        self.assertIn("explicit_chat_target = _is_explicit_chat_target(target_ip)", source)
+        self.assertIn("if explicit_chat_target and not target_devs:", source)
+        self.assertIn("chat_packets = []", source)
+        self.assertIn("未扩大为局域网广播", source)
+
+    def test_all_chat_target_remains_the_only_global_discovery_selection(self):
+        source = SERVER.read_text(encoding="utf-8")
+        self.assertIn('values[0] in ("all", "255.255.255.255")', source)
+        self.assertIn('historical_ids = [peer["peer_id"] for peer in historical', source)
+
     def test_batch_reports_inherit_current_app_version_metadata(self):
         source = SERVER.read_text(encoding="utf-8")
         self.assertIn('batch_build_version = batch_data.get("build_version")', source)

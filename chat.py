@@ -301,7 +301,7 @@ def send_chat_v2(body, display_name, message_id):
         except ValueError:
             return False
     if not persist_outgoing_message(CHAT_DB, "chat.py", PEER_NODE_ID,
-                                    message_id, body, target_ids, created):
+                                    message_id, body, target_ids, created, display_name):
         return False
     _V2_RECOVERY_WAKE_EVENT.set()
     sock = UDP_LISTENER_SOCKET
@@ -380,7 +380,8 @@ def _resume_pending_v2_for_peer(sock, peer_id, addr, recovery_event=False):
                            "sender_peer_type": "chat.py", "service_id": PEER_NODE_ID,
                            "target_peer_id": peer_id, "message_id": pending["message_id"],
                            "created_at_ms": pending["created_at_ms"],
-                           "display_name": "Web_Guest", "body": pending["body"]}
+                           "display_name": pending.get("display_name") or "Web_Guest",
+                           "body": pending["body"]}
             try:
                 target_port = int(pending.get("endpoint_port") or addr[1])
                 try:
@@ -400,7 +401,8 @@ def _resume_pending_v2_for_peer(sock, peer_id, addr, recovery_event=False):
                         pending["body"], pending["created_at_ms"],
                         (pending["endpoint_ip"], target_port), PEER_NODE_ID, "chat.py",
                         PEER_NODE_ID, RESCUE_SECRET, send_lock=UDP_CHAT_SEND_LOCK,
-                        display_name="Web_Guest", mark_attempt=True, allow_fast_retry=False,
+                        display_name=pending.get("display_name") or "Web_Guest",
+                        mark_attempt=True, allow_fast_retry=False,
                         path_token=pending)
                 else:
                     send_outgoing_packet(
@@ -442,7 +444,8 @@ def _advance_v2_fragment_windows(sock, peer_id, retry_round=False):
                 sock, CHAT_DB, "chat.py", row["message_id"], peer_id,
                 row["body"], row["created_at_ms"], (endpoint_ip, endpoint_port),
                 PEER_NODE_ID, "chat.py", PEER_NODE_ID, RESCUE_SECRET,
-                send_lock=UDP_CHAT_SEND_LOCK, display_name="Web_Guest",
+                send_lock=UDP_CHAT_SEND_LOCK,
+                display_name=row.get("display_name") or "Web_Guest",
                 mark_attempt=retry_round, allow_fast_retry=False, path_token=row)
         except Exception as exc:
             with print_lock:

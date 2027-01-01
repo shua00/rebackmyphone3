@@ -1045,7 +1045,7 @@ def validate_incoming_message_claim(conn, insert_rowcount, receiver_scope,
 
 
 def persist_outgoing_message(db_path, sender_scope, sender_peer_id, message_id,
-                             body, target_peer_ids, created_at_ms=None):
+                             body, target_peer_ids, created_at_ms=None, display_name=""):
     """Atomically persist a Python-originated chat message and its fixed recipient snapshot."""
     if not sender_scope or not is_valid_peer_id(sender_peer_id) or not message_id or body is None:
         return False
@@ -1066,8 +1066,12 @@ def persist_outgoing_message(db_path, sender_scope, sender_peer_id, message_id,
             created_at_ms INTEGER NOT NULL,
             protocol_version INTEGER NOT NULL DEFAULT 2,
             state TEXT NOT NULL DEFAULT 'discovery_pending',
-            delivery_deadline_ms INTEGER NOT NULL DEFAULT 0
+            delivery_deadline_ms INTEGER NOT NULL DEFAULT 0,
+            display_name TEXT NOT NULL DEFAULT ''
         )""")
+        outbox_columns = {row[1] for row in conn.execute("PRAGMA table_info(lan_outbox)")}
+        if "display_name" not in outbox_columns:
+            conn.execute("ALTER TABLE lan_outbox ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
         conn.execute("""CREATE TABLE IF NOT EXISTS lan_outbox_targets (
             message_id TEXT NOT NULL,
             peer_id TEXT NOT NULL,
@@ -1126,10 +1130,11 @@ def persist_outgoing_message(db_path, sender_scope, sender_peer_id, message_id,
         discovery_deadline_ms = 0
         conn.execute("""INSERT INTO lan_outbox
             (message_id,sender_scope,sender_peer_id,message_type,body,created_at_ms,
-             protocol_version,state,delivery_deadline_ms)
-            VALUES(?,?,?,'chat',?,?,2,?,?)""",
+             protocol_version,state,delivery_deadline_ms,display_name)
+            VALUES(?,?,?,'chat',?,?,2,?,?,?)""",
             (message_id, sender_scope, sender_peer_id, str(body), now_ms,
-             "pending" if targets else "discovery_pending", discovery_deadline_ms))
+             "pending" if targets else "discovery_pending", discovery_deadline_ms,
+             str(display_name or "")))
         for peer_id in targets:
             conn.execute("""INSERT INTO lan_outbox_targets
                 (message_id,peer_id,status) VALUES(?,?,'pending')""", (message_id, peer_id))
@@ -1154,7 +1159,11 @@ def ensure_outbox_retry_schema(db_path):
             body TEXT NOT NULL, created_at_ms INTEGER NOT NULL,
             protocol_version INTEGER NOT NULL DEFAULT 2,
             state TEXT NOT NULL DEFAULT 'discovery_pending',
-            delivery_deadline_ms INTEGER NOT NULL DEFAULT 0)""")
+            delivery_deadline_ms INTEGER NOT NULL DEFAULT 0,
+            display_name TEXT NOT NULL DEFAULT '')""")
+        outbox_columns = {row[1] for row in conn.execute("PRAGMA table_info(lan_outbox)")}
+        if "display_name" not in outbox_columns:
+            conn.execute("ALTER TABLE lan_outbox ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
         conn.execute("""CREATE TABLE IF NOT EXISTS lan_outbox_targets (
             message_id TEXT NOT NULL, peer_id TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'pending',
@@ -1505,7 +1514,7 @@ def load_pending_outgoing_for_peer(db_path, sender_scope, peer_id, limit=10):
         now_ms = int(time.time() * 1000)
         conn.execute("BEGIN")
         rows = conn.execute("""SELECT o.message_id,o.sender_peer_id,o.body,o.created_at_ms,
-                    r.endpoint_ip,r.endpoint_port,r.path_fingerprint,r.route_version,
+                    o.display_name,r.endpoint_ip,r.endpoint_port,r.path_fingerprint,r.route_version,
                     r.interface_name,r.interface_index,r.local_address,r.prefix_length
             FROM lan_outbox o
             JOIN lan_outbox_targets t ON t.message_id=o.message_id
@@ -1532,10 +1541,11 @@ def load_pending_outgoing_for_peer(db_path, sender_scope, peer_id, limit=10):
              max(1, min(50, int(limit))))).fetchall()
         return [{
             "message_id": row[0], "sender_peer_id": row[1], "body": row[2],
-            "created_at_ms": row[3], "endpoint_ip": row[4], "endpoint_port": int(row[5]),
-            "path_fingerprint": row[6], "route_version": int(row[7]),
-            "interface_name": row[8], "interface_index": int(row[9]),
-            "local_address": row[10], "prefix_length": int(row[11]),
+            "created_at_ms": row[3], "display_name": row[4],
+            "endpoint_ip": row[5], "endpoint_port": int(row[6]),
+            "path_fingerprint": row[7], "route_version": int(row[8]),
+            "interface_name": row[9], "interface_index": int(row[10]),
+            "local_address": row[11], "prefix_length": int(row[12]),
         } for row in rows]
     except Exception as exc:
         if conn is not None:
@@ -2030,7 +2040,7 @@ def load_outgoing_fragment_targets_for_peer(db_path, sender_scope, peer_id, limi
         conn = sqlite3.connect(db_path, timeout=10)
         conn.execute("PRAGMA busy_timeout=10000")
         now = time.time()
-        rows = conn.execute("""SELECT o.message_id,o.body,o.created_at_ms,
+        rows = conn.execute("""SELECT o.message_id,o.body,o.created_at_ms,o.display_name,
                     t.fragment_count,t.fragment_ack_bitmap,r.endpoint_ip,r.endpoint_port,
                     r.path_fingerprint,r.route_version,r.interface_name,r.interface_index,
                     r.local_address,r.prefix_length
@@ -2050,11 +2060,12 @@ def load_outgoing_fragment_targets_for_peer(db_path, sender_scope, peer_id, limi
              max(1, min(100, int(limit))))).fetchall()
         return [{
             "message_id": row[0], "body": row[1], "created_at_ms": int(row[2]),
-            "fragment_count": int(row[3]), "fragment_ack_bitmap": row[4] or "",
-            "endpoint_ip": row[5], "endpoint_port": int(row[6]),
-            "path_fingerprint": row[7], "route_version": int(row[8]),
-            "interface_name": row[9], "interface_index": int(row[10]),
-            "local_address": row[11], "prefix_length": int(row[12]),
+            "display_name": row[3], "fragment_count": int(row[4]),
+            "fragment_ack_bitmap": row[5] or "", "endpoint_ip": row[6],
+            "endpoint_port": int(row[7]), "path_fingerprint": row[8],
+            "route_version": int(row[9]), "interface_name": row[10],
+            "interface_index": int(row[11]), "local_address": row[12],
+            "prefix_length": int(row[13]),
         } for row in rows]
     except Exception as exc:
         raise LanP2PStorageError("failed to load outgoing fragment targets") from exc
