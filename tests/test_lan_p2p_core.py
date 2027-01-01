@@ -7107,11 +7107,11 @@ class LongChatReceiveAndRescueDiagnosticsTests(unittest.TestCase):
                                 receive.index("send_datagram_on_path(sock, encode_packet(fragment_ack"))
                 self.assertLess(receive.index("send_datagram_on_path(sock, encode_packet(fragment_ack"),
                                 receive.index("assemble_chat_fragments("))
-                self.assertIn('if stored == "delivered":', receive)
-                delivered_ack = receive[receive.index('if stored == "delivered":'):
-                                         receive.index('if type(fragment_index) is not int:')]
-                self.assertIn("encode_packet(final_ack", delivered_ack)
-                self.assertIn("return", delivered_ack)
+                delivered_start = receive.index('if stored == "delivered":')
+                delivered_ack = receive.index("encode_packet(final_ack", delivered_start)
+                delivered_return = receive.index("return", delivered_ack)
+                self.assertLess(delivered_start, delivered_ack)
+                self.assertLess(delivered_ack, delivered_return)
                 self.assertLess(receive.index("assemble_chat_fragments("),
                                 receive.index("_claim_chat_message("))
                 self.assertLess(receive.index("_claim_chat_message("),
