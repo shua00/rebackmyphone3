@@ -83,7 +83,7 @@ class Rescue2UdpQueueOverflowIntegrationTests(unittest.TestCase):
                 on_error=lambda exc, lane: errors.append((type(exc).__name__, lane)),
                 ack_capacity=4, peer_capacity=4, message_capacity=1)
             test_ingress_path = make_test_loopback_ingress()
-            def recv_with_test_path(sock, max_bytes):
+            def recv_with_test_path(sock, max_bytes, **_kwargs):
                 data, addr = sock.recvfrom(max_bytes)
                 return data, addr, test_ingress_path
             patches = [
