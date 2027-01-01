@@ -73,15 +73,18 @@ public class LanChatU32BoundaryTest {
                 };
         LanChatFragmentReceiveCoordinator.IngressGuard current = () -> true;
         LanChatFragmentReceiveCoordinator.InboxCommitter firstCommit = (received, name) -> {
-            inboxCommits.incrementAndGet();
             assertEquals(body, received);
             firstCommitEntered.countDown();
             try {
-                return releaseFirstCommit.await(5, TimeUnit.SECONDS);
+                if (!releaseFirstCommit.await(5, TimeUnit.SECONDS)) return false;
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 return false;
             }
+            boolean committed = store.storeIncoming(RECEIVER, SENDER, "u32-receive-race",
+                    received, name, 1_000L, "12:00");
+            if (committed) inboxCommits.incrementAndGet();
+            return committed;
         };
         LanChatFragmentReceiveCoordinator.InboxCommitter unexpectedCommit = (received, name) -> {
             inboxCommits.incrementAndGet();
