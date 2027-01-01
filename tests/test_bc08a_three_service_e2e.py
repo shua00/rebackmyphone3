@@ -108,6 +108,7 @@ def write_marker(pathname, value):
     os.replace(tmp, pathname)
 
 try:
+    from lan_p2p_network_paths import IngressPath
     if role in ("rescue2", "server2", "chat", "chat-proxy-probe"):
         filename = {"rescue2":"rescue2.py", "server2":"server2.py",
                     "chat":"chat.py", "chat-proxy-probe":"chat.py"}[role]
@@ -158,25 +159,53 @@ try:
                     with open(command, "r", encoding="utf-8") as stream:
                         request = json.load(stream)
                     os.remove(command)
-                    peer_snapshot = module.list_known_peer_snapshot(shared_db, "rescue2")
-                    started_at_ms = int(time.time() * 1000)
-                    accepted = module.send_chat_v2(request["body"], request["target_ips"])
-                    import sqlite3
-                    with sqlite3.connect(shared_db, timeout=5) as conn:
-                        message_row = conn.execute(
-                            "SELECT message_id FROM lan_outbox WHERE sender_scope='rescue2' "
-                            "AND created_at_ms>=? ORDER BY created_at_ms DESC LIMIT 1",
-                            (started_at_ms,)).fetchone()
-                        actual_message_id = message_row[0] if message_row else ""
-                        target_rows = conn.execute(
-                            "SELECT peer_id,status,fragment_count,fragment_ack_bitmap "
-                            "FROM lan_outbox_targets WHERE message_id=? ORDER BY peer_id",
-                            (actual_message_id,)).fetchall() if actual_message_id else []
-                    write_marker(result, json.dumps({"accepted": bool(accepted),
-                                                     "message_id": actual_message_id,
-                                                     "test_label": request["message_id"],
-                                                     "peers": peer_snapshot,
-                                                     "targets": target_rows}))
+                    if request.get("action") == "challenge":
+                        ingress = IngressPath.from_interface(path, "127.0.0.1")
+                        accepted = module.send_directed_peer_challenge(
+                            module.UDP_LISTENER_SOCKET, shared_db, "rescue2",
+                            PEER_NODE_ID, "rescue2", PEER_NODE_ID, RESCUE_SECRET,
+                            module.UDP_PORT, request["target_peer_id"],
+                            request["target_ip"], int(request["target_port"]),
+                            ingress_path=ingress)
+                        write_marker(result, json.dumps({"challenge_sent": bool(accepted)}))
+                    else:
+                        peer_snapshot = module.list_known_peer_snapshot(shared_db, "rescue2")
+                        started_at_ms = int(time.time() * 1000)
+                        accepted = module.send_chat_v2(request["body"], request["target_ips"])
+                        import sqlite3
+                        with sqlite3.connect(shared_db, timeout=5) as conn:
+                            message_row = conn.execute(
+                                "SELECT message_id FROM lan_outbox WHERE sender_scope='rescue2' "
+                                "AND created_at_ms>=? ORDER BY created_at_ms DESC LIMIT 1",
+                                (started_at_ms,)).fetchone()
+                            actual_message_id = message_row[0] if message_row else ""
+                            target_rows = conn.execute(
+                                "SELECT peer_id,status,fragment_count,fragment_ack_bitmap "
+                                "FROM lan_outbox_targets WHERE message_id=? ORDER BY peer_id",
+                                (actual_message_id,)).fetchall() if actual_message_id else []
+                        write_marker(result, json.dumps({"accepted": bool(accepted),
+                                                         "message_id": actual_message_id,
+                                                         "test_label": request["message_id"],
+                                                         "peers": peer_snapshot,
+                                                         "targets": target_rows}))
+                time.sleep(0.02)
+        elif role == "server2":
+            while True:
+                if os.path.exists(command):
+                    with open(command, "r", encoding="utf-8") as stream:
+                        request = json.load(stream)
+                    os.remove(command)
+                    if request.get("action") == "challenge":
+                        ingress = IngressPath.from_interface(path, "127.0.0.1")
+                        accepted = module.send_directed_peer_challenge(
+                            module.UDP_LISTENER_SOCKET, shared_db, "server2",
+                            PEER_NODE_ID, "server2", PEER_NODE_ID, RESCUE_SECRET,
+                            module.UDP_LISTEN_PORT, request["target_peer_id"],
+                            request["target_ip"], int(request["target_port"]),
+                            ingress_path=ingress)
+                        write_marker(result, json.dumps({"challenge_sent": bool(accepted)}))
+                    else:
+                        raise ValueError("unsupported server2 E2E command")
                 time.sleep(0.02)
         else:
             while True:
@@ -381,6 +410,103 @@ class BC08AThreeServiceProcessE2ETests(unittest.TestCase):
             progress = [(row[0], row[1], row[2], (row[3] or "").count("1"),
                          len(row[3] or "")) for row in rows]
             raise AssertionError(str(exc) + " target_progress=" + repr(progress)) from exc
+
+    def _challenge_peer(self, command, result, peer_id, port):
+        if os.path.exists(result):
+            os.remove(result)
+        payload = {"action": "challenge", "target_peer_id": peer_id,
+                   "target_ip": "127.0.0.1", "target_port": int(port)}
+        tmp = command + ".tmp"
+        Path(tmp).write_text(json.dumps(payload), encoding="utf-8")
+        os.replace(tmp, command)
+        value = _wait_for(
+            lambda: json.loads(Path(result).read_text(encoding="utf-8"))
+            if os.path.exists(result) else None,
+            15, "directed peer challenge dispatch")
+        self.assertTrue(value["challenge_sent"], value)
+
+    def _send_discovered_peer(self, command, result, message_id, body):
+        if os.path.exists(result):
+            os.remove(result)
+        payload = {"message_id": message_id, "body": body,
+                   "target_ips": ["127.0.0.1"]}
+        tmp = command + ".tmp"
+        Path(tmp).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, command)
+        value = _wait_for(
+            lambda: json.loads(Path(result).read_text(encoding="utf-8"))
+            if os.path.exists(result) else None,
+            20, "send using discovered peer route")
+        self.assertTrue(value["accepted"], value)
+        self.assertEqual({_SERVER_ID}, {peer["peer_id"] for peer in value["peers"]
+                                        if peer.get("endpoint_ip") == "127.0.0.1"}, value)
+        self.assertEqual({_SERVER_ID}, {row[0] for row in value["targets"]}, value)
+        return value["message_id"]
+
+    def test_two_fresh_service_processes_complete_mutual_nonce_discovery_before_send(self):
+        from lan_p2p_core import load_incoming_chat_fragments, assemble_chat_fragments
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            shared_db = os.path.join(temp_dir, "shared.sqlite3")
+            sender = receiver = None
+            try:
+                sender, sender_ready, sender_command, sender_result = self._start(
+                    "rescue2", temp_dir, _SENDER_ID, "discovery-sender.ready",
+                    command_name="discovery-sender-command.json",
+                    result_name="discovery-sender-result.json")
+                receiver, receiver_ready, receiver_command, receiver_result = self._start(
+                    "server2", temp_dir, _SERVER_ID, "discovery-server.ready",
+                    command_name="discovery-server-command.json",
+                    result_name="discovery-server-result.json")
+                self._await_ready(sender, sender_ready)
+                self._await_ready(receiver, receiver_ready)
+
+                # Both listeners are live, but neither database scope has a seeded Peer or Route.
+                with sqlite3.connect(shared_db, timeout=5) as conn:
+                    tables = {row[0] for row in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'")}
+                    if "lan_peers" in tables:
+                        self.assertEqual(0, conn.execute(
+                            "SELECT COUNT(*) FROM lan_peers WHERE receiver_scope IN ('rescue2','server2')"
+                        ).fetchone()[0])
+                    if "lan_peer_routes" in tables:
+                        self.assertEqual(0, conn.execute(
+                            "SELECT COUNT(*) FROM lan_peer_routes WHERE receiver_scope IN ('rescue2','server2')"
+                        ).fetchone()[0])
+
+                # Each process initiates a real authenticated, nonce-bound UDP challenge.
+                self._challenge_peer(sender_command, sender_result, _SERVER_ID, 8887)
+                self._challenge_peer(receiver_command, receiver_result, _SENDER_ID, 8888)
+
+                def mutually_verified():
+                    with sqlite3.connect(shared_db, timeout=2) as conn:
+                        rows = conn.execute(
+                            "SELECT receiver_scope,peer_id,status,last_verified_at,lease_expires_at "
+                            "FROM lan_peer_routes WHERE "
+                            "(receiver_scope='rescue2' AND peer_id=?) OR "
+                            "(receiver_scope='server2' AND peer_id=?)",
+                            (_SERVER_ID, _SENDER_ID)).fetchall()
+                    active = {(row[0], row[1]) for row in rows
+                              if row[2] == "active" and row[3] > 0 and row[4] > time.time()}
+                    return active if active == {("rescue2", _SERVER_ID),
+                                                ("server2", _SENDER_ID)} else None
+
+                routes = _wait_for(mutually_verified, 20, "mutually verified fresh peer routes")
+                self.assertEqual({("rescue2", _SERVER_ID), ("server2", _SENDER_ID)},
+                                 {(row[0], row[1]) for row in routes})
+
+                body = "message sent only after real nonce-bound route discovery"
+                message_id = self._send_discovered_peer(
+                    sender_command, sender_result,
+                    "bc08a-fresh-discovery-route-message", body)
+                self._wait_peer_acked(shared_db, message_id, _SERVER_ID, 1, timeout=45)
+                received = load_incoming_chat_fragments(
+                    shared_db, "server2", _SENDER_ID, message_id)
+                self.assertEqual(body, assemble_chat_fragments(received))
+            finally:
+                _stop_process(sender)
+                _stop_process(receiver)
+                _remove_sqlite_artifacts(temp_dir)
 
     def test_rescue2_active_send_fixed_recipients_offline_and_restart_378_517_fragments(self):
         from lan_p2p_test_support import record_verified_peer
