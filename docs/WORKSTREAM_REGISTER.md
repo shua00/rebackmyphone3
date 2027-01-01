@@ -1660,3 +1660,17 @@ This register is a governance/status entry, not a runtime absorption authorizati
 - **成本与能耗：** 实现提交 4 个文件，执行记录约 +332/-1；unittest 兼容性调整额外 +38/-34。未增加轮询/周期定时器/后台线程/网络扫描；无 CPU/wakeup/battery 实测，不作 near-zero-energy 声明。
 - **验收边界：** R4 的代码/自动化验证层关闭，不代表 OEM/真实设备、热点/STA+AP、VPN、漫游、功耗或 Production release 验收。
 - **Production 保护：** Production runtime/tests/workflow/build/schema 未修改或同步；无 PR merge、部署、APK 安装、服务重启或设备操作。详细记录见 Integration `docs/WORKSTREAM_REGISTER.md §1366`。
+
+
+## 1327. Integration R5：U07/U16/U35 修复与验证状态（2027-01-01）
+
+- **权威状态：** Integration R5 已完成约定范围实现与 CI 验证；R1–R5 完成，R6（U18、U31）待执行。本条仅为 Production 权威状态索引，不代表 Production 已吸收代码或作出发布决定。
+- **Integration 最终 SHA：** `757a6c64d44c5cbb7309648c601c50350f9b2b55`；实现提交 `5b772bc6929d5fe4ea2b89dd99ec4122b211c782`，两次测试断言修正提交 `8997b6072149daf3fa4045aa6227388ff19b4eac`、`757a6c64d44c5cbb7309648c601c50350f9b2b55`。详细实施证据见 Integration `docs/WORKSTREAM_REGISTER.md §1367`。
+- **U07：** Chat/Rescue2 worker stop、dispatcher close、listener join 共享 monotonic shutdown deadline，并按剩余时间推进；server2 生命周期未改。HTTP server 原生 shutdown/close 阻塞段不在严格总时限保证内。
+- **U16：** `record_peer()` 区分业务拒绝与存储故障：正常输入/过期拒绝返回 `False`，DB 故障抛出 `LanP2PStorageError`。
+- **U35：** Outbox retry schema 初始化增加线程安全缓存，按绝对路径与 device/inode 识别 DB；失败不缓存、文件替换失效；memory/URI DB 不缓存。
+- **CI：** Build APK Run `53083827963` success：24 jobs complete，23 success、1 conditional skipped、0 failures；Python 776 tests 全通过，Windows/Ubuntu lifecycle/process checks、双 AVD UDP smoke、Android Debug process/SQLite isolation 通过。Build job 因无 Android 源码变化 conditional skipped，不代表新 APK build。
+- **失败记录：** Run #5017、#5018 的 Python 失败均为测试静态导入断言/正则转义问题；最终修正后 Run `53083827963` 通过。失败历史保留，不能表述为首次即通过。
+- **代码成本：** 相对 R5 基线 `ce826535` 至最终 SHA，5 files，+159/-28（净 +131）；生产源码 +74/-23，测试 +85/-5。
+- **能耗/验收边界：** 未新增后台轮询、周期定时器、全局扫描、Listener/Socket 或常驻 worker；无 CPU/wakeup/battery 实测，不作 near-zero-energy 声明。CI/双 AVD 不代表 OEM/真实设备或现场功耗验收。
+- **Production 保护：** Production runtime、tests、workflow、build/schema 未修改、未同步；未 merge、部署、安装 APK、重启服务或操作设备。此条不构成 Production promotion 授权。
