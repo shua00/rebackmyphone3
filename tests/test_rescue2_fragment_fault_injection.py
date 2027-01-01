@@ -159,7 +159,8 @@ class Rescue2FragmentFaultInjectionTests(unittest.TestCase):
             for name, fields in self.events))
         persisted = [fields.get("result") for name, fields in self.events
                      if name == "chat_message_persisted"]
-        self.assertEqual(["inserted", "duplicate"], persisted)
+        # The durable-Inbox completion probe returns before claiming or inserting again.
+        self.assertEqual(["inserted"], persisted)
         self.assertEqual(1, len([
             1 for name, _ in self.events if name == "chat_final_ack_send_failed"]))
         self.assertEqual(1, len([
