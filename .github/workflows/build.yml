@@ -275,8 +275,9 @@ jobs:
               archive = matches[-1]
               with zipfile.ZipFile(archive) as package:
                   names = set(package.namelist())
-                  expected = {source, *common, "build_identity.json",
-                              "DEPLOYMENT_README.md", "manifest.json", "SHA256SUMS"}
+                  expected = {source, *common, "requirements-lan-p2p.txt",
+                              "build_identity.json", "DEPLOYMENT_README.md",
+                              "manifest.json", "SHA256SUMS"}
                   if names != expected:
                       raise SystemExit("unexpected package closure for " + component + ": " + repr(names))
                   files = {name: package.read(name) for name in names}
