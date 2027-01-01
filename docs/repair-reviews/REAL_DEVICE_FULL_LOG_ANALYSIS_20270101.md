@@ -235,7 +235,7 @@ The last observed Redmi 4X upload attempt to `172.18.0.1:9090` is at approximate
 
 ### B4. Resource and stability extension
 
-- Redmi 4X (older 20261217-0125 build) records about 590 15-minute keepalive Alarm events, 328 JobScheduler fallback wake events and 250 report-related Alarm events across roughly 157 hours. These are trigger-log counts, not deduplicated CPU wake locks; some may overlap.
+- Redmi 4X (older 20261217-0125 build) records about 590 15-minute keepalive Alarm events, 245 JobScheduler periodic wake events and 250 report-related Alarm events across roughly 157 hours. These are trigger-log counts, not deduplicated CPU wake locks; some may overlap.
 - The 4X archive contains no FATAL EXCEPTION, ANR, OOM, SecurityException or SQLiteException markers. Its logged memory field ranges about 4–12MB; battery samples move from about 84% to 65% over the archive, but charging and user activity are uncontrolled.
 - Current Android code also requests a persistent Fused location subscription with a 60-second minimum interval and 0m distance in the relevant mode. This is an additional resource-review candidate, not proof of actual 60-second radio use or battery drain.
 
@@ -417,3 +417,39 @@ Microsoft documents that on Windows `SO_REUSEADDR` allows another socket to bind
 - 用户于 2027-01-01 明确说明 Redmi Note 8 定位问题与系统有关、长期存在，本轮暂不分析。
 - 原始 F-LOC-01 证据和此前观察保留作为历史材料；本轮不再查 ROM、Fused Provider、权限、定位超时或定位修复方案。
 - F-LOC-01 从本轮优先级表和待办任务中移除，不进入本轮修复批次。此排除只针对 Note 8 定位，不排除该设备的群聊、身份、HTTP、上传、资源及网络问题。
+
+
+## Addendum L — Redmi 4X eight-log archive deep scan and count corrections
+
+### L1. Collection integrity and process lifecycle
+
+- The ZIP contains 8 runtime text logs totaling **14,640 lines**, plus manifest/collection metadata. `runtimeLogTruncated=false`, `runtimeLogFlushComplete=true`, all 8 candidate runtime logs included. Diagnostic history reports zero snapshots; raw DB is intentionally not included.
+- The app process changes from PID 20890 / processSession `6ca23815-47bd-471e-ba5b-fbb9af5a02a7` to PID 2834 / processSession `05f1d22a-ce6d-41da-9530-349d01d46846` at 2026-12-29 20:35. A `BOOT_COMPLETED` broadcast is logged at 20:36:27. This is consistent with a device reboot/restart boundary, not evidence of a crash.
+- Across the included runtime logs there are no captured `FATAL EXCEPTION`, fatal signal, ANR, OOM, SecurityException or SQLiteException events. This does not exclude OS-level crash records absent from the archive.
+
+### L2. The 25 “Socket closed” events are intentional Path retirement
+
+- The 4X archive contains 25 `UDP ❌ 监听异常: Socket closed` lines and 26 “监听已绑定 8888” lines.
+- Every sampled close is adjacent to `LAN_LISTENER_STATE=UNAVAILABLE_NO_PATH`, reason `all-lan-paths-retired`, and network/Wi-Fi loss; the log then reports the old listener generation retired and a new Wi-Fi socket generation being rebuilt.
+- Therefore these 25 events are expected socket closure during network-path retirement, not 25 independent listener crashes. The older 2026-12-17 build logs the expected close at ERROR level, which is misleading.
+- Current Integration source now distinguishes intentional retirement in the `SocketException` catch (around `TrackingService.java` 11763–11770) and logs only unexpected socket closure as failure. Preserve a regression test that intentional stop does not raise listenerFailed or emit a failure event.
+
+### L3. Wake-source count correction
+
+Recounting the eight raw files by event triplets gives:
+
+| Event | Count | Counting rule |
+|---|---:|---|
+| 15-minute keep-alive Alarm | 590 | `WAKE_SOURCE=ALARM_KEEPALIVE` / matching 15-minute alarm log |
+| JobScheduler periodic wake | **245** | `JobService 收到系统调度`, submit and periodic-wake log triplets |
+| Report Alarm | 250 | `WAKE_SOURCE=ALARM_REPORT` / matching report alarm log |
+
+The earlier report's 328 JobScheduler count is superseded by the raw-file recount of **245 actual JobService dispatches**. Do not sum these counts as unique CPU wake locks; the same wall-clock windows can overlap and the service coalesces some work.
+
+### L4. Other 4X observations
+
+- **REPORT:** 278 successful reports, 35 `REPORT timeout` events and one `Connection reset`; offline queue and later replay events are present. The timeouts must be interpreted with the 25 offline/path-loss windows, not all classified as code defects.
+- **LAN file transfer:** zero `LAN_TRANSFER` or other file-transfer events across all eight logs. This device archive does not provide file-transfer end-to-end acceptance evidence.
+- **P2P identity history:** the archive references `rescue2-e863f19023bb48eaad95b2b0ca20d100` at `192.168.1.178:8889` and `rescue2-4cd4ca9d299f4bda82e3c213de8e7072` at `192.168.1.13/.14:8889`. It also contains several ZTE_A2023BH suffixes (`1dce`, `7ed8`, `2e9a`, `929b`, `a631`). This proves multiple identities/endpoints were observed over the archive window, not that they were simultaneous processes or one physical device. Keep the physical-device mapping unknown.
+- This remains an older Android API25 / `20261217-0125-V2520` comparison sample, not the same build as ZTE/Note 8 `20261229-0842-V2520`.
+

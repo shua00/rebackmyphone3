@@ -2042,3 +2042,15 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **PC 接收端观测缺口：** LogReceiver 收到上传后只更新内存计数并打印；标准 HTTP access log 被关闭，runtime log 不记录逐请求结果，无法据现有 PC log 证明或否定上传请求到达。
 - **周期唤醒执行关系：** 15m AlarmManager、15m JobScheduler、report Alarm 与进程内 Runnable 并存；reportInFlight/2秒防撞和 selfHeal in-flight 合并部分工作，但各调度源仍可能产生独立系统唤醒。report worker 最多持有 60 秒 PARTIAL_WAKE_LOCK，WifiLock 依配置获取并在 finally 释放。现场触发次数不是精确耗电数据。
 - **基线：** 本轮补充分析读取 Integration HEAD `f62fba56bd56ae883371b133beda10ae3f1e0b22`；源码读取文件 Blob：`TrackingService.java cb17b026`、`KeepAliveJobService.java 8564efea`、`rescue2.py 1842091d`。本次仅追加分析文档，未改代码/测试/workflow。
+
+
+## 1378. Redmi 4X 八份日志深扫、Socket closed 归因与 JobScheduler 计数纠正
+
+- 4X ZIP 的 8 份 runtime logs 共 14,640 行，采集完整（未截断、flush complete、8/8 文件纳入）；diagnostic history 为 0。
+- 4X 进程在 12/29 20:35 更换 PID/processSession，随后 20:36:27 出现 BOOT_COMPLETED；符合设备重启边界，不是 crash 证据。8 份 runtime log 未捕获 FATAL EXCEPTION、ANR、OOM、SecurityException 或 SQLiteException。
+- 25 条 `UDP 监听异常: Socket closed` 全部与 `UNAVAILABLE_NO_PATH`、`all-lan-paths-retired`、Wi-Fi lost 和 Listener generation retire 相邻；是网络路径退休时的预期 socket close，不是 25 次监听崩溃。旧 2026-12-17 build 将其记为 ERROR；当前 Integration 的 SocketException 分支已识别 intentional stop，只把意外关闭记作 failure。
+- 4X 资源计数重新按原始日志 triplet 复核：15 分钟 keep-alive Alarm 590；JobScheduler periodic wake **245**（此前 328 计数作废）；report Alarm 250。仍不可直接视为唯一 CPU wake 数。
+- 4X 有 278 次成功上报、35 次 REPORT timeout、1 次 Connection reset；超时与 offline/path loss 并存。
+- 4X 八份日志中没有 LAN_TRANSFER/文件传输事件，不能作为文件传输验收样本。
+- 4X 观察到 PC IDs `rescue2-e863...`（.178:8889）和 `rescue2-4cd4...`（.13/.14:8889），及多个 ZTE Peer ID suffix；身份与物理设备映射仍未知。
+- 4X 仍是 API25、2026-12-17 旧构建，只作历史对照。全量日志分析仍只读。
