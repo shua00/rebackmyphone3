@@ -39,11 +39,11 @@ class PythonComponentPackageTests(unittest.TestCase):
         for name in COMMON:
             (root / name).write_text("# fixture " + name + "\n", encoding="utf-8")
         (root / "requirements-lan-p2p.txt").write_text(
-            "psutil>=5.9,<8\\n", encoding="utf-8")
+            "psutil>=5.9,<8\n", encoding="utf-8")
         subprocess.run(["git", "-C", str(root), "init"], check=True, stdout=subprocess.DEVNULL)
         subprocess.run(["git", "-C", str(root), "config", "user.email", "ci@example.invalid"], check=True)
         subprocess.run(["git", "-C", str(root), "config", "user.name", "CI Test"], check=True)
-        subprocess.run(["git", "-C", str(root), "add", *sources.keys(), *COMMON], check=True)
+        subprocess.run(["git", "-C", str(root), "add", *sources.keys(), *COMMON, "requirements-lan-p2p.txt"], check=True)
         subprocess.run(["git", "-C", str(root), "commit", "-m", "fixture"], check=True,
                        stdout=subprocess.DEVNULL)
 
