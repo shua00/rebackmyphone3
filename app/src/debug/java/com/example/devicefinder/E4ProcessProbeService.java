@@ -67,7 +67,9 @@ abstract class E4ProcessProbeService extends TrackingService {
         databaseContext = new E4DatabaseContext(this, databasePrefix());
         identityPreferences = super.getSharedPreferences(
                 databasePrefix() + "device_finder_prefs", Context.MODE_PRIVATE);
-        identityPreferences.edit().putString("saved_device_id", deviceId()).commit();
+        if (!identityPreferences.contains("saved_device_id")) {
+            identityPreferences.edit().putString("saved_device_id", deviceId()).commit();
+        }
         super.onCreate();
         sessionHarness = new E4CrossProcessSessionHarness(this);
         transferHarness = new E4FileTransferProbeHarness(this);
@@ -112,6 +114,7 @@ abstract class E4ProcessProbeService extends TrackingService {
             result.putString("e4DeviceId", deviceId());
             result.putString("e4PeerId", peerId());
             result.putBoolean("e4IsSender", isSender());
+            result.putString("actualDeviceId", TrackingService.getUniqueDeviceId(this));
         } catch (Throwable failure) {
             result.putBoolean("ok", false);
             result.putString("error", failure.toString());

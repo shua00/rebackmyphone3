@@ -2114,3 +2114,15 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **WP2A：** 固定可信 Integration diagnostic Debug 签名；检查 APK cert fingerprint；PC DB path 稳定。Android `saved_device_id` 的 ANDROID_ID 来源与签名关系属于高置信度机制解释，尚无 APK cert 指纹证据证明现场就是该原因。
 - **WP2B：** 旧 Outbox 收件人可信迁移另设安全/产品设计审批，不属于 WP2A；严禁按 IP 自动迁移。
 - **状态：** 仅只读源码核验和文档计划；没有代码/测试/workflow 改动、CI/AVD、APK、PR 或现场操作。
+
+
+## 1385. WP2A 非签名部分推进：PC DB 路径与 Android Peer ID 进程重启验证（2027-01-01）
+
+- **实现基线：** Integration `18e918834d17246b05919deb1ca240cebc97a3e4`；该提交 CI Run `53155256710` 已 24/24 Job success。
+- **PC DB 路径：** `DF_RESCUE_DB_PATH` 实现及 `tests/test_rescue2_db_path.py` 已随 `18e9188` 提交；身份初始化与持久化共用单一 DB 路径，默认位置不变，无效覆盖 fail closed。
+- **本次新增：** Debug E4 进程探针不再在每次 Service 重建时覆盖既有 `saved_device_id`；测试可写入一个非默认 Peer ID，杀死独立 Service Linux 进程后重建，并通过生产 `TrackingService.getUniqueDeviceId()` 解析器验证同一 Peer ID 保留。仅 Debug E4 进程/测试变化，不修改生产身份算法。
+- **CI 门禁：** 复用现有 `android-e4-process-isolation` API 30 instrumentation job；要求测试用例被执行且通过。完整 CI 未结束前不得宣布本批通过。
+- **签名边界：** 固定 Debug 签名、Secrets、证书指纹和跨 APK update-install 测试按用户指示暂缓；不改 `app/build.gradle` 或签名 workflow，不宣称 APK 跨构建可覆盖升级。
+- **WP2B：** 可信重新配对和旧 Outbox 收件人迁移仍未授权。
+- **现场边界：** 不迁移 PC 现场数据库、不安装 APK、不安排真机验证；无轮询/扫描/新唤醒源。
+- **专题记录：** `docs/repair-reviews/WP2A-NON-SIGNING-CLOSEOUT-20270101.md`。

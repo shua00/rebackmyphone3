@@ -173,6 +173,8 @@ public final class E4IndependentProcessIsolationTest {
             int oldPid = beforeDeath.getInt("pid");
             String oldDatabasePath = beforeDeath.getString("databasePath");
             String oldServiceEpoch = beforeDeath.getString("serviceEpoch");
+            assertNotNull("TrackingService must expose its persisted Peer ID",
+                    beforeDeath.getString("actualDeviceId"));
             assertNotNull(oldDatabasePath);
             assertNotNull(oldServiceEpoch);
             assertFalse("TrackingService must publish a non-empty Service Epoch",
@@ -201,6 +203,15 @@ public final class E4IndependentProcessIsolationTest {
             assertEquals(body, inboxBeforeDeath.getString("inboxBody"));
             assertEquals(0, inboxBeforeDeath.getInt("partialFragmentCount"));
 
+            stage = "persist a non-default Peer ID through the production resolver";
+            final String persistedPeerId = "e4-persisted-peer-identity-20270101";
+            Bundle identityFixture = new Bundle();
+            identityFixture.putString("deviceId", persistedPeerId);
+            Bundle identitySaved = request(receiver.currentMessenger(),
+                    E4CrossProcessSessionHarness.SET_TEST_DEVICE_ID, identityFixture);
+            assertTrue(identitySaved.getString("error", ""), identitySaved.getBoolean("ok"));
+            assertEquals(persistedPeerId, identitySaved.getString("actualDeviceId"));
+
             // Kill the process while its Service binding is held: no onDestroy cleanup may
             // masquerade as process-death persistence. The test intentionally performs no UDP.
             stage = "kill receiver Linux process";
@@ -225,6 +236,8 @@ public final class E4IndependentProcessIsolationTest {
                     oldDatabasePath, restartedProbe.getString("databasePath"));
             assertNotEquals("new Service Epoch must invalidate old process-local PathVersions",
                     oldServiceEpoch, restartedProbe.getString("serviceEpoch"));
+            assertEquals("saved Peer ID must survive process death without being regenerated",
+                    persistedPeerId, restartedProbe.getString("actualDeviceId"));
 
             stage = "verify durable Inbox after restart";
             Bundle afterRestart = request(restartedMessenger,

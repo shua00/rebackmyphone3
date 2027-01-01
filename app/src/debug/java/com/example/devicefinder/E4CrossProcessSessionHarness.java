@@ -54,6 +54,7 @@ final class E4CrossProcessSessionHarness {
     static final int KILL_PROCESS = 17;
     static final int PEER_READINESS = 18;
     static final int SEND_DIRECTED_DISCOVERY_CHALLENGES = 19;
+    static final int SET_TEST_DEVICE_ID = 20;
 
     private static final int RECEIVER_PORT = 8888;
     private static final int SENDER_ACK_PORT = 8887;
@@ -159,6 +160,17 @@ final class E4CrossProcessSessionHarness {
                 break;
             case SEND_DIRECTED_DISCOVERY_CHALLENGES:
                 sendDirectedDiscoveryChallenges(data, result);
+                break;
+            case SET_TEST_DEVICE_ID:
+                String testDeviceId = data == null ? null : data.getString("deviceId");
+                if (testDeviceId == null || testDeviceId.trim().isEmpty()) {
+                    throw new IllegalArgumentException("deviceId required");
+                }
+                if (!service.getSharedPreferences("device_finder_prefs", Context.MODE_PRIVATE)
+                        .edit().putString("saved_device_id", testDeviceId).commit()) {
+                    throw new IllegalStateException("could not persist test Peer ID");
+                }
+                result.putString("actualDeviceId", TrackingService.getUniqueDeviceId(service));
                 break;
             default:
                 throw new IllegalArgumentException("Unknown E4 session command " + what);
