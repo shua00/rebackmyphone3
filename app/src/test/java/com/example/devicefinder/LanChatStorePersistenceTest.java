@@ -980,7 +980,8 @@ public class LanChatStorePersistenceTest {
         String sender = "android-cache-sender";
 
         for (int i = 0; i < LanChatStore.MAX_FRAGMENT_SESSIONS; i++) {
-            assertEquals("stored", store.storeIncomingFragment(receiver, sender,
+            assertEquals("stored", store.storeIncomingFragment(receiver,
+                    sender + (i / LanChatStore.MAX_FRAGMENT_SESSIONS_PER_PEER),
                     "cache-session-" + i, 0, prepared.fragmentCount, prepared.totalBytes,
                     prepared.sha256, 1_234L, firstFragment, now));
         }
@@ -988,12 +989,12 @@ public class LanChatStorePersistenceTest {
                 LanChatStore.MAX_FRAGMENT_SESSIONS,
                 store.getReadableDatabase().compileStatement(
                         "SELECT COUNT(*) FROM lan_chat_fragment_sessions").simpleQueryForLong());
-        assertEquals("rejected", store.storeIncomingFragment(receiver, sender,
+        assertEquals("rejected", store.storeIncomingFragment(receiver, sender + "-overflow",
                 "cache-session-overflow", 0, prepared.fragmentCount, prepared.totalBytes,
                 prepared.sha256, 1_234L, firstFragment, now));
 
         long afterExpiry = now + LanChatStore.FRAGMENT_SESSION_TTL_MS + 1L;
-        assertEquals("stored", store.storeIncomingFragment(receiver, sender,
+        assertEquals("stored", store.storeIncomingFragment(receiver, sender + "-overflow",
                 "cache-session-after-expiry", 0, prepared.fragmentCount, prepared.totalBytes,
                 prepared.sha256, 1_234L, firstFragment, afterExpiry));
         assertTrue(store.loadIncomingFragments(receiver, sender, "cache-session-0",
