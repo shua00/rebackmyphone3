@@ -3910,7 +3910,7 @@ class LanP2PCoreTests(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[1]
         for filename in ("rescue2.py", "chat.py", "server2.py"):
             source = (repo_root / filename).read_text(encoding="utf-8")
-            self.assertIn("from lan_p2p_core import LanP2PStorageError", source, filename)
+            self.assertRegex(source, r"from lan_p2p_core import[^\\n]*\\bLanP2PStorageError\\b", filename)
             start = source.index("def _resume_pending_v2_for_peer(")
             end = source.index("\ndef _handle_authenticated_v2_packet", start)
             recovery = source[start:end]
