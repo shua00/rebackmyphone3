@@ -39,7 +39,7 @@ class PythonRealServiceP0IngressLeaseAuditTests(unittest.TestCase):
         while time.time() < deadline and not os.path.exists(path):
             if proc.poll() is not None:
                 out, err = proc.communicate(timeout=5)
-                raise AssertionError("child exited early:\n" + out + "\n" + err)
+                raise AssertionError("child exited early:\n" + (out or "") + "\n" + (err or ""))
             time.sleep(0.02)
         if not os.path.exists(path):
             raise AssertionError("timed out waiting for " + path)
@@ -170,6 +170,7 @@ m.socket = type("SocketNamespace", (), {
     "socket": staticmethod(socket_factory),
     "AF_INET": real_socket.AF_INET, "SOCK_DGRAM": real_socket.SOCK_DGRAM,
     "SOL_SOCKET": real_socket.SOL_SOCKET, "SO_REUSEADDR": real_socket.SO_REUSEADDR,
+    "SO_EXCLUSIVEADDRUSE": getattr(real_socket, "SO_EXCLUSIVEADDRUSE", None),
     "SO_BROADCAST": real_socket.SO_BROADCAST,
 })
 
