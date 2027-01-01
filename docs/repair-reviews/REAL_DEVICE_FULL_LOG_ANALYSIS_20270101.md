@@ -180,27 +180,30 @@ Redmi 4X 压缩包元数据：`runtimeLogTruncated=false`、`runtimeLogFlushComp
 
 上述编号仅为 Integration 分析候选编号，不是 Production 的最终 issue ID；不新增 U 编号。
 
-## 8. 尚未完成的分析任务与交接点
+## 8. Phase A 剩余未决事项与交接点
 
-下次继续时从本节恢复，不重新扫描已经读取的日志：
+已完成对当前四份现场证据集的全量读取、计数复核和可用源码链分析。下列事项不是遗漏的本地分析步骤，而是现有日志/源码无法提供的外部事实：
 
-1. **P2P 跨端 nonce / runtime 关联：** 解释 Android 日志中 14 次对 PC 新 ID 的 Route verified 与 PC 当前日志 27 次 ACK send failure 的相关性差异；检查是否有其他进程/版本、不同 HELLO 交换或日志字段缺失。PC runtime_instance_id 未写入 Android 日志是当前关联缺口。
-2. **身份漂移完整时间线：** 对 PC、ZTE、Note 8、4X 的旧/新 Peer ID 做统一时间线；确认旧 Outbox target 的影响范围。现场 DB/SharedPreferences 不可用，不能假定数据清除原因。
-4. **REPORT/日志上传：** 追查 HTML 响应的服务器/代理来源；区分 PC 首次错误广告地址与 13:38 后正确地址，明确没有 post-correction upload 验证。
-5. **资源成本：** 将 15m Alarm、15m Job、report alarm、定位订阅、Wi-Fi scan、FAST_POLL 按时间轴去重；当前触发计数不是精确 CPU wake 次数。
-6. **Redmi 4X：** 已解包并盘点 8 个运行日志；后续再补充 crash/ANR、网络切换和 transfer 事件细节，始终把它作为旧构建/API25 对照样本。
-7. 全量分析结束后，统一冻结分析台账、分配 Production issue ID、更新 Production 权威现场台账；然后才提出修复批次。没有用户明确授权前不实施修复。
+1. **PC responder/runtime 精确归属仍未知：** PC 与 Android Peer ID 漂移、同 endpoint mismatch、13:09–13:40 PC log gap 已建立时间线；但 PC 日志没有自己的 Peer ID、逐包 challenge nonce，也没有 Android 可关联的 PC runtime_instance_id。无法判断 Android 收到的每个 ACK 对应哪个 PC 进程。Windows SO_REUSEADDR 是代码风险，不代表现场并发 bind 已证明。
+2. **身份变化的触发动作仍未知：** ZTE 旧 ID `929b` 与 V2520 运行时新 ID `a631` 的交接时间已被日志夹定；PC `e863`→`843e` 同 endpoint 漂移已确认。不同 Debug 签名与不同 SQLite 目录是高置信度机制解释，但现场安装历史、SharedPreferences、SQLite 文件路径未提供，不能进一步证明具体操作。
+3. **PC 日志上传的修正结果未知：** 错误 URL 生成机制和首次超时已确认；13:38 后广告 `192.168.1.178`，但没有后续上传结果。PC receiver 未写逐请求 access log，服务器/设备侧证据缺失。
+4. **HTTP 200 + HTML 的服务器来源未知：** 两次 HTML 响应和客户端 success/parse 顺序已确认；没有云端/代理服务端日志，不能判断是登录页、反向代理、默认站点还是短时服务异常，也不能确认两次 report body 是否真正入库。
+5. **资源成本只能到触发层：** 15m Alarm、JobScheduler、Report Alarm、内存 timer 的源码路径、次数和同秒重叠已去重；没有受控 CPU、radio、Doze、battery historian 或对照实验，不能给出耗电结论。Wi-Fi scan cache age 也未记录。
+6. **文件传输未验收：** Note 8/ZTE 日志最多证明发现/配对候选活动；4X 八份日志没有任何 LAN_TRANSFER 事件。没有端到端文件完成证据。
+7. **场景覆盖缺口：** 本轮可证明 Wi-Fi 子网切换、offline 窗口及 ZTE 一次 Wi-Fi/mobile 转换；没有明确 hotspot/SoftAP、STA+AP 或 Android VPN 证据。
+
+**明确排除：** Redmi Note 8 定位问题按用户决定从本轮范围排除，不再分析、不进入修复候选；原始 F-LOC-01 证据保留。Note 8 的群聊、身份、HTTP、上传、资源与网络问题仍在范围内。
+
+**阶段结论：** Phase A 对当前可用现场日志和 Integration 源码的离线分析已达到“可冻结”状态。未决项均已标注为缺少外部证据，不应通过猜测补齐，也不需要反复重扫已读取的日志。下一步应先冻结分析台账，再生成统一修复优先级/批次建议；此阶段仍不改代码、不触发 CI/AVD、不要求用户 PC 现场操作。只有用户明确授权后才进入修复。
 
 ## 9. 长对话恢复快照
 
-- 当前分析主报告：本文件。
-- PC 群聊专题历史报告：`docs/repair-reviews/REAL_DEVICE_PC_RESCUE2_GROUP_CHAT_REGRESSION_20270101.md`；本轮已追加计数纠正和身份/跨端证据补充。
-- 分析开始时 Integration code baseline：`251e35b8ea7615bffa2ea5e3fbfbfa6d4db7a72a`；首次文档归档提交：`1b77cf633d77ff1e82688e10d4126eed2ea84cde`（docs-only）。下一次继续前重新读取当前最新 HEAD。
-- 当前 Production HEAD：`815e646ed6a6fa73601e24daaa037cc265a458ca`；运行时代码冻结。
-- 当前阶段：全量只读日志分析尚未完成；未开始代码修复。
-- 不要要求用户启动 PC、运行命令、重现或现场验证；PC 暂不可用。
+- 分析主报告：本文件；进度索引：`docs/WORKSTREAM_REGISTER.md §1370–§1382`。
+- Integration **运行时代码分析基线**：`251e35b8ea7615bffa2ea5e3fbfbfa6d4db7a72a`；当前 Integration HEAD：`ceb2ed9ac85f79d1039cc719e4cb1ee37e79e15d`。从分析代码基线到当前 HEAD 共 16 个提交，GitHub compare 确认只改了 3 份文档，无运行时代码/测试/workflow 变化。
+- Production **运行时代码冻结基线**：`815e646ed6a6fa73601e24daaa037cc265a458ca`；当前 Production HEAD：`ede1133472d006df86910f14922c83a81b0322e4`。其后 4 个提交仅改 3 份权威文档，无运行时代码/测试/workflow 变化。
+- 当前阶段：Phase A 可冻结；未开始代码修复。
+- 不要求用户启动 PC、运行命令、重现或现场验证；PC 暂不可用。
 - 不把现场问题并入 U01–U39；不另起群聊架构；不放宽 Peer ID/Path 安全边界。
-
 
 ## Addendum B — Historical identity timeline, unlogged PC responder, and Redmi 4X resource evidence
 

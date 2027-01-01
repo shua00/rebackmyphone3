@@ -2082,3 +2082,13 @@ This is a test-only Integration closeout; it does not change production runtime 
   - Redmi 4X（约157h）：590、245、250、0；事件记录 1,085，唯一秒级时间戳 859，其中 175 个时间戳多来源重叠。
 - 同秒重叠说明 App 的 `reportInFlight` / self-heal 合并机制会合并部分工作，但独立 AlarmManager/JobScheduler 仍可能分别唤醒系统；唯一秒级时间戳只是下界，不是实际 CPU wake-lock 次数，也不是耗电测量。
 - 此次纠正 ZTE 上报触发数为 46 个 Report Alarm + 7 个内存 timer（53）；Note 8 为 63 + 2（65）。不再使用先前的 48/63 合并口径。
+
+
+## 1382. Phase A 全量现场日志分析可冻结快照
+
+- **范围：** PC Rescue2、ZTE、Redmi Note 8、Redmi 4X；Note 8 定位按用户决定排除，其余问题仍在范围。
+- **已完成：** PC Path/ACK 与 UDP 多进程风险、PC 临时日志 URL 源码链、Android/PC Peer ID 时间线、HTTP 200/HTML 响应、周期唤醒源码与时间戳去重、4X 八份日志深扫、Listener/Peer admission 诊断误报。
+- **未决但已定界：** PC responder/runtime/nonce 无法归属；签名变更和 SQLite 目录对应的具体现场安装动作未知；PC 上传地址修正后没有成功样本；HTTP HTML 的服务端来源未知；没有受控耗电测量；文件传输未端到端验收；hotspot/STA+AP/Android VPN 场景未覆盖。
+- **分析报告 §8 已将上述内容标为缺少外部证据，不再要求重扫日志。Phase A 对当前可用证据达到可冻结状态。**
+- **基线复核：** Integration 代码基线 `251e35b8` → 当前 HEAD `ceb2ed9a`，16 commits、仅 3 份文档变化；Production 代码冻结基线 `815e646e` → 当前 HEAD `ede11334`，4 commits、仅 3 份权威文档变化。没有 runtime/tests/workflow 变化。
+- **下一阶段：** 冻结分析台账后生成统一修复优先级和批次建议；未经用户明确授权不实施修复、不触发 CI/AVD、不要求现场操作。
