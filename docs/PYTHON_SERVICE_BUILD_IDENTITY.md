@@ -76,7 +76,7 @@ unavailable / invalid 不阻止服务启动；但不能把该进程当作已验�
 
 ### 5.4 可选依赖的边界
 
-- requirements-lan-p2p.txt 的 psutil>=5.9,<8 用于获取活动网卡及其显式广播地址。源码在缺少 psutil 时仍可导入/启动，但接口枚举返回空；因此它是服务启动的软依赖，却是完整多网卡定向广播能力的推荐运行依赖。不能把“进程能启动”表述为“网络发现能力等价”。
+- requirements-lan-p2p.txt 的 psutil>=5.9,<8 是完整 LAN P2P Path/多网卡发现能力的必需运行依赖，用于获取活动网卡及其显式广播地址。源码在缺少 psutil 时仍可导入/启动，但 Path 枚举会 fail closed，服务处于网络发现降级状态；不得把它描述为完整能力下的可选依赖。独立 RS/CH 部署必须先执行 `python -m pip install -r requirements-lan-p2p.txt`。
 - RS 的 ADB、iproute2、net-tools、aapt/aapt2 仅服务于交互式设备管理/扫描能力，不是 RS HTTP/UDP listener 的 Python 硬依赖。Termux 可按需安装 android-tools、iproute2、net-tools。
 - rescue2_admin_identity.py 只在 RS 管理员身份菜单路径动态导入；它依赖 cryptography，密钥保护器依赖 Windows DPAPI。非 Windows 默认路径 fail closed。不得把 requirements-rescue2-admin.txt 纳入 Termux/Armbian 基础依赖，也不得声称安装 cryptography 就能在 Termux 获得 DPAPI 能力。
 
