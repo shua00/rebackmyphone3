@@ -223,3 +223,18 @@ At each round closeout, review whether the same validation gap appears in other 
 - **Resource/energy boundary:** 测试可创建受控虚拟接口和有界流量；生产实现不得新增 idle polling、每包全接口扫描、额外常驻线程/Listener/Socket/MulticastLock/WakeLock。
 - **Residual field-only risk:** OEM 路由策略、真实 Wi-Fi/热点共存、VPN 驱动行为、无线电切换和电量/wakeup 必须保留真机验收；AVD/Windows CI 不能替代。
 - **Next action:** 在 Integration 最新 HEAD 上制定最小 red/green test plan；本记录不授权立即修改测试或运行时代码。
+
+
+## PHONE-ROUND-2027-01-01-FULL-LOG-ANALYSIS — 四设备真机日志全量分析（非新现场复测）
+
+- **类型：** 既有现场日志的只读分析扩展；不是新的真机运行轮次，不表示设备已重新测试。
+- **设备与证据：**
+  - PC：`rz/270101/rescue2_runtime.log`，Blob `ee5a69e94d80ad1210cae09990000e028117d1a5`。
+  - ZTE A2023BH：`rz/270101/ZTE_A2023BH_a631_20270101_133859_668202.log`，Blob `204bc8ad8e475fbd95821e239a906e4fcdb78455`；Android 11/API30；V2520 20261229-0842。
+  - Redmi Note 8：`rz/270101/Redmi_Note_8_9bbf_20270101_133900_011932.log`，Blob `6a01f3237502601af9ab66da41acde59ef3256c1`；Android 15/API35；V2520 20261229-0842。
+  - Redmi 4X：`rz/270101/Redmi_4X_17cc_20270101_134154_339472.log`，Blob `fc80b69242afeda4ad8554ce0d38e340dd53b37d`；ZIP 内 8 份文本日志，覆盖 2026-12-25 至 2027-01-01；Android API25 / V2520 20261217-0125。
+- **关键计数纠正：** 原 CHAT-REGRESSION 记录 PC 有 54 次 HELLO ACK send failed；全量复核发现 27 条实际失败事件 + 27 条 traceback 标题，实际失败为 **27 次**。历史条目中的 54 由本补充记录纠正。
+- **高置信度身份线索：** Build APK #4552（commit `a5dda417`）与 #4953（commit `547cf256`）的 diagnostic Debug APK 实际证书 SHA-256 不同；build workflow 使用 `assembleDebug`，无固定 Debug keystore。Android API30/API35 的 ANDROID_ID 受 app-signing key 影响，可能导致 Peer ID 重生和旧 Outbox recipient 不再匹配。PC ID 另由目录内 SQLite DB 稳定。
+- **其他现场观察：** Note 8 77 次成功上报均无定位；PC 第一次广告 172.18.0.1 导致日志上传超时，第二次启动广告 192.168.1.178 但未有修正后成功样本；Note 8 两次 HTTP 200/HTML 下行解析失败；多重周期唤醒需评估；当前日志没有 hotspot/STA+AP/Android VPN 证据。
+- **主报告：** Integration `docs/repair-reviews/REAL_DEVICE_FULL_LOG_ANALYSIS_20270101.md`；完整计数、源码基线、身份时间线、置信度和续接点以该报告为准。
+- **状态：** Phase A 仍在进行；无代码修复、无 CI/AVD、无 APK 安装、无现场复测；不新增 U 编号或 Production issue ID。

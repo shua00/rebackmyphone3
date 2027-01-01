@@ -158,3 +158,14 @@
 - **修复方向（未授权实施）：** 明确 psutil 依赖与启动诊断；复用 Listener Path 快照并按网络事件更新；区分 Packet Info/ifIndex/Path 枚举失败；补 Windows 真实多接口 HELLO→ACK→Route→群聊 E2E；制定 Peer DB 升级/换目录迁移契约；验证 Android Route 恢复后 Outbox 及时重发。不得放宽身份校验或退回无条件 payload 广播。
 - **后续基线：** 修复必须从实施时最新 `integration/device-finder-mainline` HEAD 开始；Production 保持冻结，除非未来另行明确授权。
 - **修复/CI/复验：** 尚无修复 commit、CI Run、修复版 APK 或真机复验；不得关闭。
+
+
+### REAL-001 — 2027-01-01 全量日志分析补充（计数纠正与独立问题候选）
+
+- **补充主报告：** Integration `docs/repair-reviews/REAL_DEVICE_FULL_LOG_ANALYSIS_20270101.md`；此报告扩展到 PC、ZTE、Note 8、Redmi 4X，不再局限于群聊。
+- **计数纠正：** PC 的实际 `peer_hello_ack_send_failed` 为 27 次；旧记录中的 54 把 27 条 traceback 标题重复计入。旧计数由本补充记录纠正。
+- **因果边界修订：** Android 端有 14 次对 PC 新 ID 的 Route verified，但 PC 日志在 13:09–13:40 无对应入站 HELLO，第二个有记录进程 13:38:39 才启动。另有未记录 PC responder/进程或日志覆盖缺口的可能性很高；当前不能把所有 Route verified 都归因于这份 PC runtime log。
+- **身份连续性：** Android Build APK #4552 与 #4953 的 diagnostic Debug APK 证书指纹不同；CI 无固定 Debug keystore。API30/API35 的 ANDROID_ID 受 app-signing key 作用域影响，构建签名不稳定是 ZTE/Note8 Peer ID 漂移的高置信度解释；具体每个历史 ID 与 APK run 的映射仍待证。PC Peer ID 由模块目录下 `chat_dedup.sqlite3` 持久化，不同目录可能产生不同 ID。
+- **新增独立候选（暂不分配新 REAL/PHONE issue ID）：** Note 8 持续无定位；PC 日志上传 URL 首次选错接口地址；HTTP 200 返回 HTML 导致下行 JSON 解析失败；多重周期唤醒成本；hotspot/STA+AP/Android VPN 场景覆盖缺口。均以 Integration 主报告的证据和置信度为准。
+- **当前状态：** `REAL-001` 与 `PHONE-ISSUE-0002` 继续 OPEN / INVESTIGATING；Phase A 全量只读分析尚未冻结。待全部日志问题盘点完成后统一更新 Production issue 台账。
+- **边界：** 本轮仅文档登记；Production runtime/tests/workflow/build/schema 保持冻结；不实施修复、不触发 CI/AVD、不要求用户 PC 现场操作；不把现场问题混入 U01–U39。

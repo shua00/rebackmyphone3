@@ -2981,3 +2981,24 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - **后续唯一实施基线：** 所有后续修复必须在实施开始时刷新并基于当时最新 `integration/device-finder-mainline` HEAD；不得从 V2520 SHA、PC 现场旧 SHA、Production branch 或旧测试分支分叉。Production 分支仅保留权威状态与决策，未经另行明确授权不得改运行时代码。
 - **文档证据：** Integration 专题报告 `docs/repair-reviews/REAL_DEVICE_PC_RESCUE2_GROUP_CHAT_REGRESSION_20270101.md`；Production 现场台账 `docs/REAL_DEVICE_TEST_AND_ISSUE_LEDGER.md` 的 REAL-001；Production 现场测试台账 `docs/PHONE_FIELD_TEST_LEDGER.md` 的 PHONE-ROUND-2027-01-01-CHAT-REGRESSION 与 TEST-ESCAPE-PHONE-ISSUE-0002。
 - **本轮副作用：** 仅更新文档；未修改 runtime、tests、workflow、build/schema；未触发 CI、创建分支、合并 PR、部署、安装 APK、重启服务或操作设备。问题保持 OPEN，不宣称已修复。
+
+
+## 3.81 2027-01-01 真机全量日志分析阶段 A（只读；修复前置）
+
+- **治理决定：** 按“先全量分析、冻结分析台账、再统一排序修复”的顺序推进；不边分析边修复。当前处于 Phase A 全量日志只读分析，不代表任何修复已授权。
+- **分析主报告：** Integration `docs/repair-reviews/REAL_DEVICE_FULL_LOG_ANALYSIS_20270101.md`；Integration 工作流索引 `docs/WORKSTREAM_REGISTER.md §1370–§1373`。报告包含四台设备日志 Blob SHA、源码/构建基线、事件统计、问题证据、根因置信度、未决项与续接点。
+- **分析范围：** PC Rescue2、ZTE A2023BH Android 11/API30、Redmi Note 8 Android 15/API35、Redmi 4X Android API25。此轮日志分析覆盖群聊之外的定位、日志上传、HTTP 下行响应、网络切换、后台周期唤醒、Listener 状态和文件传输覆盖情况。
+- **分析代码基线：** Integration 分析开始时 HEAD `251e35b8ea7615bffa2ea5e3fbfbfa6d4db7a72a`；后续 Integration HEAD `93db2423de3b7a147617416c6b94bc0d05e66691` 仅为文档归档提交，运行时代码未变。PC 现场 SHA 由用户确认映射为 `9ac4fc65f6a7f54d3684d85f7c7c97e58aaaa3fd`，但 PC 日志没有 Git SHA。Android ZTE/Note8 V2520 为 `547cf256ac9ab8ddbf17491dd89a77dc1eac8fe8`。Production 代码基线为本次文档提交前 `815e646ed6a6fa73601e24daaa037cc265a458ca`，运行时代码继续冻结。
+- **已发现的候选问题：**
+  1. PC Windows ingress Path/HELLO ACK 失败；正确计数为 27 次实际 ACK 失败（原 54 为重复计入 traceback），当前 Integration 仍存在同一 Path 代码链。
+  2. Android Peer ID 漂移与固定收件人 Outbox 不自动迁移。Build APK #4552 与 #4953 的 diagnostic Debug APK 实际签名证书指纹不同；CI 使用 `assembleDebug`，没有固定 Debug keystore。Android API26+ ANDROID_ID 与 app-signing key/user/device 相关；这是 ZTE/Note8 身份漂移的高置信度解释，但具体 ID 到 APK run 的逐台映射仍待证。PC Peer ID 另受 `chat_dedup.sqlite3` 目录边界影响。
+  3. Note 8 77 次成功上报均无定位，164 次主动定位刷新超时；3 秒等待、coarse、Network Provider disabled 和 ROM/Fused Provider 行为是调查重点。
+  4. PC 首次日志上传广告地址为 172.18.0.1，第二次启动改为真实 LAN IP 192.168.1.178；没有捕获地址纠正后的上传成功。
+  5. Note 8 两次 HTTP 200 返回 HTML 导致下行 JSON 解析失败；上报 body 已被客户端标记成功。
+  6. 15 分钟 Alarm、JobScheduler 与周期上报存在多重唤醒触发；没有受控电量归因。
+  7. “UDP 监听已死”日志在无 LAN Path 时误导；未见对应 Listener failure。
+  8. 当前日志覆盖 Wi-Fi 变更、offline 窗口及 ZTE 一次 Wi-Fi/mobile 转换；没有证据表明 hotspot/SoftAP、STA+AP 或 Android VPN 场景已测试。
+- **跨端进程不确定性：** Android 在 13:33/13:34/13:37 从 192.168.1.178:8889 验证 PC 新 ID，但提供的 PC log 在 13:09–13:40 无对应 HELLO 事件；第二个有记录的 PC 进程 13:38:39 才启动。高度提示另有未记录的 Rescue2 listener/process 或日志覆盖缺口，不能把所有 Android Route verified 都归因于这份 PC 日志。
+- **编号边界：** 以上 F-* 仅为 Integration 分析候选编号；不新增 U 编号，不在 Phase A 结束前分配新的 Production issue ID。既有 `PHONE-ISSUE-0002` / `REAL-001` 和 `TEST-ESCAPE-PHONE-ISSUE-0002` 继续 OPEN / INVESTIGATING。
+- **Production 冻结：** Production runtime/tests/workflow/build/schema 不修改、不同步、不部署；本次 Production 更新仅为权威状态文档。Integration 也只增加分析文档，未修改代码或测试。
+- **下一步：** 完成跨端 nonce/runtime 与多进程关联、Peer ID 历史映射、Note 8 定位根因、日志上传/HTML 响应来源、资源唤醒去重及 4X 对照；冻结最终分析台账后再提交修复批次建议。未经明确授权不实施修复、不触发 CI/AVD、不要求用户 PC 现场操作。
