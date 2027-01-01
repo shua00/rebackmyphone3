@@ -120,7 +120,7 @@ elif mode == "race":
                                 local_address="127.0.0.1", address="127.0.0.1",
                                 prefix_length=8)
     m.enable_packet_info = lambda sock: True
-    def receive_with_test_path(sock, size):
+    def receive_with_test_path(sock, size, **kwargs):
         data, addr = sock.recvfrom(size)
         return data, addr, test_path
     m.recv_datagram_with_path = receive_with_test_path
