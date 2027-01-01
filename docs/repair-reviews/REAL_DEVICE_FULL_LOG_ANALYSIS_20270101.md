@@ -13,7 +13,7 @@
 
 | 用途 | 基线 | 说明 |
 |---|---|---|
-| Integration 当前 HEAD | `251e35b8ea7615bffa2ea5e3fbfbfa6d4db7a72a` | 当前分析与未来修复的唯一开发基线；正式实施前仍须重新读取 HEAD。 |
+| 分析开始时 Integration code baseline | `251e35b8ea7615bffa2ea5e3fbfbfa6d4db7a72a` | 本轮现场源码比较基线；本报告与交接文档的首次归档提交为 `1b77cf633d77ff1e82688e10d4126eed2ea84cde`（docs-only），未改变运行时代码。后续继续前必须重新读取最新 HEAD。 |
 | PC 现场最后运行源码基线 | `9ac4fc65f6a7f54d3684d85f7c7c97e58aaaa3fd` | 用户确认 PC 最后运行的是当前 Integration 最新版；日志自身 `git_commit=unavailable`，因此此 SHA 是用户确认 + 时间线基线，不是日志内嵌的密码学证明。 |
 | Android ZTE / Redmi Note 8 V2520 | `547cf256ac9ab8ddbf17491dd89a77dc1eac8fe8` | 标签 `20261229-0842-V2520`；UTC+8 2026-12-29 08:42；Build APK #4953。 |
 | Redmi 4X 现场版本 | `20261217-0125-V2520` | 比 ZTE/Note 8 的 12/29 构建早约 12 天；Android API 25。不可作为同构建横向样本。 |
@@ -196,7 +196,7 @@ Redmi 4X 压缩包元数据：`runtimeLogTruncated=false`、`runtimeLogFlushComp
 
 - 当前分析主报告：本文件。
 - PC 群聊专题历史报告：`docs/repair-reviews/REAL_DEVICE_PC_RESCUE2_GROUP_CHAT_REGRESSION_20270101.md`；本轮已追加计数纠正和身份/跨端证据补充。
-- 当前 Integration HEAD：`251e35b8ea7615bffa2ea5e3fbfbfa6d4db7a72a`（本次文档提交后会前进；下一次继续先读取最新 HEAD）。
+- 分析开始时 Integration code baseline：`251e35b8ea7615bffa2ea5e3fbfbfa6d4db7a72a`；首次文档归档提交：`1b77cf633d77ff1e82688e10d4126eed2ea84cde`（docs-only）。下一次继续前重新读取当前最新 HEAD。
 - 当前 Production HEAD：`815e646ed6a6fa73601e24daaa037cc265a458ca`；运行时代码冻结。
 - 当前阶段：全量只读日志分析尚未完成；未开始代码修复。
 - 不要要求用户启动 PC、运行命令、重现或现场验证；PC 暂不可用。
