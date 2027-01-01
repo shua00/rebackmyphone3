@@ -1883,3 +1883,21 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **关闭边界：** E4 Gate 2 现在在当前 Integration SHA 上达到双 AVD API30 自动化验收关闭；不等于 OEM/真实设备、热点/STA+AP/VPN/漫游或 Release 现场验收。此前失败日志包含 peer_store write_failed；本批精确覆盖同路由观察序号竞争，但不声称排除了所有可能的测试进程身份/环境因素。无 CPU/wakeup/battery 实测，不作 near-zero-energy 声明。
 - **Production 隔离：** Production branch 仍为 `fd4947c0aa58127ff1e4ce8cd8bd55b33cd6438b`；runtime/tests/workflow/build/schema 未同步或修改；无 PR merge、部署、APK 安装、服务重启或真机操作。
 - **后续：** 归档后可回到 U01–U39/真实设备问题台账，优先核查剩余真实设备和网络切换场景；不要把本次 AVD 通过扩大解释为 OEM 全场景通过。
+
+
+
+### §1366 R4：U13 严格 JSON、U14 深度上限与 U01 ART 协议验证（2027-01-01）
+
+- **Integration 基线：** `integration/device-finder-mainline`；R4 实现提交 `4b6563e18d40f10ff5202ba1e7f2934225e940f7`；测试运行器兼容性修正提交 `d54d81ce1613fea65887b31d5efc94e0bf0f3716`。本节登记 Integration 实施和验证，不表示 Production 已同步。
+- **U13 Python：** JSON 解码启用重复对象键拒绝（`object_pairs_hook`）及 NaN/Infinity 常量拒绝（`parse_constant`）；标准库解析拒绝宽松语法和尾随内容。
+- **U13 Android：** 在构造 `JSONObject` 前执行严格 JSON preflight，检查 JSON 语法、重复键、字符串转义、合法空白及尾随内容；拒绝单引号、未加引号键、注释、重复键、NaN/Infinity 等非标准输入。
+- **U14：** Python 与 Android 均在对象构造/递归处理前执行深度约束；根对象深度计为 1，最大允许深度 16，超过上限拒绝。
+- **U01 ART：** 扩展既有 Android ART 协议向量测试，覆盖重复键（含转义后同名键）、宽松 JSON、尾随垃圾、NaN、深度边界，以及拒绝非法输入后继续处理有效数据。API 30 与 API 35 ART vectors 对应 workflow run `53078407365` 均通过；既有正常向量和 HMAC wire bytes 保持回归覆盖。
+- **Python 验证：** R4 首次 Build APK Run #5015 / `53078407253` 中，Python job 因环境未安装 pytest 而失败；测试随后改用 Python 标准库 `unittest`，提交 `d54d81ce`。Build APK Run #5016 / `53079607137` 的 attempt 2 全部完成，23 jobs success、1 conditional skip、0 failures；`validate-python` 通过。
+- **首次 CI 偶发失败记录：** Run #5016 attempt 1 的 Windows P0 primary-ingress P0-3 子测试读取到空诊断 JSON 文件并 JSONDecodeError；只重跑失败 job 后通过。Run #5016 attempt 2（job set 最新 attempt）Windows P0 primary-ingress job success，整个 workflow conclusion success。记录为既有 P0 测试诊断文件时序/稳定性观察，不归因于 R4 strict-JSON 生产实现，也不抹去首次失败。
+- **Android 自动化：** Run #5016 attempt 2 中 Android E4 dual-AVD direct UDP topology smoke、Debug process/SQLite isolation 均 success；独立 ART API30/API35 workflow success。R4 实现提交对应的 E4 Gate 1+2 双 AVD API30 Run #272 / `53078407377` success。注意 Run #5016 的 build job 因无 Android 源码变化而 skipped；不能将该次 skipped 误报为新 APK 构建。
+- **代码成本：** R4 实现提交涉及 4 个文件：`lan_p2p_core.py`、`LanP2pProtocol.java`、`U01ArtProtocolVectorTest.java`、`test_u13_u14_strict_json.py`；此前执行记录约 +332/-1（以实现提交为统计边界）。随后 `d54d81ce` 仅调整 Python 测试文件为标准库 unittest，额外 +38/-34。两部分不可混为同一净增量。
+- **能耗/架构边界：** 未增加轮询、周期定时器、后台线程、全局扫描、Listener、Socket 或常驻网络资源。该项是代码结构审查结论，不是 CPU/wakeup/battery 实测；不据此声称已实测 near-zero energy。
+- **关闭边界：** U13/U14 代码实现、Python 验证及 API30/API35 ART 协议向量验证通过；Integration R4 可按本批约定关闭。自动化结果不等于 OEM/真实设备、热点/STA+AP、VPN、漫游或功耗验收。Run #5016 首次 P0-3 失败与重跑通过均保留。
+- **Production 隔离：** Production 分支 runtime、tests、workflow、build/schema 未修改或同步；未合并 PR、部署、安装 APK、重启服务或操作设备。
+- **后续：** 回到 U01–U39 审计/真实设备问题台账，明确区分已修复、仅自动化验证、仍需真机验证的项目；P0 Windows 诊断 JSON 偶发空文件作为独立测试稳定性观察保留，不在 R4 范围内扩大修复。
