@@ -2092,3 +2092,12 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **分析报告 §8 已将上述内容标为缺少外部证据，不再要求重扫日志。Phase A 对当前可用证据达到可冻结状态。**
 - **基线复核：** Integration 代码基线 `251e35b8` → 当前 HEAD `ceb2ed9a`，16 commits、仅 3 份文档变化；Production 代码冻结基线 `815e646e` → 当前 HEAD `ede11334`，4 commits、仅 3 份权威文档变化。没有 runtime/tests/workflow 变化。
 - **下一阶段：** 冻结分析台账后生成统一修复优先级和批次建议；未经用户明确授权不实施修复、不触发 CI/AVD、不要求现场操作。
+
+
+## 1383. 真机全量分析冻结后的修复批次建议（仅方案，不是实施授权）
+
+- 方案文件：`docs/repair-reviews/REAL_DEVICE_REPAIR_BATCH_PROPOSAL_20270101.md`。
+- 当前分析/方案基线：Integration HEAD `8511457cb3f2acdabfce525229880b3c0af3e039`；运行时代码分析基线 `251e35b8`；Production 运行时代码冻结基线 `815e646e`。
+- 建议顺序：WP1 PC Path/ACK + Windows UDP 单实例；WP2 稳定身份 + 显式可信重新配对/Outbox 连续性；WP3 PC 日志上传 URL；WP4 HTTP 200/HTML 响应契约；WP5 Listener/Peer admission 诊断精度；WP6 先测量再减少 idle wake sources。
+- 方案包含逐文件范围、收益/成本估计、红绿测试、能源约束和验收条件。Note 8 定位明确排除。
+- **状态：** 仅文档方案；无代码改动、无测试/CI/AVD、无分支/PR、无 APK 构建/安装。必须由用户另行授权后才实施。
