@@ -2902,3 +2902,16 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - **成本/能耗：** 测试迁移和确定性 IPv4 算法统一不应引入新扫描、定时器、网络活动、Listener、Socket 或 Worker。无 CPU/wakeup/battery/idle-power 实测，不作 near-zero energy 声明；不顺带调整 Discovery Beacon/timeout、TCP/Pairing worker 或 ResourceOwner 生命周期。
 - **建议执行顺序（非授权）：** ① PathSet wrapper 测试迁移与独立删除批次；② 兼容性测试迁移、完整重查后再提旧 Selector 删除；③ IPv4 contract tests 后单独统一算法；④ 构造器清理另行决策。每批需明确授权及 exact-SHA CI。
 - **边界：** 本轮仅只读审计与 Markdown 归档；无 runtime/test/build/workflow/schema 修改，无 CI、PR/merge、部署、APK 安装、服务或设备操作。生产 runtime 继续冻结。
+
+
+
+## 3.75 Integration U02/U37、U09 与 U27 修复批次状态索引（2027-01-01）
+
+- **权威状态：** 本条只登记 Integration 分支的修复和验证结果；Production runtime 仍保持冻结，未同步 Integration 代码。
+- **Integration 最终记录：** `docs/WORKSTREAM_REGISTER.md §1364`（Integration 分支）。当前记录的 U27 最终验证 HEAD 为 `ad612b650c5a3c8782a05e3d1c9f3f31173246c2`。
+- **R1-PY：** U02 显式目标 IP 不再错误扩大为 LAN broadcast；U37 初次发送 display_name 写入 Outbox，重试保持一致；U39 复核为现有序号链路已处理，不需要生产代码修复。commit `cf7ffe7e`；Run #5003 / `53067445386`，21 jobs success、1 skipped、0 failures。
+- **U09：** 上传日志 gzip 解压输出限制 32 MiB；超限 413、损坏/截断 gzip 400；Run #5005 / `53068523455`，24 jobs complete、23 success、1 条件跳过、0 failures；Python 766 passed / 3 skipped。完整 HTTP endpoint 集成覆盖仍有边界，见 Integration 详细记录。
+- **U27：** 未知 session recovery control message 不再消耗 ReplayGuard 256-slot 容量；合法 recovery COMMIT 仍经既有 durable credential/receipt HMAC 验证。最终 Integration HEAD `ad612b650c5a3c8782a05e3d1c9f3f31173246c2`；Build APK Run ID `53073059173`，24/24 jobs complete、0 failures；Android unit 766 tests、0 failures/errors/skips；Debug 与 Slim Release APK build、双 AVD API30 UDP topology、process/SQLite isolation、Windows BC-08A process E2E 均通过。
+- **U27 成本：** 相对起始父提交 `5f1067bd`，约 +88/-12；生产源码 +41/-5，测试 +47/-7。未新增后台轮询/周期定时器/扫描/常驻网络资源。
+- **未关闭事项：** active-session pairing control message 仍先过 ReplayGuard，U27 不代表所有认证顺序问题消失；独立 E4 Gate 2 file-transfer 失败仍需单独处理。AVD/CI 不等于 OEM/真机验收；无电量/CPU/wakeup 实测，不作 near-zero-energy 声明。
+- **Production 保护：** Production runtime、tests、workflow、build/schema 均未变；无 PR merge、部署、APK 安装、服务重启或设备操作。本条是状态索引，不构成 Production promotion 决策。
