@@ -948,6 +948,24 @@ def encode_packet(fields, secret, max_bytes=1200):
     return raw
 
 
+
+
+def _validate_json_depth(value, max_depth=16):
+    """Bound nested JSON containers before recursive canonical/schema validation."""
+    pending = [(value, 1)]
+    while pending:
+        current, depth = pending.pop()
+        if isinstance(current, dict):
+            if depth > max_depth:
+                raise ValueError("JSON nesting depth exceeds limit")
+            pending.extend((child, depth + 1) for child in current.values()
+                           if isinstance(child, (dict, list)))
+        elif isinstance(current, list):
+            if depth > max_depth:
+                raise ValueError("JSON nesting depth exceeds limit")
+            pending.extend((child, depth + 1) for child in current
+                           if isinstance(child, (dict, list)))
+
 def decode_packet(data, secret, max_bytes=1200):
     """Decode and authenticate a v2 datagram; raises ValueError on any invalid packet."""
     import hashlib
@@ -957,12 +975,28 @@ def decode_packet(data, secret, max_bytes=1200):
         raise ValueError("packet must be bytes")
     if len(data) == 0 or len(data) > int(max_bytes):
         raise ValueError("invalid LAN P2P datagram size")
+    def _unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON object key")
+            result[key] = value
+        return result
+
+    def _reject_json_constant(value):
+        raise ValueError("non-standard JSON constant")
+
     try:
-        packet = json.loads(bytes(data).decode("utf-8", errors="strict"))
+        packet = json.loads(
+            bytes(data).decode("utf-8", errors="strict"),
+            object_pairs_hook=_unique_object,
+            parse_constant=_reject_json_constant,
+        )
     except Exception as exc:
         raise ValueError("invalid LAN P2P JSON") from exc
     if not isinstance(packet, dict):
         raise ValueError("invalid LAN P2P envelope")
+    _validate_json_depth(packet)
     _validate_unicode_scalars(packet)
     _validate_canonical_numbers(packet)
     if type(packet.get("v")) is not int or packet.get("v") != 2:
