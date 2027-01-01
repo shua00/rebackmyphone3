@@ -229,7 +229,7 @@ public final class LanP2pProtocol {
                     if (escape == 'u') {
                         for (int i = 0; i < 4; i++) {
                             if (offset >= input.length()
-                                    || Character.digit(input.charAt(offset++), 16) < 0) throw invalid();
+                                    || !isHexDigit(input.charAt(offset++))) throw invalid();
                         }
                     } else if (escape != '"' && escape != '\\' && escape != '/'
                             && escape != 'b' && escape != 'f' && escape != 'n'
@@ -278,6 +278,9 @@ public final class LanP2pProtocol {
         }
 
         private static boolean isDigit(char c) { return c >= '0' && c <= '9'; }
+        private static boolean isHexDigit(char c) {
+            return isDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+        }
     }
 
     /** Iterative guard so the guard itself cannot overflow on hostile object graphs. */
