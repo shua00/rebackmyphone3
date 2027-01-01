@@ -11,6 +11,8 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 
 import javax.crypto.Mac;
@@ -22,6 +24,7 @@ public final class LanP2pProtocol {
     public static final int MAX_DATAGRAM_BYTES = 1200;
     // Bound identity size so first-discovery packets can reserve worst-case target-ID space.
     public static final int MAX_PEER_ID_BYTES = 128;
+    public static final int MAX_JSON_DEPTH = 16;
 
     private LanP2pProtocol() {}
 
@@ -50,6 +53,7 @@ public final class LanP2pProtocol {
 
     public static byte[] encode(JSONObject fields, String secret) throws Exception {
         JSONObject packet = copyWithoutAuth(fields);
+        validateJsonDepth(packet);
         validateUnicodeScalars(packet);
         packet.put("v", VERSION);
         validateCanonicalNumbers(packet);
@@ -89,7 +93,9 @@ public final class LanP2pProtocol {
         } catch (CharacterCodingException malformedUtf8) {
             throw new IllegalArgumentException("Invalid LAN P2P UTF-8", malformedUtf8);
         }
+        StrictJsonPreflight.validate(raw);
         JSONObject packet = new JSONObject(raw);
+        validateJsonDepth(packet);
         validateUnicodeScalars(packet);
         validateCanonicalNumbers(packet);
         Object version = packet.opt("v");
@@ -112,6 +118,204 @@ public final class LanP2pProtocol {
             throw new SecurityException("Invalid LAN P2P authentication");
         }
         return packet;
+    }
+
+    /**
+     * Strict, bounded JSON lexical preflight. org.json is used only after this scan,
+     * because its parser accepts a wider grammar and discards duplicate object members.
+     */
+    private static final class StrictJsonPreflight {
+        private final String input;
+        private int offset;
+
+        private StrictJsonPreflight(String input) { this.input = input; }
+
+        static void validate(String input) {
+            StrictJsonPreflight parser = new StrictJsonPreflight(input);
+            parser.skipWhitespace();
+            if (parser.offset >= input.length() || input.charAt(parser.offset) != '{') {
+                throw parser.invalid();
+            }
+            parser.parseValue(1);
+            parser.skipWhitespace();
+            if (parser.offset != input.length()) throw parser.invalid();
+        }
+
+        private IllegalArgumentException invalid() {
+            return new IllegalArgumentException("Invalid strict LAN P2P JSON");
+        }
+
+        private void skipWhitespace() {
+            while (offset < input.length()) {
+                char c = input.charAt(offset);
+                if (c == ' ' || c == '\t' || c == '\r' || c == '\n') offset++;
+                else break;
+            }
+        }
+
+        private void parseValue(int depth) {
+            if (offset >= input.length()) throw invalid();
+            char c = input.charAt(offset);
+            if (c == '{') parseObject(depth);
+            else if (c == '[') parseArray(depth);
+            else if (c == '"') parseString();
+            else if (c == 't') parseLiteral("true");
+            else if (c == 'f') parseLiteral("false");
+            else if (c == 'n') parseLiteral("null");
+            else if (c == '-' || (c >= '0' && c <= '9')) parseNumber();
+            else throw invalid();
+        }
+
+        private void requireDepth(int depth) {
+            if (depth > MAX_JSON_DEPTH) {
+                throw new IllegalArgumentException("JSON nesting depth exceeds limit");
+            }
+        }
+
+        private void parseObject(int depth) {
+            requireDepth(depth);
+            offset++;
+            skipWhitespace();
+            if (consume('}')) return;
+            Set<String> keys = new HashSet<>();
+            while (true) {
+                skipWhitespace();
+                if (offset >= input.length() || input.charAt(offset) != '"') throw invalid();
+                String key = parseString();
+                if (!keys.add(key)) {
+                    throw new IllegalArgumentException("Duplicate JSON object key");
+                }
+                skipWhitespace();
+                if (!consume(':')) throw invalid();
+                skipWhitespace();
+                parseValue(depth + 1);
+                skipWhitespace();
+                if (consume('}')) return;
+                if (!consume(',')) throw invalid();
+            }
+        }
+
+        private void parseArray(int depth) {
+            requireDepth(depth);
+            offset++;
+            skipWhitespace();
+            if (consume(']')) return;
+            while (true) {
+                skipWhitespace();
+                parseValue(depth + 1);
+                skipWhitespace();
+                if (consume(']')) return;
+                if (!consume(',')) throw invalid();
+            }
+        }
+
+        private String parseString() {
+            int start = offset;
+            if (!consume('"')) throw invalid();
+            while (offset < input.length()) {
+                char c = input.charAt(offset++);
+                if (c == '"') {
+                    String token = input.substring(start, offset);
+                    try {
+                        return new JSONArray("[" + token + "]").getString(0);
+                    } catch (Exception malformed) {
+                        throw invalid();
+                    }
+                }
+                if (c < 0x20) throw invalid();
+                if (c == '\\') {
+                    if (offset >= input.length()) throw invalid();
+                    char escape = input.charAt(offset++);
+                    if (escape == 'u') {
+                        for (int i = 0; i < 4; i++) {
+                            if (offset >= input.length()
+                                    || Character.digit(input.charAt(offset++), 16) < 0) throw invalid();
+                        }
+                    } else if (escape != '"' && escape != '\\' && escape != '/'
+                            && escape != 'b' && escape != 'f' && escape != 'n'
+                            && escape != 'r' && escape != 't') {
+                        throw invalid();
+                    }
+                }
+            }
+            throw invalid();
+        }
+
+        private void parseNumber() {
+            if (consume('-') && offset >= input.length()) throw invalid();
+            if (consume('0')) {
+                if (offset < input.length() && isDigit(input.charAt(offset))) throw invalid();
+            } else {
+                if (offset >= input.length() || input.charAt(offset) < '1'
+                        || input.charAt(offset) > '9') throw invalid();
+                while (offset < input.length() && isDigit(input.charAt(offset))) offset++;
+            }
+            if (consume('.')) {
+                if (offset >= input.length() || !isDigit(input.charAt(offset))) throw invalid();
+                while (offset < input.length() && isDigit(input.charAt(offset))) offset++;
+            }
+            if (offset < input.length() && (input.charAt(offset) == 'e'
+                    || input.charAt(offset) == 'E')) {
+                offset++;
+                if (offset < input.length() && (input.charAt(offset) == '+'
+                        || input.charAt(offset) == '-')) offset++;
+                if (offset >= input.length() || !isDigit(input.charAt(offset))) throw invalid();
+                while (offset < input.length() && isDigit(input.charAt(offset))) offset++;
+            }
+        }
+
+        private void parseLiteral(String literal) {
+            if (!input.regionMatches(offset, literal, 0, literal.length())) throw invalid();
+            offset += literal.length();
+        }
+
+        private boolean consume(char expected) {
+            if (offset < input.length() && input.charAt(offset) == expected) {
+                offset++;
+                return true;
+            }
+            return false;
+        }
+
+        private static boolean isDigit(char c) { return c >= '0' && c <= '9'; }
+    }
+
+    /** Iterative guard so the guard itself cannot overflow on hostile object graphs. */
+    private static void validateJsonDepth(Object root) {
+        ArrayList<Object> values = new ArrayList<>();
+        ArrayList<Integer> depths = new ArrayList<>();
+        values.add(root);
+        depths.add(1);
+        while (!values.isEmpty()) {
+            int last = values.size() - 1;
+            Object value = values.remove(last);
+            int depth = depths.remove(last);
+            if (value instanceof JSONObject || value instanceof JSONArray) {
+                if (depth > MAX_JSON_DEPTH) {
+                    throw new IllegalArgumentException("JSON nesting depth exceeds limit");
+                }
+                if (value instanceof JSONObject) {
+                    JSONObject object = (JSONObject) value;
+                    Iterator<String> keys = object.keys();
+                    while (keys.hasNext()) {
+                        Object child = object.opt(keys.next());
+                        if (child instanceof JSONObject || child instanceof JSONArray) {
+                            values.add(child);
+                            depths.add(depth + 1);
+                        }
+                    }
+                } else {
+                    JSONArray array = (JSONArray) value;
+                    for (int i = 0; i < array.length(); i++) {
+                        Object child = array.opt(i);
+                        if (child instanceof JSONObject || child instanceof JSONArray) {
+                            values.add(child);
+                            depths.add(depth + 1);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /**
