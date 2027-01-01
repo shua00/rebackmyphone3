@@ -2504,19 +2504,30 @@ public final class LanChatStore extends SQLiteOpenHelper {
         db.beginTransaction();
         try {
             Cursor existing = db.rawQuery(
-                    "SELECT observation_epoch,observation_sequence FROM lan_peers WHERE peer_id=?",
+                    "SELECT observation_epoch,observation_sequence,endpoint_ip,endpoint_port,network_scope "
+                            + "FROM lan_peers WHERE peer_id=?",
                     new String[]{peerId});
             long previousObservationSequence = 0L;
             String previousObservationEpoch = "";
+            String previousEndpointIp = "";
+            int previousEndpointPort = -1;
+            String previousNetworkScope = "";
             try {
                 if (existing.moveToFirst()) {
                     previousObservationEpoch = existing.getString(0);
                     previousObservationSequence = existing.getLong(1);
+                    previousEndpointIp = existing.getString(2);
+                    previousEndpointPort = existing.getInt(3);
+                    previousNetworkScope = existing.getString(4);
                 }
             } finally { existing.close(); }
             String currentObservationEpoch = observationEpoch == null ? "" : observationEpoch;
+            String currentNetworkScope = networkScope == null ? "" : networkScope;
+            boolean sameObservedRoute = ip.equals(previousEndpointIp)
+                    && port == previousEndpointPort
+                    && currentNetworkScope.equals(previousNetworkScope);
             if (currentObservationEpoch.equals(previousObservationEpoch)
-                    && (previousObservationSequence > challengeBaselineSequence
+                    && ((previousObservationSequence > challengeBaselineSequence && !sameObservedRoute)
                     || observationSequence <= previousObservationSequence)) return false;
             ContentValues v = new ContentValues();
             v.put("peer_id", peerId);
