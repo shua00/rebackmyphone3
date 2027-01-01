@@ -2479,7 +2479,7 @@ class LanP2PCoreTests(unittest.TestCase):
         self.assertNotIn("store.recordSuccessfulSendEndpoint(", send_method)
         self.assertIn("endpointStore.recordSuccessfulSendEndpoint(", send_method)
         self.assertIn("if (!endpointPersisted)", send_method)
-        self.assertIn("last_attempt_endpoint", send_method)
+        self.assertIn("store.markAttempt(messageId, peerId, attemptedEndpoint", send_method)
         failure_signature = "boolean handleLanChatPrimaryDispatchFailure("
         first_failure_handler = tracking.index(failure_signature)
         second_failure_handler = tracking.index(
