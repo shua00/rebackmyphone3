@@ -2023,3 +2023,12 @@ This is a test-only Integration closeout; it does not change production runtime 
 ### 1372 补充：包名一致性
 
 - Build #4552 与 #4953 的 `app/build.gradle` 均为 `applicationId=com.example.devicefinder`、`versionCode=1`、`versionName=1.0`，没有 diagnostic 专用 applicationIdSuffix。它们是同一 Android package 的不同 Debug 签名 APK；签名不同时不能原地升级，通常需要卸载旧包，SharedPreferences 中的 `saved_device_id` 随之清除。
+
+
+## 1376. Windows UDP 多进程共享端口风险（继承行为）
+
+- Integration `rescue2.py` 在 bind `0.0.0.0:8889` 前设置 `SO_REUSEADDR=1`，没有设置 `SO_EXCLUSIVEADDRUSE`；Production 旧版 `rescue2.py` 也有相同设置，属于继承行为，不是 Integration 新引入的回归。
+- Microsoft 文档说明 Windows 的 `SO_REUSEADDR` 允许另一 socket 绑定已使用端口，多个 socket 成功绑定后收包行为不确定；`SO_EXCLUSIVEADDRUSE` 可阻止其他 socket 强占同一地址端口。
+- 用户确认 PC 试过多个目录/版本；旧 Production `recvfrom/sendto` 进程若与 Integration 共用 8889，可能收到部分 HELLO 并成功 ACK，而 Integration 进程对收到的其他包因 Path None 失败。这与 Android 端在 PC 日志空档仍验证 .178:8889 的现象吻合。
+- 当前只能确认源码风险与现场时间线相容，不能证明现场确有两个同时运行的进程或具体分包方式。无 PC 可用，不要求现场复现；只读调查继续。
+- 参考：Microsoft Learn `Using SO_REUSEADDR and SO_EXCLUSIVEADDRUSE`、`SO_EXCLUSIVEADDRUSE socket option`。

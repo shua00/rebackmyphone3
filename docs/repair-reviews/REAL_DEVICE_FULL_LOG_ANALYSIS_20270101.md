@@ -348,3 +348,28 @@ Thus the different Debug certificates are not explained by a deliberate signing-
 ### C6. Same Android package identity across the compared builds
 
 At both Build #4552 and #4953 commits, `app/build.gradle` declares the same `applicationId "com.example.devicefinder"`, `versionCode 1`, and `versionName "1.0"`; no `applicationIdSuffix` is present. Thus these diagnostic Debug APKs target the same Android package, not parallel installable packages. Because their signing certificates differ, Android cannot accept the new APK as a normal in-place update; the usual installation path requires uninstalling the previous package first, which removes `saved_device_id` SharedPreferences. On the next launch, the new signing-key-scoped `ANDROID_ID` produces a new Peer ID.
+
+
+## Addendum G — Windows UDP multi-process port-sharing hazard
+
+### G1. Source facts
+
+- Integration `rescue2.py` creates the UDP listener socket, sets `SO_REUSEADDR=1` before bind (current source around line 1397), then binds wildcard `0.0.0.0:8889` (around line 1399).
+- No `SO_EXCLUSIVEADDRUSE` setting exists in the Integration listener.
+- Production `rescue2.py` also sets `SO_REUSEADDR=1` before binding `0.0.0.0:8889` (around lines 1227–1229). This is an inherited behavior, not a newly introduced Integration regression.
+- The old Production listener uses ordinary `recvfrom()` / `sendto()` and does not require the Integration Path metadata gate to send HELLO ACKs.
+
+### G2. Windows socket semantics
+
+Microsoft documents that on Windows `SO_REUSEADDR` allows another socket to bind to a port already in use; after a second bind succeeds, behavior for sockets sharing that port is indeterminate. `SO_EXCLUSIVEADDRUSE` prevents another socket from forcibly binding the same address/port. References:
+- https://learn.microsoft.com/windows/win32/winsock/using-so-reuseaddr-and-so-exclusiveaddruse
+- https://learn.microsoft.com/windows/win32/winsock/so-exclusiveaddruse
+
+### G3. Field correlation
+
+- The user confirmed that multiple Rescue2 versions/directories were tried on the PC.
+- Android verifies a PC Peer ID from `192.168.1.178:8889` during 13:33/13:34/13:37, while the supplied Integration PC log has no inbound HELLO events from 13:09 to 13:40.
+- An old Production process sharing the same UDP port could receive some packets and successfully ACK them through its legacy `recvfrom/sendto` path, while the Integration process logs Path failures for packets delivered to it. This is consistent with the evidence and would explain the cross-end discrepancy.
+- The 4X archive also sees two Rescue2 IDs at different endpoints (.178 and .13/.14), but this does not prove they are two processes on the same physical PC.
+
+**Assessment:** high-priority Windows multi-instance bind hazard; actual simultaneous process count and packet distribution are not proven because no complete per-process logs or Windows socket table are available. This should be investigated before attributing all ACK/Route results to one executable. No code was changed.
