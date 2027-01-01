@@ -148,7 +148,15 @@ class Rescue2FragmentFaultInjectionTests(unittest.TestCase):
                          if name == "chat_fragment_store_result"]
         self.assertIn("duplicate", store_results)
         self.assertIn("completed", store_results)
-        self.assertIn("complete_duplicate", store_results)
+        self.assertIn("delivered", store_results)
+        delivered_events = [fields for name, fields in self.events
+                            if name == "chat_fragment_store_result"
+                            and fields.get("result") == "delivered"]
+        self.assertEqual(1, len(delivered_events))
+        self.assertTrue(any(
+            name == "chat_final_ack_sent"
+            and fields.get("reason_code") == "durable_inbox_completion_probe"
+            for name, fields in self.events))
         persisted = [fields.get("result") for name, fields in self.events
                      if name == "chat_message_persisted"]
         self.assertEqual(["inserted", "duplicate"], persisted)
