@@ -2966,3 +2966,18 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - **成本与能耗：** R6 6 files +202/-7（净 +195）；生产源码 +60/-7，测试 +142。无新增线程、定时器、轮询、全局扫描、Listener/Socket；无 CPU/wakeup/battery 实测，不作 near-zero-energy 实测声明。
 - **验收限制：** 自动化验证不代表 OEM 真机、热点/STA+AP、VPN、漫游或现场功耗验收。
 - **Production 冻结：** Production runtime/tests/workflow/build/schema 未修改或同步；无 PR merge、部署、APK 安装、服务重启或设备操作。R1–R6 关闭不构成 Production promotion 授权；后续回到 U01–U39 审计/实测问题台账，不自动创建 R7。
+
+
+## 3.80 2027-01-01 Integration PC Rescue2 群聊接收现场回归与测试逃逸记录
+
+- **权威结论：** 新增现场问题 `PHONE-ISSUE-0002` / `REAL-001`，状态 `OBSERVED / INVESTIGATING`；新增测试逃逸审查 `TEST-ESCAPE-PHONE-ISSUE-0002`，状态 OPEN。该现场问题独立于 U01–U39，不得自动分配 U 编号或混入原审计闭合统计。
+- **双端基线：** Android V2520 标签 `20261229-0842-V2520`（0842 为 UTC+8），强关联 Integration Build APK #4953 / SHA `547cf256ac9ab8ddbf17491dd89a77dc1eac8fe8`；PC 最后运行 Integration 最新版，按 1/1 13:38:39 启动时间映射到 `9ac4fc65f6a7f54d3684d85f7c7c97e58aaaa3fd`；调查时最新 Integration HEAD `22a4d80e35a045e675930876329c2305911e2b37`。Android APK commit 关联和 PC 现场 SHA 均非 APK/日志内嵌 SHA 级证明，详见专题报告。
+- **现场现象：** 历史 PC 日志 12/12、12/15、12/16、12/25 在真实 LAN IP `192.168.1.178` 上曾接收/持久化 Android 对讲消息；1/1 Integration PC 收到 27 个 HELLO、54 个 HELLO ACK Path 失败，无 chat.fragment/chat.message 处理事件，Listener 广播列表为空、Beacon 为 0。
+- **Integration 回归关联：** 12/26–27 引入 UDP ingress Path 元数据和 Path-bound ACK 后，现场 ACK 因 `ingress_path=None` 抛 `PathMetadataUnavailable`。这是高置信回归关联；具体 Path None 子原因（psutil、接口枚举、ifIndex、IP_PKTINFO）尚未确认。Android 固定目标 payload 需要当前有效 Peer×Path Route，ACK/Route 无法建立可解释没有群聊 payload，但缺同 nonce 的完整跨端因果日志，标记 LIKELY。
+- **第二独立症状：** ZTE 日志出现旧/新 PC Peer ID 与 8 次 `DIRECTED_PEER_MISMATCH`。身份不匹配已确认；不同目录运行未沿用同一 `chat_dedup.sqlite3`是合理解释，尚无现场 DB 文件证据。
+- **Production 代码边界：** Production 当前 HEAD `aebdf74b02385f5a4c425c6039a76658a61dfccc`；其 PC 接收仍使用普通 `recvfrom/sendto`并保留有限广播兜底，没有 Integration 的 Path-bound ACK 改造。本条是 Production 权威文档对 Integration 现场问题的登记与风险决策，不表示 Production 代码已实测复现同一运行时回归。Production runtime/tests/workflow/build/schema 保持冻结、未同步、未部署。
+- **测试逃逸：** 现有 Windows Path/Packet Info 测试主要覆盖 loopback/构造 Path，未覆盖真实 LAN + 多虚拟接口 + wildcard listener + HELLO/ACK/Route/群聊完整链；将以 known-bad red proof / corrected green proof 补齐门禁。
+- **修复原则：** 不重做群聊架构；不放宽 Peer 身份、Nonce、Path fingerprint、Listener Generation 和 Route admission；恢复合法 Windows LAN Path 的可靠识别与回包能力，明确 psutil 部署依赖，复用 Listener Path 快照并事件驱动更新，修复 DB 身份迁移契约，并验证 Android Outbox 在 Route 恢复后及时投递。
+- **后续唯一实施基线：** 所有后续修复必须在实施开始时刷新并基于当时最新 `integration/device-finder-mainline` HEAD；不得从 V2520 SHA、PC 现场旧 SHA、Production branch 或旧测试分支分叉。Production 分支仅保留权威状态与决策，未经另行明确授权不得改运行时代码。
+- **文档证据：** Integration 专题报告 `docs/repair-reviews/REAL_DEVICE_PC_RESCUE2_GROUP_CHAT_REGRESSION_20270101.md`；Production 现场台账 `docs/REAL_DEVICE_TEST_AND_ISSUE_LEDGER.md` 的 REAL-001；Production 现场测试台账 `docs/PHONE_FIELD_TEST_LEDGER.md` 的 PHONE-ROUND-2027-01-01-CHAT-REGRESSION 与 TEST-ESCAPE-PHONE-ISSUE-0002。
+- **本轮副作用：** 仅更新文档；未修改 runtime、tests、workflow、build/schema；未触发 CI、创建分支、合并 PR、部署、安装 APK、重启服务或操作设备。问题保持 OPEN，不宣称已修复。
