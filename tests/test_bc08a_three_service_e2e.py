@@ -163,7 +163,7 @@ try:
                         ingress = IngressPath.from_interface(path, "127.0.0.1")
                         accepted = module.send_directed_peer_challenge(
                             module.UDP_LISTENER_SOCKET, shared_db, "rescue2",
-                            PEER_NODE_ID, "rescue2", PEER_NODE_ID, RESCUE_SECRET,
+                            module.PEER_NODE_ID, "rescue2", module.PEER_NODE_ID, module.RESCUE_SECRET,
                             module.UDP_PORT, request["target_peer_id"],
                             request["target_ip"], int(request["target_port"]),
                             ingress_path=ingress)
@@ -199,7 +199,7 @@ try:
                         ingress = IngressPath.from_interface(path, "127.0.0.1")
                         accepted = module.send_directed_peer_challenge(
                             module.UDP_LISTENER_SOCKET, shared_db, "server2",
-                            PEER_NODE_ID, "server2", PEER_NODE_ID, RESCUE_SECRET,
+                            module.PEER_NODE_ID, "server2", module.PEER_NODE_ID, module.RESCUE_SECRET,
                             module.UDP_LISTEN_PORT, request["target_peer_id"],
                             request["target_ip"], int(request["target_port"]),
                             ingress_path=ingress)
