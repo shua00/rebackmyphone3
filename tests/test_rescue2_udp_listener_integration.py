@@ -84,7 +84,7 @@ class Rescue2UdpListenerIntegrationTests(unittest.TestCase):
                 on_error=rescue2._on_v2_dispatch_error,
             )
             test_ingress_path = make_test_loopback_ingress()
-            def recv_with_test_path(sock, max_bytes):
+            def recv_with_test_path(sock, max_bytes, **_kwargs):
                 data, addr = sock.recvfrom(max_bytes)
                 return data, addr, test_ingress_path
             patches = [
