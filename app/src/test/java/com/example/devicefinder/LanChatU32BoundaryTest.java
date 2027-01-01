@@ -120,7 +120,7 @@ public class LanChatU32BoundaryTest {
                             "sender", 2_002L, current, acks, unexpectedCommit, gate);
             assertEquals(LanChatFragmentReceiveCoordinator.Status.ASSEMBLY_BUSY,
                     competing.status);
-            assertEquals("only the gate owner may commit Inbox", 1, inboxCommits.get());
+            assertEquals("competing receive must not commit Inbox", 0, inboxCommits.get());
 
             releaseFirstCommit.countDown();
             LanChatFragmentReceiveCoordinator.Result committed = first.get(5, TimeUnit.SECONDS);
