@@ -204,3 +204,17 @@ ZTE 现场：
 - U01–U39 审计闭合台账不受影响；本现场问题不自动生成新的 U 编号。
 - Production runtime 保持冻结；本报告不授权同步或修改 Production。
 - 后续实施必须从**实施开始时最新 Integration HEAD**出发，先整批完成最小修复与自审，再进行红/绿测试和完整 CI；不得回退到旧 SHA 开发，也不得为此新建分支，除非之后有明确必要性与授权。
+
+
+## Addendum 2027-01-01 — Full-log cross-check, count correction, and identity evidence
+
+The subsequent full-log inventory is tracked in `docs/repair-reviews/REAL_DEVICE_FULL_LOG_ANALYSIS_20270101.md`. That report is the current cross-device analysis ledger and supersedes this report where it adds broader device evidence.
+
+**Count correction:** the PC log contains 27 actual `peer_hello_ack_send_failed` events plus 27 corresponding traceback headers. The earlier “54 failures” count double-counted the traceback headers. Correct actual send-failure count: **27**; `peer_hello_ack_sent=0`.
+
+**Causal-model refinement:**
+- Android field logs show 14 Route-verified events for the new PC identity `rescue2-843e809e20c544aa82c9b6315fe13743` (ZTE 11, Redmi Note 8 3), while the PC runtime log records all 27 inbound HELLO ACK attempts failing. The PC log lacks per-challenge nonce correlation and Android logs lack PC `runtime_instance_id`; this discrepancy remains unresolved and may involve another process/response path. Do not claim every cross-end route attempt failed.
+- The field logs also show ZTE identity rollover from `ZTE_A2023BH_929b` to `ZTE_A2023BH_a631`. Android derives its Peer ID from model + Android ID suffix persisted in SharedPreferences. Fixed-recipient Outbox snapshots do not automatically rebind to a newly discovered Peer ID. This is an independent delivery blocker and must be analyzed without weakening identity checks.
+- The broader log review identified a separate Redmi Note 8 location outage, a first-start PC log-upload endpoint mismatch, two HTTP-200/HTML response parse failures, and periodic wake-source cost candidates. See the full-log report for evidence and confidence boundaries.
+
+This addendum does not authorize code changes or CI/AVD execution.

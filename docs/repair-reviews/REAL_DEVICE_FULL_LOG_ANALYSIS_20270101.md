@@ -1,0 +1,203 @@
+# 2027-01-01 真机全量日志分析基线与问题台账
+
+## 1. 状态、范围与治理边界
+
+- **当前阶段：** PHASE A — FULL FIELD-LOG INVENTORY / READ-ONLY ANALYSIS IN PROGRESS。
+- **目的：** 对 2027-01-01 真机日志做全量问题盘点，不把调查范围限定为 PC 群聊；同时保留现有 PC Rescue2 群聊回归报告作为子专题。
+- **分析工作线：** 独立于 U01–U39 原始审计闭合，也独立于 Integration 修复/验证工作线。
+- **授权边界：** 本轮只读日志、源码和文档分析。未修改运行时代码、测试代码、构建配置、workflow 或数据库 schema；未触发 CI/AVD；未创建分支、PR 或合并；未要求用户进行 PC 操作或真机复现。
+- **Production 边界：** Production 运行时代码保持冻结；Production 仅在本轮全量分析完成后同步最终问题状态与决策。
+- **修复边界：** 尚未授权实施任何代码修复。所有候选问题先进入本报告台账，完成证据和根因分层后再统一排序。
+
+## 2. 当前基线
+
+| 用途 | 基线 | 说明 |
+|---|---|---|
+| Integration 当前 HEAD | `251e35b8ea7615bffa2ea5e3fbfbfa6d4db7a72a` | 当前分析与未来修复的唯一开发基线；正式实施前仍须重新读取 HEAD。 |
+| PC 现场最后运行源码基线 | `9ac4fc65f6a7f54d3684d85f7c7c97e58aaaa3fd` | 用户确认 PC 最后运行的是当前 Integration 最新版；日志自身 `git_commit=unavailable`，因此此 SHA 是用户确认 + 时间线基线，不是日志内嵌的密码学证明。 |
+| Android ZTE / Redmi Note 8 V2520 | `547cf256ac9ab8ddbf17491dd89a77dc1eac8fe8` | 标签 `20261229-0842-V2520`；UTC+8 2026-12-29 08:42；Build APK #4953。 |
+| Redmi 4X 现场版本 | `20261217-0125-V2520` | 比 ZTE/Note 8 的 12/29 构建早约 12 天；Android API 25。不可作为同构建横向样本。 |
+| Production 当前 HEAD | `815e646ed6a6fa73601e24daaa037cc265a458ca` | 与此前记录的 `aebdf74b` 相比为文档提交；比较结果未见 Production 运行时代码变化。Production 继续冻结。 |
+
+### 2.1 PC 版本身份可信度
+
+PC 日志的 `build_version=20261126-1445`，且 `git_commit=unavailable`、`build_identity_status=unavailable`。该版本标签明显早于 2027-01-01 现场日期，不能用它证明 PC 二进制对应哪个 Git SHA。尊重用户确认“最后运行当前 Integration 最新版”，但文档必须保留“日志内无法独立证明二进制 SHA”的限制。
+
+### 2.2 当前 Integration 源码基线（关键文件 Blob）
+
+| 文件 | 当前 Integration Blob SHA |
+|---|---|
+| `rescue2.py` | `1842091d3aa647902a76d53703f7bb2ced94614a` |
+| `lan_p2p_network_paths.py` | `93910c3714a247ff765b429eda2d931b7a0af5ea` |
+| `app/src/main/java/com/example/devicefinder/TrackingService.java` | `cb17b026c1e0a1954985be9c2a602f183d4efa64` |
+| `app/src/main/java/com/example/devicefinder/KeepAliveJobService.java` | `8564efea83900276a660d8d77ca69d634e3067b2` |
+| `app/src/main/java/com/example/devicefinder/LanChatStore.java` | `f9d67d3b88752cdb8fbc580e7599ec12069287c1` |
+| `app/src/main/java/com/example/devicefinder/LanChatPathRegistry.java` | `a134f3eb4b5963a1fba6f7c0fa623f7111a30cbc` |
+| `app/src/main/java/com/example/devicefinder/LanChatPathDatagramSender.java` | `74670b7cd81396638dfd40b4f593ea1422587803` |
+
+### 2.3 现场版本与当前源码的交叉核对
+
+- PC 现场 SHA `9ac4fc65` 到当前 Integration HEAD：`rescue2.py`、`lan_p2p_network_paths.py`、`requirements-rescue2-admin.txt`、`requirements-lan-p2p.txt` 的 Blob SHA 相同。PC Path/ACK 相关代码在当前 HEAD 仍存在。
+- `lan_p2p_core.py` 在 PC 现场 SHA 与当前 HEAD 不同；当前 HEAD 后续补入 `import uuid`。该差异不能解释 `PathMetadataUnavailable`，但 PC 日志没有 SHA，无法确认现场二进制是否包含该补丁。
+- Android V2520 到当前 Integration：`TrackingService.java`、`LanChatStore.java` 文件级 Blob 有变化；但已逐方法比较，`getUniqueDeviceId()`、`startLocationUpdates()`、`acquireFreshLocation()`、`scheduleKeepAliveJob()` 及报告响应解析相关代码标记仍与 V2520 一致。`KeepAliveJobService.java` 与 `LanChatPathRegistry.java` Blob 完全相同；`LanChatStore.enqueueWithRecipientSnapshot()` 方法完全相同。
+- `LanChatStore.upsertPeer()` 在 V2520 之后有变化：当前 Integration 增加了 sameObservedRoute 条件，允许同一 Peer/Path 观察路由上的特定序列竞争继续提交；因此 V2520 日志中的 `peer_store write_failed` 不可直接视为当前 HEAD 的同样行为，必须用当前测试验证。
+
+## 3. 日志证据清单
+
+| 设备/进程 | 路径 | Blob SHA | 版本/说明 |
+|---|---|---|---|
+| PC Rescue2 | `rz/270101/rescue2_runtime.log` | `ee5a69e94d80ad1210cae09990000e028117d1a5` | 2027-01-01 两次启动；用户确认 PC 真实 LAN IP 为 192.168.1.178，且当时启用 v2rayN。 |
+| ZTE A2023BH | `rz/270101/ZTE_A2023BH_a631_20270101_133859_668202.log` | `204bc8ad8e475fbd95821e239a906e4fcdb78455` | MyOS 11.5.8 / Android 11 API 30 / V2520 20261229-0842。 |
+| Redmi Note 8 | `rz/270101/Redmi_Note_8_9bbf_20270101_133900_011932.log` | `6a01f3237502601af9ab66da41acde59ef3256c1` | Android 15 API 35 / V2520 20261229-0842。 |
+| Redmi 4X | `rz/270101/Redmi_4X_17cc_20270101_134154_339472.log` | `fc80b69242afeda4ad8554ce0d38e340dd53b37d` | ZIP 压缩日志包，内含 8 份文本日志，覆盖 2026-12-25 至 2027-01-01；Android API 25 / V2520 20261217-0125。 |
+
+Redmi 4X 压缩包元数据：`runtimeLogTruncated=false`、`runtimeLogFlushComplete=true`；`diagnostic_history.reportCount=0`。因此运行时日志采集完整，但没有额外诊断历史快照。
+
+## 4. 全量盘点的第一轮计数
+
+下表为日志事件计数，不等于独立用户操作数；部分类别是周期性或重复日志。所有计数保留原始日志 SHA，可复查。
+
+| 指标 | PC | ZTE | Redmi Note 8 | Redmi 4X |
+|---|---:|---:|---:|---:|
+| `peer.hello` 接收 | 27 | 32 | 63 | 229 |
+| `peer.ack` 发送 | 0（PC 对入站 HELLO 的 ACK） | 32 | 63 | 229 |
+| Peer Route verified | PC 侧未形成可比统计 | 24 | 37 | 236 |
+| Challenge timeout | — | 79 | 35 | 81 |
+| 持久化接收聊天消息 | 0 个 chat.fragment/message 处理事件 | 2 | 4 | 6 |
+| REPORT HTTP 成功 | — | 100 | 77 | 278 |
+| REPORT timeout | — | 11 | 9 | 35 |
+| 主动定位刷新 timeout | — | 1 | 164 | 14 |
+| 主动定位刷新成功 | — | 46 | 0 | 22 |
+| 成功上报但无定位 | — | 0 | 77 | 0 |
+| 日志上传失败 | — | 4 | 2 | 3 |
+| HTTP 200 后下行 HTML/JSON 解析失败 | — | 0 | 2 | 0 |
+| `startScan 返回 false` | — | 2 | 61 | 未见同类计数 |
+| “UDP 监听已死”自愈日志 | — | 39 | 91 | 未见同类计数 |
+
+**PC ACK 计数纠正：** 原 PC 专题报告中写的 54 次 `peer_hello_ack_send_failed` 把 27 条实际错误事件和 27 条 traceback 标题重复计数。正确的实际 ACK 发送失败为 **27 次**；另有 27 条对应 traceback。PC 日志中 `peer_hello_ack_sent=0`。
+
+## 5. 关键问题与独立调查线
+
+### F-CHAT-01 — PC Windows ingress Path 缺失，HELLO ACK 无法发送
+
+**状态：现场症状已确认；具体 Path None 触发因素未确认。**
+
+- PC 两次启动都记录真实 LAN IP 192.168.1.178，但 `subnet_broadcasts=` 为空、`beacon_sent=0`。
+- PC 收到 27 个 `peer.hello`（23 来自 ZTE 192.168.1.137，4 来自 Redmi Note 8 192.168.1.77）；27 次 ACK 实际发送均因 `PathMetadataUnavailable` 失败，未见成功 ACK。
+- PC 日志没有任何 `chat.fragment` / `chat.message` 处理事件。
+- 当前 Integration `rescue2.py` 仍要求通过 `send_datagram_on_path(..., ingress_path)` 发送 HELLO ACK；当前 `recv_datagram_with_path(sock, 4096)` 调用未传入 Listener 启动时的 `interface_paths` 快照。
+- `enumerate_ipv4_paths()` 依赖 `psutil`；缺包或接口查询异常会静默返回空集合。`requirements-rescue2-admin.txt` 未声明 psutil，而 `requirements-lan-p2p.txt` 有该依赖；部署是否安装 psutil 未确认。
+- PC 当前 Path 文件和现场基线 Blob 完全相同；因此这条风险仍存在于当前 Integration。
+
+### F-IDENTITY-01 — PC 与 Android Peer ID 均出现身份漂移，旧 Outbox 收件人不自动迁移
+
+**状态：身份变化现场事实已确认；具体持久化数据丢失/迁移原因部分待证。**
+
+- PC 旧 Peer ID：`rescue2-e863f19023bb48eaad95b2b0ca20d100`；新 Peer ID：`rescue2-843e809e20c544aa82c9b6315fe13743`。ZTE 对旧身份的定向 ACK 出现 8 次 `DIRECTED_PEER_MISMATCH`，同时又能发现/验证新身份。
+- Redmi Note 8 先后观察到 ZTE 旧 ID `ZTE_A2023BH_929b` 与新 ID `ZTE_A2023BH_a631`。例如 1/1 13:30 的定向 challenge 仍期待旧 `_929b`，同一发现窗口却验证了新 `_a631`，旧 ID challenge 随后 timeout。
+- Android 当前 Peer ID 由设备型号 + `ANDROID_ID` 后四位生成，并保存到 `device_finder_prefs/saved_device_id`。应用数据清除、重装或 Android ID 作用域变化可能导致身份变化；不能仅凭日志断言具体触发原因。
+- PC Peer ID 从模块目录下的 `chat_dedup.sqlite3` 读取/生成，稳定性边界是 DB 文件而不是硬件。用户已确认曾在不同目录运行不同 Rescue2 版本；不同目录未共享 DB 是合理解释，但现场 DB 文件尚未取得。
+- `LanChatStore.enqueueWithRecipientSnapshot()` 会冻结消息的已知收件人集合；发现窗口关闭后不会自动把新 Peer ID 加入旧消息。发送时 `resolveLanChatTargetRoutes()` 只接受与固定 target Peer ID 对应的当前 Peer×Path RouteBinding。
+- 因此“新 ID 已发现/验证，但旧固定收件人仍离线、Outbox 保留待送达”与现场日志吻合。不能通过放宽 Peer ID 校验来修复；应保留身份安全边界，调查 DB/SharedPreferences 持久化和显式身份迁移/重新配对契约。
+
+**跨端关联限制：** Android 日志合计出现 14 次对 PC 新 ID 的 Route verified（ZTE 11、Note 8 3）；而 PC 当前日志记录的 27 个入站 HELLO ACK 均失败。PC 日志没有 challenge nonce 与 Android 端事件的逐条关联，Android 端也没有 PC `runtime_instance_id`。这提示可能存在不同进程/版本的应答或日志相关性缺口，但目前不能认定是哪一种。必须在后续分析中保留为未决项。
+
+### F-LOC-01 — Redmi Note 8 持续无法取得定位
+
+**状态：功能异常现场事实已确认；设备/ROM/Provider 根因未确认。**
+
+- Redmi Note 8 自检显示定位权限和后台定位权限已授予，GPS 开启，`FUSED_PROVIDER` 可用；`NETWORK_PROVIDER` 未启用，日志记录精度模式为 coarse。
+- 程序确实请求 Fused/GPS 定位，但日志中 164 次主动刷新定位超时、0 次刷新成功。
+- 77 次 HTTP 上报成功均标记“无定位”。
+- 对照：ZTE 有 46 次主动刷新成功、仅 1 次超时，100 次上报均有定位；Redmi 4X 有 22 次刷新成功、14 次超时，278 次成功上报没有“无定位”记录。
+- 当前 Integration 与 V2520 的 `getUniqueDeviceId()`、`startLocationUpdates()`、`acquireFreshLocation()` 方法一致；不能把它归咎于某个尚未实施的修复。下一步需只读核对 Android 15 ROM 的 Fused Provider/权限精度行为与异常日志缺口。
+
+### F-UPLOAD-01 — PC 日志上传服务首次启动时广告了不可达的虚拟/非 LAN 地址
+
+**状态：第一次启动的错误地址和设备端连接超时已确认；重启后的正确地址尚未验证上传成功。**
+
+- PC 13:05:33 启动时 `local_ip=172.18.0.1`，HTTP receiver `advertised_ip=172.18.0.1`；本机同时存在真实 LAN IP 192.168.1.178。
+- ZTE、Note 8、Redmi 4X 多次向 `172.18.0.1:9090` 上传日志，连接 15 秒超时。
+- PC 13:38:39 再次启动时 `local_ip=192.168.1.178`，HTTP receiver 也改为广告 192.168.1.178。
+- 没有捕获到第二次启动后 Android 再次上传的结果，因此不能宣称地址纠正后已验证成功。
+- 当前 `get_local_ip()` 通过 UDP connect 到公网地址（如 8.8.8.8/114.114.114.114）推断本机 IP，而不是选择与 Android 设备同网段的 LAN Path。v2rayN 已启用是现场背景，但不能直接断言 172.18.0.1 就是 v2rayN 接口。
+
+### F-REPORT-01 — HTTP 200 响应为 HTML，客户端下行 JSON 解析失败
+
+**状态：两次现场响应异常已确认；服务器端原因未知。**
+
+- Redmi Note 8 两次记录“上报已成功，但下行响应解析失败”，响应体以 `<!DOCTYPE` 开头。
+- 当前 Integration 与 V2520 的报告逻辑一致：HTTP 200 后先设置 `success=true`，再尝试解析 JSON；解析失败只记录警告，不会把已成功的上传重新排队。
+- 因此上传 body 被客户端视为成功，但该次响应中的命令/反馈不能被解析处理。需要服务器/代理端响应日志，不能仅凭客户端推断服务器实际业务处理结果。
+
+### F-RESOURCE-01 — 15 分钟双保活与周期上报的空闲唤醒成本
+
+**状态：周期机制和现场触发计数已确认；实际耗电量未测量。**
+
+- `KeepAliveJobService` 注册持久化 15 分钟 JobScheduler 周期任务；`TrackingService.scheduleKeepAliveJob()` 另设 15 分钟 `AlarmManager.setAndAllowWhileIdle(RTC_WAKEUP)` 心跳；同时存在定时上报 Alarm。
+- ZTE 约 45.7 小时内记录：15 分钟 Alarm 140 次、JobScheduler 34 次、上报 Alarm 48 次。
+- Redmi Note 8 约 76 小时内记录：15 分钟 Alarm 184 次、JobScheduler 101 次、上报 Alarm 63 次。
+- 这些是日志触发计数，不等于精确 CPU wake-lock 计数；多种触发可能时间重叠。仅凭电池百分比无法归因 App 耗电。
+- 该机制与“near-zero idle / event-driven / 避免重复定时唤醒”的项目原则存在需要审查的张力，列为资源成本候选项，不在本轮直接修改。
+
+### F-OBS-01 — “UDP 监听已死”自愈日志在无 LAN Path 时误报
+
+**状态：日志语义问题已确认；未发现对应的 Listener crash 证据。**
+
+- ZTE 有 39 次“自愈：UDP 监听已死”，Note 8 有 91 次。
+- 同期 `LAN_LISTENER_STATE=UNAVAILABLE_NO_PATH` 分别 11/8 次；`Listener 启动/运行失败` 为 0；Listener bound 分别 14/13 次。
+- 源码的 `triggerRescueListener()` 在没有有效 LAN Path 时会直接 defer，不会盲目启动 Listener。因此在 mobile-only/no-LAN 窗口，`isListeningForRescue=false` 被写成“监听已死”并不等于线程崩溃。
+- 应把该日志状态拆分为“无可用 LAN Path”与“Listener thread/socket 真正死亡”；目前不把它列为 P0 监听崩溃。
+
+### F-P2P-OBS-01 — Peer store / Route registry 阶段失败日志不能直接解释为数据库损坏
+
+**状态：保护性拒绝与并发竞态的可能性较高；仍需更细诊断。**
+
+- ZTE 有 1 条 `peer_store reason=write_failed`；Note 8 有 1 条同类记录及 4 条 `stage=registry reason=IllegalStateException`。
+- V2520 的 `upsertPeer()` 在观察序列过期/推进时也会返回 false，并不只表示 SQLite 写入异常。当前 Integration 已对 sameObservedRoute 增加更宽容的序列处理，V2520 的单次 `write_failed` 可能已被当前 HEAD 缓解，仍需测试验证。
+- `LanChatPathRegistry` 的异常保护 Listener/Generation/observation sequence 的新鲜性。Note 8 12/31 20:47:49 的一条 registry 拒绝与 Path generation 11→12 同秒发生，符合旧 Listener 代际失效的保护行为。
+- 没有观察到 SQLiteException、database locked 或数据库损坏证据。日志未记录 IllegalStateException 的具体消息，当前无法对其余事件逐一归因。
+
+## 6. 其他观察项（暂不判定为缺陷）
+
+1. **REPORT timeout：** 4X 35、ZTE 11、Note 8 9 次。日志同时证明离线队列会保留并补发；Note 8 曾排队约 45KB/45 条并按 30+15 分批补发。需结合网络离线窗口，不把每次 timeout 都当代码缺陷。
+2. **Wi-Fi scan throttling：** Note 8 61 次 `startScan 返回 false`，程序改读缓存（一次记录 15 个热点）。这与 Android 15 后台扫描限制相容；当前未记录缓存年龄，暂不判定数据错误。
+3. **文件传输：** 日志显示 LAN_TRANSFER 配对控制 Host 和 Discovery candidate active/accepted，但没有端到端文件传输完成记录；本轮只能确认发现/配对路径活动，不能宣称文件传输已验收。
+4. **进程稳定性：** ZTE/Note 8 日志未发现 FATAL EXCEPTION、ANR、OOM、SecurityException 或 SQLiteException。TASK_REMOVED 事件不等于进程崩溃；服务仍有后续启动记录。
+5. **资源观测：** 日志内存占用字段大致为 ZTE 2–23MB、Note 8 3–26MB、4X 4–12MB；这些不是受控 RSS/CPU/电量测量。4X 电量样本约从 84% 到 65%，期间充电/使用情况未知，不作能耗归因。
+
+## 7. 暂定优先级（不是修复授权）
+
+| 暂定级别 | 项目 | 原因 |
+|---|---|---|
+| P1 candidate | F-CHAT-01 PC Path/HELLO ACK | 现场接收后 ACK 实际失败；当前 Integration 仍有同一源码路径。 |
+| P1 candidate | F-IDENTITY-01 Peer ID 漂移 + 固定收件人 Outbox | PC 与 ZTE 均出现旧/新身份；旧 target 不会自动改绑新身份，直接影响群聊送达。 |
+| P1 candidate | F-LOC-01 Redmi Note 8 无定位 | 77 次成功上报均无定位，且 164 次主动刷新超时。 |
+| P2 candidate | F-UPLOAD-01 PC 日志上传地址选择 | 首次 PC 启动广告 172.18.0.1 导致设备上传超时；重启后广告地址已变为 192.168.1.178，尚无重测。 |
+| P2 candidate | F-REPORT-01 HTTP 200 + HTML 下行解析失败 | 影响命令/反馈处理；仅两次，服务器端原因未知。 |
+| P2 candidate | F-RESOURCE-01 周期唤醒成本 | 双 15 分钟保活 + 周期上报；需测量，不得凭电量百分比归因。 |
+| P2/observability | F-OBS-01 / F-P2P-OBS-01 | 自愈状态文案与拒绝原因不够精确；未证明真实 Listener crash 或数据库故障。 |
+
+上述编号仅为 Integration 分析候选编号，不是 Production 的最终 issue ID；不新增 U 编号。
+
+## 8. 尚未完成的分析任务与交接点
+
+下次继续时从本节恢复，不重新扫描已经读取的日志：
+
+1. **P2P 跨端 nonce / runtime 关联：** 解释 Android 日志中 14 次对 PC 新 ID 的 Route verified 与 PC 当前日志 27 次 ACK send failure 的相关性差异；检查是否有其他进程/版本、不同 HELLO 交换或日志字段缺失。PC runtime_instance_id 未写入 Android 日志是当前关联缺口。
+2. **身份漂移完整时间线：** 对 PC、ZTE、Note 8、4X 的旧/新 Peer ID 做统一时间线；确认旧 Outbox target 的影响范围。现场 DB/SharedPreferences 不可用，不能假定数据清除原因。
+3. **Note 8 定位根因：** 只读核对 Android 15 ROM、Fused Provider、coarse/fine 授权与请求回调日志；明确“权限 granted”不等于 Provider 能产出 fix。
+4. **REPORT/日志上传：** 追查 HTML 响应的服务器/代理来源；区分 PC 首次错误广告地址与 13:38 后正确地址，明确没有 post-correction upload 验证。
+5. **资源成本：** 将 15m Alarm、15m Job、report alarm、定位订阅、Wi-Fi scan、FAST_POLL 按时间轴去重；当前触发计数不是精确 CPU wake 次数。
+6. **Redmi 4X：** 已解包并盘点 8 个运行日志；后续再补充 crash/ANR、网络切换和 transfer 事件细节，始终把它作为旧构建/API25 对照样本。
+7. 全量分析结束后，统一冻结分析台账、分配 Production issue ID、更新 Production 权威现场台账；然后才提出修复批次。没有用户明确授权前不实施修复。
+
+## 9. 长对话恢复快照
+
+- 当前分析主报告：本文件。
+- PC 群聊专题历史报告：`docs/repair-reviews/REAL_DEVICE_PC_RESCUE2_GROUP_CHAT_REGRESSION_20270101.md`；本轮已追加计数纠正和身份/跨端证据补充。
+- 当前 Integration HEAD：`251e35b8ea7615bffa2ea5e3fbfbfa6d4db7a72a`（本次文档提交后会前进；下一次继续先读取最新 HEAD）。
+- 当前 Production HEAD：`815e646ed6a6fa73601e24daaa037cc265a458ca`；运行时代码冻结。
+- 当前阶段：全量只读日志分析尚未完成；未开始代码修复。
+- 不要要求用户启动 PC、运行命令、重现或现场验证；PC 暂不可用。
+- 不把现场问题并入 U01–U39；不另起群聊架构；不放宽 Peer ID/Path 安全边界。

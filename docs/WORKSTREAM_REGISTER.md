@@ -1949,3 +1949,15 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **Production 对照：** 当前 Production HEAD `aebdf74b02385f5a4c425c6039a76658a61dfccc` 的 PC 旧路径仍使用普通 `recvfrom/sendto` 并保留有限广播兜底；本次 Path-bound 运行时回归不应误报为 Production 分支已有同一代码缺陷。Production runtime 保持冻结，历史成功日志只作为对照证据，不等于当前 Production 新一轮现场验收。
 - **报告：** `docs/repair-reviews/REAL_DEVICE_PC_RESCUE2_GROUP_CHAT_REGRESSION_20270101.md`（Integration 专题报告，包含证据分层、代码链、成本、四项验收与红/绿门禁）。
 - **后续基线规则：** 任何修复必须从实施时最新 `integration/device-finder-mainline` HEAD 开始；先刷新 HEAD 和源文件差异，不从 V2520 SHA、PC 旧现场 SHA 或 Production 分支分叉。当前仅完成文档归档，不改代码、不触发 CI、不创建分支。
+
+
+## 1370. 2027-01-01 真机全量日志分析（只读阶段 A）
+
+- **状态：** IN PROGRESS — FULL FIELD-LOG INVENTORY / READ-ONLY。
+- **主报告：** `docs/repair-reviews/REAL_DEVICE_FULL_LOG_ANALYSIS_20270101.md`。
+- **范围：** PC Rescue2、ZTE A2023BH、Redmi Note 8、Redmi 4X 全部本轮日志；不再局限于群聊。日志 Blob SHA、构建版本、源码基线、事件计数、问题候选和未决事项均在主报告。
+- **当前基线：** Integration HEAD `251e35b8ea7615bffa2ea5e3fbfbfa6d4db7a72a`；PC 用户确认运行当前 Integration 最新版但日志无 Git SHA；Android ZTE/Note8 V2520 为 `547cf256ac9ab8ddbf17491dd89a77dc1eac8fe8`；Redmi 4X 是较旧 `20261217-0125-V2520` / API25；Production HEAD `815e646ed6a6fa73601e24daaa037cc265a458ca`，运行时代码保持冻结。
+- **首轮独立候选：** PC ingress Path/HELLO ACK；PC 与 ZTE Peer ID 漂移及固定收件人 Outbox；Redmi Note 8 持续无定位；PC 首次日志上传地址误选；HTTP 200 返回 HTML；周期唤醒成本；自愈/Route admission 诊断语义。置信度与限制以主报告为准。
+- **重要纠正：** PC 实际 HELLO ACK 发送失败为 27 次，不是此前 54 次（27 条 traceback 标题被重复计数）。Android 端另有 14 次对 PC 新身份的 Route verified，跨端 nonce/runtime 关联仍未解决。
+- **禁止事项：** 当前只读分析和文档记录；不修改代码、不触发 CI/AVD、不创建分支/PR、不要求用户 PC 现场操作；不把现场问题转为 U 编号；不放宽身份或 Path 安全边界。
+- **下一步：** 继续完成跨端 nonce/runtime 关联、身份漂移与 Outbox 影响、Note8 定位根因、上报/上传响应、资源唤醒成本和 4X 对照分析；全量分析完成后再冻结最终台账并提出修复批次。
