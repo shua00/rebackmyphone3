@@ -6,6 +6,7 @@ from collections import OrderedDict
 import sqlite3
 import threading
 import time
+import uuid
 from contextlib import nullcontext
 from dataclasses import dataclass
 
