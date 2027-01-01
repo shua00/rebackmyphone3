@@ -50,7 +50,9 @@ import time
 import uuid
 import sqlite3
 import gzip
+import io
 import os
+import zlib
 import re
 import html as html_lib  # ★ 2026-11-07 [P4.7 XSS]
 import faulthandler
@@ -177,6 +179,22 @@ PORT = 8080
 # ★ 2026-11-20 [P0] HTTP 请求边界：请求头与请求体分别限额，避免慢速/超大请求长期占用 worker。
 HTTP_MAX_HEADER_BYTES = 64 * 1024
 HTTP_MAX_BODY_BYTES = 32 * 1024 * 1024  # 媒体上传仍可用，统一上限 32MB
+HTTP_MAX_LOG_UPLOAD_BYTES = 32 * 1024 * 1024
+
+
+def _decode_uploaded_log_body(body, max_output_bytes=HTTP_MAX_LOG_UPLOAD_BYTES):
+    """Decode a legacy plain/gzip log body with a strict output-size bound."""
+    body = bytes(body)
+    if not body.startswith(b"\\x1f\\x8b"):
+        if len(body) > max_output_bytes:
+            raise OverflowError("log upload exceeds output limit")
+        return body
+    with gzip.GzipFile(fileobj=io.BytesIO(body), mode="rb") as stream:
+        decoded = stream.read(max_output_bytes + 1)
+    if len(decoded) > max_output_bytes:
+        raise OverflowError("decompressed log exceeds output limit")
+    return decoded
+
 UDP_LISTENING = False
 SERVICE_STOP_EVENT = threading.Event()
 UDP_LISTENER_SOCKET = None
@@ -2922,8 +2940,14 @@ def handle_client(client_conn, client_addr):
                 if token != AUTH_TOKEN:
                     client_conn.sendall(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
                     return
-                try: log_data = gzip.decompress(body_part)
-                except Exception: log_data = body_part
+                try:
+                    log_data = _decode_uploaded_log_body(body_part)
+                except OverflowError:
+                    client_conn.sendall(b"HTTP/1.1 413 Payload Too Large\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n")
+                    return
+                except (gzip.BadGzipFile, EOFError, OSError, zlib.error):
+                    client_conn.sendall(b"HTTP/1.1 400 Bad Request\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n")
+                    return
                 ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
                 safe_id = "".join(c for c in device_id if c.isalnum() or c in "_-")
                 filename = f"{safe_id}_{ts}.log"
