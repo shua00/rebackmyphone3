@@ -254,3 +254,12 @@ At each round closeout, review whether the same validation gap appears in other 
 - **Note 8 定位排除：** 用户明确要求本轮不再分析 Note 8 长期系统定位问题；原始 F-LOC-01 证据保留，不进入修复候选。Note 8 的身份、群聊、HTTP、上传、资源和网络问题继续在范围。
 - **关键补充：** PC/ZTE identity 时间线；PC get_local_ip 默认路由出口导致错误临时上传 URL；HTTP 200 + HTML 响应解析异常；4X 25 次 Socket closed 均为 no-path Path retirement；4X JobScheduler dispatch 245（此前 328 计数作废）；周期唤醒同秒去重统计。
 - **当前状态：** Phase A 分析冻结；`REAL-001` 与 `PHONE-ISSUE-0002` 仍 OPEN；未实施修复、未触发 CI/AVD、未安装 APK、未进行新的现场测试。Production 运行时代码保持冻结。
+
+
+### PHONE-ROUND-2027-01-01 — WP1/WP2 文件级修复方案补充
+
+- Integration 已建立文件级红绿测试计划：`docs/repair-reviews/REAL_DEVICE_WP1_WP2_FILE_TEST_PLAN_20270101.md`。
+- Path 收包维持每个实际 datagram 到达时动态枚举当前接口；不传入启动时静态 Path 快照。此行为不是 idle polling。
+- WP1 新增依赖诊断/部署包安装指引、Windows UDP 8889 exclusive bind、ACK 精确 Path 测试。
+- WP2A 新增稳定 Debug 签名和 `DF_RESCUE_DB_PATH` 实现；数据库默认路径保持兼容。WP2B可信 re-pair/Outbox迁移独立审批。
+- 当前所有发现仍为方案状态；无代码修改、无 CI/AVD、无 APK 构建/安装、无现场复测。Production runtime 继续冻结。

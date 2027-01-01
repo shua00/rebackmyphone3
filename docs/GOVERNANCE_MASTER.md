@@ -3033,3 +3033,14 @@ Branch convergence and issue remediation are separate acceptance dimensions.
 - **未决项：** PC responder/runtime/nonce 无法归属；APK安装历史和 SQLite/SharedPreferences 实际路径未知；PC 地址修正后上传结果缺失；HTML 服务端来源未知；真实功耗无测量；文件传输未端到端验收。
 - **编号边界：** 不新增 U 编号；不新增 REAL/PHONE issue ID。既有 `REAL-001`、`PHONE-ISSUE-0002`、`TEST-ESCAPE-PHONE-ISSUE-0002` 继续 OPEN；分析冻结不等于修复完成或问题关闭。
 - **下一阶段：** 基于冻结台账提出统一修复优先级和批次/测试方案；不得边分析边修复。未经用户明确授权不改代码、不触发 CI/AVD、不创建 PR、不要求 PC 现场操作。
+
+
+## 3.84 WP1/WP2 文件级方案复核补充（只读）
+
+- Integration 最新只读源码复核发现：`rescue2.py` 的 `recv_datagram_with_path(..., paths=None)` 会在实际 datagram 到达时重新枚举接口；该行为不是 idle polling。WP1 明确保留 per-datagram 新鲜 Path 解析，不把启动广播用的静态 Path 快照用于收包，以免网络切换后过期。
+- psutil 已在 `requirements-lan-p2p.txt` 声明，但 Python 包生成器没有把该 requirements/install 指引带入部署包；缺失依赖与合法空 Path 状态当前混淆。计划补诊断和安装契约，不 vendoring。
+- Windows UDP 8889 当前使用 SO_REUSEADDR；现场多进程并发 bind 未证实。计划用 Windows exclusive bind 和双进程测试关闭风险。
+- `PYTHON_SERVICE_BUILD_IDENTITY.md` 声称支持 `DF_RESCUE_DB_PATH`，当前 Integration `rescue2.py` 未实现。计划实现已文档化的环境变量覆盖，默认仍保持脚本目录数据库；数据库迁移必须完整保留 peer/Outbox/ACK，不自动合并。
+- Android Debug APK 当前没有显式固定 Debug signing config；`saved_device_id` 在 SharedPreferences 缺失时由 model + ANDROID_ID 派生。签名变化后卸载重装可能导致 Peer ID 变化是高置信度机制解释，但现场无 APK 证书指纹，不能认定为已证实根因。
+- 详细方案归档于 Integration `docs/repair-reviews/REAL_DEVICE_WP1_WP2_FILE_TEST_PLAN_20270101.md`。WP2A（稳定签名和PC DB路径）与 WP2B（可信重新配对/旧Outbox迁移）分离；WP2B须另行安全审批。
+- **状态：** 仅更新项目权威状态/计划文档。Production runtime/tests/workflows/build/schema 继续冻结；没有实施修复、CI/AVD或现场测试。

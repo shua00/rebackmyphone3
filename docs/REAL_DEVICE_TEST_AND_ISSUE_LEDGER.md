@@ -185,3 +185,13 @@ Integration 与 Production 的 `rescue2.py` 均在 UDP 8889 wildcard bind 前设
 - **未决边界：** PC responder/runtime/nonce 无法从现有日志归属；现场 APK安装与DB状态未知；PC上传地址纠正后无成功样本；HTML来源需服务端/代理证据；没有真实耗电测量；文件传输未端到端验收。
 - **问题状态：** `REAL-001`、`PHONE-ISSUE-0002`、`TEST-ESCAPE-PHONE-ISSUE-0002` 保持 OPEN / INVESTIGATING。未新增新的 REAL/PHONE issue ID。
 - **治理：** Production runtime/tests/workflow/build/schema 不修改、不部署；本轮仅更新权威文档。下一步先出统一修复批次建议，未经用户明确授权不实施、不触发 CI/AVD、不要求用户 PC 现场操作。
+
+
+### REAL-001 — WP1/WP2 文件级计划补充（2027-01-01）
+
+- **状态仍为 OPEN。** 仅完成 Integration 最新源码的文件级只读复核与红绿测试设计。
+- **新增确认项：** PC `DF_RESCUE_DB_PATH` 在部署身份文档中已承诺，但 Integration `rescue2.py` 未读取该环境变量；数据库路径仍默认为脚本目录。属于部署契约实现缺口。
+- **修复边界：** WP1保留按入站datagram动态解析Path，不采用可能过期的启动快照；补 psutil 依赖诊断和部署包安装指引；Windows UDP 8889改为独占监听并做双进程测试。WP2A稳定诊断Debug签名、实现PC DB路径覆盖；WP2B可信身份替换和旧Outbox迁移必须单独审批。
+- **身份签名因果尚未证实：** 当前Android Peer ID从持久化 `saved_device_id` 读取，首次生成依赖 ANDROID_ID；CI Debug APK无固定签名配置。签名变化+卸载重装可解释身份变化，但缺少现场 APK cert fingerprint，保持“高置信度机制解释”而非根因定论。
+- **依据：** Integration文件 `REAL_DEVICE_WP1_WP2_FILE_TEST_PLAN_20270101.md`；运行时代码基线仍为 `251e35b8`，最新文档HEAD另见 Integration 分支。
+- **治理：** 无运行时代码/测试/workflow/build/schema改动；无CI/AVD、无APK部署、无用户PC操作。Production runtime继续冻结。
