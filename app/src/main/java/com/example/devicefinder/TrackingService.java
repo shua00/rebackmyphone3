@@ -181,6 +181,13 @@ public class TrackingService extends Service implements LocationListener {
     private CrossChannelCommandExecutor crossChannelCommandExecutor =
             this::executeCrossChannelCommand;
 
+    interface ListenerRestartExecutor {
+        void restart(String reason);
+    }
+
+    private ListenerRestartExecutor listenerRestartExecutor =
+            this::requestRescueListenerRestart;
+
     private LocationManager locationManager;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private ConnectivityManager.NetworkCallback networkCallback;
@@ -11602,11 +11609,8 @@ public class TrackingService extends Service implements LocationListener {
                     } else if (message.startsWith("FIND_ME_REPORT:")) {
                         String[] parts = message.split(":", 2);
                         if (parts.length == 2 && RESCUE_SECRET.equals(parts[1])) {
-                            // ★ 改动2：判重拦截，同一个包送 3 次也不会连环强报
-                            String dk = buildDedupKey("force_report", null, null);
-                            if (!isRecentlyExecuted(dk)) {
-                                sendReport(true, true);
-                            }
+                            // Keep the existing UDP key namespace while exposing the report entry for tests.
+                            dispatchUdpCrossChannelAction("force_report", null, null, false);
                         }
                     } else if (message.startsWith("FIND_ME_REPORT_TEMP:")) {
                         String[] parts = message.split(":", 3);
@@ -11748,8 +11752,8 @@ public class TrackingService extends Service implements LocationListener {
                         }
                     } else if (message.startsWith("FIND_ME_RESTART_UDP:")) {
                         String[] parts = message.split(":", 2);
-                        if (parts.length == 2 && RESCUE_SECRET.equals(parts[1])) {
-                            recentExecutions.put("restart_udp", System.currentTimeMillis());
+                        if (parts.length == 2 && RESCUE_SECRET.equals(parts[1])
+                                && dispatchUdpRestartCommand()) {
                             break;
                         }
                     } else if (message.startsWith("FIND_ME_TEST_LOW_BATTERY:")) {
@@ -12335,6 +12339,9 @@ public class TrackingService extends Service implements LocationListener {
     private boolean executeCrossChannelCommand(String action, String payload,
             boolean clearAfter, String source) {
         switch (action) {
+            case "force_report":
+                sendReport(true, true);
+                return true;
             case "play_alarm":
                 playAlarm();
                 return true;
@@ -12374,6 +12381,16 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     /**
+     * Preserve the existing UDP receive-loop exit semantics for restart_udp.
+     * The marker is intentionally recorded as before; this method does not invoke the
+     * explicit HTTP/path-generation restart route.
+     */
+    boolean dispatchUdpRestartCommand() {
+        recentExecutions.put("restart_udp", System.currentTimeMillis());
+        return true;
+    }
+
+    /**
      * Shared action-entry seam for the selected UDP fast-path actions.
      * The caller retains the existing UDP dedup namespace; HTTP keeps its command-ID gate.
      */
@@ -12398,8 +12415,7 @@ public class TrackingService extends Service implements LocationListener {
         try {
             switch (type) {
                 case "force_report":
-                    sendReport(true, true);
-                    return true;
+                    return crossChannelCommandExecutor.execute(type, payload, false, "HTTP");
                 case "play_alarm":
                     return crossChannelCommandExecutor.execute(type, payload, false, "HTTP");
                 case "custom_msg":
@@ -12477,7 +12493,7 @@ public class TrackingService extends Service implements LocationListener {
                 case "scan_wifi":
                     return crossChannelCommandExecutor.execute(type, payload, false, "HTTP");
                 case "restart_udp":
-                    requestRescueListenerRestart("restart_udp");
+                    listenerRestartExecutor.restart("restart_udp");
                     return true;
                 case "test_low_battery":
                     return crossChannelCommandExecutor.execute(type, payload, false, "HTTP");
