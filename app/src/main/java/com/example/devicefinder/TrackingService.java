@@ -6968,7 +6968,8 @@ public class TrackingService extends Service implements LocationListener {
                             sb.toString(), expectedRequestId, deviceId);
                     if (receiptValid) {
                         FileLogger.log(this, "UPLOAD_LOG", "✅ 上传回执已验证 (耗时 " + cost + "ms)");
-                        if (clearAfter) {
+                        if (LogUploadReceipt.shouldClearAfter(
+                                clearAfter, sb.toString(), expectedRequestId, deviceId)) {
                             int deleted = 0;
                             for (java.io.File file : logFiles) if (file.delete()) deleted++;
                             FileLogger.log(this, "UPLOAD_LOG", "🧹 回执验证后清理日志 (" + deleted + "/" + logFiles.length + ")");
