@@ -45,7 +45,7 @@ class Rescue2LegacyLogPullCompatibilityTests(unittest.TestCase):
         self.assertIn("for ip in target_ips:", body)
         self.assertIn("time.sleep(0.1)", body)
         self.assertIn("time.sleep(0.5)", body)
-        self.assertIn("if len(received_ips) >= len(target_ips): break", body)
+        self.assertIn("if len(received_ips) >= len(request_by_ip): break", body)
         self.assertIn("if missing: print", body)
 
     def test_optional_diagnostic_logger_filters_sensitive_field_names(self):
