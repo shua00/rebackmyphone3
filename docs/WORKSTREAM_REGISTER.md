@@ -2215,3 +2215,19 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **成本/能源：** 不新增周期轮询、后台扫描、常驻线程或 wake source；沿用现有按需 report/next_poll 和有界重试。WP3 成本初估小/中/小；WP4-A 小至中、WP4-B 中，WP4-C 待 action 清点后估算。
 - **授权状态：** 本次只确认 WP4 覆盖范围并写入只读分析文档，不构成 WP3 或 WP4 runtime 实施授权。无 runtime/tests/workflow 修改，无 CI/AVD、APK、部署或现场测试；Production runtime 继续冻结。
 - **下一项唯一主任务：** WP4-0：只读盘点 server2 当前全部通用 HTTP 下发 action，逐项追踪 Android dispatch 和业务 handler，重点把陪护功能所有相关入口映射清楚；完成后再给出准确文件范围、收益、代码成本和测试批次，等待实施授权。
+
+
+## 1393. WP4-0 通用 HTTP action 清单首轮对照与陪护反馈缺口（2027-01-02）
+
+- **源码基线：** Integration 当前分支 `integration/device-finder-mainline`；本轮按最新专题文档提交前的代码内容只读读取 `server2.py`、`TrackingService.java`、`CompanionModule.java` 和测试树。专题文档见 §1392 链接。
+- **action 对照：** `server2.py:388–402` 当前 `HTTP_SUPPORTED_ACTIONS` 共 24 项；`TrackingService.java:12312–12459` 的 `dispatchHttpCommand()` 正好 24 个 switch case，与白名单 24/24 对应，无缺失/额外分支。
+- **完整 action 清单：** `force_report`、`play_alarm`、`custom_msg`、`chat_msg`、`change_server`、`change_config`、`clear_history`、`clear_chat`、`lock_chat`、`unlock_chat`、`set_sms_num`、`set_cloud_log`、`upload_log`、`locate_once`、`scan_wifi`、`restart_udp`、`test_low_battery`、`elder_mode`、`companion_on`、`companion_off`、`push_photo`、`push_video`、`push_audio`、`push_web`。
+- **陪护确认：** 六个陪护 action（companion_on/off、push_photo/video/audio/web）均在 server2 白名单及 Android dispatch 中，明确属于 WP4。server2 先入 HTTP durable fallback 队列，再尝试 UDP fast-path；Android 两条入口最终复用 CompanionModule。
+- **通道模型纠正：** 当前是 UDP fast-path + HTTP pending_commands 持久化 fallback + HTTP report feedback 的混合链路，不是纯 HTTP 单通道。WP4 必须覆盖 UDP 先到/HTTP 后到、HTTP 先到/UDP 重复到达的时序；`chat_msg` 有单独共享 message ID / durable Outbox 协调，不与普通 action 混用。
+- **重要去重风险：** `buildDedupKey()` 对 `custom_msg/chat_msg` 使用内容共享 key；其他 action 的 HTTP cmdId 与 UDP key 分属不同命名空间，不能假定通用跨通道 exactly-once。需要逐 action 判断幂等性及重复副作用，避免盲目统一去重。
+- **陪护反馈缺口：** CompanionModule.handleUdp() 返回 void，展示 Activity 启动/渲染结果不回传；六个 HTTP dispatch case 调用后立即返回 true，push payload 为空也会返回 true。因此当前 accepted 只能证明入口调用，不能证明插件最终启用或媒体内容真正显示。
+- **全局反馈语义缺口：** server2 明确区分 accepted（处理入口接受）与 succeeded/failed（最终结果）；但当前 TrackingService 的 command feedback 写入点只发现 received/executing/retry_wait/uncertain/accepted，未发现写入 succeeded/failed 的实际调用点。现有 `TrackingServiceReportFailureIsolationTest` 不是命令反馈生命周期测试；当前测试树未发现覆盖 24 action/陪护最终结果的专用 E2E 生命周期测试。
+- **范围边界：** server2 的 set_offline_threshold、clean_device、clean_offline、clear_cmd_queue、cancel_cmd 属于服务端管理控制面，不在 HTTP_SUPPORTED_ACTIONS，不进入 Android pending_commands/command_feedback；WP4 设备命令反馈验收不将其混入。server2 `upload_log` 是 WP4 action，默认向当前 server URL 上传；WP3 Rescue2 临时 URL UDP 拉日志仍独立。
+- **当前进度：** WP4-0 静态 action 白名单与 Android dispatch 对照已完成首轮；尚需逐项核实管理 UI/API 产生入口、payload、UDP/HTTP 双通道执行副作用、幂等矩阵、异步业务回调和故障注入测试。
+- **下一项唯一主任务：** 继续 WP4-0：建立 24 action 的逐项执行/副作用/反馈矩阵，优先把陪护六 action 与异步 action（upload_log、locate_once、scan_wifi、force_report、test_low_battery）追踪到业务完成边界；再确定最小 WP4-A/B 实施文件范围。
+- **授权/能源：** 本节只读源码与测试树盘点及 Markdown 文档更新；未修改 runtime/tests/workflow，未启动 CI/AVD、APK、部署或真机测试。不得新增周期轮询、常驻线程或 wake source；Production runtime 继续冻结。
