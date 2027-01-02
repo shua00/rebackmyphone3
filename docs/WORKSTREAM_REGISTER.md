@@ -2154,3 +2154,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **限制：** 整体 app data/DB 被完整复制仍会复制 UUID，UUID 不提供克隆防护；若旧 ID 丢失但旧数据仍存在，当前行为是安全阻断而非自动重置；没有增加原地身份重置 UI。此类状态需单独设计人工恢复，不得绕过 fail-closed。
 - **现场/生产边界：** 未做真机或 PC 现场数据库迁移；未安装现场 APK；未修改 Production 分支、签名配置或 CI workflow。Production head 保持 f1eb2901af1da0578d419a28490094a52ad69f03。
 - **专题记录：** docs/repair-reviews/WP2B-B1-B2A-CLOSEOUT-20270102.md。
+
+
+## 1388. WP2B 身份丢失后的人工恢复入口设计（2027-01-02）
+
+- **设计基线：** Integration `751ba5ba213b38775d251dec7feb9e43783aeaa2`；只读核查，不改 Production。
+- **确认缺口：** MainActivity 在 `startForegroundService()` 请求成功后即隐藏 launcher alias；TrackingService 也在 READY 前调用图标隐藏。身份自检异常会被记录，但没有稳定的身份状态门禁或用户恢复页面。ChatActivity 不是 launcher 入口；当前没有 MY_PACKAGE_REPLACED 恢复隐藏 alias 的接收器。
+- **方案：** 为 LanPeerIdentity 增加只读状态检查；身份无效时阻断身份相关 LAN 操作并保持/恢复 launcher 可见；复用 MainActivity 展示恢复说明；仅在用户明确确认后将本机身份轮换为新 UUID，保留旧数据/旧信任记录，不自动迁移 Outbox；成功后仍使用现有双方 SAS 重新配对。
+- **关键约束：** 不推断旧 ID、不自动转移共享秘密、不删聊天/文件/任务、不迁移旧 Outbox；B2b、B3 继续暂缓。应用更新时需处理此前已被禁用的 launcher alias；远程 `hide_icon` 不得绕过恢复门禁。
+- **成本/能源：** 预计低到中等，复用现有 Activity、alias 与身份类；只在启动/应用更新/用户点击时执行，无轮询、扫描、常驻线程、定时器或额外 wake lock。
+- **状态：** 仅设计，不是实现授权；无代码、测试、CI/AVD、APK 或现场改动。
+- **专题文档：** `docs/repair-reviews/WP2B-IDENTITY-RECOVERY-DESIGN-20270102.md`。
