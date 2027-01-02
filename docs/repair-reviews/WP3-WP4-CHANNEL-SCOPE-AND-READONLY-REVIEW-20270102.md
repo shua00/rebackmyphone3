@@ -370,3 +370,59 @@ server2 的批量接口已显式返回 `accepted_is_prefix=true`，客户端 `po
 - WP4-A 最小实现建议只动 TrackingService.java + 新增 Android 响应契约测试，server2.py 先用测试锁定既有事务/字段合同；WP4-B 再做 24 action 业务语义矩阵与模拟测试；WP4-C 只针对确证的跨通道非幂等 action。
 - 本轮已完成 WP4-0 静态审计阶段的主要源码清点；若后续新增代码或发现新 action source，应重新核对。本结论不表示 24 个业务 action 的实际成功结果均已验证。
 - 仍需 runtime 授权后才能实施 WP4-A/B/C。当前未修改 runtime/tests/workflows、未运行 CI/AVD、未构建 APK、未部署或现场测试。
+
+## 18. WP3-A/B/C 第二轮源码核对：目标路由、请求关联与回执清理（2027-01-02）
+
+### 18.1 当前代码事实
+
+- `rescue2.py:get_local_ip()` 通过 UDP socket connect 到公网探测地址（`8.8.8.8:80` / `114.114.114.114:53`）获取一个本机出口 IP；它不是按每台 Android 目标地址选择的 LAN 出口地址。主菜单启动时只计算一次 `local_ip`，默认拉日志 URL 因而被所有目标共用。
+- `pull_logs_multi(target_ips, temp_url, clear_after)` 当前将同一个 `temp_url` 放进所有 `FIND_ME_UPLOAD_LOG` UDP 命令。发送后等待 30 秒，每 0.5 秒检查 `DISCOVERED_DEVICES[*].last_log` 与源 IP；它无法证明新收到的日志对应当前这次请求，也不能可靠区分同一目标的并发/延迟上传。
+- `LogReceiver._handle_upload_log()` 验证 token、解压并写入日志文件后，更新内存中的 `RECEIVED_LOGS` / `DISCOVERED_DEVICES.last_log`，最后只返回 `{"status":"ok"}`。没有 request ID、设备级请求关联、持久化 receipt 或重复请求幂等记录。日志文件本身落盘，不等于请求回执已持久化。
+- `TrackingService` 的 `FIND_ME_UPLOAD_LOG` UDP parser 目前只解析 secret、URL 和 `:clear` 后缀；以完整 URL 参与现有短期 dedup。`uploadLog(tempUrl, clearAfter)` 将 URL 传给 `buildApiUrl()`，后者只保留 scheme/host/port 并重建 `/api/upload_log`，因此 base URL query 会被丢弃。
+- Android 上传端目前只附加 `token` 与 `device_id`；收到 HTTP 200 后将响应体读成字符串并记录“上传成功”，未解析 JSON 或核对 receipt。`clearAfter` 为 true 时随即删除本次枚举到的日志文件。因此空体、HTML 代理页或错误 JSON 的 HTTP 200 都可能触发本地日志清理。
+- `server2.py` 的独立 `/api/upload_log` 端点也返回 `status=ok`（含 filename/size），但不回显未知的 request ID。它是 WP4 通用 `upload_log` action 的服务端接收端，不应误当作 Rescue2 PC `LogReceiver` 的 request receipt。
+
+### 18.2 WP3-A：每目标出口路由
+
+- 建议新增小型 `_route_source_ip_for_target(target_ip)`：使用 IPv4 UDP socket 对目标 IP/设备 UDP 端口执行 `connect()`，读取 `getsockname()[0]` 作为操作系统针对该目标选出的本机源地址；UDP connect 不发送应用数据包。结果为空、回环或无效时 fail closed，不回退到公网 `get_local_ip()`。
+- 只对指向本机 LogReceiver 的 URL 替换 URL host；显式外部/自定义接收 URL 保持原样，不能把外部服务器域名替换成本机 IP。用现有 `urlparse` 结构保留 scheme、port、path 和已有 query。
+- 对每个目标分别构造 URL，再发送对应 UDP 命令；不再把单一公网出口 `local_ip` 作为所有目标的地址。
+- 本机 HTTP 接收端当前绑定 `0.0.0.0:9090`，因此目标专属 LAN IP 可以访问同一个 listener，无需新增 listener 或端口。
+- 失败边界：目标路由无法解析时跳过该目标并报告失败，不发送一个可能指向虚拟网卡/错误子网的 URL。
+
+### 18.3 WP3-B：请求 ID 与 PC 持久化 receipt
+
+- PC 对每个目标单独生成随机 UUID request ID；仅对本机 Rescue2 LogReceiver URL 将其加入临时 URL query。不同目标、不同拉取轮次使用不同 ID；UDP 重发同一命令则复用同一 ID。
+- Android 从临时 URL query 读取 request ID，在重建 `/api/upload_log` URL 时显式透传；不能依赖当前 `buildApiUrl()`，因为它会丢弃 base query。
+- PC `LogReceiver` 对 request ID 做格式/长度校验，并将日志与结构化 receipt 持久化。receipt 至少记录 `request_id`、`device_id`、`status`、文件名、字节数、内容 SHA-256 和接收时间；不得记录 token、日志正文或认证秘密。
+- 同 request ID + 同 device ID + 同内容的重复上传应返回原 receipt，不重复创建日志；同 request ID 对应不同设备或不同内容应拒绝并返回冲突，不覆盖原记录。文件与 receipt 应先持久化，再发送成功响应。
+- 旧命令无 request ID 仍可走兼容上传路径，但响应必须明确是 uncorrelated；不得为旧请求伪造原始 request ID。外部自定义 URL（例如 server2）不支持回显 request ID 时，不得强制套用 PC LogReceiver 的相关性校验。
+
+### 18.4 WP3-C：Android 回执校验与 clear-after
+
+- HTTP 200 不再单独代表上传成功。Android 必须先读取完整响应体、解析有效 JSON，并验证 `status == "ok"`。
+- 当本次请求带 request ID 时，还必须验证响应 request ID 与设备 ID 精确匹配；任何缺失/不匹配/坏 JSON/空体/HTML/非 200 都保留日志，不执行 clear-after。
+- 无 request ID 的旧命令与自定义接收端走兼容的 uncorrelated 路径：仍要求有效 JSON `status == "ok"`；不声称请求级关联。当前 server2 `/api/upload_log` 的 JSON 响应满足该状态字段，旧版 PC LogReceiver 的 `{"status":"ok"}` 也可继续被识别为 uncorrelated receipt。
+- `clearAfter=false` 时无论回执是否成功均不清理日志；`clearAfter=true` 仅在 receipt 验证成功后清理本次上传文件。文件删除失败应记录数量，不得把部分删除描述为全部清空。
+
+### 18.5 现有测试与最小测试计划
+
+- 现有 `tests/test_rescue2_legacy_log_pull_diagnostics.py` 只锁定旧 `pull_logs_multi` 的单 URL / `last_log` 等待行为；新实现需将其改为兼容性断言，并增加目标路由、每目标唯一 ID、同 ID 重放和 receipt 关联测试。
+- 现有 `tests/test_u09_bounded_log_upload.py` 测试的是 `server2.py` gzip 解码大小边界，不覆盖 Rescue2 LogReceiver receipt，也不覆盖 Android clear-after。
+- 当前 Android 单测树没有 `uploadLog` / request receipt 专项测试。`TrackingServiceReportFailureIsolationTest` 是 report 故障隔离测试，不是日志上传测试。
+- 新增 PC 自动化覆盖：多目标选路（模拟不同目标对应不同源 IP）、request ID 不同/重放、持久化 receipt、相同 ID 内容冲突、token 错误、损坏 gzip、写入失败、成功响应丢失后重放。
+- 新增 Android Robolectric/本地 HTTP fixture 覆盖：正确匹配 receipt + clear、request ID 不匹配不清理、设备 ID 不匹配不清理、HTTP 200 空体/HTML/坏 JSON 不清理、HTTP 非 200 不清理、无 request ID 的有效 `status=ok` 兼容路径、`clearAfter=false` 不删除日志。
+- 不修改 `server2.py` 的通用 `upload_log` 行为，除非后续专项测试证实其现有 JSON receipt 契约有缺陷。
+
+### 18.6 更新后的成本、收益与能源评估（仍为方案）
+
+| 子项 | 最小运行时代码范围 | 收益 | 代码成本 |
+|---|---|---|---|
+| WP3-A | `rescue2.py` | 多网卡/虚拟网卡场景按目标选对 PC LAN 地址，避免错误上传 URL | 小 |
+| WP3-B | `rescue2.py` + `TrackingService.java` | 请求、设备、文件、回执一一关联；重放可幂等识别 | 中 |
+| WP3-C | `TrackingService.java` | HTTP 200 假成功不再误删日志 | 小 |
+| 自动化 | PC Python 测试 + Android Robolectric 测试 | 覆盖跨端协议与失败恢复，不依赖真机 | 中（主要测试工作） |
+
+- 预计总运行时代码范围集中在两个既有文件：`rescue2.py` 与 `TrackingService.java`；测试为一组 Python 回归测试和一组 Android Robolectric 测试。若为了测试隔离需要抽取纯 helper，再单独评估，不预先扩大模块数。
+- 不新增 Android 后台线程、轮询、定时器、wake lock 或常驻任务；Android 只在用户发起 UDP 拉日志后执行现有上传线程。PC 侧继续复用现有主动拉取的 30 秒有界等待，不增加后台扫描。路由解析只在每次主动拉取时按目标执行一次。
+- 本节是只读源码审计与方案，不构成 runtime 实施授权；Production runtime 继续冻结。
