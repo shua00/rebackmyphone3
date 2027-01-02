@@ -609,3 +609,14 @@ Android 的 `recordCommandFeedback()` 会避免迟到的早期状态覆盖 accep
 - D5：新增 accepted feedback 与 executed ID 同时已持久化时的重启/重收测试；补足旧 D4（accepted 存在但 executed ID 尚缺失，重启后补齐）的另一组合。
 - 当前 D1/D2/D4/D5/D6/D7/D8 有直接自动化用例；D3 的状态保护由 D2 共同覆盖，但副作用已发生这一事实不可由无副作用测试证明。新增两项待 CI。
 - 成本/边界：只增加 Android 测试约 50 行与文档；runtime 0 行、workflow 0 行、Production 0 行；无新增 polling/timer/常驻线程/wake lock/socket。双 AVD 拓扑失败继续独立跟踪，不在本批修改 workflow。
+
+
+## 28. WP4-B Android D1/D5 通过；Build #5084 重跑全绿（2027-01-02）
+
+- 测试提交：`603f1ce740b85bbfd0a6f292377bd7201d0e65c2`；Build #5084 / run `53274677606`，Integration 分支。
+- 首次 Android build 的 `:app:testDebugUnitTest` 执行 802 项，只有既有 `FileLoggerTest.pendingQueueAlsoEnforcesEstimatedRetainedMemoryLimit` 在 `FileLoggerTest.java:246` 失败；WP4-B 新增/既有 `TrackingServiceCommandFeedbackRecoveryTest` 项未失败。未修改代码或 workflow，选择仅重跑失败的 Android build job。
+- 重跑 job `164985353699` success：`:app:testDebugUnitTest`、`assembleDebug`、`assembleRelease -PincludeDiagnostics=false` 均成功。Android 单测报告 artifact `android-unit-test-reports`（artifact `18456203258`）已上传；Debug/slim Release APK artifact `app-diagnostic-and-slim-apks`（artifact `18457290068`）已上传。
+- 日志确认 Recovery Worker 测试集通过；D1/D5 两项在该测试类中均通过。首次失败的 FileLogger 用例在重跑中未再阻断构建；由于不是代码修复后验证，不将其归因为已修复的产品缺陷，也不直接认定其根因已查明。
+- Build #5084 最终所有 workflow jobs 均 success；Python、Windows/Linux 相关验证均 success；Android E4 Debug process/SQLite isolation success；双 AVD direct UDP topology smoke 本轮 success，前次相同 wlan0 地址导致的拓扑预检失败未复现。
+- **边界与成本：**本批仍为测试与文档；runtime 0 行、workflow 0 行、Production 0 行；没有新增 polling/timer/常驻线程/wake lock/socket。没有修改 CI 配置来规避失败。
+- **状态：**D1/D5 测试通过 CI；本次 Build #5084 验证批次全绿。WP4-B 整体仍未闭合：D3 的实际副作用发生事实、24 类 action 跨通道语义/重放矩阵、P1 双通道与陪护语义仍需独立处理；不能据此宣称 exactly-once。
