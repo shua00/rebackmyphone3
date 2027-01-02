@@ -630,3 +630,13 @@ Android 的 `recordCommandFeedback()` 会避免迟到的早期状态覆盖 accep
 - P1-C 检查 force_report / restart_udp 既有 lifecycle gate；P1-D 检查状态设置类与 payload 兼容行为。测试应区分 server2 入队去重、Android 执行去重、同命令重试和新命令。
 - 实施次序：先只读确认现有测试 seam，再将 P1-A 做成一个 test-only 批次；完成完整 CI 后再推进 P1-B。P1-C/D 后续按证据与成本安排。
 - 边界：此为测试矩阵，不是运行时修改授权。runtime 0 行、workflow/CI 0 行、Production 0 行；不增加 polling/timer/thread/wake lock/socket；secrets 继续禁用。当前没有声称 P1 测试已实现或 WP4-B 已闭合。
+
+
+## 30. WP4-B P1-A test seam implemented on isolated test branch (2027-01-02)
+
+- Branch: `test/wp4b-cross-channel-replay-20270102`, based exactly on Integration SHA `97f51e3de62b359820e9bfa1ecab7ab3182071b7`.
+- Added a narrow per-Service `CrossChannelCommandExecutor` seam for `play_alarm`, `test_low_battery`, `upload_log`, `locate_once`, and `scan_wifi`; UDP and HTTP paths now enter the same executor while preserving their existing independent dedup keys and transport-specific behavior.
+- Added `TrackingServiceCrossChannelReplayTest` for UDP→HTTP and HTTP→UDP. HTTP traverses `parseResponse()`; UDP traverses the extracted dispatcher invoked by the UDP receive branch. A fake executor counts invocations; no real alert/SMS/upload/location/scan side effects are started.
+- This does not unify keys or fix the duplicate-execution risk. It makes that current behavior directly testable.
+- Validation is pending: the existing build workflow's push allowlist excludes the new test branch, no workflow file was changed, and this session could not invoke workflow_dispatch or clone the repo locally. Do not claim tests/build passed.
+- P1-A test seam implementation is isolated on the test branch; Integration and Production remain unchanged. P1-A is not closed until the new tests and full required validation pass.
