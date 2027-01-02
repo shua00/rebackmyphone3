@@ -12390,7 +12390,7 @@ public class TrackingService extends Service implements LocationListener {
             });
             return true;
         }
-        return crossChannelCommandExecutor.execute(action, payload, clearAfter);
+        return crossChannelCommandExecutor.execute(action, payload, clearAfter, "UDP");
     }
 
     private boolean dispatchHttpCommand(String type, String payload) {
@@ -12475,7 +12475,7 @@ public class TrackingService extends Service implements LocationListener {
                 case "upload_log":
                 case "locate_once":
                 case "scan_wifi":
-                    return crossChannelCommandExecutor.execute(type, payload, false);
+                    return crossChannelCommandExecutor.execute(type, payload, false, "HTTP");
                 case "restart_udp":
                     requestRescueListenerRestart("restart_udp");
                     return true;
