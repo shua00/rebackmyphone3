@@ -579,3 +579,12 @@ Android 的 `recordCommandFeedback()` 会避免迟到的早期状态覆盖 accep
 - Android P0-D 首批新增 `TrackingServiceCommandFeedbackRecoveryTest.java` 四项测试，待下一轮 Build/Android E4 验证；当前尚未宣称其通过。
 - 当前所有新增均为测试与文档；runtime 代码成本 0，workflow 未改，Production runtime 冻结；没有新增产品轮询、timer、常驻线程、wake lock 或 socket。
 - **状态：Python P0-A/B/C 已验收；Android P0-D 首批测试已编写、待 CI。**
+
+
+## 25. WP4-B P0 Android 首批恢复测试通过 CI（2027-01-02）
+
+- 测试提交：`d64914b8e3b57019495c82541ce3926faf1b484b`；Build #5082 / run `53270533259` 全部 jobs success。
+- Android `testDebugUnitTest` 成功，包含 `TrackingServiceCommandFeedbackRecoveryTest` 首批四项；Debug APK 与 `-PincludeDiagnostics=false` slim Release APK 均构建成功，测试报告与 APK artifacts 上传完成。CI job 日志未输出全量 Android 单测总数，本记录不推测总数。
+- Python 818 passed、4 skipped；Android E4 Debug process/SQLite isolation、双 AVD direct UDP topology smoke，以及 Windows/Linux 既有验证 jobs 均 success。
+- 四项覆盖 executing 重启转 uncertain、accepted 重启后不重复 dispatch 并补齐 executed ID、retry_wait 可重试、旧 receipt 不得清除较新 feedback。它们验证当前恢复状态机行为，不证明副作用 exactly-once，也不代表 P0-D 八个窗口全部闭合。
+- **边界：** 本次仅测试与文档；未改 `TrackingService.java` / 其他 runtime、workflow、Production；无新增 polling/timer/常驻线程/wake lock/socket。WP4-B P0-D 首批测试已通过，剩余窗口与 P1 双通道/陪护语义验证仍未闭合。
