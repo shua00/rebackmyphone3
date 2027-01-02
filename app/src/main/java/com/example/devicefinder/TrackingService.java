@@ -12480,7 +12480,7 @@ public class TrackingService extends Service implements LocationListener {
                     requestRescueListenerRestart("restart_udp");
                     return true;
                 case "test_low_battery":
-                    return crossChannelCommandExecutor.execute(type, payload, false);
+                    return crossChannelCommandExecutor.execute(type, payload, false, "HTTP");
                 // ★ 2026-11-07 [P2]
                 case "elder_mode":
                     if ("1".equals(payload) || "true".equalsIgnoreCase(payload)) setElderMode(true);
