@@ -219,3 +219,23 @@
 - **已完成的静态盘点：** server2 白名单 24/24 与 Android dispatch 24/24 精确对应；陪护六 action 明确属于该队列；发现 UDP fast-path + HTTP fallback、去重命名空间差异和最终结果回调缺口。
 - **尚未完成：** 逐项核实管理 UI/API 的全部产生入口与 payload 校验；每个 action 的 UDP handler / HTTP handler 执行副作用和幂等性矩阵；异步任务是否存在业务层回调；server2 队列清理、feedback transaction、report prefix ack 的失败注入测试覆盖；陪护渲染结果可观测性边界。
 - **范围排除提醒：** `upload_log` 是 server2 通用队列中的 action，Android 默认上传到当前 server URL；WP3 的 Rescue2 临时 URL UDP 拉日志是另一条独立链路。两者可能复用 Android `uploadLog()` 实现，但请求来源、目标 URL 和回执语义不同。
+
+
+## 12. WP4-0 补充：UDP/HTTP 双通道重复执行风险矩阵
+
+`TrackingService.java:10855–10881` 的 key 规则使 `custom_msg` / `chat_msg` 共享内容去重；`force_report_temp` 共享临时 URL 去重；其他 HTTP 命令按 command ID 建 `type|HTTP|cmdId`，UDP 则按 `type|UDP`。因此普通 action 的 HTTP fallback 不会仅凭该 map 命中先前 UDP action 的 key。
+
+| action 类别 | 当前跨通道保护 | 需要 WP4 验证的重复副作用 |
+|---|---|---|
+| `custom_msg` | 按 payload 共享去重 key | 内容相同的重复消息是否被正确抑制；不同内容必须允许 |
+| `chat_msg` | 特殊共享 message ID + durable Inbox/Outbox ACK | 保留现有专用机制，不并入普通 action 去重 |
+| `companion_on/off` | 没有统一 command ID 跨通道 key；状态设置本身近似幂等 | UDP 与 HTTP fallback 都到达时确认状态和反馈只更新一次；不应重复 Toast/副作用 |
+| `push_photo/video/audio/web` | CompanionModule 同 URL 8 秒内去重，不是 command ID 回执 | fallback 延迟超过 8 秒、相同 URL 新请求、不同 URL 连推、Activity 启动失败和实际显示结果 |
+| `play_alarm`、`test_low_battery` | UDP/HTTP key 分离 | 重复响铃、重复短信/告警及重复上报 |
+| `upload_log`、`locate_once`、`scan_wifi` | UDP/HTTP key 分离 | 重复上传、重复定位请求、重复扫描；异步任务结束结果目前没有统一反馈 |
+| `force_report`、`restart_udp` | UDP/HTTP key 分离 | 重复上报、Listener 重启请求叠加；需验证现有 lifecycle gate 能否吸收重复请求 |
+| 状态/配置类（change_server/config、clear/lock/unlock、set_sms_num/cloud_log、elder_mode） | 多数操作本身可幂等，但无通用跨通道关联 | 重复状态写入、change_server 重复触发 report、change_config 重复下载/应用；payload 为空/无效时不能假报业务成功 |
+
+这张表是静态风险分类，不表示每项重复执行已经在运行中复现。实施前需结合 UDP 分支逐项确认；尤其不能把“本地操作幂等”直接等同“业务结果可靠”或“不会产生额外耗电/网络请求”。
+
+**设计方向（待审查，不是实施决定）：** 最低复杂度的修复应先区分可幂等状态操作与非幂等副作用操作，再决定哪些 action 需要跨通道共享关联 ID/短期接收缓存，哪些只需把 UDP 发送结果标记为 fast-path 尝试、让 HTTP fallback 作为唯一执行权威。不要为所有命令新增全局轮询、后台队列或常驻去重线程。
