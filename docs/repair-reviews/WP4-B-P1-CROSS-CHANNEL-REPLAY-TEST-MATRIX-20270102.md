@@ -116,3 +116,42 @@ No result may describe `accepted` as business completion. No test may claim exac
 - Production runtime changes: **0**.
 - New polling/timer/thread/wake lock/socket: **0**.
 - Secrets: remain disabled.
+
+
+## 8. First read-only dispatch-path inspection (2027-01-02)
+
+Inspected the current Integration source around the HTTP pending-command loop and UDP receive dispatch. This is static evidence only; no action was executed.
+
+### 8.1 Confirmed cross-transport key split
+
+- HTTP `parseResponse()` builds `buildDedupKey(cmdType, cmdPayload, cmdId)`, checks `isRecentlyExecuted()`, then calls `dispatchHttpCommand()`. On accepted dispatch it records the HTTP key and the command ID in the legacy executed-ID set.
+- The UDP receive loop calls `buildDedupKey(action, payload, null)` for selected actions. The resulting key is the UDP namespace, not the HTTP command-ID namespace.
+- Therefore the same logical command that executes on UDP and subsequently arrives through HTTP fallback does not hit the same dedup key. The reverse order is also not joined by the current key scheme.
+- The HTTP executed-ID set protects repeated HTTP delivery of the same command ID; it is not populated by the UDP fast path and therefore does not bridge the two paths.
+
+### 8.2 P1-A source-level findings
+
+| Action | UDP path | HTTP path | Static conclusion |
+|---|---|---|---|
+| `play_alarm` | `isRecentlyExecuted(play_alarm|UDP)` before posting `playAlarm()` | dispatch calls `playAlarm()`; HTTP key contains command ID | Cross-channel key mismatch; possible duplicate alarm |
+| `test_low_battery` | UDP key gate, then report + low-battery SMS request | dispatch report + SMS request; HTTP key contains command ID | Cross-channel key mismatch; possible duplicate report/SMS request |
+| `upload_log` | UDP key gate includes temp URL/clear flags, then `uploadLog()` | dispatch calls `uploadLog(null, false)` with HTTP command-ID key | Cross-channel key mismatch; also note UDP payload variants are not necessarily the same operation as HTTP default payload |
+| `locate_once` | UDP key gate, then location request | dispatch calls location request with HTTP command-ID key | Cross-channel key mismatch; possible duplicate location task |
+| `scan_wifi` | UDP key gate, then starts scan thread | dispatch starts scan thread with HTTP command-ID key | Cross-channel key mismatch; possible duplicate scan task |
+
+The UDP receive loop currently performs action dispatch inline in its socket receive loop; no narrow public/package-private action-dispatch seam was found in this inspection. The existing Robolectric recovery tests exercise HTTP pending-command processing and feedback persistence, not injection into the UDP receive branch. Consequently, a test that only calls `buildDedupKey()` / `isRecentlyExecuted()` can prove namespace separation but cannot prove the real side-effect invocation count.
+
+### 8.3 P1-A test feasibility decision
+
+Before adding tests, inspect whether the current test dependencies support safe spying/substitution for the relevant Android services and methods. Preferred order:
+1. Test the HTTP path using the existing service + pending-response fixture, with safe test doubles around side-effect boundaries if already supported.
+2. Test the UDP key-gate behavior as a separate unit-level characterization, clearly labelled as key semantics rather than full UDP dispatch.
+3. Only claim end-to-end UDP→HTTP invocation counts if the existing code/test infrastructure can inject a datagram or dispatch action without changing runtime code and without triggering real side effects.
+4. If a minimal extraction of the UDP action dispatcher is the only reliable test seam, stop and propose it separately; it is a runtime refactor and requires explicit authorization. Do not quietly add test hooks or refactor production code as part of a test-only batch.
+
+### 8.4 Additional P1-C observation
+
+- UDP `force_report` uses the UDP dedup key before `sendReport()`; HTTP uses its HTTP command-ID key before `dispatchHttpCommand()`. These are likewise separate gates.
+- UDP `restart_udp` currently records a `recentExecutions` marker and exits the listener loop; the observed branch does not call the same `isRecentlyExecuted()` gate. HTTP invokes `requestRescueListenerRestart("restart_udp")`. P1-C must inspect the lifecycle gate downstream before claiming duplicate restart requests are absorbed.
+
+**Decision:** P1-A remains the first test batch, but the existing seam is insufficient to assert real dual-channel side-effect counts directly. Do not manufacture a passing test from helper-level key assertions and label it end-to-end. Continue read-only feasibility inspection, then either implement a clearly scoped characterization test with honest coverage labels or request authorization for the smallest dispatcher extraction.
