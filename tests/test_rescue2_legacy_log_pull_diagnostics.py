@@ -34,7 +34,9 @@ class Rescue2LegacyLogPullCompatibilityTests(unittest.TestCase):
         self.assertIn("send_udp(cmd, ip, quiet=True, no_retry=True)", body)
         self.assertIn("deadline = time.time() + 30", body)
         self.assertIn("_load_log_upload_receipt(request_id)", body)
-        self.assertNotIn('info.get("last_log", 0) >= send_time', body)
+        self.assertIn('info.get("last_log", 0) >= send_time', body)
+        self.assertIn("legacy_received", body)
+        self.assertIn("never count it as correlated success", body)
         self.assertIn("missing = [ip for ip in request_by_ip if ip not in received_ips]", body)
 
     def test_legacy_pull_path_is_not_coupled_to_diagnostic_logger(self):
