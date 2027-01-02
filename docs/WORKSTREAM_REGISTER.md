@@ -2200,3 +2200,18 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **更新后的最小文件范围估计：** PC `rescue2.py` + PC 目标路由/receipt 测试；Android `TrackingService.java` + 对应命令解析/URL 透传测试；必要的 WP3 专题设计/验收文档。实际改动量以实施前精确 diff 为准。
 - **安全边界：** request ID 为随机、不含设备身份或秘密的关联标识；不得替代 token、Peer ID 或任何认证。Receipt 不存 token、日志正文或敏感 payload。
 - **状态：** 仅补充只读契约核查；不改变 §1390 的未授权状态，不实施代码、不运行 CI/AVD、不部署 APK。
+
+
+## 1392. WP3/WP4 通道边界与 WP4 全通用指令覆盖范围确认（2027-01-02）
+
+- **专题记录：** `docs/repair-reviews/WP3-WP4-CHANNEL-SCOPE-AND-READONLY-REVIEW-20270102.md`。
+- **WP3 边界：** Rescue2 通过 UDP `FIND_ME_UPLOAD_LOG` 请求 Android 上传日志到 PC LogReceiver；它不是 server2 的 `pending_commands` HTTP 下行队列。WP3 请求级 receipt、日志上传成功确认和 clear-after 与 WP4 command feedback 分开管理。
+- **WP4 范围（用户明确确认）：** 必须覆盖 server2 当前全部通用 HTTP `pending_commands` 下发 action/type 及其反馈闭环，陪护功能明确纳入。不能只抽测查找设备或单一 action。
+- **清单先行：** 当前尚未完成所有 action 的全量清点。WP4-0 必须从 server2 入队产生点、Android dispatch/业务 handler 双向建立 action inventory，并逐项映射陪护子功能、异步完成回调、重放安全性和反馈状态。若某陪护子功能走独立 endpoint/UDP/其他通道，必须单独标明，不能假定已由通用队列覆盖。
+- **已确认底层机制：** server2 有持久化 `pending_commands` 与唯一约束 `(command_id, device_id)` 的 `command_feedback`；report/report_batch 处理反馈并返回 `feedback_accepted` 和 `pending_commands`。Android 已有持久化反馈状态机和 `ackCommandFeedbackIfConfirmed()`，应在现有机制上补强，不重写。
+- **已确认可靠性风险：** Android report 路径先以 HTTP 200 标记 report 成功，再解析 JSON；空响应、HTML 或坏 JSON 不能被视为服务端已明确接受。需分别验证 report 记录接受、command feedback 接受和 pending command 下发，不能用一个 HTTP 200 代替。
+- **批次建议：** WP3-A（每目标路由/URL，小）、WP3-B（request ID 端到端/PC receipt，中）、WP3-C（有效 JSON receipt 后才 clear，小）；WP4-0（全量 action 清点，小至中）、WP4-A（严格响应契约，小至中）、WP4-B（生命周期与异常恢复测试，中）、WP4-C（仅 inventory 发现业务反馈缺口时按 action 估算）。
+- **验收要求：** 陪护 action 必须逐项列入清单并证明其路径、执行入口和反馈语义；异步业务要区分 accepted 与最终 succeeded/failed。覆盖断网、重启、重复投递/反馈、服务端提交后响应丢失、HTTP 200 空体/HTML/坏 JSON、DB 写入失败。
+- **成本/能源：** 不新增周期轮询、后台扫描、常驻线程或 wake source；沿用现有按需 report/next_poll 和有界重试。WP3 成本初估小/中/小；WP4-A 小至中、WP4-B 中，WP4-C 待 action 清点后估算。
+- **授权状态：** 本次只确认 WP4 覆盖范围并写入只读分析文档，不构成 WP3 或 WP4 runtime 实施授权。无 runtime/tests/workflow 修改，无 CI/AVD、APK、部署或现场测试；Production runtime 继续冻结。
+- **下一项唯一主任务：** WP4-0：只读盘点 server2 当前全部通用 HTTP 下发 action，逐项追踪 Android dispatch 和业务 handler，重点把陪护功能所有相关入口映射清楚；完成后再给出准确文件范围、收益、代码成本和测试批次，等待实施授权。
