@@ -239,3 +239,85 @@
 这张表是静态风险分类，不表示每项重复执行已经在运行中复现。实施前需结合 UDP 分支逐项确认；尤其不能把“本地操作幂等”直接等同“业务结果可靠”或“不会产生额外耗电/网络请求”。
 
 **设计方向（待审查，不是实施决定）：** 最低复杂度的修复应先区分可幂等状态操作与非幂等副作用操作，再决定哪些 action 需要跨通道共享关联 ID/短期接收缓存，哪些只需把 UDP 发送结果标记为 fast-path 尝试、让 HTTP fallback 作为唯一执行权威。不要为所有命令新增全局轮询、后台队列或常驻去重线程。
+
+
+## 13. WP4-0 第二轮：控制台 action 产生入口、队列语义与 payload 风险
+
+### 13.1 action 产生入口
+
+当前 `server2.py` 中 `enqueue_command()` 的调用点只有三类：
+
+1. 通用 `POST /api/control`：对非 `chat_msg` 白名单 action 按每台目标设备入队，然后尝试 UDP fast-path。
+2. `chat_msg` 专用分支：生成共享 message ID、先建 HTTP fallback，再持久化/发送 LAN v2 Outbox。
+3. 离线检测线程：设备超过离线阈值且本轮首次告警时，自动入队 `force_report` 和 `restart_udp`（`server2.py:2148–2149`）。
+
+因此，WP4 的来源测试不能只点管理台按钮，还必须覆盖离线检测器自动生成的两项命令。当前没有发现其他 `enqueue_command()` 调用点；这是对当前 `server2.py` 文件的静态检索结论。
+
+### 13.2 当前管理台可见 action 与 API-only action
+
+管理台当前明确可见的设备 action 入口包括：
+
+- 状态/控制：`force_report`、`play_alarm`、`lock_chat`、`unlock_chat`、`clear_history`、`clear_chat`。
+- 配置：`set_cloud_log`、`set_sms_num`。
+- 诊断：`upload_log`、`locate_once`、`scan_wifi`、`restart_udp`、`test_low_battery`。
+- 留言/聊天：`custom_msg`、`chat_msg`。
+- 陪护：`companion_on`、`companion_off`，媒体入口根据 URL/文件类型生成 `push_photo/video/audio/web`。
+
+`change_server`、`change_config`、`elder_mode` 仍在白名单和 Android dispatch 中，但当前管理台 HTML/JS 未发现对应可见按钮；它们仍可由持有 CONTROL_TOKEN 的其他调用方通过 `POST /api/control` 产生，故不得从 action inventory 中删去。服务端的 `set_offline_threshold`、`clean_device`、`clean_offline`、`clear_cmd_queue`、`cancel_cmd` 是控制面管理操作，不是 Android pending action。
+
+### 13.3 入队、去重和 TTL 的真实行为
+
+- `enqueue_command()` 对同一设备的相同 `action + payload` 不创建新 command ID，而是保留原 ID、刷新时间戳并持久化（`server2.py:1095–1144`）。所以重复点击相同媒体 URL 会刷新同一待发记录的 TTL；但每次 API 调用仍会再次尝试 UDP fast-path。
+- 普通队列上限为每设备 50 条；满时优先淘汰一条非 `chat_msg` 指令，聊天 fallback 不被普通命令淘汰。
+- 普通 action TTL 为 86400 秒；陪护开关与媒体展示 action（`companion_on/off`、`push_photo/video/audio/web`）TTL 为 7200 秒（`server2.py:358–379`）。源代码注释中 `cmd_ttl_for()` 的 docstring 仍写展示类 600 秒，与实际常量 7200 秒不一致，属于文档陈旧，不是当前运行值。
+- 离线设备检测每 300 秒扫描一次，但 `offline_alerted` 状态用于抑制同一离线周期重复入队；设备恢复后才清除告警状态。此为 server2 现有后台任务，不是 WP4 应新增的 Android polling。
+
+### 13.4 控制台 payload 校验与 Android 接受语义
+
+`POST /api/control` 对设备 action 主要验证 JSON object、CONTROL_TOKEN/来源 IP 限制和 action 白名单；payload 没有统一 schema。具体合法性检查散落在 Android handler：
+
+- `change_server` / `change_config` 会校验 URL；无效时 Android dispatch 返回 false。
+- `chat_msg` 空 payload 直接返回 true（不执行聊天写入）；v2 envelope 缺字段时返回 false。
+- `custom_msg` 空 payload 不显示任何内容，但仍返回 true。
+- `set_sms_num` 空 payload 不更新号码，但仍返回 true。
+- `set_cloud_log` 除字符串 `"1"` 外均写为 false（关闭），没有区分非法值与明确关闭。
+- `push_photo/video/audio/web` 空 payload 不调用 CompanionModule，但仍返回 true。
+- `upload_log`、`locate_once`、`scan_wifi`、`force_report`、`test_low_battery` 等异步操作在启动/提交入口后立即返回 true，不等待业务结果。
+
+这意味着通用 `accepted` 的准确语义应是“dispatch handler 接受/已启动”，不能解释成 payload 已产生预期业务效果。WP4 最小补强应优先拒绝空/明显无效 payload，或将其明确记录为 no-op/invalid，而不是虚报成功；但具体哪些 payload 允许为空必须逐 action 固化，避免破坏旧调用兼容。
+
+### 13.5 陪护 URL 协议能力存在前后端不一致
+
+- 管理台 `uploadCompanionMedia()` 将 `rtmp://`、`rtsp://`、`srt://`、`ws://`、`hls://` 等识别为远程 URL，并按媒体特征路由到 push action。
+- 但 Android `CompanionModule.isValidUrl()` 当前只接受 `http://` 或 `https://`。因此 UI 识别为可推送的某些协议会在 Android 被拒绝，且由于 `handleUdp()` 返回 void，HTTP feedback 仍可能显示 accepted。
+- 管理台会把非图片/视频/音频后缀归到 `push_web`；最终是否能展示仍依赖 `RemoteDisplayActivity` 对 URL/content type 的处理。
+- 这是一个可证实的跨层协议契约不一致。是否应支持这些协议属于业务兼容决策，WP4 应先把它作为陪护 action 验收项列出；不能未经批准扩大协议支持或更改显示行为。
+
+### 13.6 陪护插件的实际状态语义
+
+- `companion_on/off` 在 CompanionModule 中直接调用 `PluginRegistry.setEnabled()`，然后异步 Toast；函数没有返回成功/失败值。
+- `AUTO_ARM_ON_PUSH = true`：即使先前 `companion_off`，后续 push action 到达时也会自动启用插件再继续处理。因此“先显式开启陪护”的 UI 文案不是严格前置条件；off 并不阻止下一次 push 自动重新上膛。
+- push URL 同一地址在 8 秒内去重；这是静态全局 last URL/time 窗口，不是 command_id 级持久化去重，也不能证明内容已展示。
+- `launchDisplay()` 在 `startActivity()` 不抛异常时只写“已唤起全屏容器”；代码注释也承认 Android 10+ 后台启动被系统拦截时可能没有可捕获异常。因此当前可观测边界最多是“已请求启动 Activity”，不能从该日志证明画面实际可见或媒体播放成功。
+
+## 14. WP4-0 第二轮：双通道去重规则的代码级校正
+
+**校正 §10.4 / §12 的概括：** `buildDedupKey()` 说明了 HTTP/UDP key 的命名规则，但不是所有 UDP handler 都调用 `isRecentlyExecuted()`。本轮核对到：
+
+- UDP 分支确实使用 `isRecentlyExecuted()` 的 action 包括 `change_server`、`force_report`、`force_report_temp`、`play_alarm`、`custom_msg`、`upload_log`、`locate_once`、`scan_wifi`、`test_low_battery`。
+- `clear_history`、`clear_chat`、`set_sms_num`、`set_cloud_log`、`lock_chat`、`unlock_chat`、`elder_mode`、`restart_udp` 的对应 UDP handler 当前只写入/更新部分 `recentExecutions` 标记，未统一先调用同一个 dedup gate。
+- 陪护 UDP 旁路直接投递 `CompanionModule.handleUdp()`；模块内部只有相同 URL 8 秒窗口，没有 command ID。
+- `LanUdpCommandDeduplicator` 在 UDP ingress 处目前明确针对 `FIND_ME_ALARM` 与 `FIND_ME_TEST_LOW_BATTERY` 做额外短期包级去重；不能把它当作 24 action 的通用去重器。
+- HTTP dispatch 在执行前用带 cmdId 的 HTTP key 查 `isRecentlyExecuted()`；对于已执行过的普通 UDP action，因为 key 不同，通常不能命中 UDP 侧 key。只有使用共享内容 key 的 `custom_msg/chat_msg` 等特例可跨路径相互识别。
+
+因此，跨通道重复风险不是所有 action 一样：一部分有 UDP 本地窗口去重，一部分仅有包级去重或没有统一门禁；HTTP fallback 与 UDP 的关联程度必须逐项列入测试矩阵。不要以“Android 已有 recentExecutions”概括成通用 exactly-once。
+
+## 15. WP4 当前最小实施候选（只读建议）
+
+结合当前代码证据，建议把后续 runtime 方案拆成三类，不要一次性重写 24 个 action：
+
+1. **WP4-A — 通用 HTTP 响应与队列确认契约（小至中）：** 主 report 与 `postReportDirectly()` 先验证 JSON/必需字段，再分别处理 report 接受、feedback_accepted 和 pending command；空体/HTML/坏 JSON 时保留本地待确认数据。server2 继续先事务持久化反馈再回队列 ACK。为每条已发送 feedback 按 command ID 精确确认，而不只比较一个数量门槛，属于可选的更强一致性增强，需核对响应协议兼容后估算。
+2. **WP4-B — action payload/dispatch 语义和测试（中，测试为主）：** 固化 24 action schema/允许空 payload、同步/异步结果分类、UDP/HTTP 顺序矩阵；先给空 payload no-op 及 Companion URL 协议不匹配加回归测试。仅在确认旧行为和产品意图后修正 handler，不直接改业务。
+3. **WP4-C — 只针对确证的非幂等双通道风险（按 action 单独小至中/待定）：** 对响铃、低电量短信、媒体推送、日志上传等，基于 command ID 的最小跨通道关联或由一条通道承担执行权威；优先复用现有 `recentExecutions` / durable command ID，不新增后台扫描、轮询或常驻线程。必须防止把 UDP 发送成功误当作设备已执行。
+
+当前还不能给出可靠的 WP4 runtime 精确文件变更清单，因为 UI/API、payload、UDP handler 和测试矩阵尚需完整收尾。以上是方案候选，不是授权或最终设计决定。
