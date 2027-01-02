@@ -2290,3 +2290,12 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **收益/成本：** A 小、B 中、C 小；总运行时代码小至中，测试工作中等。修复目标是每目标正确寻址、请求级关联和防止假 HTTP 200 删除日志。
 - **能源/兼容：** 只在用户主动拉日志时做每目标一次路由选择；复用现有上传线程与 PC 30 秒有界等待；不新增 Android 轮询/后台线程/wake lock/常驻任务。旧无 ID UDP 命令与自定义外部接收 URL 保留 uncorrelated 上传兼容。Production runtime 不动。
 - **当前状态：** WP3-A/B/C 源码核对完成，方案与测试计划已归档；未修改 runtime/tests/workflows，未运行 CI/AVD、构建 APK、部署或现场测试。**下一步需用户明确批准仅在 Integration 实施 WP3-A/B/C。**
+ 
+## 1398. WP3-A/B/C Integration 实施与验证处置（2027-01-02）
+
+- Integration 最终代码/测试 HEAD：`15098571ca43e2da08559d07d57bf6579bced8b1`。专题证据见 `docs/repair-reviews/WP3-WP4-CHANNEL-SCOPE-AND-READONLY-REVIEW-20270102.md` §19。
+- 已实施每目标路由、request ID、PC SQLite receipt、幂等重放/冲突、损坏 gzip 拒绝、旧 Android 未关联提示；Android 保留 request ID query 并验证 JSON receipt 后才 clear-after。新增 `LogUploadReceipt.java` 与 PC/Android 自动化测试。
+- 最终 Build workflow `53257046082`：24/24 jobs success；PC Python 809 passed、4 skipped；双 AVD UDP smoke、Android E4 Debug process/SQLite、Windows BC-08A 通过。E4 Gate 1+2 `53255564929`、Three-Guest `53255564954`、Observer `53255564988` 均 success。
+- Android `testDebugUnitTest` 的 791 项中仅 1 项失败：未修改的 `FileLoggerTest.pendingQueueAlsoEnforcesEstimatedRetainedMemoryLimit`（`FileLoggerTest.java:246`）；其余 790 项无失败。单 job 重跑因 Maven Central HTTP 429 未进入测试；Debug app/instrumentation APK 已由 E4 workflow 成功构建。
+- 实现成本中等；收益为每目标选路、请求级关联、幂等回执及防止假 HTTP 200 误删日志。无新增 Android 后台轮询/常驻线程/wake lock；复用现有主动拉取与上传执行。
+- **状态：WP3 runtime 已实施，PC 与 E4 验收通过；Android 全量单测保留上述独立失败/重跑受阻事项。** Production runtime 冻结；WP4 仍需单独授权。
