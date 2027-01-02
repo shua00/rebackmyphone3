@@ -2458,3 +2458,18 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **接缝兼容校正：** 首轮发现 Python 静态契约检查要求保留 HTTP `requestRescueListenerRestart("restart_udp")` 直接调用形式。最终默认生产路径保留该直接调用，仅在显式注入 fake 时走测试替身；未放宽或删除静态检查。
 - **代码成本/能耗：** 仅窄范围测试接缝与 fake-backed tests；新增依赖 0、定时器/轮询/线程/wakelock/socket/网络副作用 0、常驻资源 0、workflow 改动 0。默认运行路径不改变。
 - **边界与状态：** P1-C 自动化表征测试 CLOSED（仅测试分支）。双通道重复风险的行为修复、实际 report server receipt、restart 后 listener READY/收包仍 OPEN；不能据此宣称 exactly-once。P1 overall 与 WP4-B overall 仍 OPEN。
+
+
+
+## 1414. WP4-B P1-D 状态设置与 payload 兼容性只读审查（2027-01-02）
+
+- **范围：**仅在隔离测试分支只读检查 Android `TrackingService.java` 与 server2 `/api/control`、`enqueue_command()`；本轮 runtime 0 行、test 0 行、workflow 0 行、依赖 0、常驻资源 0。
+- **下发顺序：**server2 对受支持 action 先入 HTTP 队列，再尝试 UDP 快速下发；payload 未做 action-specific 类型校验。队列仅将 Python `None` 规范为空字符串，其他类型保留；UDP 信令通过 Python 字符串插值生成，因此 JSON null/非字符串可能与 HTTP payload 表示不同。
+- **change_server：**UDP 的 `saveNewServerUrl()` 内部拒绝非法 URL 后，调用方仍会重置失败计数、触发 report 并退出当前 listener receive loop；HTTP 先校验 URL，非法时直接返回 false。UDP 去重 key 为 action-only 的 `change_server|UDP`，60 秒内不同 URL 也可能互相抑制；HTTP 按 command ID 去重。
+- **change_config：**UDP 直接进入 `handleUpdateConfigUrl()`；即使保存 helper 拒绝非法 URL，helper 后续仍会重置 fetch 时间并调用 `fetchRemoteConfig()`。HTTP 先校验并拒绝非法/空 URL。UDP 未发现对应 dedup gate。
+- **payload 差异：**UDP 对 `set_sms_num`、`set_cloud_log`、`elder_mode`、`custom_msg` 做 trim；HTTP 的 `set_sms_num` 原样保存且空值不更新，`set_cloud_log` 与 `elder_mode` 不 trim。空值/空白/带空格输入可能出现跨通道状态或内容差异。常规 server2 elder_mode 空 payload 会带第三段分隔符并设为 false；只有不带第三段的裸 UDP 帧才走 legacy toggle。
+- **custom_msg：**UDP trim 后按内容去重，HTTP 按原始 payload 去重且空内容 accepted no-op；UDP 空内容仍可能进入 `showFloatingMessage()`。该方法还写历史并调用 server sync，重复入口不只是重复显示。
+- **固定状态操作：**`clear_history` 与 `clear_chat` 清理不同存储（`msg_history` 与 `chat_history`）；`lock_chat`/`unlock_chat` 是绝对 bool 设置。UDP 写入的 recent-execution marker 未发现对应读取 gate；重复同动作最终状态幂等但可能重复通知，lock/unlock 相反动作仍按最后实际执行顺序决定状态。UDP 另有 Toast，HTTP 没有。
+- **测试可行性：**HTTP 可沿用 Robolectric 调用私有 `parseResponse(JSONObject)`；纯 SharedPreferences helper 可反射验证。当前没有覆盖这些 P1-D action 的通用 UDP dispatcher seam，也未发现 report/config fetch/display fake；UDP 解析内嵌 listener receive loop。现有 UDP integration harness 使用 DatagramSocket，不符合本轮不新增 socket/worker 副作用的边界。若要验证完整 UDP 分发，需另行批准窄范围 dispatcher/fake seam。
+- **建议测试矩阵：**双通道顺序、同/新 HTTP command ID、合法/非法 URL、60 秒内相同/不同 server URL、空/空白/null/非字符串 payload、elder_mode 显式空字段与裸帧、custom_msg 空白归一化、两类历史存储隔离、lock/unlock 顺序。chat_msg 继续保持 LAN v2 专用路径；先表征旧行为，不顺带改兼容语义。
+- **状态：**P1-D 只读审查与测试可行性已记录；尚未实施测试接缝或测试，等待用户明确批准。WP4-B/P1 整体仍未闭合。
