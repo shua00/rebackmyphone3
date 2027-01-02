@@ -569,3 +569,13 @@ Android 的 `recordCommandFeedback()` 会避免迟到的早期状态覆盖 accep
 - server2 导入阶段会初始化全局 peer identity/SQLite 路径；Python 测试必须先实现隔离，避免污染源码目录。
 - 初估新增 Python 250–400 行、Robolectric 180–300 行；runtime 代码成本目标为 0。仅测试实施，不新增产品后台机制或能耗。
 - **状态：测试设计完成；测试代码尚未实施；runtime 未修改；Production 继续冻结。**
+
+
+## 24. WP4-B P0 自动化测试首批实施与 CI（2027-01-02）
+
+- Python 测试：`tests/test_server2_command_feedback_lifecycle.py` 新增 9 项，包含临时目录隔离导入、feedback/executed_ids 组合、队列持久化故障，以及真实 `handle_client()` 路径的 HTTP 响应丢失后同一 `_queue_id` 重试。
+- Build #5080（commit `cfb44f64`）：Python 817 passed、4 skipped；新增的首批 8 项全部通过。Build、双 AVD E4 Debug/UDP、Windows/Linux 恢复和三节点模拟均 success；APK job 按路径规则 skipped。
+- Build #5081（commit `ba93f145`）：Python 818 passed、4 skipped；新增 P0-C 响应丢失测试通过。所有 23 个 workflow jobs 均 success，APK job 按路径规则 skipped。双 AVD 直接双向 UDP、Android E4 Debug process/SQLite isolation、Windows/Linux 恢复任务均 success。
+- Android P0-D 首批新增 `TrackingServiceCommandFeedbackRecoveryTest.java` 四项测试，待下一轮 Build/Android E4 验证；当前尚未宣称其通过。
+- 当前所有新增均为测试与文档；runtime 代码成本 0，workflow 未改，Production runtime 冻结；没有新增产品轮询、timer、常驻线程、wake lock 或 socket。
+- **状态：Python P0-A/B/C 已验收；Android P0-D 首批测试已编写、待 CI。**

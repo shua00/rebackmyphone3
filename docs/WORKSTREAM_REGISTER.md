@@ -2330,3 +2330,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - 当前测试目录无专门 action/feedback lifecycle 覆盖。建议优先 P0：feedback/queue 双路径、DB/queue commit failure、response lost after commit、process restart；P1：UDP/HTTP 顺序重放与 payload 合同；P2：陪护展示可观测性与最终态回调边界。
 - 收益：先用自动化/模拟测试暴露确证缺陷，避免盲目重写 24 action；代码成本当前为 0，后续测试成本预计中等。无新增 Android polling/timer/thread/wake lock/socket。Production runtime 继续冻结。
 - **状态：WP4-B 第一轮只读审查完成；动态测试与是否实施仍待下一阶段，未获 runtime 修改授权。**
+
+
+## 1402. WP4-B P0 Python 故障注入测试与 Android 恢复测试首批（2027-01-02）
+
+- Integration 基线：`ba93f145db80fbd649b6f9bb1451e5a52df1cabd`；Build #5081 对应该提交，完整 workflow 23 jobs success（APK build 按路径规则 skipped）。
+- Python P0-A/B：新增 8 项 lifecycle/queue 故障注入测试；Build #5080 全量 Python 817 passed、4 skipped。P0-C：新增服务端提交后响应丢失、相同 `_queue_id` 重试测试；Build #5081 全量 Python 818 passed、4 skipped。新增 9 项均通过。
+- P0-C 使用可控 socket 替身调用真实 `server2.handle_client()`，覆盖响应发送失败后的幂等重试；不等同真实 TCP 断线或 exactly-once 保证。
+- Android P0-D 首批新增 `TrackingServiceCommandFeedbackRecoveryTest.java` 四项 Robolectric 测试：executing 重启转 uncertain、accepted 重启恢复 executed ID、retry_wait 可重试、旧 ACK 不删除较新状态；待下一轮 CI。
+- Build #5081 双 AVD E4 双向 UDP、Android E4 Debug process/SQLite isolation、Windows/Linux 恢复与三节点模拟均 success；APK build skipped（测试/文档改动路径策略）。
+- **成本/边界：** 本批 Python 与后续 Android 均仅测试；runtime 0 行，workflow 0 行，Production 0 行；无新增 polling/timer/常驻线程/wake lock/socket。Production runtime 继续冻结。
+- **状态：** Python P0-A/B/C 已通过；Android P0-D 首批测试代码已新增，待 CI 验证。

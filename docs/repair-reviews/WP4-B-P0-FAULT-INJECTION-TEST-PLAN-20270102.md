@@ -76,20 +76,29 @@
 
 ## 7. 测试落点与隔离要求
 
-- Python：建议新增 `tests/test_server2_command_feedback_lifecycle.py`，使用 unittest、tempfile、sqlite3、patch、loopback socket。
-- Android：建议新增 `TrackingServiceCommandFeedbackTest.java`，使用 Robolectric、SharedPreferences 持久化 backing store 与可控 dispatch seam。
+- Python：新增 `tests/test_server2_command_feedback_lifecycle.py`，使用 unittest、tempfile、sqlite3、patch 和可控 socket 替身驱动真实 `handle_client()`；server2 模块副本在临时工作目录导入。
+- Android：新增 `TrackingServiceCommandFeedbackRecoveryTest.java`，使用 Robolectric 与同一 SharedPreferences backing store，覆盖 executing 重启转 uncertain、accepted 重启恢复 executed ID、retry_wait 可重试、旧 ACK 不删除较新状态。
 - Cross-layer：先使用固定 JSON fixture 分层验证，不引入新协议字段。
 - server2 的服务启动受 main guard 保护，但模块导入会初始化稳定 peer ID 等全局状态，并存在固定源码目录 SQLite 路径。直接 import 可能污染工作目录；新增测试前必须设计临时隔离副本/子进程或明确隔离 seam。当前不为测试便利修改生产模块。
 - 不启动真实 UDP listener、offline detector、后台 report timer；不使用公网服务。
 
 ## 8. 顺序、成本与授权
 
-建议实施顺序：先 Python 隔离夹具与 A/B，再 C，再 Android D，最后跨层组合验证。若测试失败，先确认是测试夹具、既有契约还是 runtime 缺陷，再提出最小修复。
+实施顺序：Python 隔离夹具与 A/B、C 已完成并通过 CI；Android D 的首批四项已新增，待 CI 验证；之后再补剩余崩溃窗口与跨层组合验证。若测试失败，先确认是测试夹具、既有契约还是 runtime 缺陷，再提出最小修复。
 
-初步估算：Python 250–400 行，Robolectric 180–300 行；在确认 seam 后再收窄。runtime 代码成本目标为 0。收益是覆盖双确认路径、事务/队列失败、response lost 与 crash windows。产品能耗增量为零：不新增 Android polling、timer、常驻线程、wake lock 或 socket。
+实际新增：Python 生命周期测试约 234 行（含隔离夹具与 9 项测试）；Android Robolectric 首批约 160 行、4 项测试。后续只按实际缺口扩展，不预先扩大架构。runtime 代码成本目标为 0。收益是覆盖双确认路径、事务/队列失败、response lost 与 crash windows。产品能耗增量为零：不新增 Android polling、timer、常驻线程、wake lock 或 socket。
 
-**当前状态：Python P0-A/B 8 项已通过 CI（817 项总测，4 skipped）；P0-C 首项 HTTP 响应丢失/同一 report 重试测试已新增，待 CI 验证；P0-D Android 崩溃恢复测试未实施。runtime 未修改，Production runtime 继续冻结。**
+**当前状态：Python P0-A/B 8 项 + P0-C 响应丢失 1 项通过 Build #5081（818 passed、4 skipped）；Android P0-D 首批 4 项已新增，待下一轮 CI 验证。runtime 未修改，Production runtime 继续冻结。**
 
 ## P0-C 首项实施记录
 
 新增 `test_report_commit_and_feedback_survive_lost_http_response_and_retry`。该测试通过可控 socket 替身执行真实 `handle_client()`，在服务端发送成功响应时注入连接断开，然后以相同 `_queue_id` 和 feedback 重试。断言首次处理后反馈已持久化且普通命令已退出队列；重试返回 HTTP 200；reports 中同一 queue_id 仅一行；feedback 记录仍只有一行。它验证服务端提交后响应丢失的幂等收敛，不代表 exactly-once，也不覆盖真实 TCP 栈故障。
+
+## P0-D Android 首批实施记录
+
+新增 `app/src/test/java/com/example/devicefinder/TrackingServiceCommandFeedbackRecoveryTest.java`，只通过 Robolectric、反射调用既有生命周期入口与 SharedPreferences backing store，不修改 `TrackingService.java`。首批覆盖：
+- D2：重启后 `executing` 转 `uncertain`，并持久化 executed ID，避免普通副作用命令自动重放。
+- D4：重启后 `accepted` 不再分发，并补齐 executed ID。
+- D6：`retry_wait` 仍可进入下一次处理；未知测试 action 保持 retry_wait 且不被标记已执行。
+- D8：旧 feedback 响应不能清理本地较新 status/updated_at。
+
