@@ -6932,6 +6932,7 @@ public class TrackingService extends Service implements LocationListener {
                 }
 
                 String deviceId = getUniqueDeviceId();
+                String expectedRequestId = android.net.Uri.parse(baseUrl).getQueryParameter("request_id");
                 String fullUrl = uploadUrl + (uploadUrl.contains("?") ? "&" : "?")
                         + "token=" + java.net.URLEncoder.encode(AUTH_TOKEN, "UTF-8")
                         + "&device_id=" + java.net.URLEncoder.encode(deviceId, "UTF-8");
@@ -6959,18 +6960,26 @@ public class TrackingService extends Service implements LocationListener {
                 long cost = System.currentTimeMillis() - start;
 
                 if (code == 200) {
-                    BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+                    BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
                     StringBuilder sb = new StringBuilder(); String line;
                     while ((line = br.readLine()) != null) sb.append(line);
                     br.close();
-                    FileLogger.log(this, "UPLOAD_LOG", "✅ 上传成功 (耗时 " + cost + "ms): " + sb.toString());
-                    if (clearAfter) {
-                        int deleted = 0;
-                        for (java.io.File file : logFiles) if (file.delete()) deleted++;
-                        FileLogger.log(this, "UPLOAD_LOG", "🧹 本地日志已清空 (" + deleted + "/" + logFiles.length + ")");
+                    boolean receiptValid = LogUploadReceipt.isValid(
+                            sb.toString(), expectedRequestId, deviceId);
+                    if (receiptValid) {
+                        FileLogger.log(this, "UPLOAD_LOG", "✅ 上传回执已验证 (耗时 " + cost + "ms)");
+                        if (clearAfter) {
+                            int deleted = 0;
+                            for (java.io.File file : logFiles) if (file.delete()) deleted++;
+                            FileLogger.log(this, "UPLOAD_LOG", "🧹 回执验证后清理日志 (" + deleted + "/" + logFiles.length + ")");
+                        }
+                    } else {
+                        FileLogger.log(this, "UPLOAD_LOG",
+                                "⚠️ HTTP 200 但上传回执无效；保留本地日志 (request_id="
+                                        + (expectedRequestId == null ? "uncorrelated" : "present") + ")");
                     }
                 } else {
-                    FileLogger.log(this, "UPLOAD_LOG", "⚠️ 上传失败: HTTP " + code + " (耗时 " + cost + "ms)");
+                    FileLogger.log(this, "UPLOAD_LOG", "⚠️ 上传失败: HTTP " + code + " (耗时 " + cost + "ms)，保留本地日志");
                 }
                 conn.disconnect();
             } catch (Exception e) {
@@ -7042,7 +7051,9 @@ public class TrackingService extends Service implements LocationListener {
             if (scheme == null || host == null || host.isEmpty()) return null;
             int port = uri.getPort();
             String authority = port > 0 ? (host + ":" + port) : host;
-            return scheme + "://" + authority + "/api/" + apiName;
+            String encodedQuery = uri.getEncodedQuery();
+            return scheme + "://" + authority + "/api/" + apiName
+                    + (encodedQuery == null || encodedQuery.isEmpty() ? "" : "?" + encodedQuery);
         } catch (Exception e) { return null; }
     }
 
