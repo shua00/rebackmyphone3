@@ -659,3 +659,13 @@ Android 的 `recordCommandFeedback()` 会避免迟到的早期状态覆盖 accep
 - Admin UI accepts several streaming schemes as remote URLs, but Android CompanionModule accepts only HTTP/HTTPS. This is a static compatibility mismatch; no protocol broadening is authorized or proposed.
 - Activity launch attempt is distinct from Activity visibility and from media render completion. Future tests must use fakes/pure routing seams and avoid real Activity, WebView, VideoView, MediaPlayer, network or stream side effects.
 - No Companion-specific test class or injected clock/display seam exists. P1-B requires a small isolated test seam; current work is read-only design only. No runtime/test changes made for P1-B.
+
+
+## 33. WP4-B P1-B companion test seam and coverage (test branch, 2027-01-02)
+
+- Test branch `test/wp4b-cross-channel-replay-20270102` now contains a narrow `CompanionModule.DisplayTestHooks` seam for fake time and launch-request capture. The production default preserves the existing system clock and Activity-launch method; no behavior policy was changed.
+- New `CompanionModuleReplayTest` covers both cross-channel orders inside the 8-second URL window, the exact 8-second boundary, different URLs, distinct HTTP command IDs, companion on/off, off→push auto-arm, empty/unsupported payload acceptance, and photo/video/audio/web type mapping.
+- HTTP tests pass through `TrackingService.parseResponse()`; UDP tests call `CompanionModule.handleUdp()` directly, not the UDP socket/authentication layer.
+- The fake launcher records only launch attempts. No Activity, WebView, player, network or stream is started; tests make no claim about visibility or render completion.
+- The existing 8-second URL-only dedup and `AUTO_ARM_ON_PUSH=true` behavior are intentionally preserved. RTSP and other unsupported schemes remain rejected by Android. No Production, Integration, or workflow changes were made in this implementation batch.
+- P1-B CI validation is pending; this is characterization coverage, not a cross-channel behavior fix or render-completion guarantee.
