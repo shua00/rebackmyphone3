@@ -39,7 +39,7 @@ class P1DPayloadCompatibilityContractTest(unittest.TestCase):
         cls.control = between(
             SERVER,
             'elif "POST /api/control" in header_text:',
-            'elif action == "companion_on":',
+            'if action == "companion_on":',
         )
         cls.dedup = between(
             ANDROID,
