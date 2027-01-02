@@ -122,3 +122,14 @@
 - **AVD 拓扑阻塞（不得误判）：** `Android E4 dual-AVD direct UDP topology smoke` job failed。其启动的两个独立 API 30 AVD 分别报告 `wlan0=10.0.2.16`，相同地址使 sender/receiver 无法形成可区分的 guest IPv4 拓扑，脚本在拓扑预检处退出，未进入应用层 UDP echo 断言。Netsim 统计显示两个 emulator WIFI device 均注册并有无线帧交换，未见其统计中的 Wi-Fi hostapd/network/client/frame/transmission errors。现有证据更支持本轮 AVD 地址分配/拓扑建立问题，尚不能证明是应用 UDP 缺陷；也不能宣称双 AVD UDP 通过。诊断 artifact：`e4-dual-avd-network-diagnostics`。
 - 全 workflow 24 jobs：23 success、1 failure（上述双 AVD job）。Build APK job success。未修改 workflow 来绕过该失败。
 - **状态：** Android P0-D 已验证五项；P0-D 其他窗口仍未全部覆盖。P0-A/B/C Python 与已实现的 Android D2/D4/D6/D7/D8测试通过。后续应继续剩余窗口测试，并单独修复/复核双 AVD 测试环境拓扑，不能将其归为代码回归。
+
+
+## P0-D 剩余窗口复核与新增测试（2027-01-02）
+
+测试提交：`603f1ce740b85bbfd0a6f292377bd7201d0e65c2`。本批只增加两项 Robolectric 测试，不修改 runtime。
+
+- **D1（received 后重启）：新增覆盖。** `receivedCommandAfterServiceRestartRemainsEligibleForDispatch` 重建 Service 后再次处理同一 pending command，使用明确不支持的测试 action 作为无副作用探针，断言它未被当成终态/已执行而跳过，并确实走到 dispatch attempt（结果为 `retry_wait`，executed ID 不增加）。这验证“允许重试分发”的门控，不声称真实业务 action 成功。
+- **D3（副作用触发后、accepted commit 前）：不另造重复测试。** 现有执行顺序是先持久化 `executing`，再调用 dispatch，随后才写 `accepted`。因此该崩溃窗口重启后可观察到的持久状态与 D2 同为 `executing`；当前恢复策略对普通副作用命令统一转 `uncertain` 并禁止自动重放。既有 `executingCommandAfterServiceRestartBecomesUncertainWithoutReplay` 覆盖这一状态保护。测试夹具无法安全证明“副作用确已发生”，也不应为此启动真实 alarm/companion 等副作用；D3 的业务副作用发生事实仍属不可由当前测试证明的部分。
+- **D5（accepted + executed ID 已保存、HTTP response 丢失）：新增组合覆盖。** `acceptedCommandWithPersistedExecutedIdSurvivesLostResponseWithoutRedispatch` 在同一持久化 backing store 中预置 accepted feedback 与 executed ID，重建 Service 并重收相同 pending command，断言状态与 executed ID 均保留。它补足此前 D4 测试“accepted 已保存但 legacy executed ID 缺失、重启后补齐”的另一侧组合。HTTP 响应丢失本身由服务端 P0-C 和本地反馈 D7 分别覆盖，不将本测试描述为真实网络故障注入。
+
+**当前 Android P0-D 覆盖矩阵：** D1、D2、D4、D5、D6、D7、D8 有自动化测试；D3 的恢复判定与 D2 同状态、由 D2 测试覆盖其 no-replay 状态保护，但“副作用确已触发”不可由当前无副作用夹具证明。新增两项尚待 CI 验证。WP4-B 仍未闭合，尤其不代表 24 类 action 的副作用语义或 exactly-once 已验证。
