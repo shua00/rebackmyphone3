@@ -2436,3 +2436,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **结论：**P1-B 测试接缝及 7 项行为表征已通过完整 CI。验证范围不包括 UDP socket 收包/认证、Activity 可见性、真实媒体渲染、持久化命令级幂等或 exactly-once。8 秒 URL-only 去重及 AUTO_ARM_ON_PUSH 行为保持原样。
 - 成本：新增局部 runtime seam 约 20 行、Robolectric 测试约 230 行；无依赖增加，无 polling/timer/worker/wake lock/socket/常驻资源。无额外 workflow 修改；此前授权的 test-branch allowlist 保持不变。Integration 与 Production 未修改。
 - **状态：P1-B 测试接缝与自动化验证闭合；P1-B 行为修复/真实渲染可观测性仍未闭合，WP4-B/P1 整体未闭合。**
+
+
+## 1412. WP4-B P1-C force_report / restart_udp 只读审查（2027-01-02）
+
+- 范围：测试分支 `test/wp4b-cross-channel-replay-20270102`；只读检查 Android `TrackingService.java` 与服务端 `server2.py`。本轮 runtime 0 行、test 0 行、workflow 0 行、依赖 0、常驻资源 0。
+- 服务端 `enqueue_command()` 对同一设备、action、payload 的待执行行复用 command ID 并刷新时间；管理端 `/api/control` 先入 HTTP 队列，再走 UDP 快速下发。离线检测器则在一次离线告警转换时分别入队 force_report 与 restart_udp。
+- **force_report：**UDP 使用 `force_report|UDP` + 60 秒去重；HTTP 使用 `force_report|HTTP|<commandId>`，不共享 key。HTTP dispatch 直接调用 `sendReport(true,true)`。同一次管理操作可能由 UDP 和 HTTP fallback 分别进入上报路径；同 command ID 的 HTTP 重试另有 executed-ID/feedback 保护，不同 command ID 则是不同 key。
+- **restart_udp：**UDP 仅写 `recentExecutions["restart_udp"]` 后 break 退出当前 listener receive loop；完整源码未找到该 marker 的读取点，因此不是有效去重。其 finally 路径退役当前 listener 并通常进入 retry/backoff。HTTP 则调用 `requestRescueListenerRestart()`，经 `lanPathReconcileLock`、主 listener 退役、`lanSocketGeneration` 递增、secondary reconcile、旧 socket close/必要时 trigger startup，旧 listener 检测代际变化后立即 handoff。两条路径语义不同。
+- 单次管理操作可能造成 UDP loop exit/retry，随后 HTTP fallback 又请求显式 generation restart；是否两者都发生取决于报告与命令拉取时序，不能宣称每次必然双重重启。
+- 安全测试建议：报告入口 fake counter、listener 生命周期 fake/纯决策 helper；覆盖双通道顺序、重复 UDP、同/不同 HTTP ID。禁止真实报告网络请求、真实 socket bind/close、真实 listener worker；accepted 只证明入口接受，不证明 server 已收到后续报告或新 listener READY/收包。
+- **状态：**P1-C 只读审查与文档已记录；测试接缝和表征测试待单独批准，行为修复及真实报告/监听器结果闭环未完成。无 Integration/Production 变更。
