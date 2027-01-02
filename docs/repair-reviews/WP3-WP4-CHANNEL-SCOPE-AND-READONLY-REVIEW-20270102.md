@@ -690,3 +690,13 @@ Android 的 `recordCommandFeedback()` 会避免迟到的早期状态覆盖 accep
 - Safe test design: fake report-entry counter and fake listener lifecycle decision; cover channel order, duplicate UDP, same/new HTTP IDs, and UDP-fast-path + queued fallback. No real HTTP report, socket bind/close, listener worker, media/network side effect, or exactly-once claim.
 - HTTP accepted/feedback proves entry acceptance only: not server receipt of a subsequent report or replacement listener READY/ingress.
 - **Status:** P1-C audit/docs only. Runtime 0 lines, tests 0 lines, workflow 0 lines, dependencies/resources 0. Test seam and characterization require explicit approval; no P1-C behavior fix has been made.
+
+## 35. WP4-B P1-C approved test seam and full CI result (2027-01-02)
+
+- User approved a minimal characterization-only seam for `force_report` and `restart_udp`, on `test/wp4b-cross-channel-replay-20270102` only. No behavior remediation or workflow edit was included.
+- `TrackingServiceP1CReplayTest` passed 5/5. Fakes observe report-entry and restart lifecycle requests without real report networking, socket bind/close, or listener workers. Coverage is entry/decision characterization only; it does not prove server receipt, exactly-once execution, listener READY, or packet ingress.
+- `TrackingServiceListenerLifecycleSeamTest` passed 23/23. No real listener worker was started.
+- Full Actions run #5088 / `53284450876`: 24/24 jobs succeeded. Android unit XML: 816 tests, 0 failures, 0 errors, 0 skipped. `testDebugUnitTest`, Debug APK, and slim Release APK all succeeded. Python, Windows/Linux, E4 dual-AVD direct UDP topology, and E4 process/SQLite isolation jobs succeeded.
+- An earlier attempt exposed a Python static source-contract failure because the first seam changed the visible HTTP restart invocation. The final seam keeps the production default path as a direct `requestRescueListenerRestart("restart_udp")` call and only uses the fake when explicitly injected. The contract test remained intact and passed.
+- **Cost/energy:** narrow test seams and fake-backed unit tests; no dependency, timer, polling, thread, wakelock, socket, network side effect, or new background resource. No workflow changes. Production default behavior remains the original route.
+- **Disposition:** P1-C test automation/characterization CLOSED on the isolated test branch. P1-C cross-channel duplicate-risk remediation, proof of actual report delivery, and proof of listener READY/ingress remain OPEN. P1 overall and WP4-B overall are not closed by this batch.
