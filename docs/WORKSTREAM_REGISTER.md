@@ -2138,3 +2138,19 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **WP2B：** 可信重新配对和旧 Outbox 收件人迁移仍未获单独审批，不实施。
 - **后续授权边界：** 本批已关闭 WP2A 当前批准的非签名范围；不自动把 WP3 日志上传 URL、WP4 HTTP 响应契约、WP5 Listener/Peer 诊断精度或 WP6 idle wake source 优化视为已获实施授权。需要另行确认后再进入这些修复批次。
 - **专题记录：** `docs/repair-reviews/WP2A-NON-SIGNING-CLOSEOUT-20270101.md`。
+
+
+## 1387. WP2B B1+B2a 实施与自动化验证关闭（2027-01-02）
+
+- **实施基线：** Integration 96567c9b2d69704d08402163c0fe49f8dbaa6940；四个小提交组成同一实施批次，未创建新分支、未创建 PR。
+- **B1 Android 身份：** 新增 LanPeerIdentity。干净新安装首次初始化 android-UUID 并用同步提交持久化；已有合法 saved_device_id 原样保留。身份缺失但检测到旧业务偏好、旧聊天数据库或已持久化配对凭据时 fail closed；错误类型、格式损坏或初始化标记与 ID 不一致也 fail closed。服务启动先写入的已知生命周期元数据不会误判成旧业务数据。
+- **热路径成本：** 已有身份只读取 saved_device_id，不复制整份 SharedPreferences Map；不新增线程、定时器、轮询、扫描或唤醒源。
+- **PC 身份：** PC load_stable_peer_id() 已在 SQLite lan_service_identity 表中以事务持久化 service_name-UUID；本批不重复修改 PC 身份实现。
+- **B2a 人工重新配对：** 复用现有 Peer ID + 六位 SAS 双方确认配对流程。凭据仍按 Peer ID 独立存储；新增回归测试确认新 Peer ID 不继承旧 Peer 的共享秘密，旧信任记录保留为独立条目。没有增加自动别名、名称/IP/MAC 推断或身份合并。
+- **B3/B2b 边界：** 没有实现设备长期身份私钥/密码学连续性，也没有迁移任何旧 Outbox recipient target；B2b、B3 继续暂缓。
+- **测试：** 新增 LanPeerIdentityTest 9 项，覆盖 UUID 初始化/持久化、Service 启动元数据、旧 ID 兼容、非字符串/格式错误、旧偏好/数据库/初始化标记缺失保护、独立初始化身份不同；LanTransferCredentialsTest 增加新 Peer ID 独立信任回归。复用现有 API 30 独立进程重启身份 instrumentation。
+- **CI：** 最新代码 SHA 96567c9b 的 Build APK Run 53237439912：24/24 Job success，含 Android 单元测试、Debug/Slim Release APK 构建、API 30 独立进程测试及双 AVD UDP topology smoke。E4 Dual-AVD Gate 1+2 Run 53237439908 第 2 次尝试 success；G1 长消息/ACK lease revoke、N1 Wi-Fi loss/recovery、N2 callback burst、G2 双 AVD 文件传输均通过。第 1 次尝试曾出现一次 Path Revision must advance before ACK worker release 断言失败；同一 SHA 仅重跑失败 Job 后通过，N4 成功日志确认 pathRevision=3、oldSocketCurrent=false、oldPathCurrent=false。本批未修改 Path Lifecycle 代码，保留该次间歇性记录。
+- **实际代码成本：** 相对 WP2A 基线共 4 个文件：生产代码新增 84 行、删除 10 行；测试新增 117 行。B2a 复用现有配对生产流程，没有新增配对协议或密钥基础设施。
+- **限制：** 整体 app data/DB 被完整复制仍会复制 UUID，UUID 不提供克隆防护；若旧 ID 丢失但旧数据仍存在，当前行为是安全阻断而非自动重置；没有增加原地身份重置 UI。此类状态需单独设计人工恢复，不得绕过 fail-closed。
+- **现场/生产边界：** 未做真机或 PC 现场数据库迁移；未安装现场 APK；未修改 Production 分支、签名配置或 CI workflow。Production head 保持 f1eb2901af1da0578d419a28490094a52ad69f03。
+- **专题记录：** docs/repair-reviews/WP2B-B1-B2A-CLOSEOUT-20270102.md。
