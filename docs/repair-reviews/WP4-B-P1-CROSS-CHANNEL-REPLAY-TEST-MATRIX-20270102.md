@@ -1,0 +1,118 @@
+# WP4-B P1 UDP/HTTP Cross-Channel Replay Test Matrix
+
+Date: 2027-01-02  
+Branch: `integration/device-finder-mainline`  
+Status: **test design / read-only audit; no runtime change authorized**
+
+## 1. Purpose and boundary
+
+P0 validated selected command-feedback persistence, restart recovery, server-side acknowledgement and lost-response behavior. P1 addresses a different question: when one logical control request is delivered through both the UDP fast path and the durable HTTP pending-command fallback, what happens if both paths reach Android, in either order or after a delay?
+
+This matrix is a characterization and fault-injection plan. It must first record current behavior without silently changing compatibility semantics. A failing characterization test is evidence of a behavior/risk, not automatic authorization to alter runtime behavior.
+
+Out of scope:
+- Production branch/runtime, server2 general protocol redesign, CI/workflow changes, secret activation.
+- Global exactly-once claims or a universal deduplication layer.
+- Real alarm/SMS dispatch, real companion media playback, or other user-visible side effects in automated fixtures.
+- Changing accepted to succeeded when no authoritative business completion signal exists.
+
+## 2. Confirmed source facts driving the matrix
+
+- server2 control requests enqueue a durable pending command and then attempt UDP fast-path; HTTP report later supplies the fallback command. Offline monitoring can also enqueue `force_report` and `restart_udp`.
+- Android dedup keys are not generally shared across transports: HTTP with command ID uses `type|HTTP|cmdId`; UDP uses `type|UDP`. `custom_msg` / `chat_msg` have special shared handling; `force_report_temp` has payload-based handling.
+- `isRecentlyExecuted()` uses a 60-second window and a bounded in-memory map (maximum 200 entries), but not every UDP action handler enters the same gate.
+- The CompanionModule has a same-URL 8-second suppression window, not a command-ID receipt. HTTP dispatch calls its void handler and immediately returns true. A push action with empty payload can therefore currently be reported as accepted even when no display can occur.
+- `accepted` is an entry/dispatch acceptance boundary, not proof that an asynchronous upload, location request, scan, plugin transition, or media rendering completed.
+- Existing P0 test infrastructure includes Python isolated server2 tests and Android Robolectric service-restart tests. No P1 cross-transport action matrix has yet been proven.
+
+## 3. Execution order and priorities
+
+### P1-A — non-idempotent / costly side effects (first)
+
+| Case | Action(s) | Delivery sequence | Observable assertion | Risk |
+|---|---|---|---|---|
+| A1 | `play_alarm` | UDP then same command via HTTP fallback | Count alarm-entry invocations; record whether both transports execute | Duplicate audible alert |
+| A2 | `play_alarm` | HTTP then delayed UDP | Same as A1; include delay beyond current short dedup window where controllable | Duplicate audible alert |
+| A3 | `test_low_battery` | UDP then HTTP; HTTP then UDP | Count report and SMS-request entry points independently; do not send real SMS | Duplicate notification/report |
+| A4 | `upload_log` | UDP then HTTP; HTTP then UDP | Count upload task submissions and destination selection; do not perform network upload | Duplicate upload / network and battery cost |
+| A5 | `locate_once` | UDP then HTTP; HTTP then UDP | Count location request registrations and report submissions; no real GPS wait | Duplicate location work |
+| A6 | `scan_wifi` | UDP then HTTP; HTTP then UDP | Count scan task submissions; do not start repeated radio scans on real hardware | Duplicate scan / radio cost |
+
+**Acceptance:** each test must distinguish (a) same logical command delivered twice, (b) a genuinely new command with a new ID, and (c) retry after process/service recreation. Record observed current behavior before proposing a fix. For async actions, assert only task submission unless a deterministic completion callback already exists.
+
+### P1-B — Companion / media lifecycle (second)
+
+| Case | Action(s) | Delivery sequence | Observable assertion | Risk / limitation |
+|---|---|---|---|---|
+| B1 | `companion_on/off` | UDP then HTTP; HTTP then UDP | Count handler calls and verify final plugin state; repeated state-setting should not produce repeated non-idempotent effects | No command-ID cross-channel association today |
+| B2 | `push_photo/video/audio/web` | UDP then HTTP within 8 seconds | Count accepted handler/display-launch attempts; verify current URL-window suppression | Same-URL time window is not request identity |
+| B3 | `push_*` | UDP then HTTP after 8 seconds | Verify whether same logical request is launched twice after URL window expires | Duplicate display / playback |
+| B4 | `push_*` | same URL, distinct command ID | Verify a genuinely new request is not incorrectly swallowed by same-URL suppression; document current compatibility behavior | New request may be indistinguishable from retry |
+| B5 | `push_*` | empty payload, malformed URL, unsupported scheme | Verify validation and feedback result separately; never treat `accepted` as rendered | Current server/Android URL scheme validation differs |
+| B6 | `push_*` | Activity launch failure / Activity starts but no render callback | Verify feedback remains at entry acceptance; do not assert actual visible media | No authoritative rendering receipt exists |
+
+**Safety:** Robolectric/shadow or injected fake launcher only. Do not launch real media, open a real browser, enable companion on a user's device, or claim visible/playback success. Preserve current HTTP/HTTPS-only Android validation unless a separate product decision explicitly changes it.
+
+### P1-C — lifecycle-gated operations (third)
+
+| Case | Action(s) | Delivery sequence | Observable assertion |
+|---|---|---|---|
+| C1 | `force_report` | UDP then HTTP; HTTP then UDP | Count report scheduling/entry and verify existing report coalescing/lifecycle gate |
+| C2 | `restart_udp` | UDP then HTTP; HTTP then UDP | Count listener restart requests and verify generation/lease gate prevents overlapping restart work |
+| C3 | `force_report`, `restart_udp` | repeat same command after service restart | Verify recovery behavior and whether an already-completed lifecycle request can be repeated |
+
+**Acceptance:** do not add a second timer, polling loop, worker, or global queue to make these tests pass. Tests should inspect existing gate behavior and distinguish request coalescing from command-level deduplication.
+
+### P1-D — state-setting and payload compatibility (fourth)
+
+Cover representative actions `lock_chat`, `unlock_chat`, `clear_history`, `clear_chat`, `set_sms_num`, `set_cloud_log`, `change_server`, `change_config`, `elder_mode`, and `custom_msg` (with `chat_msg` kept on its dedicated LAN v2 path).
+
+For each representative:
+1. UDP then HTTP and HTTP then UDP.
+2. Same command retry vs new command ID with same payload.
+3. Empty, malformed, or wrong-type payload where accepted by current API surface.
+4. Assert final local state / invocation count and feedback status separately.
+
+Do not change legacy coercion or empty-payload behavior as a side effect of writing tests. Capture it first, then decide whether it is a defect or compatibility contract.
+
+## 4. Test implementation constraints
+
+- Prefer existing Robolectric/JUnit and Python unittest patterns; no new test framework or workflow.
+- Use fake counters/spies at the narrowest existing boundary. If a seam does not exist, first determine whether reflection or existing dependency substitution can observe it without production edits.
+- Do not introduce runtime test hooks, public APIs, timers, threads, sockets, wake locks, or polling.
+- Python tests should continue to use isolated temporary server2 copies, temp SQLite/database state, and mocked transport.
+- Android tests should use deterministic test time for 8/60-second windows where the existing test harness supports it; otherwise document the limit rather than sleeping in tests.
+- Keep the command ID and transport explicit in every test fixture. Do not accidentally use a different command ID when simulating a fallback for the same request.
+- Separate server enqueue deduplication from Android execution deduplication: server2 may reuse a queued ID for same action+payload while still retrying UDP on every API call.
+
+## 5. Required result record for each case
+
+Record:
+- Exact action, payload class (redacted/synthetic), command ID, transport order, and delay.
+- Number of handler/task submissions per transport.
+- Local state after each delivery.
+- Feedback state and what it actually proves (received / executing / accepted / terminal).
+- Whether service restart changes the result.
+- Proven fact vs inference vs unobservable outcome.
+- Test name, CI run, artifact/report, and pass/fail.
+
+No result may describe `accepted` as business completion. No test may claim exactly-once unless it demonstrates the complete end-to-end failure model and durable identity semantics, which this P1 plan does not attempt.
+
+## 6. Proposed batch sequence
+
+1. Read-only inspect the current UDP and HTTP dispatch paths and identify existing test seams for A1–A6. Do not implement runtime changes.
+2. Implement P1-A characterization tests as one test-only batch.
+3. Run the existing full validation workflow once; only rerun failed jobs if a failure is isolated and retry is justified. Wait for every required job before starting the next batch.
+4. Implement P1-B tests in a separate batch, preserving the no-real-side-effect boundary.
+5. Proceed to P1-C and P1-D only after A/B results are recorded, unless the test harness makes a larger consolidated test-only batch demonstrably lower-cost.
+6. Review observed failures and propose the smallest action-specific behavior correction. Request explicit authorization before any runtime change.
+
+## 7. Current status
+
+- P0: Build #5084 completed green; D1/D2/D4/D5/D6/D7/D8 have automated coverage; D3 recovery state is covered by D2, but actual external side effect occurrence is not proven.
+- P1: this matrix is the approved next investigation/test-design scope; no P1 test implementation or runtime fix is claimed by this document.
+- Runtime changes: **0 lines authorized**.
+- Workflow/CI changes: **0**.
+- Production runtime changes: **0**.
+- New polling/timer/thread/wake lock/socket: **0**.
+- Secrets: remain disabled.
