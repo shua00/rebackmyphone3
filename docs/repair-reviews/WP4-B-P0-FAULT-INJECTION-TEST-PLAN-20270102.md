@@ -133,3 +133,14 @@
 - **D5（accepted + executed ID 已保存、HTTP response 丢失）：新增组合覆盖。** `acceptedCommandWithPersistedExecutedIdSurvivesLostResponseWithoutRedispatch` 在同一持久化 backing store 中预置 accepted feedback 与 executed ID，重建 Service 并重收相同 pending command，断言状态与 executed ID 均保留。它补足此前 D4 测试“accepted 已保存但 legacy executed ID 缺失、重启后补齐”的另一侧组合。HTTP 响应丢失本身由服务端 P0-C 和本地反馈 D7 分别覆盖，不将本测试描述为真实网络故障注入。
 
 **当前 Android P0-D 覆盖矩阵：** D1、D2、D4、D5、D6、D7、D8 有自动化测试；D3 的恢复判定与 D2 同状态、由 D2 测试覆盖其 no-replay 状态保护，但“副作用确已触发”不可由当前无副作用夹具证明。新增两项尚待 CI 验证。WP4-B 仍未闭合，尤其不代表 24 类 action 的副作用语义或 exactly-once 已验证。
+
+
+## P0-D D1/D5 与 Build #5084 最终验证记录
+
+- 测试提交 `603f1ce740b85bbfd0a6f292377bd7201d0e65c2`；workflow run `53274677606`（Build #5084）。
+- 首次 Android build 执行 802 tests，只有既有 `FileLoggerTest.pendingQueueAlsoEnforcesEstimatedRetainedMemoryLimit` 在第 246 行失败；D1/D5 Recovery 测试未失败。仅重跑失败的 Android build job `164985353699`，未改源码、测试或 workflow。
+- 重跑结果：`:app:testDebugUnitTest` success；Debug APK 与 `-PincludeDiagnostics=false` slim Release APK 均 `BUILD SUCCESSFUL`。测试报告 artifact `18456203258`，APK artifact `18457290068`。
+- D1 `receivedCommandAfterServiceRestartRemainsEligibleForDispatch` 与 D5 `acceptedCommandWithPersistedExecutedIdSurvivesLostResponseWithoutRedispatch` 均在最终成功的 Android 单测任务中通过。D1 是无副作用 dispatch 门控探针；D5 是已持久化 accepted + executed ID 的重启/重收组合，不代表真实 HTTP 丢包注入。
+- 重跑后 Build #5084 所有 jobs success。双 AVD direct UDP topology smoke 本轮 success；Android E4 Debug process/SQLite isolation success；Python 与 Windows/Linux 验证 jobs success。前次 AVD 相同 wlan0 地址问题本轮未复现，不修改 workflow，也不宣称已查明其根因。
+- 首次 FileLogger 单项失败在重跑中未复现，保留为一次未定因的测试波动/隔离风险；不声称产品代码已修复，也不放宽该断言。
+- **状态：**P0-D D1/D2/D4/D5/D6/D7/D8 有自动化测试，D3 的恢复状态保护由 D2 覆盖；D3 实际副作用发生仍不可由当前安全夹具证明。P0-D 当前自动化范围通过 Build #5084。WP4-B 整体仍未闭合。
