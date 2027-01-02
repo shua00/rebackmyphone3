@@ -2341,3 +2341,13 @@ This is a test-only Integration closeout; it does not change production runtime 
 - Build #5081 双 AVD E4 双向 UDP、Android E4 Debug process/SQLite isolation、Windows/Linux 恢复与三节点模拟均 success；APK build skipped（测试/文档改动路径策略）。
 - **成本/边界：** 本批 Python 与后续 Android 均仅测试；runtime 0 行，workflow 0 行，Production 0 行；无新增 polling/timer/常驻线程/wake lock/socket。Production runtime 继续冻结。
 - **状态：** Python P0-A/B/C 已通过；Android P0-D 首批测试代码已新增，待 CI 验证。
+
+
+## 1403. WP4-B P0 Android 恢复测试首批通过 Build #5082（2027-01-02）
+
+- Integration tested SHA：`d64914b8e3b57019495c82541ce3926faf1b484b`；Build #5082 / workflow run `53270533259` 全部 jobs success。
+- Android `testDebugUnitTest` success，包含 `TrackingServiceCommandFeedbackRecoveryTest` 首批四项；Debug APK 与 slim Release APK 均构建成功，单测报告 artifact（243 files）和 APK artifact 均上传。CI console 未显示全量 Android 单测数，故不填未经核验的计数。
+- Python 全量 818 passed、4 skipped；Android E4 Debug process/SQLite isolation、双 AVD UDP topology smoke、Windows/Linux 恢复和其他既有验证 jobs success。
+- 首批覆盖 executing→uncertain、accepted restart no redispatch/executed-ID repair、retry_wait retryability、stale receipt protection。仅验证状态恢复，不构成 exactly-once 证明；P0-D 剩余崩溃窗口与 P1 action replay matrix 未关闭。
+- **成本/边界：** runtime 0 行、workflow 0 行、Production 0 行；无新增 polling/timer/常驻线程/wake lock/socket。Production runtime 继续冻结。
+- **状态：** WP4-B P0-A/B/C Python 与 P0-D Android 首批四项均通过 CI；下一步继续剩余 P0-D 高价值窗口的测试设计/实施，仍以 test-only 为先。
