@@ -45,6 +45,10 @@ public class LanPeerIdentityTest {
                 .putLong("startup_updated_at_v1", 1L)
                 .putString("startup_instance_v1", "test")
                 .putInt("startup_attempts_v1", 0)
+                .putString("startup_previous_stage_v1", "UNKNOWN")
+                .putString("startup_previous_outcome_v1", "INTERRUPTED")
+                .putString("startup_previous_failure_v1", "Previous Service instance ended before READY")
+                .putLong("startup_previous_updated_at_v1", 1L)
                 .commit();
         assertTrue(LanPeerIdentity.resolve(context).startsWith("android-"));
     }

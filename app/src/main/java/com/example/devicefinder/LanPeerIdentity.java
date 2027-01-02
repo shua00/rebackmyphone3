@@ -64,7 +64,9 @@ final class LanPeerIdentity {
         java.util.Set<String> startupOnly = new java.util.HashSet<>(java.util.Arrays.asList(
                 "lan_listener_state_v1", "lan_listener_detail_v1", "lan_listener_updated_at_v1",
                 "startup_stage_v1", "startup_outcome_v1", "startup_failure_v1",
-                "startup_updated_at_v1", "startup_instance_v1", "startup_attempts_v1"));
+                "startup_updated_at_v1", "startup_instance_v1", "startup_attempts_v1",
+                "startup_previous_stage_v1", "startup_previous_outcome_v1",
+                "startup_previous_failure_v1", "startup_previous_updated_at_v1"));
         for (String key : preferences.getAll().keySet()) {
             if (!startupOnly.contains(key)) return false;
         }
