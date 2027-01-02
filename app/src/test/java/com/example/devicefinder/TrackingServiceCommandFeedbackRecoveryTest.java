@@ -158,6 +158,48 @@ public class TrackingServiceCommandFeedbackRecoveryTest {
     }
 
     @Test
+    public void feedbackSurvivesRestartAndOnlyExplicitServerReceiptClearsIt() throws Exception {
+        ServiceController<TrackingService> first = null;
+        ServiceController<TrackingService> recovered = null;
+        try {
+            first = createService();
+            TrackingService initial = first.get();
+            invoke(initial, "recordCommandFeedback",
+                    new Class<?>[]{String.class, String.class, String.class, String.class},
+                    "wp4b-response-lost", "force_report", "accepted", "server may have committed");
+            destroyService(first);
+            first = null;
+
+            recovered = createService();
+            TrackingService service = recovered.get();
+            JSONArray persisted = (JSONArray) invoke(service, "loadCommandFeedback", new Class<?>[]{});
+            assertEquals("unacknowledged feedback must survive process restart", 1, persisted.length());
+            JSONObject item = persisted.getJSONObject(0);
+            JSONObject retrySnapshot = new JSONObject().put("command_feedback",
+                    new JSONArray().put(new JSONObject(item.toString())));
+
+            invoke(service, "ackCommandFeedbackIfConfirmed",
+                    new Class<?>[]{JSONObject.class, JSONObject.class},
+                    retrySnapshot, new JSONObject().put("feedback_accepted", 0));
+            JSONArray afterUnconfirmed = (JSONArray) invoke(service, "loadCommandFeedback",
+                    new Class<?>[]{});
+            assertEquals("missing server confirmation must retain feedback", 1,
+                    afterUnconfirmed.length());
+
+            invoke(service, "ackCommandFeedbackIfConfirmed",
+                    new Class<?>[]{JSONObject.class, JSONObject.class},
+                    retrySnapshot, new JSONObject().put("feedback_accepted", 1));
+            JSONArray afterConfirmed = (JSONArray) invoke(service, "loadCommandFeedback",
+                    new Class<?>[]{});
+            assertEquals("explicit server confirmation may reclaim the exact snapshot", 0,
+                    afterConfirmed.length());
+        } finally {
+            destroyService(first);
+            destroyService(recovered);
+        }
+    }
+
+    @Test
     public void staleServerReceiptCannotDeleteNewerLocalFeedbackState() throws Exception {
         ServiceController<TrackingService> controller = null;
         try {
