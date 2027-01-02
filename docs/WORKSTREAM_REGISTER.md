@@ -2275,3 +2275,18 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **WP4-0 状态：** 24 action 来源/dispatch、UI/API-only 分类、离线自动入队、队列 TTL/去重、陪护协议与结果语义、report/report_batch 字段和清理顺序已完成静态核查。WP4-0 可视为审计清点完成；不代表 action 业务端到端测试完成。
 - **下一步建议：** WP4-A 作为首个 runtime 批次；实施前仍需用户明确批准。随后 WP4-B 以 24 action 语义矩阵和自动化/模拟测试为主，WP4-C 仅处理确证的跨通道非幂等风险。
 - **授权/能源边界：** 本轮只读源码/测试检查与 Markdown 文档更新；没有 runtime/tests/workflow 变更，没有 CI/AVD、APK、部署或现场测试。Production runtime 继续冻结；不新增周期轮询、后台扫描、常驻线程或 wake source。
+
+## 1397. WP3-A/B/C 第二轮源码核对与最小闭环方案（2027-01-02）
+
+- **源码基线：** Integration `integration/device-finder-mainline`；只读读取 `rescue2.py`、`TrackingService.java`、`server2.py`、现有 Python/Android 测试树。专题记录见 `docs/repair-reviews/WP3-WP4-CHANNEL-SCOPE-AND-READONLY-REVIEW-20270102.md` §18。
+- **WP3-A 已确认缺口：** `rescue2.py:get_local_ip()` 通过 UDP connect 公网探测地址取得单一出口 IP，主菜单启动时计算一次并给所有目标复用；`pull_logs_multi()` 对多目标发送同一个 temp URL。该方式不保证目标 Android 可通过同一网卡访问 PC，尤其在多网卡/代理虚拟网卡环境下。
+- **WP3-A 最小方案：** 每个目标按其 IPv4 UDP 路由解析 PC 源地址（UDP socket connect 到目标后读取 getsockname，不发送应用数据）；仅替换本机 LogReceiver URL 的 host，自定义外部 URL 保持不变；解析失败时 fail closed，不回退到公网出口 IP。
+- **WP3-B 已确认缺口：** 当前 PC LogReceiver 保存日志文件但仅返回 `{"status":"ok"}`，没有请求级 ID/持久化 receipt；`pull_logs_multi()` 通过设备 source IP + `last_log >= send_time` 判断成功，可能把迟到/并发上传误认成本轮成功。Android UDP parser 只解析 URL/`:clear`；`buildApiUrl()` 会丢弃 URL query；上传请求只附加 token/device_id。
+- **WP3-B 最小方案：** PC 每目标生成随机 request ID 并放入本机接收 URL query；Android 从 temp URL 读取并透传到 `/api/upload_log`；PC 将 request ID、device ID、文件名、大小、SHA-256、时间写入持久化 receipt。相同 ID/设备/内容重放返回原 receipt，不重复保存；ID 冲突拒绝。旧无 ID 命令继续上传，但明确 uncorrelated。
+- **WP3-C 已确认缺口：** Android 当前仅以 HTTP 200 判断上传成功；任意 200 响应体（空体、HTML、坏 JSON）仍可能触发 `clearAfter` 删除日志。必须解析有效 JSON `status=ok`；有 request ID 时还核对 request ID/device ID；无 ID 的旧命令/外部接收端仅标记 uncorrelated，不伪造关联。
+- **接收端边界：** Rescue2 PC LogReceiver 当前返回 `{"status":"ok"}`；server2 `/api/upload_log` 返回 `status=ok`、filename、size，但不回显未知 request ID。新 request ID 相关性只对 PC LogReceiver 路径启用；外部/自定义接收 URL 保留兼容路径，不强迫 server2 支持 WP3 request receipt。server2 gzip 解码测试 `test_u09_bounded_log_upload.py` 与 WP3 receipt 无关。
+- **现有测试缺口：** `tests/test_rescue2_legacy_log_pull_diagnostics.py` 只验证旧 pull entrypoint；Android 当前无 uploadLog/receipt 专项 Robolectric 测试。`TrackingServiceReportFailureIsolationTest` 不覆盖日志上传回执。
+- **推荐实施批次：** WP3-A/B/C 一次成批完成；运行时代码集中于 `rescue2.py` + `TrackingService.java`，测试为 PC Python 路由/receipt/重放/冲突测试和 Android Robolectric HTTP receipt/clear-after 测试。必要时抽取纯 helper 再评估，避免先行扩展架构。
+- **收益/成本：** A 小、B 中、C 小；总运行时代码小至中，测试工作中等。修复目标是每目标正确寻址、请求级关联和防止假 HTTP 200 删除日志。
+- **能源/兼容：** 只在用户主动拉日志时做每目标一次路由选择；复用现有上传线程与 PC 30 秒有界等待；不新增 Android 轮询/后台线程/wake lock/常驻任务。旧无 ID UDP 命令与自定义外部接收 URL 保留 uncorrelated 上传兼容。Production runtime 不动。
+- **当前状态：** WP3-A/B/C 源码核对完成，方案与测试计划已归档；未修改 runtime/tests/workflows，未运行 CI/AVD、构建 APK、部署或现场测试。**下一步需用户明确批准仅在 Integration 实施 WP3-A/B/C。**
