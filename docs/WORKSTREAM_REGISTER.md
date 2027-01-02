@@ -2165,3 +2165,13 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **成本/能源：** 预计低到中等，复用现有 Activity、alias 与身份类；只在启动/应用更新/用户点击时执行，无轮询、扫描、常驻线程、定时器或额外 wake lock。
 - **状态：** 仅设计，不是实现授权；无代码、测试、CI/AVD、APK 或现场改动。
 - **专题文档：** `docs/repair-reviews/WP2B-IDENTITY-RECOVERY-DESIGN-20270102.md`。
+
+## 1389. WP2B 身份恢复实现暂缓与 U01–U39 审计恢复（2027-01-02）
+
+- **用户决定：** 暂不实施 §1388 / `WP2B-IDENTITY-RECOVERY-DESIGN-20270102.md` 中的身份丢失恢复入口方案。该方案保留为只读设计记录，不视为代码实施授权，也不纳入当前批次。
+- **保留约束：** WP2B B1 的 fail-closed 身份保护保持不变；不自动生成替代 ID、不绕过身份异常、不删除或迁移旧业务数据、不改 Outbox recipient、不改配对秘密。原有 launcher alias 隐藏行为本轮不调整。
+- **当前工作切换：** WP2B B1+B2a 已按 §1387 关闭；身份恢复实现暂缓。恢复此前已约定的 U01–U39 最终处置台账只读复核，不切换到新的 WP2 修复批次。
+- **下一项唯一主任务：** 只读核对 U03、U04、U10、U11、U12 的现有审计证据、当前 Integration 实现和最终处置状态；逐项区分已证实、推断、未知及是否需要后续修复。完成证据核对后再决定是否需要新的修复批次。
+- **严格边界：** 本阶段不改 runtime/tests/workflows/CI，不提交代码、不启动 CI/AVD、不修改 Production、不做现场操作；U01–U39 审计闭合、Integration 修复验证、真实设备现场问题调查继续严格分线。真机测试仅保留自动化/模拟无法可靠验证的事项。
+- **设计记录：** `docs/repair-reviews/WP2B-IDENTITY-RECOVERY-DESIGN-20270102.md`（保留，不删除）。
+- **记录性质：** 本节只记录工作切换与授权边界；不表示 U03/U04/U10/U11/U12 已复核或闭合。
