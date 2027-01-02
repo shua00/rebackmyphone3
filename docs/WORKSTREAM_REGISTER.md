@@ -2425,3 +2425,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - 明确保留 8 秒进程内 URL-only 去重及 `AUTO_ARM_ON_PUSH=true`；管理端支持而 Android 不支持的 RTSP 等协议仍不扩展。HTTP accepted 仍只表示入口处理，不代表展示成功。
 - 成本：runtime 测试接缝约 20 行；新增 Robolectric 测试约 230 行；无新依赖。无新增 timer/polling/worker/wake lock/socket/常驻资源。此批不修改 workflow；复用此前已授权的测试分支 CI allowlist。Integration 与 Production 未修改。
 - **状态：**P1-B 测试接缝与行为表征已提交，等待完整 CI；不代表跨通道行为修复，也不代表真实渲染闭环。P1-B/P1 整体尚未闭合。
+
+
+## 1411. WP4-B P1-B 自动化测试与完整 CI 验收通过（2027-01-02）
+
+- 测试分支：`test/wp4b-cross-channel-replay-20270102`；测试提交 `b4303f2e8492b40c6406e3065524100e71489be8`；Build #5087 / run `53282621203`，**24/24 jobs 全部成功**。
+- Android 单测报告 artifact `18460156482`：119 suites、811 tests、0 failed、0 errors、0 skipped；新增 `CompanionModuleReplayTest` 7/7 全部通过。Debug 与 Slim Release APK 均构建成功，artifact `18459109050`。
+- E4 Dual-AVD direct UDP topology smoke、E4 Debug process/SQLite isolation、Python 全量、Windows/Linux 恢复与进程验证 jobs 均成功。
+- 较早 seam-only Build #5086（run `53282557237`）有 1 项既有 `TrackingServiceAuthenticatedAckUdpIntegrationTest.longFragmentMessageArrivesThroughRealUdpIngressAndCommitsInboxBeforeFinalAck` 在第 213 行失败；最终含 P1-B 新测试的 #5087 全量 Android 单测 811 项零失败。未修改该独立用例或相关 runtime。
+- **结论：**P1-B 测试接缝及 7 项行为表征已通过完整 CI。验证范围不包括 UDP socket 收包/认证、Activity 可见性、真实媒体渲染、持久化命令级幂等或 exactly-once。8 秒 URL-only 去重及 AUTO_ARM_ON_PUSH 行为保持原样。
+- 成本：新增局部 runtime seam 约 20 行、Robolectric 测试约 230 行；无依赖增加，无 polling/timer/worker/wake lock/socket/常驻资源。无额外 workflow 修改；此前授权的 test-branch allowlist 保持不变。Integration 与 Production 未修改。
+- **状态：P1-B 测试接缝与自动化验证闭合；P1-B 行为修复/真实渲染可观测性仍未闭合，WP4-B/P1 整体未闭合。**
