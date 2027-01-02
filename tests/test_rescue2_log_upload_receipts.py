@@ -111,7 +111,7 @@ class Rescue2LogUploadReceiptTests(unittest.TestCase):
         request_id = str(uuid.uuid4())
         query = "token=wp3-test-secret&device_id=android-a&request_id={}".format(request_id)
         url = "http://127.0.0.1:{}/api/upload_log?{}".format(self.server.server_port, query)
-        request = Request(url, data=b"\\x1f\\x8bnot-a-gzip-stream")
+        request = Request(url, data=b"\x1f\x8bnot-a-gzip-stream")
         with self.assertRaises(HTTPError) as error:
             urlopen(request, timeout=3)
         self.assertEqual(400, error.exception.code)
