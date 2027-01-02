@@ -6,7 +6,7 @@
 
 ## 1. 本轮边界
 
-本计划仅定义自动化测试，不修改 runtime、测试代码、workflow 或 Production，也不执行 CI/AVD/真机测试。目标是先验证现有 command lifecycle 的持久化与恢复，不先改变协议。
+本工作仅新增自动化测试，不修改 runtime、workflow 或 Production。目标是先验证现有 command lifecycle 的持久化与恢复，不先改变协议。
 
 现有测试目录没有 server2 command queue/feedback 专项测试；Android 有 `ReportResponseContractTest`，但没有通用 command-feedback lifecycle 专项测试。
 
@@ -48,7 +48,7 @@
 
 ## 5. P0-C：服务端提交后 HTTP 响应丢失
 
-使用 loopback TCP 和可控客户端断开：
+使用可控 socket 替身驱动真实 `handle_client()` 请求处理路径，在服务端发送响应时注入连接断开；该首项不启动真实 TCP listener：
 
 1. 提交含 feedback 与 executed IDs 的 report。
 2. 等待 report DB、feedback DB 与队列处理完成。
@@ -88,4 +88,8 @@
 
 初步估算：Python 250–400 行，Robolectric 180–300 行；在确认 seam 后再收窄。runtime 代码成本目标为 0。收益是覆盖双确认路径、事务/队列失败、response lost 与 crash windows。产品能耗增量为零：不新增 Android polling、timer、常驻线程、wake lock 或 socket。
 
-**当前状态：Python P0-A/B 首批测试代码已新增（8 项）；尚待 CI 执行。P0-C HTTP 响应丢失与 P0-D Android 崩溃恢复测试未实施；runtime 未修改。Production runtime 继续冻结。**
+**当前状态：Python P0-A/B 8 项已通过 CI（817 项总测，4 skipped）；P0-C 首项 HTTP 响应丢失/同一 report 重试测试已新增，待 CI 验证；P0-D Android 崩溃恢复测试未实施。runtime 未修改，Production runtime 继续冻结。**
+
+## P0-C 首项实施记录
+
+新增 `test_report_commit_and_feedback_survive_lost_http_response_and_retry`。该测试通过可控 socket 替身执行真实 `handle_client()`，在服务端发送成功响应时注入连接断开，然后以相同 `_queue_id` 和 feedback 重试。断言首次处理后反馈已持久化且普通命令已退出队列；重试返回 HTTP 200；reports 中同一 queue_id 仅一行；feedback 记录仍只有一行。它验证服务端提交后响应丢失的幂等收敛，不代表 exactly-once，也不覆盖真实 TCP 栈故障。

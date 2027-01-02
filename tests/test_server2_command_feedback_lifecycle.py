@@ -185,6 +185,50 @@ class Server2CommandFeedbackLifecycleTest(unittest.TestCase):
         self.assertIn(command["id"], self._pending_ids())
         self.assertEqual(durable, [(command["id"],)])
 
+    def _report_request(self, command_id):
+        import json
+        body = {"token": self.server.AUTH_TOKEN, "device_id": self.dev_id,
+                "timestamp": 1735800000000, "_queue_id": "wp4b-response-loss-report",
+                "network": {}, "battery": {}, "location": {}, "nearby_wifi": [],
+                "command_feedback": [{"command_id": command_id, "status": "accepted"}]}
+        encoded = json.dumps(body).encode("utf-8")
+        return (b"POST /api/report HTTP/1.1\r\n"
+                b"Host: 127.0.0.1\r\nContent-Type: application/json\r\n"
+                + f"Content-Length: {len(encoded)}\r\nConnection: close\r\n\r\n".encode() + encoded)
+
+    def test_report_commit_and_feedback_survive_lost_http_response_and_retry(self):
+        command = self._enqueue()
+        request = self._report_request(command["id"])
+        class FakeClient:
+            def __init__(self, drop_response):
+                self.request, self.drop_response, self.responses = request, drop_response, []
+            def settimeout(self, _seconds): pass
+            def recv(self, _size):
+                payload, self.request = self.request, b""
+                return payload
+            def sendall(self, payload):
+                if self.drop_response:
+                    self.drop_response = False
+                    raise ConnectionResetError("injected lost HTTP response")
+                self.responses.append(payload)
+        with _working_directory(self.runtime_dir):
+            self.server.handle_client(FakeClient(True), ("127.0.0.1", 40001))
+        self.assertEqual(self._feedback_rows(command["id"]), [("accepted", "force_report")])
+        self.assertNotIn(command["id"], self._pending_ids())
+        with _working_directory(self.runtime_dir):
+            retry = FakeClient(False)
+            self.server.handle_client(retry, ("127.0.0.1", 40002))
+            conn = self.server.sqlite3.connect("track_history.db")
+            try:
+                count = conn.execute("SELECT COUNT(*) FROM reports WHERE device_id=? AND queue_id=?",
+                                     (self.dev_id, "wp4b-response-loss-report")).fetchone()[0]
+            finally:
+                conn.close()
+        self.assertEqual(count, 1)
+        self.assertEqual(len(self._feedback_rows(command["id"])), 1)
+        self.assertNotIn(command["id"], self._pending_ids())
+        self.assertEqual(len(retry.responses), 1)
+        self.assertIn(b"HTTP/1.1 200 OK", retry.responses[0])
 
 if __name__ == "__main__":
     unittest.main()
