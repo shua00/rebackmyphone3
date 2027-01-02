@@ -198,3 +198,13 @@ Both tests exercise all five P1-A actions in both delivery orders. HTTP goes thr
 - Automated tests have **not yet been executed**. The existing `build.yml` push branch allowlist does not include this new test branch; no workflow file was changed. The connected GitHub actions interface available in this session exposes run/job reads and reruns, but no workflow-dispatch action. A local clone/build was also unavailable because the execution environment could not resolve github.com.
 - Therefore there is no build/test pass claim yet. Next validation must run the existing workflow through an authorized route without modifying workflow definitions, or obtain explicit approval for the minimal branch allowlist addition.
 - Current status: P1-A seam + tests implemented on the isolated test branch; validation pending. P1-A is **not closed**; P1-B/C/D not implemented. No fix to cross-channel duplication is included.
+
+
+### 9.4 Full CI validation (Build #5085, 2027-01-02)
+
+- To validate this isolated test branch, explicit approval was obtained to add exactly one push-branch allowlist entry to this branch's existing `.github/workflows/build.yml`; no other workflow or workflow logic was changed. Workflow-only commit: `552e856eedbd696826f3e4bc3356057a0dec0d67`.
+- Build #5085 / run `53278607355` completed with all 24 jobs successful, including Android E4 dual-AVD direct UDP topology smoke, Android E4 Debug process/SQLite isolation, Python full validation, Windows/Linux recovery/process tests, and Android build.
+- Android report artifact `18457797786` was downloaded and parsed: 804 tests, 0 failures, 0 errors, 0 skipped. The new `TrackingServiceCrossChannelReplayTest` suite contains exactly 2 tests, both passed: UDP→HTTP and HTTP→UDP; each covers all five P1-A actions.
+- Debug APK and slim Release APK build steps both succeeded; APK artifact `18457797788` uploaded. E4 dual-AVD diagnostics artifact `18457298448` also uploaded.
+- **Conclusion:** P1-A seam and both directional characterization tests pass the full existing CI on the isolated test branch. The tests demonstrate current separate UDP/HTTP dedup namespaces and dual invocation; they do not implement a fix, prove socket receive/authentication, prove business-side effect completion, or establish exactly-once. P1-A behavior remediation remains open; P1-B/C/D remain unstarted.
+- Cost/boundary: only one branch allowlist line added to the test branch workflow; no other workflow logic changed. No new dependency, polling, timer, worker, wake lock, socket, or persistent background cost. Integration and Production remain untouched.
