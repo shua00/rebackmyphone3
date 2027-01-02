@@ -660,6 +660,12 @@ def _load_log_upload_receipt(request_id):
                 "SELECT request_id,device_id,filename,size,sha256,received_at FROM log_upload_receipts WHERE request_id=?",
                 (request_id,)).fetchone()
             if not row: return None
+            filepath = os.path.join(LOG_DIR, row[2])
+            try:
+                if not os.path.isfile(filepath) or os.path.getsize(filepath) != row[3]:
+                    return None
+            except OSError:
+                return None
             return {"request_id": row[0], "device_id": row[1], "filename": row[2],
                     "size": row[3], "sha256": row[4], "received_at": row[5]}
         finally:
@@ -724,8 +730,13 @@ class LogReceiver(BaseHTTPRequestHandler):
         query = parse_qs(urlparse(self.path).query)
         if query.get("token", [""])[0] != RESCUE_SECRET:
             self.send_response(403); self.end_headers(); return
-        try: data = gzip.decompress(body)
-        except Exception: data = body
+        if body.startswith(b"\\x1f\\x8b"):
+            try:
+                data = gzip.decompress(body)
+            except Exception:
+                self.send_response(400); self.end_headers(); return
+        else:
+            data = body
         device_id = query.get("device_id", ["unknown"])[0]
         request_id = query.get("request_id", [""])[0].strip()
         if request_id:
