@@ -175,7 +175,7 @@ import java.util.zip.GZIPOutputStream;
 public class TrackingService extends Service implements LocationListener {
 
     interface CrossChannelCommandExecutor {
-        boolean execute(String action, String payload, boolean clearAfter);
+        boolean execute(String action, String payload, boolean clearAfter, String source);
     }
 
     private CrossChannelCommandExecutor crossChannelCommandExecutor =
@@ -12333,13 +12333,15 @@ public class TrackingService extends Service implements LocationListener {
     }
 
     private boolean executeCrossChannelCommand(String action, String payload,
-            boolean clearAfter) {
+            boolean clearAfter, String source) {
         switch (action) {
             case "play_alarm":
                 playAlarm();
                 return true;
             case "test_low_battery":
-                FileLogger.log(this, "BATTERY", "🧪 触发模拟低电量告警");
+                if ("UDP".equals(source)) {
+                    FileLogger.log(this, "BATTERY", "🧪 UDP 触发模拟低电量告警");
+                }
                 sendReport(true, true);
                 sendLowBatterySms(15);
                 return true;
@@ -12350,14 +12352,21 @@ public class TrackingService extends Service implements LocationListener {
                 requestSingleLocationAndReport();
                 return true;
             case "scan_wifi":
-                new Thread(() -> {
-                    try {
+                if ("UDP".equals(source)) {
+                    new Thread(() -> {
                         List<JSONObject> nearby = DeviceInfoUtils.scanNearbyWifi(this);
-                        FileLogger.log(this, "WIFI", "触发扫描: " + nearby.size() + " 个热点");
-                    } catch (Exception e) {
-                        FileLogger.log(this, "WIFI", "扫描失败: " + e.getMessage());
-                    }
-                }).start();
+                        FileLogger.log(this, "WIFI", "📡 UDP 触发扫描: " + nearby.size() + " 个热点");
+                    }).start();
+                } else {
+                    new Thread(() -> {
+                        try {
+                            List<JSONObject> nearby = DeviceInfoUtils.scanNearbyWifi(this);
+                            FileLogger.log(this, "WIFI", "📡 HTTP 触发扫描: " + nearby.size() + " 个热点");
+                        } catch (Exception e) {
+                            FileLogger.log(this, "WIFI", "❌ HTTP 触发扫描失败: " + e.getMessage());
+                        }
+                    }).start();
+                }
                 return true;
             default:
                 return false;
@@ -12376,7 +12385,7 @@ public class TrackingService extends Service implements LocationListener {
             // Preserve the existing rule that audio work is posted off the UDP receive thread.
             handler.post(() -> {
                 if (!serviceDestroyed) {
-                    crossChannelCommandExecutor.execute(action, payload, clearAfter);
+                    crossChannelCommandExecutor.execute(action, payload, clearAfter, "UDP");
                 }
             });
             return true;
@@ -12392,7 +12401,7 @@ public class TrackingService extends Service implements LocationListener {
                     sendReport(true, true);
                     return true;
                 case "play_alarm":
-                    return crossChannelCommandExecutor.execute(type, payload, false);
+                    return crossChannelCommandExecutor.execute(type, payload, false, "HTTP");
                 case "custom_msg":
                     if (payload != null && !payload.isEmpty()) showFloatingMessage(payload);
                     return true;
