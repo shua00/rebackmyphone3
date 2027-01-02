@@ -2317,3 +2317,16 @@ This is a test-only Integration closeout; it does not change production runtime 
 - FileLogger 的先前单次失败在本轮全量 Android 单测中复测通过。保留为曾发生的测试并发敏感性观察，不改 FileLogger runtime/tests。
 - WP4-A 业务回执门槛、单条/批量队列保护及 command_feedback 独立确认已通过上述验证。无新增后台轮询、timer、thread、wake lock 或 socket；Production 与 workflow/CI 配置不变。
 - **状态：WP4-A 完成并验收闭合；FileLogger 只读调查完成，暂不修复。**
+
+
+## 1401. WP4-B 第一轮只读生命周期审查（2027-01-02）
+
+- 基线：Integration HEAD `64ca6ad965dede8e3af07b6d1d62957f774cae58`；WP4-A runtime commit `e6b2b6a72615eb3d5a2faac4e4e45e1bc5da304f`。
+- 第一轮只读核对 `TrackingService.java`、`server2.py`、`CompanionModule.java`、Android unit/instrumentation 测试目录及 WP4 action inventory；无 runtime/test/workflow/Production 修改，无 CI/AVD/真机执行。
+- 当前没有专门的通用 command-feedback 生命周期测试；E4 UDP/拓扑测试不能替代 WP4 feedback lifecycle 验收。
+- 关键边界：Android 同时发送 command_feedback 与 legacy executed IDs；server2 先持久化 feedback，再独立处理 executed IDs。普通 action 可由 executed ID 单独移除 pending command，chat_msg 还需 shared-ID Outbox ACK。WP4-B 必须测试双路径及事务/队列持久化失败、提交后响应丢失。
+- 状态机：received/executing/retry_wait 为非终态；accepted/uncertain/succeeded/failed 可结束普通命令重投。Android 目前未发现通用 succeeded/failed 写入点；accepted 只代表处理入口接受。executing 进程中断后转 uncertain，防重复副作用但可能不自动恢复未实际执行的命令。
+- 陪护六 action 走 pending queue + UDP fast-path；CompanionModule 返回 void，HTTP dispatch 立即 accepted；空 push payload 仍可能 accepted no-op；管理端 URL 识别协议范围大于 Android http/https 接受范围；AUTO_ARM_ON_PUSH 与 8 秒 URL 窗口均不是 command_id 级业务回执。
+- 当前测试目录无专门 action/feedback lifecycle 覆盖。建议优先 P0：feedback/queue 双路径、DB/queue commit failure、response lost after commit、process restart；P1：UDP/HTTP 顺序重放与 payload 合同；P2：陪护展示可观测性与最终态回调边界。
+- 收益：先用自动化/模拟测试暴露确证缺陷，避免盲目重写 24 action；代码成本当前为 0，后续测试成本预计中等。无新增 Android polling/timer/thread/wake lock/socket。Production runtime 继续冻结。
+- **状态：WP4-B 第一轮只读审查完成；动态测试与是否实施仍待下一阶段，未获 runtime 修改授权。**

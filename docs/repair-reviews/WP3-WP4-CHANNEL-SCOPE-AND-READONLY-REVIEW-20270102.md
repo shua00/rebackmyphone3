@@ -493,3 +493,69 @@ Android 单测唯一失败不在本次 WP3 修改文件或逻辑内；本批不�
 - E4 Three-Guest Authenticated Discovery #53260935900：第 1 次 attempt 失败于 sender ACK Listener instance publish；日志显示生产 Listener READY 后，测试夹具触发 retire，Service 自愈随即重新启动 Listener，夹具安装 ACK Listener 时发生竞争。未改动 Listener/Production 代码。仅重跑失败 job，第 2 次 attempt success；最终 artifact 中五项协议断言全部 passed：初始 peer 状态为空、两个接收端 Inbox 提交、Sender ACK ingress 连续性、两个独立 authenticated route、双 Peer 长消息 fragment ACK。该失败按一次性测试竞态记录，不计为本次 WP4-A 功能缺陷。
 - FileLogger 失败测试在本次完整单测中通过；结合之前单次失败与重跑前 Maven 429，现阶段最合理处置为保留只读调查结论，不修改 FileLogger runtime 或测试。若以后重复失败，再单独定位测试隔离/producer quiescence。
 - **最终状态：WP4-A 已实施并通过 Build + Android 单测 + E4 验收；FileLogger 调查完成、暂不改动。Production runtime 与 CI workflow 均未修改。**
+
+
+## 22. WP4-B 第一轮只读生命周期与 action 风险审查（2027-01-02）
+
+### 22.1 审查边界与证据基线
+
+- 审查基线：Integration HEAD `64ca6ad965dede8e3af07b6d1d62957f774cae58`；WP4-A 最终 runtime commit 为 `e6b2b6a72615eb3d5a2faac4e4e45e1bc5da304f`。
+- 本轮只读核对 `TrackingService.java`、`server2.py`、`CompanionModule.java`、Android 单测目录、instrumentation 测试目录及现有 WP4 action inventory。
+- 未修改 runtime、tests、workflow 或 Production；未运行 CI/AVD、未部署、未进行真机操作。
+- 当前 Android unit test 中有 `ReportResponseContractTest` 和 `TrackingServiceReportFailureIsolationTest`，但没有专门的 command-feedback 生命周期测试类；instrumentation 目录也没有覆盖通用 HTTP action/feedback 的 E2E 测试。现有 E4 测试证明 LAN/UDP 拓扑与传输，不等同于 WP4 command lifecycle 证据。
+
+### 22.2 已核实的反馈状态机
+
+| 阶段 | Android 当前行为 | server2 当前行为 | 审查结论 |
+|---|---|---|---|
+| 接收 | 记录 `received` / 进入解析分发 | 持久化非终态反馈 | 可重试，不结束队列 |
+| 执行中 | 记录 `executing` | 持久化非终态反馈 | 进程中断后需处理不确定结果 |
+| 入口接受 | dispatch 返回 true 后记录 `accepted`，并保存 executed ID | 持久化后将普通命令从 pending queue 移除 | 只证明入口接受，不证明异步业务完成 |
+| 暂不接受 | 记录 `retry_wait` | 保留 pending command | 后续 report 可再次投递 |
+| 执行中断 | 非 chat 命令的旧状态为 executing 时改记 `uncertain`，并避免自动重放 | `uncertain` 是终态，会结束普通命令重复下发 | 防止重复副作用，但可能无法自动恢复“实际未执行”的命令 |
+| 最终结果 | 当前未发现通用调用点写入 `succeeded/failed` | 服务端接受并保留终态优先级 | 服务端协议预留了最终态，客户端目前没有通用完成回调 |
+
+Android 的 `recordCommandFeedback()` 会避免迟到的早期状态覆盖 accepted/uncertain 或最终状态；server2 的 UPSERT 也保护已持久化的终态。服务端先 commit feedback，再清理 pending queue；数据库写入失败时不应把反馈当作已接受。此处仍需故障注入测试验证，不把静态代码顺序当作运行时故障证明。
+
+### 22.3 关键一致性边界：feedback 与 executed IDs 双确认路径
+
+- Android 当前同时发送 `command_feedback` 与 `last_executed_cmd_ids`。
+- server2 的 report 处理顺序是：先保存 report，再调用 `process_command_feedback()`，之后另行调用 `process_executed_commands()`。
+- 普通 action 的 legacy executed ID 路径可以独立删除 pending command；chat_msg 例外，必须等待共享 ID 的 LAN Outbox ACK 持久化。
+- 因此，WP4-B 必须测试 feedback 与 executed IDs 同时到达、只到达其一、feedback 项无效/缺失、服务端 feedback 写入失败、队列持久化失败，以及响应在服务端提交后丢失。不能只验证 feedback 表，也不能把 executed ID 当成与业务最终结果等价。
+- 当前 Android 的本地反馈回收使用服务端 `feedback_accepted` 数量门槛，并以 command_id/status/updated_at 匹配当前记录；report accepted、feedback accepted 和 pending command 分发仍是三个独立语义。
+
+### 22.4 Action 风险分层（基于当前 24 项 inventory）
+
+| 风险组 | Action | WP4-B 必须证明的行为 |
+|---|---|---|
+| 可重复的本地状态设置 | `lock_chat`、`unlock_chat`、`clear_chat`、`clear_history`、`elder_mode`、`set_cloud_log`、`set_sms_num`、`companion_on/off` | HTTP/UDP 双到达时状态一致；空值/非法值不应虚报有效变更；重复设置不产生额外副作用 |
+| 有外部副作用/不可简单重放 | `play_alarm`、`test_low_battery`、`upload_log`、`locate_once`、`scan_wifi`、`force_report`、`restart_udp`、`change_server`、`change_config` | UDP 先到/HTTP fallback 后到、反向顺序、超出短期去重窗重放时，验证重复短信/告警/上传/定位/扫描/配置拉取/Listener 重启风险 |
+| 用户可见内容/陪护 | `custom_msg`、`chat_msg`、`push_photo`、`push_video`、`push_audio`、`push_web` | custom_msg 内容去重与不同内容放行；chat_msg 保持 shared message ID/Inbox/Outbox ACK；陪护需分别区分入口接受、Activity 启动请求、实际展示/播放 |
+| 自动生成 | `force_report`、`restart_udp` | 除管理端显式下发外，覆盖离线检测器自动入队、设备恢复后的状态复位和同一离线周期不重复告警 |
+
+当前 HTTP/UDP key 并非全 action 共用；普通 action 的 HTTP key 含 command ID，UDP key 使用独立命名空间。部分 UDP handler 经过 recent-execution gate，部分仅更新标记或走独立处理；陪护直接进入 CompanionModule。不能从局部 dedup 推断 exactly-once。
+
+### 22.5 陪护专项的已证实限制
+
+- 六个陪护 action 均进入 server2 pending queue，并可走 UDP fast-path；HTTP dispatch 调用 `CompanionModule.handleUdp()` 后立即返回 true，而该方法返回 void。
+- `push_photo/video/audio/web` 的空 payload 在 HTTP dispatch 中仍会返回 true，但不会调用模块。
+- CompanionModule 当前只接受 http/https URL；管理端媒体入口还识别 rtmp/rtsp/srt/ws/hls 等协议，形成前后端能力不一致。该问题是静态契约差异，不代表本轮已复现真实播放失败。
+- `AUTO_ARM_ON_PUSH=true` 表示 push 到达时可自动启用此前关闭的陪护插件；同 URL 8 秒窗口只是局部抑制，不是 command_id 级幂等回执。
+- `startActivity()` 未抛异常只表示发出启动请求；系统可能在后台限制场景中不实际展示。因此不能将当前 accepted 提升为“媒体已展示/播放成功”。
+
+### 22.6 WP4-B 当前缺口与推荐测试顺序
+
+1. **P0 反馈/队列一致性**：服务端 feedback commit 失败、pending queue 持久化失败、executed IDs 与 feedback 双路径、服务端提交后 HTTP 响应丢失、重复 feedback、进程重启后 executing/uncertain/retry_wait 恢复。
+2. **P1 双通道重放矩阵**：24 action 按幂等/非幂等分类，覆盖 UDP→HTTP、HTTP→UDP、延迟 fallback、重复控制请求刷新 TTL；优先覆盖 play_alarm、test_low_battery、upload_log、locate_once、scan_wifi、force_report、restart_udp 与陪护 push。
+3. **P1 payload 合同**：空 payload、非法 URL、错误布尔值、未知 action、缺字段 envelope；尤其锁定 custom_msg、set_sms_num、set_cloud_log、push_* 的现状与兼容规则。
+4. **P2 陪护可观测性**：插件状态切换、Activity 启动请求与实际显示分别验证；对当前无法从应用内可靠证明的呈现结果标记 UNKNOWN，不增加虚假的 succeeded 回执。
+5. **P2 最终态边界**：只有业务层存在可靠完成/失败事件时才考虑 succeeded/failed；否则保持 accepted 的“入口接受”语义，不为每个 action 添加新线程或轮询。
+
+### 22.7 结论、成本与能源
+
+- **WP4-B 只读审查第一轮完成，尚未完成动态测试闭环。** 已定位最重要的验证缺口是反馈与 executed IDs 双路径、服务端提交后丢响应、进程中断状态恢复、普通 action 跨 UDP/HTTP 重放，以及陪护实际展示不可观测。
+- 当前没有证据要求立即重写 24 个 action，也没有证据支持全局 exactly-once 改造。建议先补自动化/模拟测试，再按确证失败逐 action 决策。
+- 预期主要成本为测试与故障注入，中等；若仅新增纯 helper/测试，运行时代码成本可为零。任何 command ID 跨通道统一、payload 拒绝或陪护协议扩展均需另行评估兼容性，不纳入本轮。
+- 能源：本轮零代码/零运行时成本；后续测试优先在 Python/Robolectric/本地 HTTP fixture/现有 E4 harness 内完成，不新增 Android polling、timer、常驻线程、wake lock 或 socket。
+- **授权边界：本轮不构成 WP4-B runtime 实施授权。Production runtime 继续冻结。**
