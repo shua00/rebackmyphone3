@@ -2362,3 +2362,13 @@ This is a test-only Integration closeout; it does not change production runtime 
 - 不修改 workflow/CI 规避该失败；后续单独调查拓扑并重跑。Android 单测与 APK job 均成功。
 - 成本/边界：新增测试约 42 行；runtime 0 行、workflow 0 行、Production 0 行；无新增 polling/timer/常驻线程/wake lock/socket。Production runtime 继续冻结。
 - 状态：Android P0-D 已通过 D2/D4/D6/D7/D8 五项；D1/D3/D5 仍待测试。WP4-B 整体未闭合。
+
+
+## 1405. WP4-B Android D1/D3/D5 覆盖复核（2027-01-02）
+
+- Integration 测试提交：`603f1ce740b85bbfd0a6f292377bd7201d0e65c2`；新增 D1、D5 两项 Robolectric 测试，等待 CI。
+- D1：`received` 跨 Service 重启后仍可进入 dispatch attempt；用无副作用 unsupported action 验证门控，结果为 retry_wait，不误标 executed。
+- D3：dispatch 前先持久化 executing、dispatch 后才写 accepted；副作用触发后/accepted 前崩溃的持久状态与 D2 相同，现有 executing→uncertain/no-replay 用例覆盖状态保护；不声称无副作用夹具证明了副作用确已发生。
+- D5：新增 accepted feedback + executed ID 均已持久化时，重启重收相同命令仍不重复分发；补足原 D4 的 accepted 已保存但 executed ID 缺失场景。
+- Android P0-D 当前直接覆盖 D1/D2/D4/D5/D6/D7/D8；D3 的恢复状态保护并入 D2，实际副作用发生无法由当前安全夹具验证。新增两项待 CI。
+- 成本/边界：新增测试约 50 行；runtime 0 行、workflow 0 行、Production 0 行；无新增 polling/timer/常驻线程/wake lock/socket。双 AVD 拓扑问题继续独立调查；WP4-B 未闭合。
