@@ -45,6 +45,24 @@ public class CompanionModule {
 
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
 
+    /** Narrow seam for deterministic policy tests; production defaults retain the real clock and launcher. */
+    interface DisplayTestHooks {
+        long currentTimeMillis();
+        void launch(Context context, String type, String url);
+    }
+
+    private static final DisplayTestHooks DEFAULT_DISPLAY_HOOKS = new DisplayTestHooks() {
+        @Override public long currentTimeMillis() { return System.currentTimeMillis(); }
+        @Override public void launch(Context context, String type, String url) {
+            launchDisplayNow(context, type, url);
+        }
+    };
+    private static DisplayTestHooks displayHooks = DEFAULT_DISPLAY_HOOKS;
+
+    static void setDisplayTestHooks(DisplayTestHooks hooks) {
+        displayHooks = hooks == null ? DEFAULT_DISPLAY_HOOKS : hooks;
+    }
+
     public static void handleUdp(Context context, String message) {
         if (message == null) return;
 
@@ -99,7 +117,7 @@ public class CompanionModule {
             }
 
             // [M4] 按 URL 去重：拦住服务端重发的同图多包，放行连推的不同照片
-            long now = System.currentTimeMillis();
+            long now = displayHooks.currentTimeMillis();
             if (contentUrl.equals(lastPushUrl) && now - lastPushTime < DUP_WINDOW_MS) {
                 FileLogger.log(context, "COMPANION",
                         "🔁 命中 " + DUP_WINDOW_MS + "ms 同URL去重窗，忽略重复包(服务端重发放大，非丢包): " + contentUrl);
@@ -115,7 +133,7 @@ public class CompanionModule {
             else if (message.startsWith("FIND_ME_PUSH_WEB:"))   type = "push_web";
 
             FileLogger.log(context, "COMPANION", "📺 [信令闭环] 智能匹配下发通道: " + type + " -> " + contentUrl);
-            launchDisplay(context, type, contentUrl);
+            displayHooks.launch(context, type, contentUrl);
             return;
         }
 
@@ -135,7 +153,7 @@ public class CompanionModule {
         return message.length() > 40 ? message.substring(0, 40) + "..." : message;
     }
 
-    private static void launchDisplay(Context context, String type, String url) {
+    private static void launchDisplayNow(Context context, String type, String url) {
         Intent intent = new Intent(context, RemoteDisplayActivity.class);
         intent.putExtra(EXTRA_TYPE, type);
         intent.putExtra(EXTRA_URL, url);
