@@ -2189,3 +2189,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **验收方向：** (1) 默认路由指向虚拟网卡、Android 目标在 `192.168.1.0/24` 时，目标专属 URL 使用对应 LAN 地址（例如现场已知的 `192.168.1.178`，测试中以模拟路由结果为准）；(2) 多目标跨子网时 URL 按目标分别生成；(3) 每个成功/失败上传均有可关联 receipt，字段满足最小化要求；(4) 目标路由不可解析时明确失败，不发错误 URL；(5) 现有 v2 上传命令与 clear-after 行为保持兼容。
 - **能源/安全约束：** 仅在用户主动发起上传命令时执行每目标 UDP route lookup；不新增后台扫描、轮询、定时器、常驻线程或 wake source。保留 token 校验、路径/身份安全边界，不记录日志内容或认证秘密。
 - **授权状态：** 当前仅完成只读核对和批次建议；未改 runtime/tests/workflows，未提交 WP3 实现，未启动 CI/AVD，未构建/安装 APK，未做现场操作。WP3 代码实施仍需用户明确批准。
+
+
+## 1391. WP3 请求级回执的 Android 契约补充（2027-01-02）
+
+- **Android 命令入口：** `TrackingService` 收到 `FIND_ME_UPLOAD_LOG` 后解析共享临时 URL 与可选 `:clear`，调用 `uploadLog(tempUrl, clearAfter)`。上传端从该 URL 提取 scheme/host/port，再由 `buildApiUrl(baseUrl, "upload_log")` 构造 `/api/upload_log`；当前 `buildApiUrl()` 不保留 base URL 的 query/path。
+- **当前 HTTP 字段：** Android 上传请求仅附带 `token` 和 `device_id` query 参数；没有 request ID。PC `LogReceiver` 因而不能把某一条 UDP 拉取命令与后续 HTTP POST 做可靠的一对一关联。
+- **范围修正：** 如果 WP3 要求“请求 ID 从命令贯穿到 HTTP 上传并进入 receipt”，实现不能只改 PC `rescue2.py`。最小闭环还需在 Android `TrackingService` 的命令解析、URL 构造/上传 query 参数路径增加 request ID 透传，并补 Android 单元测试；不需要改身份、配对、LAN P2P 传输或后台调度。
+- **建议兼容方案：** 每个目标生成独立 request ID，将其作为临时 URL 的 query 参数；Android 在构造 `/api/upload_log` 时显式保留并转发该参数；PC 按 request ID 写入结构化 receipt。需覆盖旧命令（无 request ID）仍可上传的兼容路径，旧路径 receipt 标记为 uncorrelated，而不能伪造关联。
+- **更新后的最小文件范围估计：** PC `rescue2.py` + PC 目标路由/receipt 测试；Android `TrackingService.java` + 对应命令解析/URL 透传测试；必要的 WP3 专题设计/验收文档。实际改动量以实施前精确 diff 为准。
+- **安全边界：** request ID 为随机、不含设备身份或秘密的关联标识；不得替代 token、Peer ID 或任何认证。Receipt 不存 token、日志正文或敏感 payload。
+- **状态：** 仅补充只读契约核查；不改变 §1390 的未授权状态，不实施代码、不运行 CI/AVD、不部署 APK。
