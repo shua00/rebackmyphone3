@@ -2393,3 +2393,13 @@ This is a test-only Integration closeout; it does not change production runtime 
 - 验证阻塞：当前 `build.yml` push 分支 allowlist 不包含此新分支；本轮未修改 workflow。可用 GitHub Actions 接口没有 workflow_dispatch 调用能力；本地 clone 因执行环境无法解析 github.com 失败。故尚无构建/测试结果，不能宣布 P1-A 通过。
 - 无新增 polling/timer/常驻线程/wake lock/socket；Production 和 Integration 分支均未修改；secrets 仍禁用。
 - **状态：**P1-A 最小接缝与测试已提交至隔离测试分支，等待可用的 CI 验证路径；P1-A 未闭合，P1-B/C/D 未开始。
+
+
+## 1408. WP4-B P1-A 双向重放测试通过 Build #5085（2027-01-02）
+
+- 测试分支：`test/wp4b-cross-channel-replay-20270102`；经用户明确同意，在该分支现有 `build.yml` push allowlist 中仅增加本分支一行，提交 `552e856eedbd696826f3e4bc3356057a0dec0d67`。未修改其他 workflow 或工作流逻辑。
+- Build #5085 / run `53278607355`：24/24 jobs success。包括 Android E4 双 AVD direct UDP topology smoke、Android E4 Debug process/SQLite isolation、Python、Windows/Linux 进程与恢复测试，以及 Android build。
+- Android XML 报告 artifact `18457797786` 已下载并解析：804 tests、0 failures、0 errors、0 skipped。新增 `TrackingServiceCrossChannelReplayTest` 为 2/2 通过，分别覆盖 UDP→HTTP 与 HTTP→UDP，五类 P1-A 动作均纳入计数。Debug APK 与 slim Release APK 均构建成功，APK artifact `18457797788`。
+- 结果证明当前五类动作在两种跨通道顺序下会分别进入 UDP/HTTP 执行入口，反映现有独立去重命名空间；这是行为表征测试，不是修复。未模拟 UDP socket 收包/认证，未证明真实副作用完成，不构成 exactly-once 证明。
+- 成本/边界：只在隔离测试分支增加一行 push allowlist；无其他 workflow 逻辑变化、无新依赖、无新增 polling/timer/worker/wake lock/socket。Integration 与 Production 未修改；secrets 继续禁用。
+- **状态：**P1-A 测试接缝与双向行为表征通过完整 CI；P1-A 跨通道重复执行风险仍未修复，后续需要单独设计最小行为修复并审批。P1-B/C/D 未开始，WP4-B 整体未闭合。
