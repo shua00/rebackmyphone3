@@ -2447,3 +2447,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - 单次管理操作可能造成 UDP loop exit/retry，随后 HTTP fallback 又请求显式 generation restart；是否两者都发生取决于报告与命令拉取时序，不能宣称每次必然双重重启。
 - 安全测试建议：报告入口 fake counter、listener 生命周期 fake/纯决策 helper；覆盖双通道顺序、重复 UDP、同/不同 HTTP ID。禁止真实报告网络请求、真实 socket bind/close、真实 listener worker；accepted 只证明入口接受，不证明 server 已收到后续报告或新 listener READY/收包。
 - **状态：**P1-C 只读审查与文档已记录；测试接缝和表征测试待单独批准，行为修复及真实报告/监听器结果闭环未完成。无 Integration/Production 变更。
+
+## 1413. WP4-B P1-C 自动化表征测试与完整 CI 验收（2027-01-02）
+
+- **分支/范围：** `test/wp4b-cross-channel-replay-20270102`；用户已明确批准 P1-C 最小测试接缝和自动化测试。未改 Integration、Production；未修改 workflow。
+- **force_report：** fake-backed 测试覆盖 UDP/HTTP 两种顺序、相同 HTTP command ID 重试及新 command ID。测试只观察 report-entry 调用，不发真实网络报告。
+- **restart_udp：** fake-backed 测试覆盖 UDP marker/receive-loop 退出意图、HTTP generation restart 请求及重复/跨通道情形；不 bind/close 真实 socket，不启动 listener worker。
+- **测试结果：** `TrackingServiceP1CReplayTest` 5/5；`TrackingServiceListenerLifecycleSeamTest` 23/23。完整 Android XML 816 tests、0 failures、0 errors、0 skipped。
+- **CI：** Actions #5088 / Run ID `53284450876`，24/24 jobs success；`testDebugUnitTest`、Debug APK、Slim Release APK 成功；Python 全量、Windows/Linux、E4 双 AVD direct UDP topology smoke、Android E4 process/SQLite isolation 均成功。
+- **接缝兼容校正：** 首轮发现 Python 静态契约检查要求保留 HTTP `requestRescueListenerRestart("restart_udp")` 直接调用形式。最终默认生产路径保留该直接调用，仅在显式注入 fake 时走测试替身；未放宽或删除静态检查。
+- **代码成本/能耗：** 仅窄范围测试接缝与 fake-backed tests；新增依赖 0、定时器/轮询/线程/wakelock/socket/网络副作用 0、常驻资源 0、workflow 改动 0。默认运行路径不改变。
+- **边界与状态：** P1-C 自动化表征测试 CLOSED（仅测试分支）。双通道重复风险的行为修复、实际 report server receipt、restart 后 listener READY/收包仍 OPEN；不能据此宣称 exactly-once。P1 overall 与 WP4-B overall 仍 OPEN。
