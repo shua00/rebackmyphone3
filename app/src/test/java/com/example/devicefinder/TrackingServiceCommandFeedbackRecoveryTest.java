@@ -226,4 +226,67 @@ public class TrackingServiceCommandFeedbackRecoveryTest {
             destroyService(controller);
         }
     }
+
+    @Test
+    public void receivedCommandAfterServiceRestartRemainsEligibleForDispatch() throws Exception {
+        ServiceController<TrackingService> first = null;
+        ServiceController<TrackingService> recovered = null;
+        try {
+            first = createService();
+            invoke(first.get(), "recordCommandFeedback",
+                    new Class<?>[]{String.class, String.class, String.class, String.class},
+                    "wp4b-received-restart", "unsupported_test_action", "received", "received before crash");
+            destroyService(first);
+            first = null;
+
+            recovered = createService();
+            invoke(recovered.get(), "parseResponse", new Class<?>[]{JSONObject.class},
+                    pendingResponse("wp4b-received-restart", "unsupported_test_action"));
+            String status = (String) invoke(recovered.get(), "getCommandFeedbackStatus",
+                    new Class<?>[]{String.class}, "wp4b-received-restart");
+            @SuppressWarnings("unchecked")
+            Set<String> executed = (Set<String>) invoke(recovered.get(), "loadExecutedCmdIds",
+                    new Class<?>[]{});
+            assertEquals("received is nonterminal and must reach the dispatch attempt", "retry_wait", status);
+            assertTrue("an unaccepted attempt must not be marked executed",
+                    !executed.contains("wp4b-received-restart"));
+        } finally {
+            destroyService(first);
+            destroyService(recovered);
+        }
+    }
+
+    @Test
+    public void acceptedCommandWithPersistedExecutedIdSurvivesLostResponseWithoutRedispatch() throws Exception {
+        ServiceController<TrackingService> first = null;
+        ServiceController<TrackingService> recovered = null;
+        try {
+            first = createService();
+            SharedPreferences prefs = RuntimeEnvironment.getApplication()
+                    .getSharedPreferences(PREFS, 0);
+            String commandId = "wp4b-accepted-executed-response-lost";
+            invoke(first.get(), "recordCommandFeedback",
+                    new Class<?>[]{String.class, String.class, String.class, String.class},
+                    commandId, "unsupported_test_action", "accepted", "accepted before response loss");
+            prefs.edit().putString(EXECUTED_KEY, new JSONArray().put(commandId).toString()).commit();
+            destroyService(first);
+            first = null;
+
+            recovered = createService();
+            invoke(recovered.get(), "parseResponse", new Class<?>[]{JSONObject.class},
+                    pendingResponse(commandId, "unsupported_test_action"));
+            String status = (String) invoke(recovered.get(), "getCommandFeedbackStatus",
+                    new Class<?>[]{String.class}, commandId);
+            @SuppressWarnings("unchecked")
+            Set<String> executed = (Set<String>) invoke(recovered.get(), "loadExecutedCmdIds",
+                    new Class<?>[]{});
+            assertEquals("persisted accepted receipt must remain unchanged", "accepted", status);
+            assertTrue("persisted legacy executed ID must suppress redispatch",
+                    executed.contains(commandId));
+        } finally {
+            destroyService(first);
+            destroyService(recovered);
+        }
+    }
+
 }
