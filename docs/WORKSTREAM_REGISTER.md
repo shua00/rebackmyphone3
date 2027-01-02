@@ -2261,3 +2261,17 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **当前进度：** WP4-0 已完成 24/24 action 对照、管理台可见/API-only 分类、队列/TTL/自动离线入队核查、陪护协议和 AUTO_ARM 行为核查、UDP 去重实现校正。仍需补完 report/report_batch 响应字段和 report 队列清理协议的逐字段测试映射，以及对 24 action 进行最终 payload/side-effect/feedback 表收敛。
 - **下一项唯一主任务：** WP4-0 最后收口：逐字段核对 report/report_batch JSON 响应、pending_commands 下发和 feedback_accepted / executed_ids 的优先关系，形成 WP4-A 最小文件与测试清单；然后交付 WP4 总收益/代码成本/能耗评估，等待 runtime 实施授权。
 - **授权/能源：** 本轮只读审计和文档更新；未修改 runtime/tests/workflow，未运行 CI/AVD、APK、部署或真机测试。Production runtime 继续冻结；不新增周期轮询、后台扫描、常驻线程或 wake source。
+
+
+## 1396. WP4-0 收口：report/report_batch 响应与反馈/队列 ACK 契约（2027-01-02）
+
+- **专题记录：** `docs/repair-reviews/WP3-WP4-CHANNEL-SCOPE-AND-READONLY-REVIEW-20270102.md` §16–§17。
+- **server2 当前契约：** 单条 report 返回 status、feedback_accepted、config、pending_commands、next_poll_seconds；batch 另返回 accepted 与 accepted_is_prefix=true，并累计 accepted prefix 中 feedback_accepted。服务端先保存 report，再持久化 feedback，最后返回 pending queue。
+- **Android 已有分层：** command_feedback 与 last_executed_cmd_ids 并存。server 先 process_command_feedback 再 process_executed_commands；普通旧版 executed ID 可单独删除 pending command，chat_msg 另要求共享 Outbox ACK。WP4 必须同时覆盖两套兼容确认路径。
+- **P0/P1 候选风险：** 主 sendReport() 在 HTTP 200 后立即 success=true，JSON 解析失败也仍清理本次 executed IDs、更新时间并视为 report 成功；postReportDirectly() 同样在 body 空/HTML/坏 JSON 时返回 true，调用方可能删除离线 report queue 行。batch 路径则要求有效 JSON 且 accepted_is_prefix=true 才会删除前缀记录。三条路径契约不一致，存在 HTTP 200 假成功和 report 数据丢失风险。
+- **feedback 回收：** command_feedback 未收到足够 feedback_accepted 时会保留；server feedback_accepted 是有效反馈数量，不是 command ID 列表。batch 数量只累计 accepted prefix，当前依赖服务端严格按 prefix 顺序处理。不要把 report accepted、feedback accepted 和 pending command dispatch 合并为一个 HTTP 200 状态。
+- **WP4-A 最小实现候选：** 优先只修改 TrackingService.java 统一主 report 与 postReportDirectly 的有效 JSON/字段校验；HTTP 200 无效 body 不清 report、不回收 executed IDs；feedback 仍单独按 feedback_accepted 回收。新增 Android Robolectric 覆盖 200 JSON、空体/HTML/坏 JSON、反馈数量不足、batch prefix 与单条补发。server2.py 先用 Python 契约测试锁定事务/字段合同，除非测试发现 server 侧缺陷再修改。
+- **成本/能源：** WP4-A 代码成本小至中（单文件 + 测试为主），收益高（防止 report/执行回执因代理错误页或坏响应丢失）；不新增网络请求、轮询、线程或 wake source，能源成本近零。
+- **WP4-0 状态：** 24 action 来源/dispatch、UI/API-only 分类、离线自动入队、队列 TTL/去重、陪护协议与结果语义、report/report_batch 字段和清理顺序已完成静态核查。WP4-0 可视为审计清点完成；不代表 action 业务端到端测试完成。
+- **下一步建议：** WP4-A 作为首个 runtime 批次；实施前仍需用户明确批准。随后 WP4-B 以 24 action 语义矩阵和自动化/模拟测试为主，WP4-C 仅处理确证的跨通道非幂等风险。
+- **授权/能源边界：** 本轮只读源码/测试检查与 Markdown 文档更新；没有 runtime/tests/workflow 变更，没有 CI/AVD、APK、部署或现场测试。Production runtime 继续冻结；不新增周期轮询、后台扫描、常驻线程或 wake source。
