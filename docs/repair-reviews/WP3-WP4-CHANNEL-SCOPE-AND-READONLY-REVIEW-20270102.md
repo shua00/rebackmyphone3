@@ -588,3 +588,14 @@ Android 的 `recordCommandFeedback()` 会避免迟到的早期状态覆盖 accep
 - Python 818 passed、4 skipped；Android E4 Debug process/SQLite isolation、双 AVD direct UDP topology smoke，以及 Windows/Linux 既有验证 jobs 均 success。
 - 四项覆盖 executing 重启转 uncertain、accepted 重启后不重复 dispatch 并补齐 executed ID、retry_wait 可重试、旧 receipt 不得清除较新 feedback。它们验证当前恢复状态机行为，不证明副作用 exactly-once，也不代表 P0-D 八个窗口全部闭合。
 - **边界：** 本次仅测试与文档；未改 `TrackingService.java` / 其他 runtime、workflow、Production；无新增 polling/timer/常驻线程/wake lock/socket。WP4-B P0-D 首批测试已通过，剩余窗口与 P1 双通道/陪护语义验证仍未闭合。
+
+
+## 26. WP4-B Android D7 通过；Build #5083 双 AVD 拓扑预检阻塞（2027-01-02）
+
+- 测试提交 `52d2d9aabd4b1898e1a4cc9ef129fbae4b507fe3` / Build #5083 / run `53273550717`。
+- Android 新增 D7：反馈跨服务重启持久化；未获 `feedback_accepted` 时保留；明确确认后仅回收发送快照。完整 `testDebugUnitTest` 报告 117 suites、800 tests、0 skipped、0 failures、0 errors；`TrackingServiceCommandFeedbackRecoveryTest` 5/5。Debug 与 slim Release APK success。
+- Python 818 passed、4 skipped；Android E4 process/SQLite isolation、其余 Windows/Linux jobs success。
+- 全 workflow 24 jobs 中 23 success、1 failure。唯一失败为双 AVD direct UDP topology smoke：两个独立 API30 emulator 的 `wlan0` 都为 `10.0.2.16`，脚本在拓扑预检阶段退出，尚未执行应用层 UDP echo。Netsim 已注册两个 WIFI 设备并观察到无线帧交换；现有日志更指向地址分配/拓扑问题，不能认定应用 UDP 回归，也不能宣称此项通过。诊断 artifact `e4-dual-avd-network-diagnostics` 已留存。
+- 不修改 workflow/CI 配置来规避失败；待独立诊断 AVD 网络地址/路由初始化后重跑。此失败不影响 Android 单元测试与 APK 构建结果。
+- 成本/边界：仅增加一项 Robolectric 测试及文档；runtime 0 行、workflow 0 行、Production 0 行；无新增 polling/timer/thread/wake lock/socket。Production runtime 继续冻结。
+- 状态：P0-D 当前已覆盖 D2/D4/D6/D7/D8；D1/D3/D5 仍需有针对性的测试设计。WP4-B 整体尚未闭合。
