@@ -599,3 +599,13 @@ Android 的 `recordCommandFeedback()` 会避免迟到的早期状态覆盖 accep
 - 不修改 workflow/CI 配置来规避失败；待独立诊断 AVD 网络地址/路由初始化后重跑。此失败不影响 Android 单元测试与 APK 构建结果。
 - 成本/边界：仅增加一项 Robolectric 测试及文档；runtime 0 行、workflow 0 行、Production 0 行；无新增 polling/timer/thread/wake lock/socket。Production runtime 继续冻结。
 - 状态：P0-D 当前已覆盖 D2/D4/D6/D7/D8；D1/D3/D5 仍需有针对性的测试设计。WP4-B 整体尚未闭合。
+
+
+## 27. WP4-B Android D1/D3/D5 覆盖复核与新增测试（2027-01-02）
+
+- Integration 测试提交：`603f1ce740b85bbfd0a6f292377bd7201d0e65c2`；新增 D1、D5 两项 Robolectric 测试，均为 test-only，尚待 CI。
+- D1：持久化 `received` 后重建 Service，再次处理相同 pending command；以无副作用的 unsupported action 作为探针，确认进入 dispatch attempt 并回到 `retry_wait`，而不是被误判为 executed。
+- D3：代码顺序为先持久化 `executing`、再 dispatch、后写 `accepted`。副作用发生后但 accepted 前崩溃，重启时与 D2 具有相同可观察持久状态；已有 executing→uncertain/no-replay 测试覆盖恢复保护。当前夹具不触发真实副作用，因此不宣称已证明副作用实际发生；不为测试启动 alarm/companion 等真实动作。
+- D5：新增 accepted feedback 与 executed ID 同时已持久化时的重启/重收测试；补足旧 D4（accepted 存在但 executed ID 尚缺失，重启后补齐）的另一组合。
+- 当前 D1/D2/D4/D5/D6/D7/D8 有直接自动化用例；D3 的状态保护由 D2 共同覆盖，但副作用已发生这一事实不可由无副作用测试证明。新增两项待 CI。
+- 成本/边界：只增加 Android 测试约 50 行与文档；runtime 0 行、workflow 0 行、Production 0 行；无新增 polling/timer/常驻线程/wake lock/socket。双 AVD 拓扑失败继续独立跟踪，不在本批修改 workflow。
