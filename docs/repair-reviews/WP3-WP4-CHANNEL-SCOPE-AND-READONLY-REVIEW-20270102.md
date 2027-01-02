@@ -640,3 +640,12 @@ Android 的 `recordCommandFeedback()` 会避免迟到的早期状态覆盖 accep
 - This does not unify keys or fix the duplicate-execution risk. It makes that current behavior directly testable.
 - Validation is pending: the existing build workflow's push allowlist excludes the new test branch, no workflow file was changed, and this session could not invoke workflow_dispatch or clone the repo locally. Do not claim tests/build passed.
 - P1-A test seam implementation is isolated on the test branch; Integration and Production remain unchanged. P1-A is not closed until the new tests and full required validation pass.
+
+
+## 31. WP4-B P1-A cross-channel replay characterization passes Build #5085 (2027-01-02)
+
+- Isolated branch: `test/wp4b-cross-channel-replay-20270102`; CI allowlist commit `552e856eedbd696826f3e4bc3356057a0dec0d67` added only this branch to the existing build workflow push allowlist, with explicit approval. No other workflow logic changed.
+- Build #5085 / run `53278607355`: all 24 jobs success, including Android dual-AVD UDP topology smoke, Android E4 process/SQLite isolation, Python, Windows/Linux process/recovery suites, and Android build.
+- Android XML artifact `18457797786` independently parsed: 804 tests, 0 failures, 0 errors, 0 skipped. `TrackingServiceCrossChannelReplayTest`: 2/2 passed, covering UDP→HTTP and HTTP→UDP across the five P1-A actions. Debug and slim Release APK builds passed; APK artifact `18457797788` uploaded.
+- The two tests characterize current duplicate invocation due to separate UDP/HTTP dedup namespaces. They do not fix duplication, exercise UDP socket authentication/receive, prove actual side-effect completion, or establish exactly-once.
+- Boundary/cost: isolated test branch only; Integration and Production unchanged. One push allowlist line was added to this test branch's existing workflow; no workflow logic changes, no new dependency, no polling/timer/worker/wake lock/socket. P1-A test characterization passes; remediation and P1-B/C/D remain open.
