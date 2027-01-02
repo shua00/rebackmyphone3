@@ -325,3 +325,20 @@ HTTP cases run through the real `TrackingService.parseResponse()` pending-comman
 - One earlier CI attempt failed a Python static source contract because the first test seam changed the visible HTTP restart call form. The seam was adjusted so the default path still directly invokes the original `requestRescueListenerRestart("restart_udp")`; the subsequent full run passed all 24 jobs. The static contract was preserved, not weakened.
 - **Cost:** narrow package-private test seams and fake-backed tests only; no new dependency, timer, polling, thread, wakelock, socket, network side effect, or background resource. Workflow unchanged. No Integration/Production source changes.
 - **Coverage boundary:** these are deterministic entry/lifecycle characterization tests, not proof of exactly-once behavior, server receipt of a follow-up report, actual socket restart, listener READY, or packet ingress. P1-C test automation is closed; behavior fix and field-level outcome verification remain open.
+
+
+### 12.6 P1-C minimal seam and characterization tests — full CI passed
+
+- Authorized implementation was performed only on `test/wp4b-cross-channel-replay-20270102`; no Integration or Production changes.
+- `TrackingServiceCrossChannelReplayTest`: 2/2 passed, covering UDP→HTTP and HTTP→UDP side-effect action replay characterization for the existing separate dedup namespaces.
+- `TrackingServiceP1CReplayTest`: 5/5 passed:
+  - force_report UDP/HTTP order remains separate;
+  - same HTTP command ID retry is suppressed while a new ID remains distinct;
+  - UDP restart requests receive-loop exit without invoking the explicit restart executor;
+  - UDP and HTTP restart paths remain distinct in either order;
+  - HTTP restart same-ID retry remains suppressed.
+- Build #5088 / workflow run `53284450876`: **24/24 jobs succeeded**. Android unit-test artifact `18459744265` contains 120 suites, 816 tests, 0 failures, 0 errors, 0 skipped. Debug and slim Release APK build/upload succeeded (artifact `18460039461`). Python, Windows/Linux process validation, E4 dual-AVD UDP topology smoke, and Android process/SQLite isolation jobs succeeded.
+- An initial CI attempt exposed a Python static source-contract check requiring the existing explicit HTTP restart call form. The seam was adjusted so the default path preserves the direct lifecycle call while tests may inject a fake; the check passed in the final run. No static test was weakened or removed.
+- Test boundary: UDP helper characterization does not exercise actual socket receive/authentication; fake lifecycle/report boundaries do not make real reports or bind/close sockets. HTTP accepted means dispatch entry acceptance only; it does not prove server receipt of a subsequent report or replacement listener READY/packet ingress. No exactly-once claim.
+- Runtime change is limited to package-local test seams and dispatch extraction; original dedup namespaces, 60-second window, receive-loop retry/backoff, listener generation/lock policy, report behavior, and transport behavior remain unchanged. No dependency, polling, timer, worker, wake lock, socket, or resident resource added. No workflow modification in this P1-C implementation batch.
+- **Status:** P1-C minimal seam and characterization tests are complete and full-CI validated. P1-C behavior remediation and real report/listener outcome verification remain open; WP4-B/P1 overall remains open.
