@@ -2244,3 +2244,20 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **当前进度：** WP4-0 已完成 24 action 白名单/dispatch 对照、陪护六 action 路径确认、主要反馈语义和双通道去重风险首轮分类；尚需完成 UI/API 产生入口、各 UDP handler 详细副作用、异步结果可观测性及测试映射。
 - **下一项唯一主任务：** 完成剩余 WP4-0：逐项核对管理 UI/API action 入口与 payload 校验、UDP handler 实际行为、现有队列/feedback 测试；随后形成最小 WP4-A/B 文件范围与收益/代码成本估算。
 - **授权/能源：** 仅只读源码、测试树审查及 Markdown 更新；未修改 runtime/tests/workflow，未运行 CI/AVD、APK、部署或真机测试。Production runtime 继续冻结。
+
+
+## 1395. WP4-0 第二轮：产生入口、payload、陪护协议契约与去重规则校正（2027-01-02）
+
+- **专题记录：** `docs/repair-reviews/WP3-WP4-CHANNEL-SCOPE-AND-READONLY-REVIEW-20270102.md` §13–§15。
+- **action 产生入口：** 当前 server2.py 的 enqueue_command() 调用仅三类：通用 POST /api/control；chat_msg 专用 fallback；离线检测自动为设备入队 force_report + restart_udp。自动离线兜底必须进入 WP4 测试，不可只测控制台点击。
+- **当前管理台可见 action：** force_report、play_alarm、custom_msg、chat_msg、lock/unlock_chat、clear_history/clear_chat、set_cloud_log、set_sms_num、upload_log、locate_once、scan_wifi、restart_udp、test_low_battery、companion_on/off、push_photo/video/audio/web。change_server/change_config/elder_mode 仍在 server2 白名单和 Android dispatch 中，但当前页面未发现可见按钮；仍属于 API action。
+- **队列行为：** 同设备相同 action+payload 入队会保留 command ID 并刷新 ts，不产生新 ID；但每次 /api/control 仍会再次尝试 UDP。普通 TTL 86400 秒；陪护六 action TTL 7200 秒。cmd_ttl_for 的 docstring 仍写 600 秒，与运行常量不符，属于陈旧注释。
+- **payload/接受边界：** /api/control 没有统一 action payload schema；Android 对空 custom_msg、chat_msg、set_sms_num、push_* 可能 no-op 仍返回 true；upload_log/locate_once/scan_wifi/force_report/test_low_battery 等异步入口也会立即 accepted。WP4 必须把 accepted 定义为入口接受，不能等同业务最终成功。
+- **陪护协议不一致：** 管理台识别 rtmp/rtsp/srt/ws/hls 等协议为远程 URL，但 CompanionModule.isValidUrl() 仅接受 http/https；某些 UI 可接受输入会在手机端被拒绝，而通用反馈仍可能 accepted。需要产品意图确认后再修正，不擅自扩协议或改变显示行为。
+- **陪护开关行为：** CompanionModule.AUTO_ARM_ON_PUSH=true，push 到达时即使此前 companion_off 也会自动启用；handleUdp() void，launchDisplay() 无实际渲染/播放回执。8 秒同 URL 去重是短窗口，不是 command_id 级持久化结果。
+- **去重校正：** buildDedupKey() 的 HTTP/UDP key 规则不代表每个 UDP handler 都统一调用 isRecentlyExecuted()。部分 UDP action 只写 recentExecutions，未统一门禁；LanUdpCommandDeduplicator 入口级额外覆盖明确只有 alarm / test_low_battery。普通 HTTP cmdId key 多数不能命中不同命名空间的 UDP key。详见专题 §14，覆盖之前的概括性描述。
+- **测试现状：** 已读 TrackingServiceReportFailureIsolationTest：仅验证 report 失败不启动 LAN Primary Listener；test_u09_bounded_log_upload.py 只验证 gzip 日志解码边界；test_server2_active_peer_discovery_ui.py 是发现 UI/选择器合同；均不验证 24 action 的 command feedback 生命周期、陪护最终结果或跨 UDP/HTTP exactly-once。当前测试树未发现专门覆盖这些内容的端到端用例。
+- **建议最小拆分：** WP4-A 通用 HTTP JSON/ACK 契约（小至中）；WP4-B 24 action payload/同步异步语义与自动化测试（中，测试为主）；WP4-C 仅针对确认有副作用的跨通道重复风险按 action 最小补强（成本待定）。不新增轮询/常驻线程。
+- **当前进度：** WP4-0 已完成 24/24 action 对照、管理台可见/API-only 分类、队列/TTL/自动离线入队核查、陪护协议和 AUTO_ARM 行为核查、UDP 去重实现校正。仍需补完 report/report_batch 响应字段和 report 队列清理协议的逐字段测试映射，以及对 24 action 进行最终 payload/side-effect/feedback 表收敛。
+- **下一项唯一主任务：** WP4-0 最后收口：逐字段核对 report/report_batch JSON 响应、pending_commands 下发和 feedback_accepted / executed_ids 的优先关系，形成 WP4-A 最小文件与测试清单；然后交付 WP4 总收益/代码成本/能耗评估，等待 runtime 实施授权。
+- **授权/能源：** 本轮只读审计和文档更新；未修改 runtime/tests/workflow，未运行 CI/AVD、APK、部署或真机测试。Production runtime 继续冻结；不新增周期轮询、后台扫描、常驻线程或 wake source。
