@@ -620,3 +620,13 @@ Android 的 `recordCommandFeedback()` 会避免迟到的早期状态覆盖 accep
 - Build #5084 最终所有 workflow jobs 均 success；Python、Windows/Linux 相关验证均 success；Android E4 Debug process/SQLite isolation success；双 AVD direct UDP topology smoke 本轮 success，前次相同 wlan0 地址导致的拓扑预检失败未复现。
 - **边界与成本：**本批仍为测试与文档；runtime 0 行、workflow 0 行、Production 0 行；没有新增 polling/timer/常驻线程/wake lock/socket。没有修改 CI 配置来规避失败。
 - **状态：**D1/D5 测试通过 CI；本次 Build #5084 验证批次全绿。WP4-B 整体仍未闭合：D3 的实际副作用发生事实、24 类 action 跨通道语义/重放矩阵、P1 双通道与陪护语义仍需独立处理；不能据此宣称 exactly-once。
+
+
+## 29. WP4-B P1 UDP/HTTP 跨通道重放测试矩阵（2027-01-02）
+
+- 新增专项测试设计：`docs/repair-reviews/WP4-B-P1-CROSS-CHANNEL-REPLAY-TEST-MATRIX-20270102.md`，commit `2ed781d4c2a6a32f738c2ff3ac84bbc38b216424`。
+- P1-A 优先覆盖 `play_alarm`、`test_low_battery`、`upload_log`、`locate_once`、`scan_wifi` 的 UDP→HTTP / HTTP→UDP 重放，分别计数副作用入口或异步任务提交，不触发真实短信、GPS 等副作用。
+- P1-B 覆盖陪护开关与 push_photo/video/audio/web：8 秒 URL 窗口内/外、同 URL 新 command ID、空/非法 payload、Activity 启动失败；自动化不得启动真实媒体，也不得把入口 accepted 描述为实际显示/播放成功。
+- P1-C 检查 force_report / restart_udp 既有 lifecycle gate；P1-D 检查状态设置类与 payload 兼容行为。测试应区分 server2 入队去重、Android 执行去重、同命令重试和新命令。
+- 实施次序：先只读确认现有测试 seam，再将 P1-A 做成一个 test-only 批次；完成完整 CI 后再推进 P1-B。P1-C/D 后续按证据与成本安排。
+- 边界：此为测试矩阵，不是运行时修改授权。runtime 0 行、workflow/CI 0 行、Production 0 行；不增加 polling/timer/thread/wake lock/socket；secrets 继续禁用。当前没有声称 P1 测试已实现或 WP4-B 已闭合。
