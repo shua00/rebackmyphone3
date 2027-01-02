@@ -41,7 +41,7 @@ class P1DPayloadCompatibilityContractTest(unittest.TestCase):
             'elif "POST /api/control" in header_text:',
             '\n        # ===== POST /api/',
         )
-        cls.dedup = between(ANDROID, "private String buildDedupKey(String cmdType, String payload, String cmdId)", "private String")
+        cls.dedup = between(ANDROID, "private String buildDedupKey(String cmdType, String payload, String cmdId)", "/**\\n     * Retained legacy local chat presentation helper.")
 
     def test_udp_sms_cloud_and_elder_mode_trim_but_http_does_not(self):
         self.assertIn('String newNum = parts[2].trim();', self.udp)
