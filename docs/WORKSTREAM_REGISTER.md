@@ -2382,3 +2382,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - 双 AVD direct UDP topology smoke 本轮 success，前次 wlan0 同 IP 的拓扑预检失败未复现；Android E4 Debug process/SQLite isolation、Python、Windows/Linux 验证 jobs 均 success。
 - 成本/边界：测试与文档更新；runtime 0 行、workflow 0 行、Production 0 行；无新增 polling/timer/常驻线程/wake lock/socket。没有触碰密钥启用。
 - **状态：**D1/D5 通过，P0-D 当前自动化覆盖通过 Build #5084；WP4-B 整体仍未闭合。D3 的真实副作用发生事实、24 action 跨通道重放语义及 WP4 P1 双通道/陪护反馈仍需按原范围继续。
+
+
+## 1407. WP4-B P1-A 最小测试接缝与双向重放测试（隔离测试分支，2027-01-02）
+
+- 新建测试分支 `test/wp4b-cross-channel-replay-20270102`，精确从 Integration `97f51e3de62b359820e9bfa1ecab7ab3182071b7` 创建；当前不合并回 Integration。
+- 新增 per-Service `CrossChannelCommandExecutor` 测试接缝，仅覆盖 `play_alarm`、`test_low_battery`、`upload_log`、`locate_once`、`scan_wifi`。UDP 仍使用 `type|UDP` key；HTTP 仍由 `parseResponse()` 使用 `type|HTTP|cmdId` key；未修复或统一跨通道去重。
+- 新增 `TrackingServiceCrossChannelReplayTest.java` 两项测试，分别覆盖 UDP→HTTP、HTTP→UDP，五类动作均由 fake executor 计数，不触发真实警报、短信、上传、定位或 Wi-Fi 扫描。HTTP 走实际 pending command/feedback 处理路径；UDP 测试调用接收分支实际使用的提取分发入口，但不模拟 UDP socket 收包/认证。
+- 代码成本：`TrackingService.java` 约 +80/-45 行；新测试约 143 行；无新增第三方依赖。属于局部 runtime 测试接缝，不是最终行为修复。
+- 验证阻塞：当前 `build.yml` push 分支 allowlist 不包含此新分支；本轮未修改 workflow。可用 GitHub Actions 接口没有 workflow_dispatch 调用能力；本地 clone 因执行环境无法解析 github.com 失败。故尚无构建/测试结果，不能宣布 P1-A 通过。
+- 无新增 polling/timer/常驻线程/wake lock/socket；Production 和 Integration 分支均未修改；secrets 仍禁用。
+- **状态：**P1-A 最小接缝与测试已提交至隔离测试分支，等待可用的 CI 验证路径；P1-A 未闭合，P1-B/C/D 未开始。
