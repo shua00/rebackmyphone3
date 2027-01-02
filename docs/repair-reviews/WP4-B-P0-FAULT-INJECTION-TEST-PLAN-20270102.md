@@ -88,7 +88,7 @@
 
 实际新增：Python 生命周期测试约 234 行（含隔离夹具与 9 项测试）；Android Robolectric 首批约 160 行、4 项测试。后续只按实际缺口扩展，不预先扩大架构。runtime 代码成本目标为 0。收益是覆盖双确认路径、事务/队列失败、response lost 与 crash windows。产品能耗增量为零：不新增 Android polling、timer、常驻线程、wake lock 或 socket。
 
-**当前状态（Build #5082，commit `d64914b8e3b57019495c82541ce3926faf1b484b`）：Python P0-A/B/C 全量 818 passed、4 skipped；Android `testDebugUnitTest` 成功，P0-D 首批四项随完整单测任务通过；Debug APK 与 slim Release APK 均构建成功，单测报告与 APK artifacts 均上传。Workflow 全部 jobs success。runtime 未修改，Production runtime 继续冻结。**
+**最新状态（Build #5083，commit `52d2d9aabd4b1898e1a4cc9ef129fbae4b507fe3`）：Python 818 passed、4 skipped；Android `testDebugUnitTest` 共 800 tests、0 skipped、0 failures、0 errors，P0-D 已覆盖五项（首批四项 + D7）全部通过；Debug 与 slim Release APK 均构建成功。整轮 24 jobs 中 23 success、1 failure：双 AVD UDP smoke 因两个 AVD 获得相同 `wlan0=10.0.2.16`，在拓扑预检阶段失败，不能记作应用层 UDP 失败或通过。Android E4 process/SQLite isolation 与其余 Windows/Linux jobs 成功。runtime 未修改，workflow 未修改，Production runtime 继续冻结。**
 
 ## P0-C 首项实施记录
 
@@ -111,3 +111,14 @@
 - P0-D 首批四项随完整 `testDebugUnitTest` 成功：executing→uncertain 重启保护、accepted 重启后不重复分发并补齐 executed ID、retry_wait 保持可重试、旧 receipt 不清除较新 feedback 状态。CI job console 未打印总单测数，故不在此臆报数量；可从上传的 XML 报告核对。
 - 全 workflow jobs 均 success；Python 818 passed、4 skipped；Android E4 Debug process/SQLite isolation 与双 AVD UDP topology smoke success。
 - **当前状态：P0-A/B/C 与 Android P0-D 首批均通过 CI。** 这只关闭首批测试项，不代表 WP4-B P0-D 全部崩溃窗口完成，也不代表 24 action 的跨通道重放矩阵完成。下一步只补剩余高价值崩溃窗口，不扩大到 runtime 修复，除非测试证明确有缺陷并另行授权。
+
+
+## P0-D Android D7 与 Build #5083 验证记录
+
+- 测试提交：`52d2d9aabd4b1898e1a4cc9ef129fbae4b507fe3`；workflow run `53273550717`。
+- 新增 `feedbackSurvivesRestartAndOnlyExplicitServerReceiptClearsIt`：先持久化一条 accepted feedback，再销毁并重建服务；验证未确认反馈跨重启保留、`feedback_accepted=0` 不清理、`feedback_accepted=1` 只清理本次快照。测试仅调用既有持久化/ACK入口，无真实 HTTP、无命令副作用。
+- Android 报告 artifact `android-unit-test-reports` 已下载并核验：117 个 XML suites，合计 800 tests、0 skipped、0 failures、0 errors；`TrackingServiceCommandFeedbackRecoveryTest` 5/5 passed（原四项 + D7）。`:app:testDebugUnitTest`、Debug APK、slim Release APK 均成功。
+- Python：818 tests，4 skipped，OK。Android E4 Debug process/SQLite isolation 成功；Windows/Linux 其余验证 jobs 成功。
+- **AVD 拓扑阻塞（不得误判）：** `Android E4 dual-AVD direct UDP topology smoke` job failed。其启动的两个独立 API 30 AVD 分别报告 `wlan0=10.0.2.16`，相同地址使 sender/receiver 无法形成可区分的 guest IPv4 拓扑，脚本在拓扑预检处退出，未进入应用层 UDP echo 断言。Netsim 统计显示两个 emulator WIFI device 均注册并有无线帧交换，未见其统计中的 Wi-Fi hostapd/network/client/frame/transmission errors。现有证据更支持本轮 AVD 地址分配/拓扑建立问题，尚不能证明是应用 UDP 缺陷；也不能宣称双 AVD UDP 通过。诊断 artifact：`e4-dual-avd-network-diagnostics`。
+- 全 workflow 24 jobs：23 success、1 failure（上述双 AVD job）。Build APK job success。未修改 workflow 来绕过该失败。
+- **状态：** Android P0-D 已验证五项；P0-D 其他窗口仍未全部覆盖。P0-A/B/C Python 与已实现的 Android D2/D4/D6/D7/D8测试通过。后续应继续剩余窗口测试，并单独修复/复核双 AVD 测试环境拓扑，不能将其归为代码回归。
