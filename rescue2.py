@@ -772,7 +772,7 @@ class LogReceiver(BaseHTTPRequestHandler):
                 if _is_private_ip(client_ip): info["source_ip_lan"] = client_ip
                 info["last_log"] = time.time()
             with print_lock:
-                print(f"\\n{I.recv} 收到日志: {filename} ({len(data)} bytes) -> {os.path.abspath(os.path.join(LOG_DIR, filename))}")
+                print(f"\n{I.recv} 收到日志: {filename} ({len(data)} bytes) -> {os.path.abspath(os.path.join(LOG_DIR, filename))}")
         resp = _json.dumps(response, ensure_ascii=False).encode("utf-8")
         self.send_response(200); self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(resp))); self.end_headers()
@@ -1363,7 +1363,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
             return
         if not claim_result:
             return
-        print(f"\\n{I.chat} [{display_sender}] {body}  (来自 {addr[0]})")
+        print(f"\n{I.chat} [{display_sender}] {body}  (来自 {addr[0]})")
         with _state_lock:
             info = DISCOVERED_DEVICES.setdefault(sender, {})
             info["source_ip"] = addr[0]
@@ -1408,7 +1408,7 @@ def _handle_authenticated_v2_packet(envelope, sock, addr):
         _diag_event("chat_duplicate_message_suppressed", peer_id=sender,
                     message_id=message_id)
         return
-    print(f"\\n{I.chat} [{display_sender}] {body}  (来自 {addr[0]})")
+    print(f"\n{I.chat} [{display_sender}] {body}  (来自 {addr[0]})")
     with _state_lock:
         info = DISCOVERED_DEVICES.setdefault(sender, {})
         info["source_ip"] = addr[0]
@@ -1881,7 +1881,7 @@ def pull_logs_multi(target_ips, temp_url, clear_after):
     if not target_ips or target_ips == ["255.255.255.255"]:
         print(f"{I.warn} 未选择有效目标或使用了广播，已取消操作")
         return
-    print(f"\\n{I.send} 向 {len(target_ips)} 台设备发送拉日志指令...")
+    print(f"\n{I.send} 向 {len(target_ips)} 台设备发送拉日志指令...")
     send_time = time.time()
     request_by_ip = {}
     external_targets = []
@@ -1902,7 +1902,7 @@ def pull_logs_multi(target_ips, temp_url, clear_after):
     if external_targets:
         print(f"   {I.ping} 外部接收 URL 已下发 {len(external_targets)} 台；该接收端不提供 Rescue2 本机回执。")
     if not request_by_ip:
-        print(f"\\n{I.ping} 已完成指令下发；无本机可核验回执。")
+        print(f"\n{I.ping} 已完成指令下发；无本机可核验回执。")
         return
     print(f"{I.ping} 等待手机上传（最多 30 秒）...")
     deadline = time.time() + 30
@@ -1927,7 +1927,7 @@ def pull_logs_multi(target_ips, temp_url, clear_after):
                 if src_ip == ip and info.get("last_log", 0) >= send_time:
                     legacy_received.append(ip)
                     break
-    print(f"\\n{I.ping} 完成: {len(received_ips)}/{len(request_by_ip)} 台取得请求级回执")
+    print(f"\n{I.ping} 完成: {len(received_ips)}/{len(request_by_ip)} 台取得请求级回执")
     if legacy_received:
         print(f"   {I.ping} {len(legacy_received)} 台检测到旧版未关联上传: {', '.join(legacy_received)}")
     missing = [ip for ip in missing if ip not in legacy_received]
