@@ -669,3 +669,12 @@ Android 的 `recordCommandFeedback()` 会避免迟到的早期状态覆盖 accep
 - The fake launcher records only launch attempts. No Activity, WebView, player, network or stream is started; tests make no claim about visibility or render completion.
 - The existing 8-second URL-only dedup and `AUTO_ARM_ON_PUSH=true` behavior are intentionally preserved. RTSP and other unsupported schemes remain rejected by Android. No Production, Integration, or workflow changes were made in this implementation batch.
 - P1-B CI validation is pending; this is characterization coverage, not a cross-channel behavior fix or render-completion guarantee.
+
+
+### 33.1 P1-B full CI result (Build #5087, 2027-01-02)
+
+- Tested commit `b4303f2e8492b40c6406e3065524100e71489be8`; workflow run `53282621203`; **24/24 jobs success**.
+- Android report artifact `18460156482`: 119 suites, 811 tests, 0 failures, 0 errors, 0 skipped. `CompanionModuleReplayTest` 7/7 passed. Debug and slim Release APKs built successfully (artifact `18459109050`).
+- E4 dual-AVD direct UDP topology smoke, E4 Debug process/SQLite isolation, Python and Windows/Linux validation jobs succeeded.
+- Earlier seam-only Build #5086 exposed one unrelated pre-existing long-fragment UDP integration-test failure at line 213; the final test-bearing Build #5087 full Android suite passed with zero failures. No change was made to that unrelated test.
+- P1-B test seam and characterization coverage are CI-validated. No claim is made for actual UDP socket ingress/authentication, Activity visibility, render completion, or exactly-once. Behavior remediation remains open.
