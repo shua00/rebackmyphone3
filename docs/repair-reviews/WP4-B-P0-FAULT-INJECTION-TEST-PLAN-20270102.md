@@ -2,7 +2,7 @@
 
 日期：2027-01-02  
 基线：Integration `d5145909eb55ad805b141eb78713bc8b46446a0c`  
-性质：测试设计；非 runtime 实施授权
+性质：测试实施（Python 首批）；非 runtime 实施授权
 
 ## 1. 本轮边界
 
@@ -88,4 +88,4 @@
 
 初步估算：Python 250–400 行，Robolectric 180–300 行；在确认 seam 后再收窄。runtime 代码成本目标为 0。收益是覆盖双确认路径、事务/队列失败、response lost 与 crash windows。产品能耗增量为零：不新增 Android polling、timer、常驻线程、wake lock 或 socket。
 
-**当前状态：测试计划完成；尚未实施测试代码或 runtime 修改。Production runtime 继续冻结。**
+**当前状态：Python P0-A/B 首批测试代码已新增（8 项）；尚待 CI 执行。P0-C HTTP 响应丢失与 P0-D Android 崩溃恢复测试未实施；runtime 未修改。Production runtime 继续冻结。**
