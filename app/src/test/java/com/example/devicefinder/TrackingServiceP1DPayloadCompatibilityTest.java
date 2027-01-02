@@ -88,6 +88,22 @@ public class TrackingServiceP1DPayloadCompatibilityTest {
     }
 
     @Test
+    public void httpSmsNullPayloadDoesNotOverwriteExistingNumber() throws Exception {
+        ServiceController<TrackingService> controller = null;
+        try {
+            controller = createService();
+            TrackingService service = controller.get();
+            prefs().edit().putString("emergency_sms_number", "previous").commit();
+
+            assertTrue(dispatch(service, "set_sms_num", null));
+            assertEquals("null HTTP payload is accepted but does not overwrite",
+                    "previous", prefs().getString("emergency_sms_number", null));
+        } finally {
+            destroyService(controller);
+        }
+    }
+
+    @Test
     public void httpCloudLogSetterRequiresExactUntrimmedOne() throws Exception {
         ServiceController<TrackingService> controller = null;
         try {
