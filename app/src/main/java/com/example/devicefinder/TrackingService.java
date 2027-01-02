@@ -185,8 +185,8 @@ public class TrackingService extends Service implements LocationListener {
         void restart(String reason);
     }
 
-    private ListenerRestartExecutor listenerRestartExecutor =
-            this::requestRescueListenerRestart;
+    // Null keeps the production path as the original direct lifecycle call; tests may inject a fake.
+    private ListenerRestartExecutor listenerRestartExecutor;
 
     private LocationManager locationManager;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -12390,6 +12390,15 @@ public class TrackingService extends Service implements LocationListener {
         return true;
     }
 
+    void dispatchHttpRestartCommand() {
+        ListenerRestartExecutor testExecutor = listenerRestartExecutor;
+        if (testExecutor == null) {
+            requestRescueListenerRestart("restart_udp");
+        } else {
+            testExecutor.restart("restart_udp");
+        }
+    }
+
     /**
      * Shared action-entry seam for the selected UDP fast-path actions.
      * The caller retains the existing UDP dedup namespace; HTTP keeps its command-ID gate.
@@ -12493,7 +12502,7 @@ public class TrackingService extends Service implements LocationListener {
                 case "scan_wifi":
                     return crossChannelCommandExecutor.execute(type, payload, false, "HTTP");
                 case "restart_udp":
-                    listenerRestartExecutor.restart("restart_udp");
+                    dispatchHttpRestartCommand();
                     return true;
                 case "test_low_battery":
                     return crossChannelCommandExecutor.execute(type, payload, false, "HTTP");
