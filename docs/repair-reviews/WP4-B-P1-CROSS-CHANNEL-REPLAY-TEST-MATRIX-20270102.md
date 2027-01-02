@@ -277,3 +277,41 @@ HTTP cases run through the real `TrackingService.parseResponse()` pending-comman
 - Debug and slim Release APK build steps both succeeded; APK artifact `18459109050`. Android E4 dual-AVD direct UDP topology smoke and E4 Debug process/SQLite isolation succeeded; Python, Windows/Linux recovery and process-validation jobs all succeeded.
 - An earlier seam-only Build #5086 had one failure in the pre-existing `TrackingServiceAuthenticatedAckUdpIntegrationTest.longFragmentMessageArrivesThroughRealUdpIngressAndCommitsInboxBeforeFinalAck` at line 213 (804 tests, 1 failure). The final test-bearing Build #5087 completed the full suite with zero failures; no change was made to that unrelated test or its runtime.
 - **Conclusion:** P1-B seam and seven characterization tests pass the complete CI. This validates only parser/dispatch policy and launch-request behavior. It does not prove UDP socket ingress/authentication, Activity visibility, media render completion, durable command-level idempotency, or exactly-once execution. P1-B behavior remediation remains open.
+
+
+## 12. P1-C force_report / restart_udp read-only audit (2027-01-02)
+
+### 12.1 Server-side queue and fast path
+
+- `server2.py` `enqueue_command()` coalesces a pending row by the same device + action + payload, retaining the existing command ID and refreshing its timestamp. Once feedback/executed-ID processing removes that row, a later management request can create a new command ID.
+- The management `/api/control` path queues ordinary actions for each target device before executing the UDP fast path. `force_report` and `restart_udp` both have UDP signal branches.
+- The offline detector is a separate path: after a device crosses the configured offline threshold, it queues `force_report` and `restart_udp` once per offline-alert transition; it does not itself call the management UDP fast path.
+- Therefore, a management operation can have both a UDP fast path and an HTTP queued fallback; queue coalescing is server-side pending-row coalescing, not Android cross-channel idempotency.
+
+### 12.2 force_report findings
+
+- UDP `FIND_ME_REPORT` builds `force_report|UDP` and uses the 60-second `isRecentlyExecuted()` gate before `sendReport(true, true)`.
+- HTTP pending-command processing builds `force_report|HTTP|<commandId>` before dispatch. The key is distinct from the UDP key; a UDP-first / HTTP-fallback pair is not suppressed by the shared recent-execution map.
+- HTTP `dispatchHttpCommand("force_report")` calls `sendReport(true, true)` and returns true. A same-ID HTTP retry is protected by executed-ID/feedback state; a new command ID is a new HTTP dedup key. The server's pending queue coalesces identical action/payload rows only while the row remains pending.
+- Consequence: the two channels can each enter the report path for one logical management operation. This is a duplicate report/dispatch opportunity, not evidence of duplicate server-side command execution or exactly-once failure in every timing order.
+
+### 12.3 restart_udp findings
+
+- UDP `FIND_ME_RESTART_UDP` writes `recentExecutions["restart_udp"] = now` and exits the current primary listener receive loop with `break`. The complete TrackingService source has no read/check of that key; it is not an effective dedup gate.
+- The UDP receive-loop `finally` retires the concrete listener instance and, absent a generation change or explicit stop intent, schedules the existing listener retry/backoff path. This is not the same operation as calling `requestRescueListenerRestart()`.
+- HTTP `dispatchHttpCommand("restart_udp")` calls `requestRescueListenerRestart()`. That method serializes with `lanPathReconcileLock`, retires the active primary listener, increments `lanSocketGeneration`, reconciles secondary listeners, closes the old socket or triggers listener startup when no socket is published. The old listener's cleanup detects the changed generation and performs immediate handoff.
+- The lifecycle lock and generation/lease protections are real protections on the HTTP/path-reconcile restart route; they do not make the UDP marker effective or unify UDP and HTTP restart semantics.
+- Consequence: one management action can cause the UDP listener loop to exit/retry and later cause the HTTP fallback to request another explicit generation restart. Exact occurrence depends on delivery/report timing; source proves the two independent paths and missing shared gate, not that every operation produces two restarts.
+
+### 12.4 Safe test proposal and boundaries
+
+- `force_report`: fake the report-entry boundary; cover UDP→HTTP and HTTP→UDP for one logical operation, same HTTP command ID retry, and a distinct HTTP command ID. Assert entry counts and dedup-key behavior without making network reports.
+- `restart_udp`: use a fake listener lifecycle boundary / pure decision helper to assert UDP receive-loop retirement intent versus HTTP generation-restart request, including duplicate UDP signal, UDP→HTTP fallback, and repeated HTTP IDs. Do not bind/close a real port or start a listener worker in Robolectric.
+- Add a concurrency characterization only if it can exercise the existing generation/owner decision with deterministic fakes; do not simulate a live Wi-Fi path change or introduce polling.
+- HTTP accepted/feedback means the command entry returned true. For `force_report`, it does not prove the server received a subsequent report. For `restart_udp`, it does not prove the replacement listener reached READY or received a packet.
+- No P1-C runtime or test code has been changed in this audit. Proposed test seams are not yet authorized. No behavior change, dedup-window change, retry/backoff change, or lifecycle-policy change is proposed by this read-only finding.
+
+### 12.5 Cost and status
+
+- Read-only source audit and documentation only: runtime 0 lines, test 0 lines, workflow 0 lines, dependency 0, new background resources 0.
+- **Status:** P1-C source audit findings are recorded; deterministic test seam/characterization is pending separate approval. P1-C behavior remediation and end-to-end report/listener outcome verification remain open.
