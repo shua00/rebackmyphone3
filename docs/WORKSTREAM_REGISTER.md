@@ -2403,3 +2403,15 @@ This is a test-only Integration closeout; it does not change production runtime 
 - 结果证明当前五类动作在两种跨通道顺序下会分别进入 UDP/HTTP 执行入口，反映现有独立去重命名空间；这是行为表征测试，不是修复。未模拟 UDP socket 收包/认证，未证明真实副作用完成，不构成 exactly-once 证明。
 - 成本/边界：只在隔离测试分支增加一行 push allowlist；无其他 workflow 逻辑变化、无新依赖、无新增 polling/timer/worker/wake lock/socket。Integration 与 Production 未修改；secrets 继续禁用。
 - **状态：**P1-A 测试接缝与双向行为表征通过完整 CI；P1-A 跨通道重复执行风险仍未修复，后续需要单独设计最小行为修复并审批。P1-B/C/D 未开始，WP4-B 整体未闭合。
+
+
+## 1409. WP4-B P1-B 陪护/媒体跨通道只读审计（2027-01-02）
+
+- UDP 与 HTTP 最终均调用 CompanionModule.handleUdp()。媒体推送存在进程内 8 秒同 URL 去重：不区分通道、不区分 HTTP command ID；不同 URL 可立即进入；同 URL 超过 8 秒可再次进入。它不是持久化或命令级幂等。
+- companion_on/off 没有同类去重；off 会提交关闭状态并触发 cleanup 广播。由于 AUTO_ARM_ON_PUSH=true，关闭后收到 push 又会自动开启。这是当前显式行为，不能未经产品审批擅自改变。
+- HTTP 对陪护命令调用 void handler 后直接返回 true；空 payload 会跳过 handler 但仍返回 true；非法/非 HTTP(S) URL 在 CompanionModule 内拒绝，但 HTTP 层仍报告入口处理成功。因此 accepted/feedback 不等于媒体成功渲染。
+- 管理端 UI 识别 RTMP/RTSP/SRT/WS/HLS 等协议，但 Android CompanionModule 只接受 HTTP/HTTPS，存在协议兼容性差异；本轮不扩展协议。
+- Activity 启动请求、Activity 实际可见、媒体渲染完成是三个不同阶段。自动化应使用 fake launcher/clock/state seam，不启动真实 Activity、WebView、VideoView、MediaPlayer、网络或媒体流。
+- 现有 CompanionModule 为 static/void、静态 URL 窗口、内置 Handler，没有注入式 launcher/clock 接缝，也没有 Companion 专项测试类。当前只完成只读审计与测试矩阵设计，未改 P1-B runtime/test。
+- 成本/边界：只读源码 + 文档；runtime 0 行、测试 0 行、workflow 0 行、Production 0 行；无新增资源成本。
+- 状态：P1-B 关键语义与兼容风险已明确；下一步需先审批一个最小测试接缝，再实现安全的双向测试。P1-B 尚未实施或闭合。
