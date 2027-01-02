@@ -118,3 +118,68 @@
 - WP4 runtime 实施仍需单独明确批准；用户本次确认的是 WP4 **覆盖范围**，不是代码实施授权。
 - 不修改 Production runtime；不合并、不部署、不安装 APK、不启动现场真机测试。
 - 不启动 CI/AVD，直至相应代码批次获得明确实施授权并完成成批改动。
+
+
+## 10. WP4-0 第一轮 action inventory（Integration 当前源码）
+
+### 10.1 server2 与 Android dispatch 对照结果
+
+- `server2.py:388–402` 的 `HTTP_SUPPORTED_ACTIONS` 当前包含 **24 个 action/type**。
+- `TrackingService.java:12312–12459` 的 `dispatchHttpCommand()` 有 **24 个对应 switch case**；与 server2 白名单逐项比对，当前无缺失、无多余分支。
+- `server2.py:3169–3225` 的 `POST /api/control` 对白名单 action 先解析目标设备，再调用 `enqueue_command()` 持久化 HTTP fallback；除 `chat_msg` 外，随后还会尝试对应 UDP fast-path。 `chat_msg` 在后续专用分支创建共享 message ID、持久化 LAN v2 Outbox，并另建 HTTP fallback 队列。
+- `server2.py:1095–1144` 的 `enqueue_command()` 按 device/action/payload 去重，命令 ID 为随机 UUID，并将队列持久化；队列满时优先淘汰普通命令而保护可靠聊天 fallback。
+- Offline detector 还会自动入队 `force_report` 与 `restart_udp`（`server2.py:2148–2149`），这两项不能只靠管理面板手动下发场景验收。
+
+### 10.2 24 个通用队列 action 清单
+
+| 分组 | action/type | Android dispatch 入口 | 初步执行语义 |
+|---|---|---|---|
+| 基础控制 | `force_report` | `sendReport(true, true)` | 触发上报；异步网络结果不等于 dispatch 返回 |
+| 基础控制 | `play_alarm` | `playAlarm()` | 本地播放入口 |
+| 基础控制 | `custom_msg` | `showFloatingMessage(payload)` | 悬浮消息；空 payload 仍返回 accepted |
+| 消息 | `chat_msg` | v2 envelope 进入 durable Inbox；旧文本写聊天历史 | 有独立 message ID / Inbox 幂等路径；是唯一专用队列 fallback 分支 |
+| 配置 | `change_server` | URL 校验、保存服务器地址并触发 report | 配置写入后触发异步上报 |
+| 配置 | `change_config` | URL 校验并处理远程配置 URL | 入口接受，不代表后续配置获取/应用完成 |
+| 聊天管理 | `clear_history` | 清除消息历史 | 本地同步操作 |
+| 聊天管理 | `clear_chat` | 清空 chat_history 并通知 UI | 本地同步操作 |
+| 聊天管理 | `lock_chat` | `setChatLocked(true)` | 本地状态变更 |
+| 聊天管理 | `unlock_chat` | `setChatLocked(false)` | 本地状态变更 |
+| 配置 | `set_sms_num` | 保存 emergency_sms_number | 空 payload 也返回 accepted，可能不实际更新 |
+| 配置 | `set_cloud_log` | 保存 enable_cloud_log | 本地开关 |
+| 诊断 | `upload_log` | `uploadLog(null, false)` | 启动异步上传；返回 accepted 不代表上传成功；属于 server2 命令，不等同 WP3 PC Rescue2 临时 URL 拉日志 |
+| 诊断 | `locate_once` | `requestSingleLocationAndReport()` | 触发异步定位/上报 |
+| 诊断 | `scan_wifi` | 新线程执行 Wi-Fi 扫描 | 异步任务，dispatch 先返回 accepted |
+| 网络 | `restart_udp` | `requestRescueListenerRestart()` | 请求 Listener 重启 |
+| 告警 | `test_low_battery` | 触发 report 和低电量短信流程 | 多个副作用；入口接受不等于短信/上报成功 |
+| 模式 | `elder_mode` | `setElderMode()` | 本地模式状态变更 |
+| 陪护 | `companion_on` | `CompanionModule.handleUdp(FIND_ME_PLUGIN...:on)` | 复用 CompanionModule；handler 返回 void |
+| 陪护 | `companion_off` | `CompanionModule.handleUdp(FIND_ME_PLUGIN...:off)` | 复用 CompanionModule；handler 返回 void |
+| 陪护 | `push_photo` | `CompanionModule.handleUdp(FIND_ME_PUSH_PHOTO...)` | 复用展示模块；handler/Activity 无最终渲染回执 |
+| 陪护 | `push_video` | `CompanionModule.handleUdp(FIND_ME_PUSH_VIDEO...)` | 同上 |
+| 陪护 | `push_audio` | `CompanionModule.handleUdp(FIND_ME_PUSH_AUDIO...)` | 同上 |
+| 陪护 | `push_web` | `CompanionModule.handleUdp(FIND_ME_PUSH_WEB...)` | 同上 |
+
+这份清单是当前源码白名单与 Android dispatch 的完整静态对照，不等于每个 action 的业务成功已被验证。后续仍需逐个追踪管理 UI/API 的产生入口、payload 约束、业务最终完成回调和自动化测试。
+
+### 10.3 陪护明确走通用队列，但采用双通道快路径
+
+已确认远程陪护的六个 action `companion_on`、`companion_off`、`push_photo`、`push_video`、`push_audio`、`push_web` 同时出现在 server2 白名单和 Android dispatch 中。server2 的 `/api/control` 会先把它们入队，再尝试 UDP fast-path；Android UDP listener 将 `FIND_ME_PLUGIN` / `FIND_ME_PUSH_*` 转交 `CompanionModule.handleUdp()`。因此陪护明确属于 WP4，但不能只测试 HTTP 队列路径，还必须覆盖 UDP 先到、HTTP fallback 后到，以及 HTTP 先到/UDP 重复到达的顺序。
+
+当前 CompanionModule 的 `handleUdp()` 返回类型是 `void`；开关状态变更、URL 校验、去重、Activity 启动失败等只写日志，没有把实际结果回传给 `dispatchHttpCommand()`。Android dispatch 对六种陪护 action 均直接返回 `true`；对四种 push action，即使 payload 为空也会返回 `true`。因此当前 `accepted` 只能表示调用入口已走过，不能证明插件启用成功或媒体/网页真正显示。媒体相同 URL 有 8 秒本地去重窗，但这不是 command_id 级的可靠最终回执。
+
+### 10.4 双通道去重存在重要边界
+
+- `TrackingService.buildDedupKey()` 明确规定：`custom_msg` / `chat_msg` 按 payload 内容构造 key，覆盖 HTTP/UDP 双通道；其他 action 若有 HTTP `cmdId`，使用 `type|HTTP|cmdId`，UDP 则使用 `type|UDP`。
+- 因而不能假设普通 action 的 UDP fast-path 和 HTTP fallback 共用同一个去重键。对非幂等或有明显副作用的 action，两个通道都送达时可能重复执行；对幂等状态设置类 action，重复可能无害但仍需测试。陪护开关是状态设置类；媒体展示另有 URL 时间窗去重，但没有请求级关联。
+- 这是 WP4-0 必须继续分析的跨通道行为，不应在未厘清前简单增加全局去重或改变旧命令行为。
+
+### 10.5 反馈状态当前更接近“入口接受”，不是统一的最终业务结果
+
+- Android command processing 当前写入 `received`、`executing`、`retry_wait`、`uncertain`、`accepted`。
+- 在当前 `TrackingService.java` 中，`succeeded` / `failed` 只出现在状态比较/保留逻辑，没有找到将通用 command feedback 实际写成这两个状态的调用点。
+- dispatch 返回 true 后统一记录 `accepted`，detail 也明确写“设备端处理入口已接受；异步任务最终结果如有回调将另行更新”。目前未发现 CompanionModule 到 TrackingService 的完成回调。
+- 因此 WP4 不应承诺“所有业务都能返回最终成功/失败”，而应按 action 分类：同步且可验证的本地变更、异步任务仅入口接受、具备最终回调的任务、无法可靠判断结果的任务。再决定哪些补回调，哪些明确将 `accepted` 定义为投递/入口接受，不能伪造 `succeeded`。
+
+### 10.6 不属于 Android 通用队列的 server2 控制面动作
+
+`POST /api/control` 还含 `set_offline_threshold`、`clean_device`、`clean_offline`、`clear_cmd_queue`、`cancel_cmd` 等服务端管理动作。它们不在 `HTTP_SUPPORTED_ACTIONS` 白名单中，不会作为 Android `pending_commands` 下发，也不进入 Android `command_feedback`。它们属于 server2 管理控制面，不应混入 WP4 的设备命令反馈验收；如需审计，应单列服务端管理动作工作项。
