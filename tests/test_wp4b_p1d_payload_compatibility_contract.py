@@ -35,13 +35,17 @@ class P1DPayloadCompatibilityContractTest(unittest.TestCase):
             "private boolean dispatchHttpCommand(",
             "void dispatchHttpRestartCommand()",
         )
-        cls.queue = between(SERVER, "def enqueue_command(", "\ndef ")
+        cls.queue = between(SERVER, "def enqueue_command(", "\ndef process_executed_commands")
         cls.control = between(
             SERVER,
             'elif "POST /api/control" in header_text:',
-            '\n        # ===== POST /api/',
+            'elif action == "companion_on":',
         )
-        cls.dedup = between(ANDROID, "private String buildDedupKey(String cmdType, String payload, String cmdId)", "/**\\n     * Retained legacy local chat presentation helper.")
+        cls.dedup = between(
+            ANDROID,
+            "private String buildDedupKey(String cmdType, String payload, String cmdId)",
+            "/**\n     * Retained legacy local chat presentation helper.",
+        )
 
     def test_udp_sms_cloud_and_elder_mode_trim_but_http_does_not(self):
         self.assertIn('String newNum = parts[2].trim();', self.udp)
@@ -88,7 +92,7 @@ class P1DPayloadCompatibilityContractTest(unittest.TestCase):
         http_config = between(self.http, 'case "change_config":', 'case "clear_history":')
         self.assertIn("if (!isValidUrl(payload)) return false;", http_config)
 
-    def test_udp_and_http_lock_operations_are_absolute_but_udp_markers_are_write_only_here(self):
+    def test_udp_and_http_lock_operations_are_absolute_but_udp_markers_are_written(self):
         self.assertIn("setChatLocked(false);", self.udp)
         self.assertIn("setChatLocked(true);", self.udp)
         self.assertIn('recentExecutions.put("unlock_chat"', self.udp)
