@@ -1,0 +1,73 @@
+package com.example.devicefinder;
+
+import android.content.Context;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+
+import java.io.File;
+import java.util.regex.Pattern;
+
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 28)
+public class LanPeerIdentityTest {
+    private Context context;
+
+    @Before public void resetState() {
+        context = RuntimeEnvironment.getApplication();
+        context.getSharedPreferences("device_finder_prefs", Context.MODE_PRIVATE)
+                .edit().clear().commit();
+        context.getSharedPreferences("lan_transfer_secure_credentials", Context.MODE_PRIVATE)
+                .edit().clear().commit();
+        context.deleteDatabase("lan_p2p_delivery.db");
+    }
+
+    @Test public void cleanInstallCreatesAndPersistsRandomUuid() {
+        String first = LanPeerIdentity.resolve(context);
+        assertTrue(Pattern.matches("android-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", first));
+        assertEquals(first, LanPeerIdentity.resolve(context));
+        assertEquals(first, context.getSharedPreferences("device_finder_prefs", Context.MODE_PRIVATE)
+                .getString("saved_device_id", null));
+    }
+
+    @Test public void existingLegacyPeerIdIsPreservedVerbatim() {
+        String legacy = "Pixel_7_1234";
+        context.getSharedPreferences("device_finder_prefs", Context.MODE_PRIVATE)
+                .edit().putString("saved_device_id", legacy).commit();
+        assertEquals(legacy, LanPeerIdentity.resolve(context));
+    }
+
+    @Test public void missingIdentityWithExistingPreferencesFailsClosed() {
+        context.getSharedPreferences("device_finder_prefs", Context.MODE_PRIVATE)
+                .edit().putString("saved_server_url", "https://example.invalid").commit();
+        assertThrows(IllegalStateException.class, () -> LanPeerIdentity.resolve(context));
+        assertNull(context.getSharedPreferences("device_finder_prefs", Context.MODE_PRIVATE)
+                .getString("saved_device_id", null));
+    }
+
+    @Test public void missingIdentityWithExistingChatDatabaseFailsClosed() throws Exception {
+        File database = context.getDatabasePath("lan_p2p_delivery.db");
+        File parent = database.getParentFile();
+        assertTrue(parent == null || parent.exists() || parent.mkdirs());
+        assertTrue(database.createNewFile());
+        assertThrows(IllegalStateException.class, () -> LanPeerIdentity.resolve(context));
+    }
+
+    @Test public void identityMarkerWithoutPeerIdFailsClosed() {
+        context.getSharedPreferences("device_finder_prefs", Context.MODE_PRIVATE)
+                .edit().putBoolean("peer_identity_initialized_v1", true).commit();
+        assertThrows(IllegalStateException.class, () -> LanPeerIdentity.resolve(context));
+    }
+
+    @Test public void independentCleanInstallInitializationsProduceDifferentIds() {
+        String first = LanPeerIdentity.resolve(context);
+        context.getSharedPreferences("device_finder_prefs", Context.MODE_PRIVATE).edit().clear().commit();
+        String second = LanPeerIdentity.resolve(context);
+        assertNotEquals(first, second);
+    }
+}

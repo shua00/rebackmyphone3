@@ -52,4 +52,18 @@ public class LanTransferCredentialsTest {
         assertEquals(old.get("peer-b"),merged.get("peer-b"));
         assertNotEquals(old.get("peer-a"),merged.get("peer-a"));
     }
+
+    @Test public void changedPeerIdentityCreatesSeparateTrustAndDoesNotInheritOldSecret() {
+        Map<String,String> old=new HashMap<>();
+        old.put("android-old-peer","old-secret-012345678901234567890123");
+        byte[] fresh=new byte[32];java.util.Arrays.fill(fresh,(byte)9);
+        Map<String,String> merged=LanTransferCredentials.mergePeerSecretMap(
+                old,"android-new-peer",fresh);
+        assertEquals("old identity remains a separate historical trust entry",
+                old.get("android-old-peer"),merged.get("android-old-peer"));
+        assertEquals("new identity receives only its newly confirmed pairing secret",
+                android.util.Base64.encodeToString(fresh,android.util.Base64.NO_WRAP),
+                merged.get("android-new-peer"));
+        assertEquals(2,merged.size());
+    }
 }
