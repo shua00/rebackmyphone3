@@ -649,3 +649,13 @@ Android 的 `recordCommandFeedback()` 会避免迟到的早期状态覆盖 accep
 - Android XML artifact `18457797786` independently parsed: 804 tests, 0 failures, 0 errors, 0 skipped. `TrackingServiceCrossChannelReplayTest`: 2/2 passed, covering UDP→HTTP and HTTP→UDP across the five P1-A actions. Debug and slim Release APK builds passed; APK artifact `18457797788` uploaded.
 - The two tests characterize current duplicate invocation due to separate UDP/HTTP dedup namespaces. They do not fix duplication, exercise UDP socket authentication/receive, prove actual side-effect completion, or establish exactly-once.
 - Boundary/cost: isolated test branch only; Integration and Production unchanged. One push allowlist line was added to this test branch's existing workflow; no workflow logic changes, no new dependency, no polling/timer/worker/wake lock/socket. P1-A test characterization passes; remediation and P1-B/C/D remain open.
+
+
+## 32. WP4-B P1-B companion/media read-only audit (2027-01-02)
+
+- UDP and HTTP both converge on CompanionModule.handleUdp(); unlike P1-A, media pushes share a process-local 8-second same-URL suppression window. Different URL is admitted; same URL after the window is admitted; HTTP command ID is not part of this key.
+- companion_on/off has no matching duplicate gate. Off commits plugin disabled and broadcasts cleanup; a later push while disabled auto-enables the plugin because AUTO_ARM_ON_PUSH=true.
+- HTTP dispatch returns true after calling a void handler; empty payload skips the handler but still returns true, and invalid URL is rejected inside CompanionModule without propagating rejection to HTTP feedback. Accepted feedback therefore does not mean render success.
+- Admin UI accepts several streaming schemes as remote URLs, but Android CompanionModule accepts only HTTP/HTTPS. This is a static compatibility mismatch; no protocol broadening is authorized or proposed.
+- Activity launch attempt is distinct from Activity visibility and from media render completion. Future tests must use fakes/pure routing seams and avoid real Activity, WebView, VideoView, MediaPlayer, network or stream side effects.
+- No Companion-specific test class or injected clock/display seam exists. P1-B requires a small isolated test seam; current work is read-only design only. No runtime/test changes made for P1-B.
