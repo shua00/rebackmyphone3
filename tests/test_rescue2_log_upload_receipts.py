@@ -68,6 +68,16 @@ class Rescue2LogUploadReceiptTests(unittest.TestCase):
         self.assertEqual(1, self.rescue2.RECEIVED_LOGS)
         self.assertEqual(1, len(list(Path(self.temp.name).glob("*.log"))))
 
+    def test_replay_restores_missing_log_file_before_returning_receipt(self):
+        request_id = str(uuid.uuid4())
+        _, first = self.post(request_id, "android-a")
+        stored_path = Path(self.temp.name) / first["filename"]
+        stored_path.unlink()
+        _, replay = self.post(request_id, "android-a")
+        self.assertEqual(first["filename"], replay["filename"])
+        self.assertTrue(stored_path.is_file())
+        self.assertEqual(b"test log", stored_path.read_bytes())
+
     def test_same_request_with_different_device_or_content_conflicts(self):
         request_id = str(uuid.uuid4())
         self.post(request_id, "android-a", b"original")
