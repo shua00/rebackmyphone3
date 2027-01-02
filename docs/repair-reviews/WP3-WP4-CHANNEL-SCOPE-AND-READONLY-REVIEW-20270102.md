@@ -321,3 +321,52 @@
 3. **WP4-C — 只针对确证的非幂等双通道风险（按 action 单独小至中/待定）：** 对响铃、低电量短信、媒体推送、日志上传等，基于 command ID 的最小跨通道关联或由一条通道承担执行权威；优先复用现有 `recentExecutions` / durable command ID，不新增后台扫描、轮询或常驻线程。必须防止把 UDP 发送成功误当作设备已执行。
 
 当前还不能给出可靠的 WP4 runtime 精确文件变更清单，因为 UI/API、payload、UDP handler 和测试矩阵尚需完整收尾。以上是方案候选，不是授权或最终设计决定。
+
+
+## 16. WP4-0 最后收口：report/report_batch 确认字段与队列清理
+
+### 16.1 服务端两个 report 入口的响应契约
+
+| 接口 | 服务端持久化顺序 | 响应字段 | 客户端应分别确认 |
+|---|---|---|---|
+| `POST /api/report` | 先 `save_report()`；成功后写 command_feedback；再处理 legacy executed IDs；再构造 pending commands | `status=success`、`feedback_accepted`、`config`、`pending_commands`、`next_poll_seconds` | 当前 report 接受、feedback 接受数量、下行 commands 是否可解析/分发 |
+| `POST /api/report_batch` | 按 reports 顺序逐条 `save_report()`；每条成功后处理该条 feedback 与 executed IDs；遇到首条失败即停止 | `status=success`、`accepted`、`accepted_is_prefix=true`、累计 `feedback_accepted`、`config`、`pending_commands`、`next_poll_seconds` | 仅按明确 prefix 删除前 N 条本地 report；feedback 数量必须对应该 accepted prefix；下行响应单独解析 |
+
+server2 的批量接口已显式返回 `accepted_is_prefix=true`，客户端 `postReportBatchDirectly()` 只在 HTTP 200、JSON 可解析、且服务端声明 prefix 语义时返回正的 acceptedCount；这是较严格的离线批量删除门槛。
+
+### 16.2 目前最明显的客户端不一致：单条 HTTP 200 被当作 report 接受
+
+- 主动 `sendReport()` 路径在收到 HTTP 200 后立即设置 `success=true`，随后才尝试解析 JSON、调用 `ackCommandFeedbackIfConfirmed()` 和 `parseResponse()`。若 body 为空、HTML 或坏 JSON，解析失败只记日志，但 report 仍记成功；其后会清理本次随报的 `last_executed_cmd_ids`、更新最后成功上报时间，并不把该 report 作为失败重试。
+- `postReportDirectly()`（离线队列单条补发）也在 HTTP 200 后立即更新成功上报时间；即使 JSON 解析失败，也只保留 command_feedback，然后仍返回 true。调用方可能因此从本地离线 report queue 删除该 report 行。
+- 与之相反，`postReportBatchDirectly()` 对 HTTP 200 空体/坏 JSON 返回 acceptedCount=0，不删除 report queue 项。
+- 因此当前单条在线、单条离线补发、批量离线补发对“服务端是否明确接受 report”的判断不一致。WP4-A 应最小化统一为：HTTP 状态成功 + Content-Type/JSON 合法 + 必需业务字段有效后，才确认 report 本身已接受；command_feedback 还必须另外满足 feedback_accepted 条件。HTTP 200 本身不能清理 report 或 executed ID。
+- 主动 report 响应 JSON 解析失败时，当前 pending_commands 也不会被 parseResponse 处理；下一次正常 report 才可能重新取得命令。这个重取行为不能弥补 report body 已被错误标记成功造成的 telemetry loss。
+
+### 16.3 server2 的 feedback_accepted 与队列清理语义
+
+- server2 在 `process_command_feedback()` 中先把 feedback rows 写入 `command_feedback` 并 commit，再根据终态（accepted/uncertain/succeeded/failed）清理 pending command；若反馈事务失败，report handler 不应返回正常成功响应。
+- `accepted` 和 `uncertain` 都是停止重复下发的终态；server 注释明确 accepted 只代表处理入口接受，uncertain 代表无法确认执行结果，二者均不代表异步业务最终成功。
+- `received` / `executing` / `retry_wait` 被持久化但不清理 pending command。设备会在后续 report 再次收到同一 command_id；Android 通过持久化 executed IDs、feedback 状态及短期 dedup 决定是否重放/抑制。
+- `last_executed_cmd_ids` 是旧版兼容路径：server 在 feedback 之后另行调用 `process_executed_commands()`，普通 action 可仅凭 executed ID 删除队列；chat_msg 额外要求 shared-ID Outbox ACK 已持久化。因此 current Android 同时发送 feedback 与 executed IDs，WP4 测试必须覆盖两套确认路径的相互作用，不能只测 feedback table。
+- server 的 `feedback_accepted` 是数量，不是 command_id 列表。单条 report 中客户端以数量是否覆盖 sent feedback 数量决定回收；batch 接口累计 accepted prefix 中各 report 的 feedback 数量，再按总量门槛确认。当前结构在服务端按输入逐条处理、只累计有效反馈的前提下可工作，但不是逐 command ID 的显式回执协议。若未来改变批处理或客户端打包方式，应优先保留数量与 accepted-prefix 的严格对应；是否升级为 ID-level ACK 属于额外协议变更，不是 WP4-A 的必要前提。
+
+### 16.4 WP4-A 最小文件候选
+
+| 文件 | 作用 | 变更候选 |
+|---|---|---|
+| `app/src/main/java/com/example/devicefinder/TrackingService.java` | 主 report、postReportDirectly、postReportBatchDirectly 响应解析和本地 report/feedback/ID 清理 | 统一 JSON 合同；HTTP 200 body 无效时不清 report、不回收 executed IDs；feedback 仍按反馈确认单独回收 |
+| `server2.py` | report/report_batch 的字段和事务响应 | 先以测试锁定现有字段/事务语义；除非测试暴露缺陷，不需要为最小 WP4-A 重写 server |
+| 新增 Python tests | server response/transaction contract | 覆盖 report/report_batch、feedback DB commit 失败、accepted prefix、pending queue rollback、executed_ids 兼容路径 |
+| 新增 Android Robolectric tests | 客户端 HTTP response contract | 200 JSON 正常、200 空体/HTML/坏 JSON、feedback_accepted 不足、batch prefix 与单条补发一致 |
+
+**最小实现建议：** 首批优先只改 TrackingService.java + 新增 Android 测试；server2.py 先由 Python 契约测试锁定，除非测试证明 server 响应字段/事务顺序本身不满足当前协议，否则避免同时改 server。代码成本初估小至中，收益是避免 HTTP 200 假成功导致本地 report/执行回执丢失；无新增网络请求、轮询或后台线程，能源成本近零。
+
+## 17. WP4-0 收口结论与未授权边界
+
+- 24 个 action 的 server 白名单和 Android HTTP dispatch 24/24 对应；管理台可见入口与 API-only action 已分类；离线检测自动入队 force_report/restart_udp 已纳入来源清单。
+- 陪护六 action 明确经过通用 pending queue + UDP fast-path；发现媒体协议 UI/Android 校验不一致、AUTO_ARM_ON_PUSH 自动上膛、8 秒 URL 去重不是 command ID 回执、实际渲染无回执。
+- 反馈状态目前以入口 accepted 为主；accepted/uncertain 会终止 pending queue 重发，异步业务的 succeeded/failed 当前没有通用 Android 回调实现。
+- 主 report 与 postReportDirectly 的 HTTP 200 假成功处理，是当前 WP4-A 最小高收益候选；batch path 已较严格，需保持其 prefix 规则。
+- WP4-A 最小实现建议只动 TrackingService.java + 新增 Android 响应契约测试，server2.py 先用测试锁定既有事务/字段合同；WP4-B 再做 24 action 业务语义矩阵与模拟测试；WP4-C 只针对确证的跨通道非幂等 action。
+- 本轮已完成 WP4-0 静态审计阶段的主要源码清点；若后续新增代码或发现新 action source，应重新核对。本结论不表示 24 个业务 action 的实际成功结果均已验证。
+- 仍需 runtime 授权后才能实施 WP4-A/B/C。当前未修改 runtime/tests/workflows、未运行 CI/AVD、未构建 APK、未部署或现场测试。
