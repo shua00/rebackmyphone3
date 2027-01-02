@@ -107,6 +107,16 @@ class Rescue2LogUploadReceiptTests(unittest.TestCase):
             urlopen(request, timeout=3)
         self.assertEqual(400, error.exception.code)
 
+    def test_corrupt_gzip_is_rejected_without_creating_a_log(self):
+        request_id = str(uuid.uuid4())
+        query = "token=wp3-test-secret&device_id=android-a&request_id={}".format(request_id)
+        url = "http://127.0.0.1:{}/api/upload_log?{}".format(self.server.server_port, query)
+        request = Request(url, data=b"\\x1f\\x8bnot-a-gzip-stream")
+        with self.assertRaises(HTTPError) as error:
+            urlopen(request, timeout=3)
+        self.assertEqual(400, error.exception.code)
+        self.assertEqual([], list(Path(self.temp.name).glob("*.log")))
+
     def test_route_selection_uses_os_selected_source_address(self):
         fake_socket = unittest.mock.Mock()
         fake_socket.getsockname.return_value = ("192.168.50.10", 0)
