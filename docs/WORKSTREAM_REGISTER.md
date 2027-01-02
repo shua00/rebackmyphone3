@@ -2415,3 +2415,13 @@ This is a test-only Integration closeout; it does not change production runtime 
 - 现有 CompanionModule 为 static/void、静态 URL 窗口、内置 Handler，没有注入式 launcher/clock 接缝，也没有 Companion 专项测试类。当前只完成只读审计与测试矩阵设计，未改 P1-B runtime/test。
 - 成本/边界：只读源码 + 文档；runtime 0 行、测试 0 行、workflow 0 行、Production 0 行；无新增资源成本。
 - 状态：P1-B 关键语义与兼容风险已明确；下一步需先审批一个最小测试接缝，再实现安全的双向测试。P1-B 尚未实施或闭合。
+
+
+## 1410. WP4-B P1-B 陪护/媒体测试接缝与自动化表征（测试分支，2027-01-02）
+
+- 分支：`test/wp4b-cross-channel-replay-20270102`。新增 `CompanionModule.DisplayTestHooks`，仅注入时钟与展示启动请求；生产默认仍调用系统时钟和原 Activity 启动实现。没有更改去重策略、消息格式、插件开关或媒体协议。
+- 新增 `CompanionModuleReplayTest.java`，覆盖 UDP→HTTP、HTTP→UDP 的 8 秒同 URL 抑制；8 秒边界重新放行；窗口内不同 URL 放行；不同 HTTP command ID 不绕过 URL 去重；companion_on/off 与 off→push 自动上膛；空 payload/RTSP unsupported URL 的 HTTP accepted/no-op；photo/video/audio/web 类型映射。
+- HTTP 用例经真实 `TrackingService.parseResponse()` pending-command 路径；UDP 用例直接进入 `CompanionModule.handleUdp()`，不覆盖 socket 收包/认证。Fake launcher 只记录启动请求，不启动 Activity/WebView/VideoView/MediaPlayer，不访问网络或媒体流；不证明 Activity 可见或媒体渲染完成。
+- 明确保留 8 秒进程内 URL-only 去重及 `AUTO_ARM_ON_PUSH=true`；管理端支持而 Android 不支持的 RTSP 等协议仍不扩展。HTTP accepted 仍只表示入口处理，不代表展示成功。
+- 成本：runtime 测试接缝约 20 行；新增 Robolectric 测试约 230 行；无新依赖。无新增 timer/polling/worker/wake lock/socket/常驻资源。此批不修改 workflow；复用此前已授权的测试分支 CI allowlist。Integration 与 Production 未修改。
+- **状态：**P1-B 测试接缝与行为表征已提交，等待完整 CI；不代表跨通道行为修复，也不代表真实渲染闭环。P1-B/P1 整体尚未闭合。
