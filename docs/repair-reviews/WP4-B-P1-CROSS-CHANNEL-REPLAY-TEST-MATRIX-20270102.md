@@ -208,3 +208,33 @@ Both tests exercise all five P1-A actions in both delivery orders. HTTP goes thr
 - Debug APK and slim Release APK build steps both succeeded; APK artifact `18457797788` uploaded. E4 dual-AVD diagnostics artifact `18457298448` also uploaded.
 - **Conclusion:** P1-A seam and both directional characterization tests pass the full existing CI on the isolated test branch. The tests demonstrate current separate UDP/HTTP dedup namespaces and dual invocation; they do not implement a fix, prove socket receive/authentication, prove business-side effect completion, or establish exactly-once. P1-A behavior remediation remains open; P1-B/C/D remain unstarted.
 - Cost/boundary: only one branch allowlist line added to the test branch workflow; no other workflow logic changed. No new dependency, polling, timer, worker, wake lock, socket, or persistent background cost. Integration and Production remain untouched.
+
+
+## 10. P1-B companion/media cross-channel read-only audit (2027-01-02)
+
+### 10.1 Current dispatch and dedup facts
+
+- UDP receive handles FIND_ME_PUSH_* and FIND_ME_PLUGIN:companion: by posting CompanionModule.handleUdp() to the main Handler. HTTP dispatch maps companion_on/off and push_photo/video/audio/web into the same CompanionModule wire-message format.
+- Unlike P1-A, media push has a shared process-local URL dedup gate in CompanionModule: same URL is suppressed for 8 seconds regardless of UDP/HTTP source or HTTP command ID; a different URL is not suppressed. After 8 seconds the same URL can launch again. This is not durable, device/action/command-scoped idempotency.
+- companion_on/off has no corresponding duplicate-command gate. PluginRegistry.setEnabled() commits the preference each time; turning off also calls CompanionModule.cleanup() and broadcasts shutdown.
+- AUTO_ARM_ON_PUSH=true: when a media push arrives while companion is disabled, the module enables it and continues. Thus a push arriving after companion_off can re-enable the plugin; this is existing documented product behavior, not automatically a defect to change.
+
+### 10.2 Acceptance and payload compatibility gaps
+
+- HTTP dispatch returns true for companion_on/off and each push action after calling the void CompanionModule.handleUdp(); empty push payload skips the call and still returns true. Invalid/non-http(s) URL is rejected inside CompanionModule, but the HTTP dispatch path still returns true. Therefore HTTP accepted/feedback is command-entry acceptance, not proof of media admission or rendering.
+- CompanionModule accepts only http:// and https://. The admin upload UI recognises rtmp, rtsp, srt, ws, and hls schemes as remote URLs, but these are rejected by the Android module's current validator. Do not broaden protocol support without product approval; test the mismatch explicitly.
+- RemoteDisplayActivity routes explicit photo/video/audio/web types. startActivity() returning without exception and the subsequent launched log do not prove that the Activity became visible or that media rendered. Video/audio have asynchronous prepared callbacks; WebView has page-finished callback; image completion has its own path. Tests must distinguish dispatch accepted, Activity launch attempted, and actual render completion.
+
+### 10.3 Safe P1-B test matrix proposal
+
+- Use fake display/launch and plugin-state boundaries; never start a real Activity, WebView, VideoView, MediaPlayer, network fetch, or media stream in Robolectric.
+- Cover UDP→HTTP and HTTP→UDP for same URL inside 8 seconds (second dispatch suppressed); same URL after 8 seconds (admitted); different URL inside 8 seconds (admitted); same URL with a new HTTP command ID inside 8 seconds (still suppressed by URL-only gate).
+- Cover companion_on/off repeated delivery and off→push auto-arm behavior; assert preference transitions/cleanup intent separately from visible UI.
+- Cover empty payload and invalid/unsupported schemes: HTTP path currently reports dispatch true while the CompanionModule no-ops/rejects; record this compatibility behavior without silently changing it.
+- Cover explicit type routing contract for photo/video/audio/web at the pure routing/policy boundary; no real rendering claim.
+
+### 10.4 Implementation constraint and status
+
+- Current CompanionModule API is static/void and owns static URL-window state plus a main-thread Handler; it has no injected launcher/clock/plugin-state seam. Existing test tree contains no Companion/RemoteDisplay-specific test class.
+- A small test seam is needed to safely count launch attempts and control time without launching Android UI or media. Keep the seam narrow; preserve the 8-second URL semantics and AUTO_ARM_ON_PUSH behavior unless a separate behavior-change approval is given.
+- This is a read-only audit and test-design update only. No P1-B runtime or test implementation has been made. P1-B remains open.
