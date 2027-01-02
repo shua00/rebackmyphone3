@@ -2372,3 +2372,13 @@ This is a test-only Integration closeout; it does not change production runtime 
 - D5：新增 accepted feedback + executed ID 均已持久化时，重启重收相同命令仍不重复分发；补足原 D4 的 accepted 已保存但 executed ID 缺失场景。
 - Android P0-D 当前直接覆盖 D1/D2/D4/D5/D6/D7/D8；D3 的恢复状态保护并入 D2，实际副作用发生无法由当前安全夹具验证。新增两项待 CI。
 - 成本/边界：新增测试约 50 行；runtime 0 行、workflow 0 行、Production 0 行；无新增 polling/timer/常驻线程/wake lock/socket。双 AVD 拓扑问题继续独立调查；WP4-B 未闭合。
+
+
+## 1406. WP4-B D1/D5 与 Build #5084 验证闭合（2027-01-02）
+
+- Integration 测试提交：`603f1ce740b85bbfd0a6f292377bd7201d0e65c2`；Build #5084 / run `53274677606` 最终所有 jobs success。
+- Android 首次单测 802 项中仅既有 FileLogger 内存估算队列用例在第 246 行失败；D1/D5 未失败。仅重跑失败的 Android build job `164985353699`，重跑后 `:app:testDebugUnitTest`、Debug APK、slim Release APK 均 success。未改源码、workflow 或 CI 配置。首次 FileLogger 失败未复现，根因未确定，不视为代码修复。
+- D1 received 重启后仍允许 dispatch attempt、D5 accepted + executed ID 已持久化后重启/重收不重复 dispatch 均通过；Android 单测报告 artifact `18456203258`、APK artifact `18457290068` 已上传。
+- 双 AVD direct UDP topology smoke 本轮 success，前次 wlan0 同 IP 的拓扑预检失败未复现；Android E4 Debug process/SQLite isolation、Python、Windows/Linux 验证 jobs 均 success。
+- 成本/边界：测试与文档更新；runtime 0 行、workflow 0 行、Production 0 行；无新增 polling/timer/常驻线程/wake lock/socket。没有触碰密钥启用。
+- **状态：**D1/D5 通过，P0-D 当前自动化覆盖通过 Build #5084；WP4-B 整体仍未闭合。D3 的真实副作用发生事实、24 action 跨通道重放语义及 WP4 P1 双通道/陪护反馈仍需按原范围继续。
