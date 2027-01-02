@@ -33,7 +33,7 @@ class P1DPayloadCompatibilityContractTest(unittest.TestCase):
         cls.http = between(
             ANDROID,
             "private boolean dispatchHttpCommand(",
-            "void dispatchHttpRestartCommand()",
+            "private void scheduleFastPoll(",
         )
         cls.queue = between(SERVER, "def enqueue_command(", "\ndef process_executed_commands")
         cls.control = between(
