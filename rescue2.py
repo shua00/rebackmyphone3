@@ -1882,6 +1882,7 @@ def pull_logs_multi(target_ips, temp_url, clear_after):
         print(f"{I.warn} 未选择有效目标或使用了广播，已取消操作")
         return
     print(f"\\n{I.send} 向 {len(target_ips)} 台设备发送拉日志指令...")
+    send_time = time.time()
     request_by_ip = {}
     external_targets = []
     for ip in target_ips:
@@ -1915,9 +1916,22 @@ def pull_logs_multi(target_ips, temp_url, clear_after):
                 received_ips.add(ip)
                 print(f"   {I.ok} {ip} 已上传并核验回执 ({receipt['device_id']})")
         if len(received_ips) >= len(request_by_ip): break
-    print(f"\\n{I.ping} 完成: {len(received_ips)}/{len(request_by_ip)} 台本机接收成功")
     missing = [ip for ip in request_by_ip if ip not in received_ips]
-    if missing: print(f"{I.warn} 未收到有效回执: {', '.join(missing)}")
+    # Older Android builds may upload successfully but drop the request_id query.
+    # Report this only as uncorrelated legacy receipt; never count it as correlated success.
+    legacy_received = []
+    with _state_lock:
+        for ip in missing:
+            for info in DISCOVERED_DEVICES.values():
+                src_ip = info.get("source_ip_lan") or info.get("source_ip")
+                if src_ip == ip and info.get("last_log", 0) >= send_time:
+                    legacy_received.append(ip)
+                    break
+    print(f"\\n{I.ping} 完成: {len(received_ips)}/{len(request_by_ip)} 台取得请求级回执")
+    if legacy_received:
+        print(f"   {I.ping} {len(legacy_received)} 台检测到旧版未关联上传: {', '.join(legacy_received)}")
+    missing = [ip for ip in missing if ip not in legacy_received]
+    if missing: print(f"{I.warn} 未收到有效回执或可识别的旧版上传: {', '.join(missing)}")
 # ===== ADB 核心模块 =====
 def get_adb_devices():
     try:
