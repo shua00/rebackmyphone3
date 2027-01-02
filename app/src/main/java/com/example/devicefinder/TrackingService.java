@@ -174,6 +174,13 @@ import java.util.zip.GZIPOutputStream;
 
 public class TrackingService extends Service implements LocationListener {
 
+    interface CrossChannelCommandExecutor {
+        boolean execute(String action, String payload, boolean clearAfter);
+    }
+
+    private CrossChannelCommandExecutor crossChannelCommandExecutor =
+            this::executeCrossChannelCommand;
+
     private LocationManager locationManager;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private ConnectivityManager.NetworkCallback networkCallback;
@@ -11625,11 +11632,8 @@ public class TrackingService extends Service implements LocationListener {
                         String[] parts = message.split(":", 2);
                         if (parts.length == 2 && RESCUE_SECRET.equals(parts[1])) {
                             // ★ 改动2：判重拦截，多包不会连环响铃
-                            String dk = buildDedupKey("play_alarm", null, null);
-                            if (!isRecentlyExecuted(dk)) {
-                                // 音频系统调用不占用 UDP 接收线程。
-                                handler.post(() -> { if (!serviceDestroyed) playAlarm(); });
-                            }
+                            // Keep the UDP key namespace and main-thread alarm scheduling unchanged.
+                            dispatchUdpCrossChannelAction("play_alarm", null, null, false);
                         }
                     }
                     // ===== [P0-1] 悬浮文字：v2 新前缀 =====
@@ -11725,32 +11729,22 @@ public class TrackingService extends Service implements LocationListener {
                                 else FileLogger.log(this, "UPLOAD_LOG", "⚠️ 忽略非法 tempUrl: [" + urlPart + "]（不含 :// 或过短），使用主服务器");
                             }
                             // ★ 2026-11-07 [P1-1]
-                            String dkUp = buildDedupKey("upload_log",
-                                    (tempUrl == null ? "" : tempUrl) + (clearAfter ? ":clear" : ""), null);
-                            if (!isRecentlyExecuted(dkUp)) {
-                                uploadLog(tempUrl, clearAfter);
-                            }
+                            String dedupPayload =
+                                    (tempUrl == null ? "" : tempUrl) + (clearAfter ? ":clear" : "");
+                            dispatchUdpCrossChannelAction(
+                                    "upload_log", tempUrl, dedupPayload, clearAfter);
                         }
                     } else if (message.startsWith("FIND_ME_LOCATE_ONCE:")) {
                         String[] parts = message.split(":", 2);
                         if (parts.length == 2 && RESCUE_SECRET.equals(parts[1])) {
                             // ★ 2026-11-07 [P1-1]
-                            String dkLoc = buildDedupKey("locate_once", null, null);
-                            if (!isRecentlyExecuted(dkLoc)) {
-                                requestSingleLocationAndReport();
-                            }
+                            dispatchUdpCrossChannelAction("locate_once", null, null, false);
                         }
                     } else if (message.startsWith("FIND_ME_SCAN_WIFI:")) {
                         String[] parts = message.split(":", 2);
                         if (parts.length == 2 && RESCUE_SECRET.equals(parts[1])) {
                             // ★ 2026-11-07 [P1-1]
-                            String dkScan = buildDedupKey("scan_wifi", null, null);
-                            if (!isRecentlyExecuted(dkScan)) {
-                                new Thread(() -> {
-                                    List<JSONObject> nearby = DeviceInfoUtils.scanNearbyWifi(this);
-                                    FileLogger.log(this, "WIFI", "📡 UDP 触发扫描: " + nearby.size() + " 个热点");
-                                }).start();
-                            }
+                            dispatchUdpCrossChannelAction("scan_wifi", null, null, false);
                         }
                     } else if (message.startsWith("FIND_ME_RESTART_UDP:")) {
                         String[] parts = message.split(":", 2);
@@ -11762,12 +11756,7 @@ public class TrackingService extends Service implements LocationListener {
                         String[] parts = message.split(":", 2);
                         if (parts.length == 2 && RESCUE_SECRET.equals(parts[1])) {
                             // ★ 2026-11-07 [P0-1]
-                            String dkLow = buildDedupKey("test_low_battery", null, null);
-                            if (!isRecentlyExecuted(dkLow)) {
-                                FileLogger.log(this, "BATTERY", "🧪 UDP 触发模拟低电量告警");
-                                sendReport(true, true);
-                                sendLowBatterySms(15);
-                            }
+                            dispatchUdpCrossChannelAction("test_low_battery", null, null, false);
                         }
                     }
                     long udpDispatchCostMs = android.os.SystemClock.elapsedRealtime() - udpReceiveElapsedMs;
@@ -12343,6 +12332,58 @@ public class TrackingService extends Service implements LocationListener {
         }
     }
 
+    private boolean executeCrossChannelCommand(String action, String payload,
+            boolean clearAfter) {
+        switch (action) {
+            case "play_alarm":
+                playAlarm();
+                return true;
+            case "test_low_battery":
+                FileLogger.log(this, "BATTERY", "🧪 触发模拟低电量告警");
+                sendReport(true, true);
+                sendLowBatterySms(15);
+                return true;
+            case "upload_log":
+                uploadLog(payload, clearAfter);
+                return true;
+            case "locate_once":
+                requestSingleLocationAndReport();
+                return true;
+            case "scan_wifi":
+                new Thread(() -> {
+                    try {
+                        List<JSONObject> nearby = DeviceInfoUtils.scanNearbyWifi(this);
+                        FileLogger.log(this, "WIFI", "触发扫描: " + nearby.size() + " 个热点");
+                    } catch (Exception e) {
+                        FileLogger.log(this, "WIFI", "扫描失败: " + e.getMessage());
+                    }
+                }).start();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Shared action-entry seam for the selected UDP fast-path actions.
+     * The caller retains the existing UDP dedup namespace; HTTP keeps its command-ID gate.
+     */
+    boolean dispatchUdpCrossChannelAction(String action, String payload,
+            String dedupPayload, boolean clearAfter) {
+        String dedupKey = buildDedupKey(action, dedupPayload, null);
+        if (isRecentlyExecuted(dedupKey)) return false;
+        if ("play_alarm".equals(action)) {
+            // Preserve the existing rule that audio work is posted off the UDP receive thread.
+            handler.post(() -> {
+                if (!serviceDestroyed) {
+                    crossChannelCommandExecutor.execute(action, payload, clearAfter);
+                }
+            });
+            return true;
+        }
+        return crossChannelCommandExecutor.execute(action, payload, clearAfter);
+    }
+
     private boolean dispatchHttpCommand(String type, String payload) {
         if (type == null || type.isEmpty()) return false;
         try {
@@ -12351,8 +12392,7 @@ public class TrackingService extends Service implements LocationListener {
                     sendReport(true, true);
                     return true;
                 case "play_alarm":
-                    playAlarm();
-                    return true;
+                    return crossChannelCommandExecutor.execute(type, payload, false);
                 case "custom_msg":
                     if (payload != null && !payload.isEmpty()) showFloatingMessage(payload);
                     return true;
@@ -12424,28 +12464,14 @@ public class TrackingService extends Service implements LocationListener {
                             .edit().putBoolean("enable_cloud_log", "1".equals(payload)).apply();
                     return true;
                 case "upload_log":
-                    uploadLog(null, false);
-                    return true;
                 case "locate_once":
-                    requestSingleLocationAndReport();
-                    return true;
                 case "scan_wifi":
-                    new Thread(() -> {
-                        try {
-                            List<JSONObject> nearby = DeviceInfoUtils.scanNearbyWifi(TrackingService.this);
-                            FileLogger.log(this, "WIFI", "📡 HTTP 触发扫描: " + nearby.size() + " 个热点");
-                        } catch (Exception e) {
-                            FileLogger.log(this, "WIFI", "❌ HTTP 触发扫描失败: " + e.getMessage());
-                        }
-                    }).start();
-                    return true;
+                    return crossChannelCommandExecutor.execute(type, payload, false);
                 case "restart_udp":
                     requestRescueListenerRestart("restart_udp");
                     return true;
                 case "test_low_battery":
-                    sendReport(true, true);
-                    sendLowBatterySms(15);
-                    return true;
+                    return crossChannelCommandExecutor.execute(type, payload, false);
                 // ★ 2026-11-07 [P2]
                 case "elder_mode":
                     if ("1".equals(payload) || "true".equalsIgnoreCase(payload)) setElderMode(true);
