@@ -27,13 +27,15 @@ class Rescue2LegacyLogPullCompatibilityTests(unittest.TestCase):
         self.assertNotIn("# ===== ADB 核心模块", body)
         self.assertGreater(len(source), len(body))
 
-    def test_legacy_pull_entrypoint_and_protocol_remain_available(self):
+    def test_legacy_pull_entrypoint_keeps_udp_protocol_and_uses_per_target_receipts(self):
         _, body = self._pull_logs_multi_source()
-        self.assertIn("FIND_ME_UPLOAD_LOG:{RESCUE_SECRET}:{temp_url}", body)
+        self.assertIn("_build_target_log_upload_url(temp_url, ip, request_id)", body)
+        self.assertIn("FIND_ME_UPLOAD_LOG:{RESCUE_SECRET}:{target_url}", body)
         self.assertIn("send_udp(cmd, ip, quiet=True, no_retry=True)", body)
         self.assertIn("deadline = time.time() + 30", body)
-        self.assertIn('info.get("last_log", 0) >= send_time', body)
-        self.assertIn("missing = [ip for ip in target_ips if ip not in received_ips]", body)
+        self.assertIn("_load_log_upload_receipt(request_id)", body)
+        self.assertNotIn('info.get("last_log", 0) >= send_time', body)
+        self.assertIn("missing = [ip for ip in request_by_ip if ip not in received_ips]", body)
 
     def test_legacy_pull_path_is_not_coupled_to_diagnostic_logger(self):
         _, body = self._pull_logs_multi_source()
