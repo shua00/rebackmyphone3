@@ -238,3 +238,33 @@ Both tests exercise all five P1-A actions in both delivery orders. HTTP goes thr
 - Current CompanionModule API is static/void and owns static URL-window state plus a main-thread Handler; it has no injected launcher/clock/plugin-state seam. Existing test tree contains no Companion/RemoteDisplay-specific test class.
 - A small test seam is needed to safely count launch attempts and control time without launching Android UI or media. Keep the seam narrow; preserve the 8-second URL semantics and AUTO_ARM_ON_PUSH behavior unless a separate behavior-change approval is given.
 - This is a read-only audit and test-design update only. No P1-B runtime or test implementation has been made. P1-B remains open.
+
+
+## 11. P1-B deterministic companion seam and Robolectric characterization (2027-01-02)
+
+### 11.1 Minimal seam
+
+- Added package-local `CompanionModule.DisplayTestHooks` with only two injectable operations: current time and display-launch request.
+- Production default still uses `System.currentTimeMillis()` and the original Activity-launch implementation. Tests replace the hook with a fake clock and a launch recorder; no Activity is started.
+- Existing URL state, 8-second comparison, URL validation, message parsing, type mapping, plugin preference logic, cleanup call, and `AUTO_ARM_ON_PUSH=true` remain unchanged. No new timer, worker, dependency, network operation, or persistent state was added.
+
+### 11.2 Automated coverage
+
+New file: `app/src/test/java/com/example/devicefinder/CompanionModuleReplayTest.java`
+
+- UDP→HTTP and HTTP→UDP same-URL delivery inside 8 seconds: second launch request is suppressed.
+- Same URL at the 8-second boundary: admitted; a different URL inside the window is also admitted.
+- Two distinct HTTP command IDs carrying the same URL: the URL-only gate still suppresses the second launch request.
+- Repeated companion_on/off and off→push: persisted plugin state follows current behavior and a push auto-arms the plugin.
+- Empty HTTP payload and unsupported RTSP URL: HTTP dispatch remains accepted/no-op while no launch request occurs.
+- Photo/video/audio/web retain their existing display type mapping.
+
+HTTP cases run through the real `TrackingService.parseResponse()` pending-command path. UDP cases call the actual `CompanionModule.handleUdp()` parser/dispatch entry directly; they do not emulate UDP socket receive/authentication. The fake launch recorder proves only that a launch request would be attempted. It does not prove Activity visibility or media render completion.
+
+### 11.3 Boundaries and status
+
+- No actual Activity, WebView, VideoView, MediaPlayer, network fetch, media stream, or real UI rendering is invoked.
+- No behavior fix is included: URL dedup remains process-local and URL-only; command IDs do not scope it; off→push auto-arm remains enabled; unsupported schemes remain rejected by Android while HTTP dispatch reports entry acceptance.
+- No workflow changes were made in this P1-B batch; the already-authorized test-branch allowlist remains the only workflow delta from P1-A.
+- Approximate cost: a small package-local runtime seam (about 20 lines), one Robolectric test class (about 230 lines), zero new dependencies. No new background resource cost; Production and Integration remain untouched.
+- **Status:** P1-B seam and characterization tests are implemented on the isolated test branch; CI validation is pending. P1-B behavior remediation and actual render-completion observability remain open.
