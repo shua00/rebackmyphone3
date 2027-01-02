@@ -2351,3 +2351,14 @@ This is a test-only Integration closeout; it does not change production runtime 
 - 首批覆盖 executing→uncertain、accepted restart no redispatch/executed-ID repair、retry_wait retryability、stale receipt protection。仅验证状态恢复，不构成 exactly-once 证明；P0-D 剩余崩溃窗口与 P1 action replay matrix 未关闭。
 - **成本/边界：** runtime 0 行、workflow 0 行、Production 0 行；无新增 polling/timer/常驻线程/wake lock/socket。Production runtime 继续冻结。
 - **状态：** WP4-B P0-A/B/C Python 与 P0-D Android 首批四项均通过 CI；下一步继续剩余 P0-D 高价值窗口的测试设计/实施，仍以 test-only 为先。
+
+
+## 1404. WP4-B Android D7 通过；Build #5083 双 AVD 拓扑预检阻塞（2027-01-02）
+
+- Integration tested SHA：`52d2d9aabd4b1898e1a4cc9ef129fbae4b507fe3`；Build #5083 / run `53273550717`。
+- 新增 Android D7 `feedbackSurvivesRestartAndOnlyExplicitServerReceiptClearsIt`：feedback 跨服务重启保留；未确认 receipt 不清理；明确 `feedback_accepted=1` 才回收对应 snapshot。完整 Android XML 报告核验 117 suites、800 tests、0 skipped、0 failures、0 errors；`TrackingServiceCommandFeedbackRecoveryTest` 5/5。Debug 与 slim Release APK 均成功。
+- Python 818 passed、4 skipped；Android E4 Debug process/SQLite isolation 与其余 Windows/Linux 验证 jobs success。
+- Workflow 24 jobs：23 success、1 failure。唯一失败为 Android E4 双 AVD direct UDP topology smoke：两个独立 API30 AVD 均取得 `wlan0=10.0.2.16`，在拓扑预检阶段失败，未进入应用 UDP echo。Netsim 记录两个 WIFI emulator 设备已注册并存在无线帧交换；当前证据偏向 AVD 地址分配/拓扑初始化，不构成应用 UDP 缺陷证明。诊断 artifact `e4-dual-avd-network-diagnostics`。
+- 不修改 workflow/CI 规避该失败；后续单独调查拓扑并重跑。Android 单测与 APK job 均成功。
+- 成本/边界：新增测试约 42 行；runtime 0 行、workflow 0 行、Production 0 行；无新增 polling/timer/常驻线程/wake lock/socket。Production runtime 继续冻结。
+- 状态：Android P0-D 已通过 D2/D4/D6/D7/D8 五项；D1/D3/D5 仍待测试。WP4-B 整体未闭合。
