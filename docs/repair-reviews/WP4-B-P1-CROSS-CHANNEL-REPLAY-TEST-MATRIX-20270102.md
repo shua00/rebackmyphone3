@@ -330,7 +330,7 @@ HTTP cases run through the real `TrackingService.parseResponse()` pending-comman
 ### 12.6 P1-C minimal seam and characterization tests — full CI passed
 
 - Authorized implementation was performed only on `test/wp4b-cross-channel-replay-20270102`; no Integration or Production changes.
-- `TrackingServiceCrossChannelReplayTest`: 2/2 passed, covering UDP→HTTP and HTTP→UDP side-effect action replay characterization for the existing separate dedup namespaces.
+- `TrackingServiceCrossChannelReplayTest`: 2/2 passed, covering UDP→HTTP and HTTP→UDP side-effect action replay characterization for the existing separate dedup namespaces; `TrackingServiceListenerLifecycleSeamTest`: 23/23 passed for the listener lifecycle seam characterization.
 - `TrackingServiceP1CReplayTest`: 5/5 passed:
   - force_report UDP/HTTP order remains separate;
   - same HTTP command ID retry is suppressed while a new ID remains distinct;
