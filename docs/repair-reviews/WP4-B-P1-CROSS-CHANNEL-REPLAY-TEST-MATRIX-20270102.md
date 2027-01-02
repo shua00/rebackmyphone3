@@ -166,3 +166,35 @@ Before adding tests, inspect whether the current test dependencies support safe 
 - The synchronized lock serializes restart transitions; the inspected method itself does not show a duplicate-request suppression key or debounce. Therefore serialization must not be reported as deduplication/coalescing. The UDP restart branch and HTTP restart method also enter different paths.
 - **P1-A implementation constraint:** no runtime-free, narrow side-effect counter seam is confirmed yet. The next safe test-only slice can characterize key namespace and HTTP same-ID retry behavior, but it must be labelled helper/HTTP coverage, not end-to-end cross-channel side-effect validation. To prove actual duplicate invocation counts, the smallest safe dispatcher extraction/injected side-effect boundary would be a runtime refactor and must receive explicit approval first.
 - **P1-C implementation constraint:** inspect existing listener lifecycle tests and injectable lifecycle state before calling the restart method. If no isolated seam exists, keep it read-only until a separately approved minimal seam is designed.
+
+
+## 9. Test-branch implementation status (2027-01-02)
+
+Test branch: `test/wp4b-cross-channel-replay-20270102`  
+Base: `integration/device-finder-mainline` at `97f51e3de62b359820e9bfa1ecab7ab3182071b7`.
+
+### 9.1 Minimal action-entry seam
+
+- Added package-local `CrossChannelCommandExecutor` and a per-Service executor field, defaulting to the existing production action implementations.
+- Extracted only the five P1-A action entries: `play_alarm`, `test_low_battery`, `upload_log`, `locate_once`, `scan_wifi`.
+- The UDP receive branch now calls `dispatchUdpCrossChannelAction()`; its key remains `type|UDP`, including the original upload-log payload/clear suffix. Alarm work remains posted to the main Handler. Existing UDP packet-level dedup remains in place.
+- HTTP continues to pass through the existing `parseResponse()` command-ID feedback / executed-ID gates and then `dispatchHttpCommand()`; these five actions call the same executor with source `HTTP`, retaining `type|HTTP|cmdId` at the existing outer gate.
+- The executor's default implementation preserves the previous side-effect methods and transport-specific scan/log behavior. The test swaps the executor with a counter; no real SMS, alarm, upload, location or Wi-Fi scan is started by the replay tests.
+- This is a test seam/refactor only. It intentionally does **not** unify the transport keys or fix cross-channel duplication.
+
+### 9.2 Tests added
+
+File: `app/src/test/java/com/example/devicefinder/TrackingServiceCrossChannelReplayTest.java`
+
+- `udpThenHttpFallbackUsesSeparateDedupNamespacesForSideEffectActions`
+- `httpThenUdpFastPathUsesSeparateDedupNamespacesForSideEffectActions`
+
+Both tests exercise all five P1-A actions in both delivery orders. HTTP goes through the real `parseResponse()` pending-command path; UDP invokes the exact extracted action-entry helper used by the receive branch. The tests assert that the fake executor receives one UDP and one HTTP invocation for the same logical fallback request. They do not emulate socket receive/authentication or assert real side-effect completion.
+
+### 9.3 Validation and limits
+
+- Implementation commits: `5480192`, `a124d76`, `dce9701`, `2e88a7d`; test commit: `864e8f6`.
+- Source-level review confirms both directions retain distinct key namespaces and call the injected executor separately.
+- Automated tests have **not yet been executed**. The existing `build.yml` push branch allowlist does not include this new test branch; no workflow file was changed. The connected GitHub actions interface available in this session exposes run/job reads and reruns, but no workflow-dispatch action. A local clone/build was also unavailable because the execution environment could not resolve github.com.
+- Therefore there is no build/test pass claim yet. Next validation must run the existing workflow through an authorized route without modifying workflow definitions, or obtain explicit approval for the minimal branch allowlist addition.
+- Current status: P1-A seam + tests implemented on the isolated test branch; validation pending. P1-A is **not closed**; P1-B/C/D not implemented. No fix to cross-channel duplication is included.
