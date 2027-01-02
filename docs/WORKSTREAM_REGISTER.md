@@ -2231,3 +2231,16 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **当前进度：** WP4-0 静态 action 白名单与 Android dispatch 对照已完成首轮；尚需逐项核实管理 UI/API 产生入口、payload、UDP/HTTP 双通道执行副作用、幂等矩阵、异步业务回调和故障注入测试。
 - **下一项唯一主任务：** 继续 WP4-0：建立 24 action 的逐项执行/副作用/反馈矩阵，优先把陪护六 action 与异步 action（upload_log、locate_once、scan_wifi、force_report、test_low_battery）追踪到业务完成边界；再确定最小 WP4-A/B 实施文件范围。
 - **授权/能源：** 本节只读源码与测试树盘点及 Markdown 文档更新；未修改 runtime/tests/workflow，未启动 CI/AVD、APK、部署或真机测试。不得新增周期轮询、常驻线程或 wake source；Production runtime 继续冻结。
+
+
+## 1394. WP4-0 双通道重复执行风险矩阵（2027-01-02）
+
+- **专题补充：** `docs/repair-reviews/WP3-WP4-CHANNEL-SCOPE-AND-READONLY-REVIEW-20270102.md` §12。
+- **机制确认：** server2 的 24 个 action 是“UDP fast-path + HTTP pending_commands durable fallback”；Android 之后通过 HTTP report/report_batch 反馈。WP4 需覆盖 UDP 先执行、HTTP fallback 后取到的完整时序。
+- **去重边界：** `TrackingService.buildDedupKey()` 对 `custom_msg/chat_msg` 使用共享内容 key，`force_report_temp` 按临时 URL 共享；其余 HTTP 使用 `type|HTTP|cmdId`，UDP 使用 `type|UDP`。因此不能假设普通 action 跨 UDP/HTTP 已 exactly-once。
+- **高优先级重复副作用审查：** play_alarm、test_low_battery、upload_log、locate_once、scan_wifi、force_report、restart_udp；陪护媒体推送另有同 URL 8 秒去重窗，但没有 command_id 最终回执。配置/状态类大多可幂等，但 change_server/config 仍可能重复触发网络动作。
+- **反馈事实：** server2 代码注释明确 accepted 仅表示处理入口接受，不等于异步业务最终完成；服务端预留 succeeded/failed 回调，但当前 TrackingService 未发现实际写入这两种通用状态的调用点。陪护 handler 返回 void，Activity 启动/渲染结果不反馈到 command_feedback。
+- **方案约束：** 先逐项区分幂等状态操作与非幂等副作用，再决定共享关联 ID/短期缓存或由 HTTP fallback 作为唯一执行权威；不做全局轮询/常驻去重线程。该方向尚未批准实施。
+- **当前进度：** WP4-0 已完成 24 action 白名单/dispatch 对照、陪护六 action 路径确认、主要反馈语义和双通道去重风险首轮分类；尚需完成 UI/API 产生入口、各 UDP handler 详细副作用、异步结果可观测性及测试映射。
+- **下一项唯一主任务：** 完成剩余 WP4-0：逐项核对管理 UI/API action 入口与 payload 校验、UDP handler 实际行为、现有队列/feedback 测试；随后形成最小 WP4-A/B 文件范围与收益/代码成本估算。
+- **授权/能源：** 仅只读源码、测试树审查及 Markdown 更新；未修改 runtime/tests/workflow，未运行 CI/AVD、APK、部署或真机测试。Production runtime 继续冻结。
