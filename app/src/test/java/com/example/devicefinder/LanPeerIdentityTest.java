@@ -60,6 +60,18 @@ public class LanPeerIdentityTest {
         assertEquals(legacy, LanPeerIdentity.resolve(context));
     }
 
+    @Test public void nonStringStoredIdentityFailsClosed() {
+        context.getSharedPreferences("device_finder_prefs", Context.MODE_PRIVATE)
+                .edit().putInt("saved_device_id", 42).commit();
+        assertThrows(IllegalStateException.class, () -> LanPeerIdentity.resolve(context));
+    }
+
+    @Test public void malformedStoredIdentityFailsClosed() {
+        context.getSharedPreferences("device_finder_prefs", Context.MODE_PRIVATE)
+                .edit().putString("saved_device_id", "bad/peer/id").commit();
+        assertThrows(IllegalStateException.class, () -> LanPeerIdentity.resolve(context));
+    }
+
     @Test public void missingIdentityWithExistingPreferencesFailsClosed() {
         context.getSharedPreferences("device_finder_prefs", Context.MODE_PRIVATE)
                 .edit().putString("saved_server_url", "https://example.invalid").commit();

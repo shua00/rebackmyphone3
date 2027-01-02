@@ -28,11 +28,12 @@ final class LanPeerIdentity {
         if (app == null) app = context;
         SharedPreferences preferences = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         if (preferences.contains(PEER_ID)) {
-            Object raw = preferences.getAll().get(PEER_ID);
-            if (!(raw instanceof String)) {
-                throw new IllegalStateException("Stored LAN peer identity is not a string");
+            final String existing;
+            try {
+                existing = preferences.getString(PEER_ID, null);
+            } catch (ClassCastException malformed) {
+                throw new IllegalStateException("Stored LAN peer identity is not a string", malformed);
             }
-            String existing = (String) raw;
             validate(existing);
             return existing;
         }
@@ -51,8 +52,7 @@ final class LanPeerIdentity {
                 .commit();
         if (!saved) throw new IllegalStateException("Unable to persist the new LAN peer identity");
 
-        Object persisted = preferences.getAll().get(PEER_ID);
-        if (!(persisted instanceof String) || !generated.equals(persisted)) {
+        if (!generated.equals(preferences.getString(PEER_ID, null))) {
             throw new IllegalStateException("Persisted LAN peer identity could not be verified");
         }
         return generated;
