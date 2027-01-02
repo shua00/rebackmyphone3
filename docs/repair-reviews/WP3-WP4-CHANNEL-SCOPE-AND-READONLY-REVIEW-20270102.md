@@ -678,3 +678,15 @@ Android 的 `recordCommandFeedback()` 会避免迟到的早期状态覆盖 accep
 - E4 dual-AVD direct UDP topology smoke, E4 Debug process/SQLite isolation, Python and Windows/Linux validation jobs succeeded.
 - Earlier seam-only Build #5086 exposed one unrelated pre-existing long-fragment UDP integration-test failure at line 213; the final test-bearing Build #5087 full Android suite passed with zero failures. No change was made to that unrelated test.
 - P1-B test seam and characterization coverage are CI-validated. No claim is made for actual UDP socket ingress/authentication, Activity visibility, render completion, or exactly-once. Behavior remediation remains open.
+
+
+## 34. WP4-B P1-C force_report / restart_udp read-only audit (2027-01-02)
+
+- Server `enqueue_command()` coalesces same device/action/payload while a row is pending, retaining its command ID; management `/api/control` queues the command before sending its UDP fast-path signal. Offline detector separately queues force_report + restart_udp once per offline-alert transition.
+- `force_report`: UDP uses `force_report|UDP` plus the 60-second recent-execution gate; HTTP uses `force_report|HTTP|<cmdId>`. The namespaces do not intersect. HTTP dispatch calls `sendReport(true,true)`; therefore both channel entries can trigger the report path for one logical management request. Same-ID HTTP retries are separately guarded by command feedback/executed IDs; new command IDs are distinct requests.
+- `restart_udp`: UDP only writes `recentExecutions["restart_udp"]` then breaks out of the receive loop. A full-source reference check found no read of this marker. The loop's finally path retires the concrete listener and normally schedules retry/backoff unless generation/stop state changed.
+- HTTP `restart_udp` calls `requestRescueListenerRestart()`, which uses `lanPathReconcileLock`, retires the primary listener, increments `lanSocketGeneration`, reconciles secondary listeners, and closes the old socket or triggers startup. The old listener detects generation change and hands off immediately. This is a distinct lifecycle route, not shared cross-channel dedup.
+- A single management operation can therefore request a UDP loop exit/retry and later an HTTP explicit generation restart; timing determines whether both occur. Source evidence establishes independent routes and ineffective UDP marker, not a guaranteed double restart on every request.
+- Safe test design: fake report-entry counter and fake listener lifecycle decision; cover channel order, duplicate UDP, same/new HTTP IDs, and UDP-fast-path + queued fallback. No real HTTP report, socket bind/close, listener worker, media/network side effect, or exactly-once claim.
+- HTTP accepted/feedback proves entry acceptance only: not server receipt of a subsequent report or replacement listener READY/ingress.
+- **Status:** P1-C audit/docs only. Runtime 0 lines, tests 0 lines, workflow 0 lines, dependencies/resources 0. Test seam and characterization require explicit approval; no P1-C behavior fix has been made.
