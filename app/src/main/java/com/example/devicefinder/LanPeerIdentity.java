@@ -59,7 +59,15 @@ final class LanPeerIdentity {
     }
 
     private static boolean isPristineInstall(Context context, SharedPreferences preferences) {
-        if (!preferences.getAll().isEmpty()) return false;
+        // TrackingService persists these lifecycle/readiness fields before its first identity lookup.
+        // They are not user data and therefore do not make a clean install ambiguous.
+        java.util.Set<String> startupOnly = new java.util.HashSet<>(java.util.Arrays.asList(
+                "lan_listener_state_v1", "lan_listener_detail_v1", "lan_listener_updated_at_v1",
+                "startup_stage_v1", "startup_outcome_v1", "startup_failure_v1",
+                "startup_updated_at_v1", "startup_instance_v1", "startup_attempts_v1"));
+        for (String key : preferences.getAll().keySet()) {
+            if (!startupOnly.contains(key)) return false;
+        }
         if (context.getDatabasePath(CHAT_DATABASE).exists()) return false;
         SharedPreferences transfer = context.getSharedPreferences(TRANSFER_PREFS, Context.MODE_PRIVATE);
         return !transfer.contains(TRANSFER_CIPHER);

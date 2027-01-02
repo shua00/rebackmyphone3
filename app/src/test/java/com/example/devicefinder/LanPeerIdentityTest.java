@@ -35,6 +35,20 @@ public class LanPeerIdentityTest {
                 .getString("saved_device_id", null));
     }
 
+    @Test public void serviceStartupReadinessPreferencesDoNotBlockCleanIdentityInitialization() {
+        context.getSharedPreferences("device_finder_prefs", Context.MODE_PRIVATE).edit()
+                .putString("lan_listener_state_v1", "UNKNOWN")
+                .putString("lan_listener_detail_v1", "service-created")
+                .putLong("lan_listener_updated_at_v1", 1L)
+                .putString("startup_stage_v1", "SERVICE_CREATED")
+                .putString("startup_outcome_v1", "RUNNING")
+                .putLong("startup_updated_at_v1", 1L)
+                .putString("startup_instance_v1", "test")
+                .putInt("startup_attempts_v1", 0)
+                .commit();
+        assertTrue(LanPeerIdentity.resolve(context).startsWith("android-"));
+    }
+
     @Test public void existingLegacyPeerIdIsPreservedVerbatim() {
         String legacy = "Pixel_7_1234";
         context.getSharedPreferences("device_finder_prefs", Context.MODE_PRIVATE)
