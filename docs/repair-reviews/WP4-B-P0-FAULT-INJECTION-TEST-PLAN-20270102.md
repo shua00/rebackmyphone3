@@ -88,7 +88,7 @@
 
 实际新增：Python 生命周期测试约 234 行（含隔离夹具与 9 项测试）；Android Robolectric 首批约 160 行、4 项测试。后续只按实际缺口扩展，不预先扩大架构。runtime 代码成本目标为 0。收益是覆盖双确认路径、事务/队列失败、response lost 与 crash windows。产品能耗增量为零：不新增 Android polling、timer、常驻线程、wake lock 或 socket。
 
-**当前状态：Python P0-A/B 8 项 + P0-C 响应丢失 1 项通过 Build #5081（818 passed、4 skipped）；Android P0-D 首批 4 项已新增，待下一轮 CI 验证。runtime 未修改，Production runtime 继续冻结。**
+**当前状态（Build #5082，commit `d64914b8e3b57019495c82541ce3926faf1b484b`）：Python P0-A/B/C 全量 818 passed、4 skipped；Android `testDebugUnitTest` 成功，P0-D 首批四项随完整单测任务通过；Debug APK 与 slim Release APK 均构建成功，单测报告与 APK artifacts 均上传。Workflow 全部 jobs success。runtime 未修改，Production runtime 继续冻结。**
 
 ## P0-C 首项实施记录
 
@@ -102,3 +102,12 @@
 - D6：`retry_wait` 仍可进入下一次处理；未知测试 action 保持 retry_wait 且不被标记已执行。
 - D8：旧 feedback 响应不能清理本地较新 status/updated_at。
 
+
+
+## P0-D 首批 CI 验证记录（Build #5082）
+
+- 测试提交：`d64914b8e3b57019495c82541ce3926faf1b484b`；workflow run `53270533259`。
+- `build` job `164971087624` success；日志确认 `:app:testDebugUnitTest` 任务执行并成功，随后 `assembleDebug` 与 `assembleRelease -PincludeDiagnostics=false` 均 `BUILD SUCCESSFUL`。Android 单测报告 artifact 已上传（243 个文件）；Debug 与 slim Release APK artifact 已上传。
+- P0-D 首批四项随完整 `testDebugUnitTest` 成功：executing→uncertain 重启保护、accepted 重启后不重复分发并补齐 executed ID、retry_wait 保持可重试、旧 receipt 不清除较新 feedback 状态。CI job console 未打印总单测数，故不在此臆报数量；可从上传的 XML 报告核对。
+- 全 workflow jobs 均 success；Python 818 passed、4 skipped；Android E4 Debug process/SQLite isolation 与双 AVD UDP topology smoke success。
+- **当前状态：P0-A/B/C 与 Android P0-D 首批均通过 CI。** 这只关闭首批测试项，不代表 WP4-B P0-D 全部崩溃窗口完成，也不代表 24 action 的跨通道重放矩阵完成。下一步只补剩余高价值崩溃窗口，不扩大到 runtime 修复，除非测试证明确有缺陷并另行授权。
