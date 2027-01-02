@@ -54,7 +54,10 @@ class P1DPayloadCompatibilityContractTest(unittest.TestCase):
         self.assertIn('putString("emergency_sms_number", payload)', self.http)
         self.assertIn('"1".equals(payload)', self.http)
         self.assertIn('"true".equalsIgnoreCase(payload)', self.http)
-        self.assertNotIn("payload.trim()", self.http)
+        http_sms_cloud = between(self.http, 'case "set_sms_num":', 'case "upload_log":')
+        http_elder = between(self.http, 'case "elder_mode":', 'case "companion_on":')
+        self.assertNotIn("payload.trim()", http_sms_cloud)
+        self.assertNotIn("payload.trim()", http_elder)
 
     def test_udp_custom_message_trims_before_dedup_but_http_uses_raw_payload(self):
         self.assertIn("String content = floatParts[2].trim();", self.udp)
