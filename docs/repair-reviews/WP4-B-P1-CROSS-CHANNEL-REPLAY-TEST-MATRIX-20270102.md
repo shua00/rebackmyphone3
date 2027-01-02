@@ -268,3 +268,12 @@ HTTP cases run through the real `TrackingService.parseResponse()` pending-comman
 - No workflow changes were made in this P1-B batch; the already-authorized test-branch allowlist remains the only workflow delta from P1-A.
 - Approximate cost: a small package-local runtime seam (about 20 lines), one Robolectric test class (about 230 lines), zero new dependencies. No new background resource cost; Production and Integration remain untouched.
 - **Status:** P1-B seam and characterization tests are implemented on the isolated test branch; CI validation is pending. P1-B behavior remediation and actual render-completion observability remain open.
+
+
+### 11.4 Full CI validation (Build #5087, 2027-01-02)
+
+- Commit under test: `b4303f2e8492b40c6406e3065524100e71489be8`; workflow run `53282621203`; all **24/24 jobs succeeded**.
+- Android XML artifact `18460156482` parsed locally: **119 suites, 811 tests, 0 failures, 0 errors, 0 skipped**. `CompanionModuleReplayTest` passed **7/7**.
+- Debug and slim Release APK build steps both succeeded; APK artifact `18459109050`. Android E4 dual-AVD direct UDP topology smoke and E4 Debug process/SQLite isolation succeeded; Python, Windows/Linux recovery and process-validation jobs all succeeded.
+- An earlier seam-only Build #5086 had one failure in the pre-existing `TrackingServiceAuthenticatedAckUdpIntegrationTest.longFragmentMessageArrivesThroughRealUdpIngressAndCommitsInboxBeforeFinalAck` at line 213 (804 tests, 1 failure). The final test-bearing Build #5087 completed the full suite with zero failures; no change was made to that unrelated test or its runtime.
+- **Conclusion:** P1-B seam and seven characterization tests pass the complete CI. This validates only parser/dispatch policy and launch-request behavior. It does not prove UDP socket ingress/authentication, Activity visibility, media render completion, durable command-level idempotency, or exactly-once execution. P1-B behavior remediation remains open.
