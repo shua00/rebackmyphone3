@@ -314,4 +314,14 @@ HTTP cases run through the real `TrackingService.parseResponse()` pending-comman
 ### 12.5 Cost and status
 
 - Read-only source audit and documentation only: runtime 0 lines, test 0 lines, workflow 0 lines, dependency 0, new background resources 0.
-- **Status:** P1-C source audit findings are recorded; deterministic test seam/characterization is pending separate approval. P1-C behavior remediation and end-to-end report/listener outcome verification remain open.
+- **Status:** P1-C minimal test seam and deterministic characterization tests are implemented on the isolated test branch and passed full CI. Behavior remediation and end-to-end report/listener outcome verification remain open.
+
+### 12.6 P1-C approved test seam and CI closure (2027-01-02)
+
+- User approved the minimal P1-C test seam and characterization tests on the isolated test branch only. No behavior change, dedup-window change, retry/backoff change, listener lifecycle policy change, or workflow change was authorized.
+- `TrackingServiceP1CReplayTest`: 5 tests passed. It characterizes force_report channel ordering/same-ID HTTP retry/new-ID behavior and restart_udp UDP marker/HTTP generation-restart entry semantics with fakes; it does not send a real report or bind/close a real socket.
+- Existing `TrackingServiceListenerLifecycleSeamTest`: 23 tests passed in the same full Android unit-test run. The tests do not start a real listener worker or assert a real replacement listener READY/ingress.
+- Final GitHub Actions run #5088 (run ID `53284450876`): 24/24 jobs success. Android XML: 816 tests, 0 failures, 0 errors, 0 skipped; P1-C class 5/5 and listener lifecycle seam class 23/23. `testDebugUnitTest`, `assembleDebug`, and `assembleRelease -PincludeDiagnostics=false` all succeeded. Python full validation, Windows/Linux checks, E4 dual-AVD topology smoke, and Android E4 process/SQLite isolation also succeeded.
+- One earlier CI attempt failed a Python static source contract because the first test seam changed the visible HTTP restart call form. The seam was adjusted so the default path still directly invokes the original `requestRescueListenerRestart("restart_udp")`; the subsequent full run passed all 24 jobs. The static contract was preserved, not weakened.
+- **Cost:** narrow package-private test seams and fake-backed tests only; no new dependency, timer, polling, thread, wakelock, socket, network side effect, or background resource. Workflow unchanged. No Integration/Production source changes.
+- **Coverage boundary:** these are deterministic entry/lifecycle characterization tests, not proof of exactly-once behavior, server receipt of a follow-up report, actual socket restart, listener READY, or packet ingress. P1-C test automation is closed; behavior fix and field-level outcome verification remain open.
