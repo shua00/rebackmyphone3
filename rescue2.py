@@ -600,6 +600,26 @@ def _persist_log_upload_receipt(request_id, device_id, data):
                 conn.rollback()
                 if row[0] != str(device_id) or row[3] != digest:
                     return None
+                # A receipt is only an ACK if its file still exists and matches the recorded digest.
+                file_matches = False
+                try:
+                    if os.path.isfile(filepath):
+                        with open(filepath, "rb") as existing_file:
+                            file_matches = hashlib.sha256(existing_file.read()).hexdigest() == digest
+                except OSError:
+                    file_matches = False
+                if not file_matches:
+                    temp_path = filepath + ".repair-" + uuid.uuid4().hex
+                    try:
+                        with open(temp_path, "wb") as stream:
+                            stream.write(data)
+                            stream.flush()
+                            os.fsync(stream.fileno())
+                        os.replace(temp_path, filepath)
+                    finally:
+                        try:
+                            if os.path.exists(temp_path): os.remove(temp_path)
+                        except OSError: pass
                 return {"status": "ok", "request_id": request_id, "device_id": str(device_id),
                         "filename": row[1], "size": row[2], "sha256": row[3],
                         "received_at": row[4], "duplicate": True}
