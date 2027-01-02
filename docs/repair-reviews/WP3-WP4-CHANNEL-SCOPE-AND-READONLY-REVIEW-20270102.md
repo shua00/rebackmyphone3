@@ -183,3 +183,39 @@
 ### 10.6 不属于 Android 通用队列的 server2 控制面动作
 
 `POST /api/control` 还含 `set_offline_threshold`、`clean_device`、`clean_offline`、`clear_cmd_queue`、`cancel_cmd` 等服务端管理动作。它们不在 `HTTP_SUPPORTED_ACTIONS` 白名单中，不会作为 Android `pending_commands` 下发，也不进入 Android `command_feedback`。它们属于 server2 管理控制面，不应混入 WP4 的设备命令反馈验收；如需审计，应单列服务端管理动作工作项。
+
+
+## 11. WP4-0 补充：混合快路径、反馈语义与现有测试证据
+
+### 11.1 通用下发实际上是 UDP fast-path + HTTP durable fallback
+
+`POST /api/control` 对 24 个白名单 action（除 `chat_msg` 专用分支外）先写入每设备 `pending_commands`，然后立即尝试 UDP fast-path。也就是说，server2 不是单一 HTTP 下发，而是“UDP 尽快执行 + HTTP 持久队列兜底”；Android 的 command feedback 经 HTTP report/report_batch 回传。WP4 必须把这三个阶段放在同一张时序图中审计：
+
+1. 管理端发出控制请求，server2 入队并尝试 UDP。
+2. Android 可能先通过 UDP 收到并执行；也可能之后通过 report 响应取到 HTTP pending command。
+3. Android 上报 command_feedback / executed IDs；server2 事务写入后再确认并回收队列。
+
+`chat_msg` 是特例：共享 message ID、LAN v2 durable Outbox 和 HTTP fallback 专门协调；不能套用普通 action 逻辑。
+
+### 11.2 跨 UDP/HTTP 的去重不是全 action 统一
+
+`TrackingService.buildDedupKey()` 的当前规则明确区分命名空间：`custom_msg` / `chat_msg` 按内容共享 key；其他 action 的 HTTP 路径使用 `type|HTTP|cmdId`，UDP 路径使用 `type|UDP`。因此不能把“HTTP fallback 后到”默认当作已经被 UDP 执行去重。WP4 必须逐 action 判断是否可能双执行、是否幂等，以及是否有副作用；不能贸然把所有 action 改成内容去重，也不能假设现状已保证 exactly-once。
+
+### 11.3 server2 已明确区分 accepted 与最终业务完成
+
+`server2.py:1206–1225` 的 `process_command_feedback()` 注释明确写出：`accepted` 只表示设备端处理入口已接受，不等于异步媒体/定位任务最终完成；`succeeded/failed` 才是最终结果，原设计预留后续细粒度回调扩展。服务端接受状态集合包含 received/executing/retry_wait/accepted/uncertain/succeeded/failed；其中 accepted/uncertain/succeeded/failed 可结束重复下发。
+
+但当前 Android `TrackingService` 实际 command feedback 写入点只写 received、executing、uncertain、accepted、retry_wait；本次全文件检索没有发现将通用命令反馈实际更新为 succeeded/failed 的调用点。现有 `TrackingServiceReportFailureIsolationTest` 测试的是 HTTP report 失败时不得启动 LAN Primary Listener，并不验证 command feedback 状态机、服务端事务确认或命令生命周期。当前测试树中也没有发现专门覆盖 24 个 action / 陪护完成回调的端到端生命周期测试。这里的“未发现”是本轮检索结果，不代表未来不存在其他测试来源。
+
+### 11.4 陪护六 action 的当前真实确认边界
+
+- server2 对六个陪护 action 都先入 durable HTTP fallback 队列，再尝试相应 UDP 信令；Android UDP 监听把 `FIND_ME_PLUGIN:companion` 和 `FIND_ME_PUSH_*` 交给 CompanionModule。
+- HTTP fallback 的 Android dispatch 对六项均调用 `CompanionModule.handleUdp()` 后立即返回 true；该方法返回 void。媒体展示的 `launchDisplay()` 也不向 TrackingService 返回渲染/播放结果，只记录启动日志或异常。
+- 因此当前反馈对陪护最多证明“处理入口已调用”，不能证明 companion 开关状态最终正确，也不能证明 photo/video/audio/web 已成功渲染/播放。空 payload 的 push action 也会被 dispatch 返回 accepted。
+- WP4 的陪护验收必须分别记录“命令接收”“插件状态切换”“展示 Activity 启动”“内容实际可见/播放”哪些能可靠自动验证；无法从应用内部可靠证明的最终呈现结果，不得伪报 succeeded。
+
+### 11.5 WP4-0 当前结论与剩余工作
+
+- **已完成的静态盘点：** server2 白名单 24/24 与 Android dispatch 24/24 精确对应；陪护六 action 明确属于该队列；发现 UDP fast-path + HTTP fallback、去重命名空间差异和最终结果回调缺口。
+- **尚未完成：** 逐项核实管理 UI/API 的全部产生入口与 payload 校验；每个 action 的 UDP handler / HTTP handler 执行副作用和幂等性矩阵；异步任务是否存在业务层回调；server2 队列清理、feedback transaction、report prefix ack 的失败注入测试覆盖；陪护渲染结果可观测性边界。
+- **范围排除提醒：** `upload_log` 是 server2 通用队列中的 action，Android 默认上传到当前 server URL；WP3 的 Rescue2 临时 URL UDP 拉日志是另一条独立链路。两者可能复用 Android `uploadLog()` 实现，但请求来源、目标 URL 和回执语义不同。
