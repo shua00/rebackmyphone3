@@ -482,4 +482,14 @@ Android 单测唯一失败不在本次 WP3 修改文件或逻辑内；本批不�
 - 收益：HTTP 200 空体/HTML/错误 JSON 不再清理 report queue 或回收 executed IDs；批量接口仅按服务端明确接受前缀删除；反馈回执类型严格。
 - 代码成本：小至中；主要是响应契约 helper、两处单条成功门槛和一处批量前缀门槛，测试成本中等。
 - 能源：不新增轮询、定时器、线程、wake lock、socket 或后台任务；重试复用现有 report/离线补发调度。Production runtime、workflow/CI 配置均不修改。
-- 状态：WP4-A 实施完成，待 Integration CI/AVD 验证；FileLogger 仅完成只读根因分析，未修改 runtime/tests。
+- 状态：WP4-A 实施与验证完成；Build、双 AVD、Three-Guest（第 2 次尝试）及 Observer Lifecycle 均通过。FileLogger 只读调查完成，未修改 runtime/tests。
+
+## 21. WP4-A 最终 CI/AVD 验收闭合（2027-01-02）
+
+- Integration 代码提交：e6b2b6a72615eb3d5a2faac4e4e45e1bc5da304f。
+- Build workflow #53260935965：24/24 jobs success。Android Gradle 的 testDebugUnitTest、assembleDebug、assembleRelease 均成功；单元测试报告汇总 795 tests、0 failures、0 errors、0 skipped。新增 ReportResponseContractTest 4/4 通过；FileLoggerTest 13/13 通过，包括此前失败的 pendingQueueAlsoEnforcesEstimatedRetainedMemoryLimit。
+- E4 Dual-AVD Gate 1+2 #53260935830：success；Debug app/instrumentation APK build、双独立 AVD 生产 UDP Chat/File Transfer 验证通过。
+- E4 Three-Role Observer Lifecycle #53260935863：success。
+- E4 Three-Guest Authenticated Discovery #53260935900：第 1 次 attempt 失败于 sender ACK Listener instance publish；日志显示生产 Listener READY 后，测试夹具触发 retire，Service 自愈随即重新启动 Listener，夹具安装 ACK Listener 时发生竞争。未改动 Listener/Production 代码。仅重跑失败 job，第 2 次 attempt success；最终 artifact 中五项协议断言全部 passed：初始 peer 状态为空、两个接收端 Inbox 提交、Sender ACK ingress 连续性、两个独立 authenticated route、双 Peer 长消息 fragment ACK。该失败按一次性测试竞态记录，不计为本次 WP4-A 功能缺陷。
+- FileLogger 失败测试在本次完整单测中通过；结合之前单次失败与重跑前 Maven 429，现阶段最合理处置为保留只读调查结论，不修改 FileLogger runtime 或测试。若以后重复失败，再单独定位测试隔离/producer quiescence。
+- **最终状态：WP4-A 已实施并通过 Build + Android 单测 + E4 验收；FileLogger 调查完成、暂不改动。Production runtime 与 CI workflow 均未修改。**

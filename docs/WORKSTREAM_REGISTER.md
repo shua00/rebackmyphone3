@@ -2307,4 +2307,13 @@ This is a test-only Integration closeout; it does not change production runtime 
 - 新增 ReportResponseContract.java 与 ReportResponseContractTest.java，覆盖成功/空体/HTML/坏 JSON/错误 status、batch prefix 及 feedback accepted 的类型与范围。
 - FileLogger 失败日志定位到 FileLoggerTest.java:246 的全局队列 drain 后空断言；静态队列允许异步 producer 在 drain 时继续入队，当前更像测试并发隔离问题，尚无稳定复现证据。未改 FileLogger runtime/test。
 - 成本/能耗：WP4-A 代码成本小至中、测试成本中等；无新增 Android polling/timer/thread/wake lock/socket；复用现有 report 调度。Production 冻结。
-- 状态：WP4-A 代码已提交，等待本批次 CI/AVD 验证；FileLogger 只读调查完成，修测试需另行单独批准。
+- 状态：WP4-A 已实施并通过 Build 24/24、Android 单测 795/795、E4 Dual-AVD、Three-Guest attempt 2 与 Observer Lifecycle；FileLogger 单项测试本轮复测通过，未改 runtime/test。
+
+## 1400. WP4-A 最终 CI/AVD 验收闭合（2027-01-02）
+
+- Integration HEAD：e6b2b6a72615eb3d5a2faac4e4e45e1bc5da304f（随后仅 docs-only 归档提交）。
+- Build #53260935965：24/24 jobs success；Android testDebugUnitTest 795 passed、0 failed、0 errors、0 skipped；Debug 与 Slim Release APK 均构建成功。ReportResponseContractTest 4/4、FileLoggerTest 13/13。
+- E4 Dual-AVD Gate 1+2 #53260935830 success；E4 Three-Role Observer #53260935863 success；E4 Three-Guest #53260935900 attempt 1 的 ACK Listener publish race 仅重跑该 job，attempt 2 success，五项协议断言全部 passed。
+- FileLogger 的先前单次失败在本轮全量 Android 单测中复测通过。保留为曾发生的测试并发敏感性观察，不改 FileLogger runtime/tests。
+- WP4-A 业务回执门槛、单条/批量队列保护及 command_feedback 独立确认已通过上述验证。无新增后台轮询、timer、thread、wake lock 或 socket；Production 与 workflow/CI 配置不变。
+- **状态：WP4-A 完成并验收闭合；FileLogger 只读调查完成，暂不修复。**
