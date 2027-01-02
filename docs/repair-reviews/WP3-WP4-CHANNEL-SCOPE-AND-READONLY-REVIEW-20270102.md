@@ -456,3 +456,30 @@ Android 单测唯一失败不在本次 WP3 修改文件或逻辑内；本批不�
 - **WP3-A/B/C runtime 已实施；PC 809 项回归及 E4/UDP 验收通过。**
 - Android 全量单测保留一项 FileLogger 独立失败；重跑受 Maven 429 阻断，单独记录，不在 WP3 中修复。
 - Production runtime 继续冻结；WP4 仍需独立授权。
+
+## 20. WP4-A Integration 实施与 FileLogger 单测只读调查（2027-01-02）
+
+### 20.1 WP4-A 报告业务回执门槛
+
+- server2 当前 /api/report 与 /api/report_batch 的成功响应均为 JSON status: "success"；HTTP 200 仅表示 HTTP 层响应，不是业务接受回执。
+- 单条主动上报与离线逐条补发：必须解析 JSON object 且 status == "success"，否则不标记 report 成功、不回收 executed IDs、不更新最后成功时间；主动上报将本条加入现有离线队列。
+- 批量补发：除 status == "success" 外，还必须有布尔值 accepted_is_prefix == true 和整数 accepted，且范围在 0..batchSize；否则不能回收任何批次记录。
+- HTTP 200 但批量业务回执无效时，本轮不立即逐条 fallback 重发，避免“服务端已处理但响应体无效”情况下同一批记录在同一轮重复写入；整批保留到下一次既有调度重试。
+- feedback_accepted 单独按非负 JSON 整数校验；不满足数量门槛时保留本地 command_feedback。report accepted 与 feedback accepted 仍是两个独立确认。
+- FIND_ME_REPORT_TEMP 的 override URL 继续保留既有临时探测行为，不强制套用正式 server2 下行 JSON 契约；该路径不回收正式 command feedback/executed IDs。
+
+### 20.2 FileLoggerTest 单项失败只读调查
+
+- 失败日志确认唯一失败为 FileLoggerTest.pendingQueueAlsoEnforcesEstimatedRetainedMemoryLimit，失败位置 FileLoggerTest.java:246，对应断言是 assertEquals(0, FileLogger.pendingLogCountForTests())，不是 1 MiB 上限或丢弃计数断言。
+- 源码的队列淘汰算法在入队时同步执行；每条测试记录估算约 6 KiB，500 条输入必然触发 1 MiB 上限并淘汰旧记录。测试失败发生在手动 drain 之后对全局静态队列要求绝对为空。
+- FileLogger.log() 允许其他服务/异步线程在测试执行期间继续向同一个静态队列写入；drainPendingLogs() 只在持锁时取批，文件写入期间锁外执行，新的生产者可继续入队。因此 drain 返回前后并不保证全局生产者已静默，最后的全局队列空断言存在并发敏感性。
+- 结论：当前证据更支持测试隔离/并发断言脆弱，而非队列容量算法错误；尚未通过重跑证实稳定复现，且原重跑在测试启动前受 Maven Central HTTP 429 阻断。不修改 FileLogger runtime，不把该项算作 WP4-A 修复。
+- 建议后续若要修测试，应让断言只验证本测试入队的记录/overflow marker 已持久化，或为测试提供可控 producer quiescence/隔离队列；不要扩大 FileLogger runtime 的功能范围。
+
+### 20.3 成本、收益与能源边界
+
+- WP4-A 代码修改仅集中于 TrackingService.java 与纯回执校验 helper；增加单元测试覆盖空响应、HTML、坏 JSON、错误状态、缺失/错误 batch prefix、反馈确认值类型。
+- 收益：HTTP 200 空体/HTML/错误 JSON 不再清理 report queue 或回收 executed IDs；批量接口仅按服务端明确接受前缀删除；反馈回执类型严格。
+- 代码成本：小至中；主要是响应契约 helper、两处单条成功门槛和一处批量前缀门槛，测试成本中等。
+- 能源：不新增轮询、定时器、线程、wake lock、socket 或后台任务；重试复用现有 report/离线补发调度。Production runtime、workflow/CI 配置均不修改。
+- 状态：WP4-A 实施完成，待 Integration CI/AVD 验证；FileLogger 仅完成只读根因分析，未修改 runtime/tests。

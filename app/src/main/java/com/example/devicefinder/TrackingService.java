@@ -6021,35 +6021,50 @@ public class TrackingService extends Service implements LocationListener {
                     long httpCost = System.currentTimeMillis() - httpStart;
 
                     if (httpCode == 200) {
-                        // ★ 2026-11-20 补丁3②：收到 200，恢复常态并清零退避状态
-                        if (consecutiveServerBusyCount > 0 || serverBackoffUntilMs > 0) {
-                            consecutiveServerBusyCount = 0;
-                            serverBackoffUntilMs = 0L;
-                        }
-                        BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+                        BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
                         StringBuilder sb = new StringBuilder(); String line;
                         while ((line = br.readLine()) != null) sb.append(line);
                         br.close();
-                        success = true; // HTTP 200 已确认上报成功，与下行响应解析分离
-                        if (overrideUrl == null) {
-                            try {
-                                JSONObject responseJson = new JSONObject(sb.toString());
+
+                        if (overrideUrl != null) {
+                            // FIND_ME_REPORT_TEMP 是既有临时探测/直连路径；保留其不解析正式下行契约的兼容行为。
+                            success = true;
+                        } else {
+                            JSONObject responseJson = ReportResponseContract.parseAcceptedResponse(sb.toString());
+                            if (responseJson != null) {
+                                success = true;
                                 ackCommandFeedbackIfConfirmed(json, responseJson);
-                                parseResponse(responseJson);
-                            }
-                            catch (Exception responseParseError) {
-                                FileLogger.log(TrackingService.this, "REPORT", "⚠️ 上报已成功，但下行响应解析失败: " + responseParseError.getMessage());
+                                try {
+                                    parseResponse(responseJson);
+                                } catch (Exception responseParseError) {
+                                    // 上报业务回执有效；下行命令解析失败不反向否定已接受的 report。
+                                    FileLogger.log(TrackingService.this, "REPORT",
+                                            "⚠️ 上报已被服务端接受，但下行响应解析失败: "
+                                                    + responseParseError.getMessage());
+                                }
+                            } else {
+                                FileLogger.log(TrackingService.this, "REPORT",
+                                        "⚠️ HTTP 200 但缺少有效 status=success JSON 回执；保留上报数据待重试");
+                                queuePendingReport(json);
                             }
                         }
 
-                        String locDesc;
-                        if (loc != null) {
-                            long ageS = Math.max(0, (System.currentTimeMillis() - loc.getTime()) / 1000);
-                            locDesc = String.format(java.util.Locale.US, "lat=%.5f lng=%.5f acc=%dm age=%ds src=%s",
-                                    loc.getLatitude(), loc.getLongitude(), (int) loc.getAccuracy(), ageS,
-                                    loc.getProvider() != null ? loc.getProvider() : "?");
-                        } else locDesc = "无定位";
-                        FileLogger.log(TrackingService.this, "REPORT", "✅ 上报成功 " + locDesc + " (耗时 " + httpCost + "ms)");
+                        if (success) {
+                            // 只有有效业务回执（或既有临时探测路径）才清除服务端过载退避。
+                            if (consecutiveServerBusyCount > 0 || serverBackoffUntilMs > 0) {
+                                consecutiveServerBusyCount = 0;
+                                serverBackoffUntilMs = 0L;
+                            }
+                            String locDesc;
+                            if (loc != null) {
+                                long ageS = Math.max(0, (System.currentTimeMillis() - loc.getTime()) / 1000);
+                                locDesc = String.format(java.util.Locale.US, "lat=%.5f lng=%.5f acc=%dm age=%ds src=%s",
+                                        loc.getLatitude(), loc.getLongitude(), (int) loc.getAccuracy(), ageS,
+                                        loc.getProvider() != null ? loc.getProvider() : "?");
+                            } else locDesc = "无定位";
+                            FileLogger.log(TrackingService.this, "REPORT",
+                                    "✅ 上报成功 " + locDesc + " (耗时 " + httpCost + "ms)");
+                        }
                     } else {
                         // ★ 2026-11-20 补丁3②：仅对网关/服务端过载(502/503/504/429)触发指数退避；普通网络异常不退避
                         if (httpCode == 502 || httpCode == 503 || httpCode == 504 || httpCode == 429) {
@@ -6549,12 +6564,15 @@ public class TrackingService extends Service implements LocationListener {
         final boolean endpointUnsupported;
         final int acceptedCount;
         final JSONObject responseJson;
+        final boolean responseValid;
 
-        BatchPostResult(int httpCode, boolean endpointUnsupported, int acceptedCount, JSONObject responseJson) {
+        BatchPostResult(int httpCode, boolean endpointUnsupported, int acceptedCount,
+                        JSONObject responseJson, boolean responseValid) {
             this.httpCode = httpCode;
             this.endpointUnsupported = endpointUnsupported;
             this.acceptedCount = acceptedCount;
             this.responseJson = responseJson;
+            this.responseValid = responseValid;
         }
     }
 
@@ -6562,7 +6580,7 @@ public class TrackingService extends Service implements LocationListener {
         HttpURLConnection conn = null;
         try {
             if (batchUrl == null || batchUrl.isEmpty() || batchItems == null || batchItems.isEmpty()) {
-                return new BatchPostResult(-1, true, 0, null);
+                return new BatchPostResult(-1, true, 0, null, false);
             }
 
             JSONArray arr = new JSONArray();
@@ -6570,7 +6588,7 @@ public class TrackingService extends Service implements LocationListener {
                 if (item != null) arr.put(item);
             }
             if (arr.length() == 0) {
-                return new BatchPostResult(-1, true, 0, null);
+                return new BatchPostResult(-1, true, 0, null, false);
             }
 
             JSONObject bodyJson = new JSONObject();
@@ -6607,25 +6625,22 @@ public class TrackingService extends Service implements LocationListener {
                 while ((line = br.readLine()) != null) sb.append(line);
                 br.close();
 
-                JSONObject resJson;
-                int accepted = 0;
-                try {
-                    resJson = new JSONObject(sb.toString());
-                    // 只有服务端明确声明“按顺序接受前 N 条”才允许按数量确认。
-                    // 若服务端返回 accepted_ids，则在 flush 阶段逐条匹配；本兼容客户端不猜测其语义。
-                    if (resJson.optBoolean("accepted_is_prefix", false) && resJson.has("accepted")) {
-                        accepted = Math.max(0, Math.min(arr.length(), resJson.optInt("accepted", 0)));
-                    }
-                } catch (Exception parseError) {
-                    // HTTP 200 但响应不可解析：不能据此删除任何本地记录。
-                    return new BatchPostResult(code, false, 0, null);
+                JSONObject resJson = ReportResponseContract.parseAcceptedResponse(sb.toString());
+                if (resJson == null) {
+                    // HTTP 200 不是业务回执；保留整个批次，且本轮不立即逐条重发，避免不确定重复。
+                    return new BatchPostResult(code, false, 0, null, false);
                 }
-                return new BatchPostResult(code, false, accepted, resJson);
+                // 只有 status=success 且显式声明按顺序接受前 N 条，才允许按数量回收。
+                int accepted = ReportResponseContract.acceptedPrefixCount(resJson, arr.length());
+                if (accepted < 0) {
+                    return new BatchPostResult(code, false, 0, null, false);
+                }
+                return new BatchPostResult(code, false, accepted, resJson, true);
             }
 
-            return new BatchPostResult(code, unsupported, 0, null);
+            return new BatchPostResult(code, unsupported, 0, null, false);
         } catch (Exception e) {
-            return new BatchPostResult(-1, false, 0, null);
+            return new BatchPostResult(-1, false, 0, null, false);
         } finally {
             if (conn != null) {
                 try { conn.disconnect(); } catch (Exception ignored) {}
@@ -6709,8 +6724,8 @@ public class TrackingService extends Service implements LocationListener {
                         String batchUrl = buildReportBatchUrl(serverUrl);
                         if (!validItems.isEmpty() && batchUrl != null) {
                             BatchPostResult batch = postReportBatchDirectly(validItems, batchUrl);
-                            if (batch.httpCode == 200 && batch.acceptedCount > 0) {
-                                // acceptedCount 仅在服务端显式 accepted_is_prefix=true 时才有意义。
+                            if (batch.httpCode == 200 && batch.responseValid) {
+                                // acceptedCount 仅在 status=success 且服务端显式 accepted_is_prefix=true 时才有意义。
                                 for (int i = 0; i < batch.acceptedCount; i++) removeKeys.add(validKeys.get(i));
                                 sent += batch.acceptedCount;
                                 if (batch.responseJson != null) {
@@ -6738,6 +6753,11 @@ public class TrackingService extends Service implements LocationListener {
                                     }
                                 }
                                 needFallback = batch.acceptedCount < validItems.size();
+                            } else if (batch.httpCode == 200) {
+                                // 200 但缺少有效业务回执：不立即逐条重发，避免服务端已处理但回执丢失时重复写入。
+                                needFallback = false;
+                                FileLogger.log(TrackingService.this, "REPORT",
+                                        "⚠️ 批量上报 HTTP 200 但业务回执无效；保留整批待下次重试");
                             } else {
                                 needFallback = true;
                             }
@@ -6857,18 +6877,20 @@ public class TrackingService extends Service implements LocationListener {
             os.close();
             int code = conn.getResponseCode();
             if (code == 200) {
-                // ★ [核心优化] 2026-11-04 补发成功也更新持久化时间
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"))) {
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                }
+                JSONObject response = ReportResponseContract.parseAcceptedResponse(sb.toString());
+                if (response == null) {
+                    FileLogger.log(this, "REPORT",
+                            "⚠️ 离线补发 HTTP 200 但业务回执无效；保留该条待重试");
+                    return false;
+                }
                 getSharedPreferences("device_finder_prefs", MODE_PRIVATE)
                         .edit().putLong(PREF_LAST_SUCCESS_REPORT_TIME, System.currentTimeMillis()).apply();
-                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"))) {
-                    StringBuilder sb = new StringBuilder(); String line;
-                    while ((line = br.readLine()) != null) sb.append(line);
-                    JSONObject response = new JSONObject(sb.toString());
-                    ackCommandFeedbackIfConfirmed(json, response);
-                } catch (Exception responseError) {
-                    // HTTP 已接收但反馈确认字段缺失/解析失败：保留本地反馈，下次继续幂等补交。
-                    FileLogger.log(this, "HTTP_CMD", "ℹ️ 离线补发成功但反馈确认不可读，保留 command_feedback");
-                }
+                ackCommandFeedbackIfConfirmed(json, response);
                 return true;
             }
             return false;
@@ -12215,7 +12237,7 @@ public class TrackingService extends Service implements LocationListener {
         if (sentReport == null || response == null) return;
         JSONArray sent = sentReport.optJSONArray("command_feedback");
         if (sent == null || sent.length() == 0) return;
-        if (response.optInt("feedback_accepted", 0) < sent.length()) {
+        if (ReportResponseContract.nonNegativeInteger(response, "feedback_accepted") < sent.length()) {
             FileLogger.log(this, "HTTP_CMD", "ℹ️ 服务端未明确确认全部 command_feedback，保留本地反馈待下次补交");
             return;
         }

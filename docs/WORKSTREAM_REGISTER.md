@@ -2299,3 +2299,12 @@ This is a test-only Integration closeout; it does not change production runtime 
 - Android `testDebugUnitTest` 的 791 项中仅 1 项失败：未修改的 `FileLoggerTest.pendingQueueAlsoEnforcesEstimatedRetainedMemoryLimit`（`FileLoggerTest.java:246`）；其余 790 项无失败。单 job 重跑因 Maven Central HTTP 429 未进入测试；Debug app/instrumentation APK 已由 E4 workflow 成功构建。
 - 实现成本中等；收益为每目标选路、请求级关联、幂等回执及防止假 HTTP 200 误删日志。无新增 Android 后台轮询/常驻线程/wake lock；复用现有主动拉取与上传执行。
 - **状态：WP3 runtime 已实施，PC 与 E4 验收通过；Android 全量单测保留上述独立失败/重跑受阻事项。** Production runtime 冻结；WP4 仍需单独授权。
+
+## 1399. WP4-A 回执校验实施与 FileLogger 单测调查（2027-01-02）
+
+- Integration 基线：1c48744cedebca21809165585a8bc30ea4845ffe；本批次只改 Integration runtime/tests/repair-review/workstream 文档，不动 Production、workflow/CI 配置或部署。
+- WP4-A：单条 report、离线逐条补发、批量补发均以 server2 的 status=success 业务回执为准；批量还必须校验 accepted_is_prefix=true 和范围有效的整数 accepted。无效 HTTP 200 不回收队列；批量回执不明时本轮不立刻逐条重发，避免潜在重复写入。command_feedback 的 feedback_accepted 独立严格校验。
+- 新增 ReportResponseContract.java 与 ReportResponseContractTest.java，覆盖成功/空体/HTML/坏 JSON/错误 status、batch prefix 及 feedback accepted 的类型与范围。
+- FileLogger 失败日志定位到 FileLoggerTest.java:246 的全局队列 drain 后空断言；静态队列允许异步 producer 在 drain 时继续入队，当前更像测试并发隔离问题，尚无稳定复现证据。未改 FileLogger runtime/test。
+- 成本/能耗：WP4-A 代码成本小至中、测试成本中等；无新增 Android polling/timer/thread/wake lock/socket；复用现有 report 调度。Production 冻结。
+- 状态：WP4-A 代码已提交，等待本批次 CI/AVD 验证；FileLogger 只读调查完成，修测试需另行单独批准。
