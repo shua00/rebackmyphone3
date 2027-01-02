@@ -2166,12 +2166,26 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **状态：** 仅设计，不是实现授权；无代码、测试、CI/AVD、APK 或现场改动。
 - **专题文档：** `docs/repair-reviews/WP2B-IDENTITY-RECOVERY-DESIGN-20270102.md`。
 
-## 1389. WP2B 身份恢复实现暂缓与 U01–U39 审计恢复（2027-01-02）
+## 1389. WP2B 身份恢复实现暂缓与工作切换（2027-01-02）
 
 - **用户决定：** 暂不实施 §1388 / `WP2B-IDENTITY-RECOVERY-DESIGN-20270102.md` 中的身份丢失恢复入口方案。该方案保留为只读设计记录，不视为代码实施授权，也不纳入当前批次。
 - **保留约束：** WP2B B1 的 fail-closed 身份保护保持不变；不自动生成替代 ID、不绕过身份异常、不删除或迁移旧业务数据、不改 Outbox recipient、不改配对秘密。原有 launcher alias 隐藏行为本轮不调整。
-- **当前工作切换：** WP2B B1+B2a 已按 §1387 关闭；身份恢复实现暂缓。恢复此前已约定的 U01–U39 最终处置台账只读复核，不切换到新的 WP2 修复批次。
-- **下一项唯一主任务：** 只读核对 U03、U04、U10、U11、U12 的现有审计证据、当前 Integration 实现和最终处置状态；逐项区分已证实、推断、未知及是否需要后续修复。完成证据核对后再决定是否需要新的修复批次。
-- **严格边界：** 本阶段不改 runtime/tests/workflows/CI，不提交代码、不启动 CI/AVD、不修改 Production、不做现场操作；U01–U39 审计闭合、Integration 修复验证、真实设备现场问题调查继续严格分线。真机测试仅保留自动化/模拟无法可靠验证的事项。
+- **当前工作切换：** WP2B B1+B2a 已按 §1387 关闭；身份恢复实现暂缓。用户明确指定下一主任务进入 WP3，不进入 U01–U39 审计复核，也不继续 WP2 修复批次。
+- **下一项唯一主任务：** WP3「PC 日志上传 URL 与接收回执证据」。先按 §1390 完成当前 Integration 源码、Android 命令契约、测试覆盖和批次边界的只读核对；不得把方案文档中的建议自动视为实施授权。
+- **严格边界：** U01–U39 审计闭合、Integration 修复验证、真实设备现场问题调查继续严格分线；本次 WP3 只读核对不新建 U 编号，不把现场分析并入 U 系列。Production runtime 继续冻结。
 - **设计记录：** `docs/repair-reviews/WP2B-IDENTITY-RECOVERY-DESIGN-20270102.md`（保留，不删除）。
-- **记录性质：** 本节只记录工作切换与授权边界；不表示 U03/U04/U10/U11/U12 已复核或闭合。
+- **记录性质：** 本节纠正此前误写的 U03/U04/U10/U11/U12 下一步安排；这些 U 项没有因本次切换而获得复核或闭合状态。
+
+
+## 1390. WP3 PC 日志上传 URL 与接收回执：Integration 现状只读核对（2027-01-02）
+
+- **任务定义：** WP3 来源于 `docs/repair-reviews/REAL_DEVICE_REPAIR_BATCH_PROPOSAL_20270101.md` §3「WP3 — PC log upload URL and receipt evidence」。目标是为每个 Android 目标生成可达的 PC LAN 上传地址，并让 PC 接收端留下可关联的最小回执。
+- **当前源码基线：** Integration HEAD `133dc0adeb20491880d9a007478ac92740ff6afb`；`rescue2.py` Blob `c56d34df444589143058e12e3c8e7585605f6ceb`。本次仅只读读取，无代码改动。
+- **已确认问题 1 — 地址选择：** `get_local_ip()` 通过 UDP connect 公网目标（8.8.8.8 / 114.114.114.114）选取默认路由源地址；这是 PC 默认出口地址，不保证是 Android 目标所在 LAN 的可达地址。该值还被启动菜单和多个临时 URL 构造点复用。
+- **已确认问题 2 — 目标地址未参与 URL 生成：** `pull_logs_multi(target_ips, temp_url, clear_after)` 接收一个共享 `temp_url`，向所有目标发送同一条 `FIND_ME_UPLOAD_LOG` 命令。菜单 3 也用一次性 `get_local_ip()` 生成共享 URL。当前没有按每个 Android target IP 解析 PC 本地源地址的逻辑。
+- **已确认问题 3 — 回执不足：** `LogReceiver._handle_upload_log()` 验证 token、解压并写入文件、更新内存计数及设备来源 IP，然后返回 JSON success；日志输出包含文件名/字节数/路径，但没有稳定 request ID，也没有结构化记录 device ID、client IP、接收 endpoint、bytes 和最终处理状态的关联 receipt。`pull_logs_multi()`仅通过内存 `last_log` 时间和 source IP 推断上传完成，无法提供请求级证据。
+- **已有测试基础：** 当前有 `tests/test_rescue2_legacy_log_pull_diagnostics.py`（约束旧拉取入口和协议）、`tests/test_u09_bounded_log_upload.py`（测试 server2.py 解码上限，不是 Rescue2 接收回执测试）、`tests/test_rescue2_udp_listener_integration.py` 等；尚未发现覆盖多网卡按目标选址、每目标独立 URL、上传请求与回执关联的专用测试。
+- **建议实施边界（待审批）：** 仅修改 PC Rescue2 地址解析/临时 URL 构造、LogReceiver 上传回执及相应 Python 测试/文档；先确认 Android 对 `FIND_ME_UPLOAD_LOG` URL 的解析和上传请求字段契约，尽量保持既有命令协议兼容。按目标 IP 建立 UDP route probe 获取本地源地址，不发送探测数据；失败时 fail closed，不回退到公网默认出口或猜测网卡地址。回执不记录 token、日志正文、隐私 payload；请求 ID 应贯穿命令 URL 与 HTTP 上传请求。
+- **验收方向：** (1) 默认路由指向虚拟网卡、Android 目标在 `192.168.1.0/24` 时，目标专属 URL 使用对应 LAN 地址（例如现场已知的 `192.168.1.178`，测试中以模拟路由结果为准）；(2) 多目标跨子网时 URL 按目标分别生成；(3) 每个成功/失败上传均有可关联 receipt，字段满足最小化要求；(4) 目标路由不可解析时明确失败，不发错误 URL；(5) 现有 v2 上传命令与 clear-after 行为保持兼容。
+- **能源/安全约束：** 仅在用户主动发起上传命令时执行每目标 UDP route lookup；不新增后台扫描、轮询、定时器、常驻线程或 wake source。保留 token 校验、路径/身份安全边界，不记录日志内容或认证秘密。
+- **授权状态：** 当前仅完成只读核对和批次建议；未改 runtime/tests/workflows，未提交 WP3 实现，未启动 CI/AVD，未构建/安装 APK，未做现场操作。WP3 代码实施仍需用户明确批准。
