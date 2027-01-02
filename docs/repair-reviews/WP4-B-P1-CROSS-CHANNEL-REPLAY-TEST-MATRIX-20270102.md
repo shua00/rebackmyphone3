@@ -325,3 +325,38 @@ HTTP cases run through the real `TrackingService.parseResponse()` pending-comman
 - One earlier CI attempt failed a Python static source contract because the first test seam changed the visible HTTP restart call form. The seam was adjusted so the default path still directly invokes the original `requestRescueListenerRestart("restart_udp")`; the subsequent full run passed all 24 jobs. The static contract was preserved, not weakened.
 - **Cost:** narrow package-private test seams and fake-backed tests only; no new dependency, timer, polling, thread, wakelock, socket, network side effect, or background resource. Workflow unchanged. No Integration/Production source changes.
 - **Coverage boundary:** these are deterministic entry/lifecycle characterization tests, not proof of exactly-once behavior, server receipt of a follow-up report, actual socket restart, listener READY, or packet ingress. P1-C test automation is closed; behavior fix and field-level outcome verification remain open.
+
+
+
+## 13. WP4-B P1-D state-setting and payload compatibility read-only audit (2027-01-02)
+
+### 13.1 Server queue and transport model
+
+- `POST /api/control` reads `action` and `payload` from JSON without a per-action payload type/schema check (server2.py around lines 3170–3218). For supported actions, it resolves targets and enqueues the HTTP command before attempting the UDP fast path.
+- `enqueue_command()` converts only Python `None` to an empty queue payload; otherwise it preserves the supplied value. A pending row with the same action and payload reuses its command ID and refreshes its timestamp. UDP signal construction interpolates the original payload into a string, so JSON null/non-string payloads can differ from the queued HTTP representation.
+- Android HTTP pending commands use `JSONObject.optString("payload", "")` and then `dispatchHttpCommand()` (TrackingService.java around lines 12044 onward). UDP action parsing remains inline in the primary listener receive loop (around lines 11592–11714).
+
+### 13.2 Confirmed action-specific behavior differences
+
+- **change_server:** UDP trims the URL and calls `saveNewServerUrl()`, then resets `consecutiveFailures`, calls `sendReport(true,true)`, and exits the receive loop even when `saveNewServerUrl()` rejects the URL (the helper logs/rejects but returns void). HTTP validates with `isValidUrl()` first and returns false without those follow-up effects for invalid input. UDP dedup resolves to the action-only `change_server|UDP` key, so a different URL can also be suppressed within the existing 60-second window; HTTP uses a command-ID key.
+- **change_config:** UDP calls `handleUpdateConfigUrl(trimmedPayload)` without an outer URL validity check. The helper calls `saveRemoteConfigUrl()` and then resets the fetch time and invokes `fetchRemoteConfig()`; the save helper rejects invalid URLs but does not report that rejection to the caller. HTTP checks `isValidUrl()` first and returns false for invalid/empty input. No UDP recent-execution gate was found for this action.
+- **set_sms_num:** UDP trims and writes the third split field even when it is empty. HTTP writes only when payload is non-null/non-empty and stores it without trimming. Empty, whitespace-only, and padded values therefore can produce different stored values. A JSON null is normalized to an empty HTTP queue payload by server2, while the UDP f-string representation can become the literal `None`.
+- **set_cloud_log:** UDP trims then treats only `"1"` as true; HTTP treats only the exact untrimmed `"1"` as true. For example, `" 1 "` produces true over UDP and false over HTTP. Other values map to false on both paths.
+- **elder_mode:** UDP trims and accepts `1` or case-insensitive `true`; HTTP accepts those values without trimming. A normal management request includes the payload delimiter, so an empty payload means false on both routes. A bare UDP frame with no third field takes the legacy toggle branch, while HTTP empty/missing payload sets false.
+- **custom_msg:** UDP trims content before building the content-based dedup key and calling `showFloatingMessage()`; HTTP dedup uses the raw payload and dispatches only when non-empty. Whitespace differences can bypass cross-channel content dedup; an empty UDP content can reach the display/history path while empty HTTP is accepted as a no-op. `showFloatingMessage()` also writes message history and calls server sync, so duplicate display entry can repeat more than a visual update.
+- **clear_history / clear_chat:** both transports call the corresponding same local action, but they clear different stores: `msg_history` versus `chat_history`. UDP writes recent-execution markers for these actions, but no matching marker read/gate was found. Repeated delivery leaves the same cleared final state but can repeat UI notification/log side effects.
+- **lock_chat / unlock_chat:** both transports call the same absolute `setChatLocked(true/false)` operation. UDP marker writes are not read as dedup gates. Repeating the same action is state-idempotent; opposite actions remain order-sensitive. UDP also posts a toast that HTTP does not.
+
+### 13.3 Safe test feasibility and proposed coverage
+
+- HTTP can be exercised through the existing private `parseResponse(JSONObject)` pending-command path using Robolectric, as in P1-C. Pure state helpers such as `setChatLocked` and `setElderMode` can be inspected/invoked reflectively without real network or media effects.
+- No general injectable UDP command dispatcher exists for these P1-D actions; their parsing and effects are inline in the listener loop. Existing listener integration tests use datagram sockets, but P1-D constraints prohibit adding socket/thread/network side effects. Do not reuse that path for this batch without a revised explicit boundary.
+- First-pass tests should cover fixed setters (`lock_chat`, `unlock_chat`), local store isolation (`clear_history`, `clear_chat`), payload coercion (`set_sms_num`, `set_cloud_log`, `elder_mode`), URL validity and follow-up invocation (`change_server`, `change_config`), and content normalization/empty payload (`custom_msg`). Include UDP→HTTP and HTTP→UDP, same command ID retry/new ID, normal/empty/whitespace/null/wrong-type payload classes where safely observable.
+- `change_server` requires a fake report/restart boundary; `change_config` requires a fake config-fetch boundary; `custom_msg` requires a fake display/history/server-sync boundary. No such general action-specific fake seam was found in this read-only inspection. If those transport branches must be behavior-tested rather than source-contract checked, a narrowly scoped pure dispatcher extraction/fake boundary will need separate explicit approval.
+- Keep `chat_msg` excluded: it remains on the dedicated LAN v2 message identity/Outbox/ACK path. Do not change legacy coercion, empty payload, URL validation, or toggle behavior as a side effect of characterization.
+
+### 13.4 Cost and status
+
+- This P1-D pass is read-only: runtime 0 lines, tests 0 lines, workflow 0 lines, dependencies 0, new background resources 0.
+- Findings are source-confirmed; effects requiring report/config fetch/display are identified as invocation-level outcomes, not proof of successful network delivery or visible UI completion.
+- **Status:** P1-D source audit and proposed safe test matrix recorded. No implementation is authorized by this audit. Await explicit approval before adding any seam or tests. P1-A/B/C characterization status is unchanged; WP4-B/P1 remains open.
