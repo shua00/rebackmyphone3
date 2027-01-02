@@ -94,7 +94,7 @@ import shutil
 import logging
 from logging.handlers import RotatingFileHandler
 from http.server import BaseHTTPRequestHandler
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, parse_qsl, urlencode, urlunparse
 from datetime import datetime
 
 # 解决 Windows 下 stdout 编码报错问题
@@ -175,6 +175,8 @@ _V2_RECOVERY_FAILURE_BACKOFF_SECONDS = 1.0
 
 
 LOG_DIR = "received_logs"
+_LOG_UPLOAD_RECEIPT_DB = os.path.join(LOG_DIR, ".upload_receipts.sqlite3")
+_LOG_UPLOAD_RECEIPT_LOCK = threading.Lock()
 
 # ============================================================
 # 智能表情自适应策略 (兼容 Windows CMD/IDLE)
@@ -576,6 +578,108 @@ def choose_targets_multi(prompt="选择目标 (编号/逗号/all/回车全选/IP
     except Exception: return []
 
 # ===== HTTP 接收端 =====
+def _persist_log_upload_receipt(request_id, device_id, data):
+    """Persist one request-correlated log and receipt; return None on ID conflict."""
+    digest = hashlib.sha256(data).hexdigest()
+    safe_id = "".join(c for c in str(device_id) if c.isalnum() or c in "_-") or "unknown"
+    filename = f"{safe_id}_{request_id}.log"
+    filepath = os.path.join(LOG_DIR, filename)
+    os.makedirs(LOG_DIR, exist_ok=True)
+    with _LOG_UPLOAD_RECEIPT_LOCK:
+        conn = sqlite3.connect(_LOG_UPLOAD_RECEIPT_DB, timeout=10)
+        try:
+            conn.execute("PRAGMA busy_timeout=10000")
+            conn.execute("""CREATE TABLE IF NOT EXISTS log_upload_receipts (
+                request_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, filename TEXT NOT NULL,
+                size INTEGER NOT NULL, sha256 TEXT NOT NULL, received_at REAL NOT NULL)""")
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT device_id, filename, size, sha256, received_at FROM log_upload_receipts WHERE request_id=?",
+                (request_id,)).fetchone()
+            if row:
+                conn.rollback()
+                if row[0] != str(device_id) or row[3] != digest:
+                    return None
+                return {"status": "ok", "request_id": request_id, "device_id": str(device_id),
+                        "filename": row[1], "size": row[2], "sha256": row[3],
+                        "received_at": row[4], "duplicate": True}
+            temp_path = filepath + ".tmp-" + uuid.uuid4().hex
+            try:
+                with open(temp_path, "wb") as stream:
+                    stream.write(data)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temp_path, filepath)
+                received_at = time.time()
+                conn.execute(
+                    "INSERT INTO log_upload_receipts(request_id,device_id,filename,size,sha256,received_at) VALUES(?,?,?,?,?,?)",
+                    (request_id, str(device_id), filename, len(data), digest, received_at))
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                for candidate in (temp_path, filepath):
+                    try:
+                        if os.path.exists(candidate): os.remove(candidate)
+                    except OSError: pass
+                raise
+            return {"status": "ok", "request_id": request_id, "device_id": str(device_id),
+                    "filename": filename, "size": len(data), "sha256": digest,
+                    "received_at": received_at, "duplicate": False}
+        finally:
+            conn.close()
+
+
+def _load_log_upload_receipt(request_id):
+    """Read a committed receipt for the active Rescue2 receiver."""
+    if not request_id or not os.path.exists(_LOG_UPLOAD_RECEIPT_DB):
+        return None
+    with _LOG_UPLOAD_RECEIPT_LOCK:
+        conn = sqlite3.connect(_LOG_UPLOAD_RECEIPT_DB, timeout=5)
+        try:
+            row = conn.execute(
+                "SELECT request_id,device_id,filename,size,sha256,received_at FROM log_upload_receipts WHERE request_id=?",
+                (request_id,)).fetchone()
+            if not row: return None
+            return {"request_id": row[0], "device_id": row[1], "filename": row[2],
+                    "size": row[3], "sha256": row[4], "received_at": row[5]}
+        finally:
+            conn.close()
+
+
+def _route_source_ip_for_target(target_ip):
+    """Ask the OS which local IPv4 address routes to this target; sends no UDP payload."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect((str(target_ip), UDP_DEVICE_PORT))
+        source_ip = sock.getsockname()[0]
+        return source_ip if is_valid_ip(source_ip) and not source_ip.startswith("127.") else None
+    except OSError:
+        return None
+    finally:
+        sock.close()
+
+
+def _build_target_log_upload_url(temp_url, target_ip, request_id):
+    """Return (URL, request_id); only local receiver URLs are rewritten/correlated."""
+    parsed = urlparse(temp_url)
+    host = (parsed.hostname or "").lower()
+    local_hosts = {ip.lower() for ip in get_all_local_ips()}
+    current_ip = get_local_ip()
+    if current_ip: local_hosts.add(current_ip.lower())
+    local_hosts.update(("localhost", "127.0.0.1"))
+    if host not in local_hosts:
+        return temp_url, None
+    source_ip = _route_source_ip_for_target(target_ip)
+    if not source_ip:
+        raise ValueError("no_valid_route_source_ip")
+    port = parsed.port
+    netloc = source_ip if port is None else f"{source_ip}:{port}"
+    query_items = [(key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True)
+                   if key != "request_id"]
+    query_items.append(("request_id", request_id))
+    return urlunparse(parsed._replace(netloc=netloc, query=urlencode(query_items))), request_id
+
+
 class LogReceiver(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
@@ -603,22 +707,45 @@ class LogReceiver(BaseHTTPRequestHandler):
         try: data = gzip.decompress(body)
         except Exception: data = body
         device_id = query.get("device_id", ["unknown"])[0]
-        safe_id = "".join(c for c in device_id if c.isalnum() or c in "_-")
-        filename = f"{safe_id}_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.log"
-        filepath = os.path.join(LOG_DIR, filename)
-        os.makedirs(LOG_DIR, exist_ok=True)
-        with open(filepath, "wb") as f: f.write(data)
-        with _state_lock:
-            RECEIVED_LOGS += 1
-            info = DISCOVERED_DEVICES.setdefault(device_id, {})
-            client_ip = self.client_address[0]
-            info["source_ip"] = client_ip
-            if _is_private_ip(client_ip): info["source_ip_lan"] = client_ip
-            info["last_log"] = time.time()
-        with print_lock:
-            print(f"\n{I.recv} 收到日志: {filename} ({len(data)} bytes) -> {os.path.abspath(filepath)}")
-        self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers()
-        self.wfile.write(b'{"status":"ok"}')
+        request_id = query.get("request_id", [""])[0].strip()
+        if request_id:
+            try:
+                uuid.UUID(request_id)
+            except (ValueError, AttributeError):
+                self.send_response(400); self.end_headers(); return
+            try:
+                receipt = _persist_log_upload_receipt(request_id, device_id, data)
+            except Exception as e:
+                _diag_exception("log_upload_receipt_persist_failed", error_type=type(e).__name__)
+                self.send_response(500); self.end_headers(); return
+            if receipt is None:
+                self.send_response(409); self.send_header("Content-Type", "application/json")
+                self.end_headers(); self.wfile.write(b'{"status":"conflict"}'); return
+            filename = receipt["filename"]
+            is_new = not receipt.get("duplicate", False)
+            response = {key: value for key, value in receipt.items() if key != "duplicate"}
+        else:
+            safe_id = "".join(c for c in device_id if c.isalnum() or c in "_-") or "unknown"
+            filename = f"{safe_id}_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.log"
+            os.makedirs(LOG_DIR, exist_ok=True)
+            filepath = os.path.join(LOG_DIR, filename)
+            with open(filepath, "wb") as f: f.write(data)
+            response = {"status": "ok", "filename": filename, "size": len(data)}
+            is_new = True
+        if is_new:
+            with _state_lock:
+                RECEIVED_LOGS += 1
+                info = DISCOVERED_DEVICES.setdefault(device_id, {})
+                client_ip = self.client_address[0]
+                info["source_ip"] = client_ip
+                if _is_private_ip(client_ip): info["source_ip_lan"] = client_ip
+                info["last_log"] = time.time()
+            with print_lock:
+                print(f"\\n{I.recv} 收到日志: {filename} ({len(data)} bytes) -> {os.path.abspath(os.path.join(LOG_DIR, filename))}")
+        resp = _json.dumps(response, ensure_ascii=False).encode("utf-8")
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(resp))); self.end_headers()
+        self.wfile.write(resp)
 
     def _handle_report(self):
         global RECEIVED_REPORTS
@@ -1723,28 +1850,43 @@ def pull_logs_multi(target_ips, temp_url, clear_after):
     if not target_ips or target_ips == ["255.255.255.255"]:
         print(f"{I.warn} 未选择有效目标或使用了广播，已取消操作")
         return
-    cmd = f"FIND_ME_UPLOAD_LOG:{RESCUE_SECRET}:{temp_url}" + (":clear" if clear_after else "")
-    send_time = time.time()
-    print(f"\n{I.send} 向 {len(target_ips)} 台设备发送拉日志指令...")
+    print(f"\\n{I.send} 向 {len(target_ips)} 台设备发送拉日志指令...")
+    request_by_ip = {}
+    external_targets = []
     for ip in target_ips:
+        request_id = str(uuid.uuid4())
+        try:
+            target_url, correlated_id = _build_target_log_upload_url(temp_url, ip, request_id)
+        except (ValueError, OSError) as e:
+            print(f"   {I.warn} {ip} 无可用本机路由，跳过 ({type(e).__name__})")
+            continue
+        cmd = f"FIND_ME_UPLOAD_LOG:{RESCUE_SECRET}:{target_url}" + (":clear" if clear_after else "")
         send_udp(cmd, ip, quiet=True, no_retry=True)
+        if correlated_id:
+            request_by_ip[ip] = correlated_id
+        else:
+            external_targets.append(ip)
         time.sleep(0.1)
-    print(f"{I.ping} 等待手机上传（最多 30 秒）...")     
-    deadline = time.time() + 30                   
+    if external_targets:
+        print(f"   {I.ping} 外部接收 URL 已下发 {len(external_targets)} 台；该接收端不提供 Rescue2 本机回执。")
+    if not request_by_ip:
+        print(f"\\n{I.ping} 已完成指令下发；无本机可核验回执。")
+        return
+    print(f"{I.ping} 等待手机上传（最多 30 秒）...")
+    deadline = time.time() + 30
     received_ips = set()
     while time.time() < deadline:
         time.sleep(0.5)
-        with _state_lock:
-            for dev_id, info in DISCOVERED_DEVICES.items():
-                src_ip = info.get("source_ip_lan") or info.get("source_ip")
-                if src_ip in target_ips and src_ip not in received_ips and info.get("last_log", 0) >= send_time:
-                    received_ips.add(src_ip)
-                    print(f"   {I.ok} {src_ip} 已上传 ({dev_id})")
-        if len(received_ips) >= len(target_ips): break
-    print(f"\n{I.ping} 完成: {len(received_ips)}/{len(target_ips)} 台成功")
-    missing = [ip for ip in target_ips if ip not in received_ips]
-    if missing: print(f"{I.warn} 未响应: {', '.join(missing)}")
-
+        for ip, request_id in request_by_ip.items():
+            if ip in received_ips: continue
+            receipt = _load_log_upload_receipt(request_id)
+            if receipt and receipt.get("device_id") and receipt.get("request_id") == request_id:
+                received_ips.add(ip)
+                print(f"   {I.ok} {ip} 已上传并核验回执 ({receipt['device_id']})")
+        if len(received_ips) >= len(request_by_ip): break
+    print(f"\\n{I.ping} 完成: {len(received_ips)}/{len(request_by_ip)} 台本机接收成功")
+    missing = [ip for ip in request_by_ip if ip not in received_ips]
+    if missing: print(f"{I.warn} 未收到有效回执: {', '.join(missing)}")
 # ===== ADB 核心模块 =====
 def get_adb_devices():
     try:
