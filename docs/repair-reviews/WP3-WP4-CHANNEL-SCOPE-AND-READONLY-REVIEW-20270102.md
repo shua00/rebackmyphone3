@@ -426,3 +426,33 @@ server2 的批量接口已显式返回 `accepted_is_prefix=true`，客户端 `po
 - 预计总运行时代码范围集中在两个既有文件：`rescue2.py` 与 `TrackingService.java`；测试为一组 Python 回归测试和一组 Android Robolectric 测试。若为了测试隔离需要抽取纯 helper，再单独评估，不预先扩大模块数。
 - 不新增 Android 后台线程、轮询、定时器、wake lock 或常驻任务；Android 只在用户发起 UDP 拉日志后执行现有上传线程。PC 侧继续复用现有主动拉取的 30 秒有界等待，不增加后台扫描。路由解析只在每次主动拉取时按目标执行一次。
 - 本节是只读源码审计与方案，不构成 runtime 实施授权；Production runtime 继续冻结。
+ 
+## 19. WP3-A/B/C Integration 实施与验证结果（2027-01-02）
+
+### 实施结果
+- Integration 当前最终代码/测试 HEAD：`15098571ca43e2da08559d07d57bf6579bced8b1`。Production runtime 未修改。
+- `rescue2.py`：按目标 IPv4 路由选择本机源 IP；只改写本机 LogReceiver URL；每目标 UUID request ID；SQLite 持久化 receipt；同 ID/设备/内容幂等重放；ID 冲突返回 409；损坏 gzip 返回 400。旧 Android 未透传 request ID 时，只报告源 IP/last_log 未关联上传，不冒充请求级成功。
+- `TrackingService.java`：保留 URL query 中 request ID 并透传到 `/api/upload_log`；HTTP 200 后解析 JSON `status=ok`；关联请求还校验 request ID/device ID；只有有效 receipt 才允许 clear-after。失败时保留日志。
+- 新增 `LogUploadReceipt.java` 与 Android Robolectric 测试；新增 PC HTTP/SQLite/路由测试并更新旧兼容测试。未修改 `server2.py`、CI workflow、签名或部署配置。
+
+### 最终验证
+| 验证 | 结果 |
+|---|---|
+| 最终提交 PC Python 回归（Build workflow `53257046082`） | **809 passed, 4 skipped** |
+| E4 Gate 1+2 双 AVD UDP（`53255564929`） | **success** |
+| E4 Three-Guest 认证发现（`53255564954`） | **success** |
+| E4 Three-Role Observer（`53255564988`） | **success** |
+| 最终提交 Build workflow（`53257046082`） | **24/24 jobs success**，含 Python、Android E4 Debug process/SQLite、双 AVD UDP smoke、Windows BC-08A |
+| Android `testDebugUnitTest` / APK Build（2f 提交） | 791 项中仅 1 项失败：未修改的 `FileLoggerTest.pendingQueueAlsoEnforcesEstimatedRetainedMemoryLimit`（`FileLoggerTest.java:246`）；其余 790 项无失败。单 job 重跑未进入测试，Maven Central 返回 HTTP 429。Debug app 与 instrumentation APK 已在 E4 工作流成功构建。 |
+
+Android 单测唯一失败不在本次 WP3 修改文件或逻辑内；本批不扩展范围修改 FileLogger。不能把该次 Android 全量 unit-test job 宣称为完全绿色。
+
+### 成本、收益与能源
+- 运行时代码集中于 `rescue2.py`、`TrackingService.java` 和新增 `LogUploadReceipt.java`；测试为一组 PC Python 测试、一组 Android Robolectric 测试及旧兼容测试更新。实现成本**中等**。
+- 收益：按目标选路、请求级关联、幂等回执、HTTP 200 假成功不再误删日志；旧无 ID 命令与外部接收 URL 保持兼容。
+- 不新增 Android 轮询、常驻线程、定时器、wake lock 或后台任务；沿用用户主动拉取与既有上传线程，PC 侧复用原 30 秒有界等待。
+
+### 当前处置
+- **WP3-A/B/C runtime 已实施；PC 809 项回归及 E4/UDP 验收通过。**
+- Android 全量单测保留一项 FileLogger 独立失败；重跑受 Maven 429 阻断，单独记录，不在 WP3 中修复。
+- Production runtime 继续冻结；WP4 仍需独立授权。
