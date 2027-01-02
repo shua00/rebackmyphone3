@@ -2454,7 +2454,7 @@ This is a test-only Integration closeout; it does not change production runtime 
 - **force_report：** fake-backed 测试覆盖 UDP/HTTP 两种顺序、相同 HTTP command ID 重试及新 command ID。测试只观察 report-entry 调用，不发真实网络报告。
 - **restart_udp：** fake-backed 测试覆盖 UDP marker/receive-loop 退出意图、HTTP generation restart 请求及重复/跨通道情形；不 bind/close 真实 socket，不启动 listener worker。
 - **测试结果：** 本轮新增 `TrackingServiceP1CReplayTest` 5/5；同一轮全量测试也通过既有 `TrackingServiceCrossChannelReplayTest` 2/2、`TrackingServiceListenerLifecycleSeamTest` 23/23。完整 Android XML 120 suites / 816 tests、0 failures、0 errors、0 skipped。
-- **CI：** Actions #5088 / Run ID `53284450876`，24/24 jobs success；`testDebugUnitTest`、Debug APK、Slim Release APK 成功；Python 全量、Windows/Linux、E4 双 AVD direct UDP topology smoke、Android E4 process/SQLite isolation 均成功。
+- **CI：** Actions #5090 / Run ID `53284450876`，24/24 jobs success；`testDebugUnitTest`、Debug APK、Slim Release APK 成功；Python 全量、Windows/Linux、E4 双 AVD direct UDP topology smoke、Android E4 process/SQLite isolation 均成功。
 - **接缝兼容校正：** 首轮发现 Python 静态契约检查要求保留 HTTP `requestRescueListenerRestart("restart_udp")` 直接调用形式。最终默认生产路径保留该直接调用，仅在显式注入 fake 时走测试替身；未放宽或删除静态检查。
 - **代码成本/能耗：** 仅窄范围测试接缝与 fake-backed tests；新增依赖 0、定时器/轮询/线程/wakelock/socket/网络副作用 0、常驻资源 0、workflow 改动 0。默认运行路径不改变。
 - **边界与状态：** P1-C 自动化表征测试 CLOSED（仅测试分支）。双通道重复风险的行为修复、实际 report server receipt、restart 后 listener READY/收包仍 OPEN；不能据此宣称 exactly-once。P1 overall 与 WP4-B overall 仍 OPEN。
