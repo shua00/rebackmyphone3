@@ -1,0 +1,91 @@
+# WP4-B P0 故障注入测试计划
+
+日期：2027-01-02  
+基线：Integration `d5145909eb55ad805b141eb78713bc8b46446a0c`  
+性质：测试设计；非 runtime 实施授权
+
+## 1. 本轮边界
+
+本计划仅定义自动化测试，不修改 runtime、测试代码、workflow 或 Production，也不执行 CI/AVD/真机测试。目标是先验证现有 command lifecycle 的持久化与恢复，不先改变协议。
+
+现有测试目录没有 server2 command queue/feedback 专项测试；Android 有 `ReportResponseContractTest`，但没有通用 command-feedback lifecycle 专项测试。
+
+## 2. 关键协议语义
+
+- Android 同时提交 `command_feedback` 与 `last_executed_cmd_ids`。
+- server2 先持久化 report，再处理 feedback DB transaction，再处理 legacy executed IDs。
+- `feedback_accepted` 表示有效 feedback 行成功持久化的数量，不表示终态数量或业务成功。
+- 普通 action 可由 legacy executed ID 独立移除 pending command；`chat_msg` 还必须等待 shared-ID LAN Outbox ACK 持久化。
+- Android `executing` 状态进程中断后，普通 action 转为 `uncertain` 并避免自动重放；这代表结果未知，不代表 failed。
+- `accepted` 只表示设备处理入口接受，不代表异步任务最终成功。
+
+## 3. P0-A：feedback 与 executed IDs 组合矩阵
+
+| ID | Feedback | Executed IDs | 预期 |
+|---|---|---|---|
+| A1 | accepted | 同一 ID | DB 持久化；普通队列只移除一次 |
+| A2 | accepted | 无 | feedback 终态可移除普通命令 |
+| A3 | 无 | 同一 ID | legacy 兼容路径移除普通命令；不新增 feedback |
+| A4 | retry_wait | 无 | feedback 持久化；命令保留 |
+| A5 | executing | 同一 ID | feedback 可持久化；legacy ID 仍可独立移除，不能解释为业务成功 |
+| A6 | 无效 status | 同一 ID | feedback 忽略；legacy ID 仍按兼容语义执行 |
+| A7 | 重复 accepted | 重复 ID | UPSERT 幂等；只移除一次 |
+| A8 | accepted 后迟到 executing | 无 | 终态不得回退 |
+| A9 | succeeded/failed 后迟到 accepted | 无 | 最终状态不得覆盖 |
+| A10 | chat_msg accepted | 同一 ID | 必须先有 shared-ID Outbox ACK，才可移除 HTTP fallback |
+
+## 4. P0-B：持久化故障注入
+
+| ID | 故障点 | 预期 |
+|---|---|---|
+| B1 | feedback INSERT/UPSERT 抛错 | 不确认 feedback；pending command 保留 |
+| B2 | feedback DB commit 失败 | 事务回滚；pending command 保留 |
+| B3 | feedback commit 成功、queue persist 失败 | feedback DB 可保留；内存队列恢复旧值；重试后收敛 |
+| B4 | legacy executed IDs 的 queue persist 失败 | 内存与磁盘队列保持旧值；重复 ID 可安全重试 |
+| B5 | 多命令终态清理中 queue persist 失败 | 不允许内存队列与持久队列分叉 |
+
+重要：feedback DB 与 pending queue 是两个持久化阶段，不是一个跨库原子事务。测试目标是证明 crash/retry 后可收敛，不是假设两个存储同时回滚。
+
+## 5. P0-C：服务端提交后 HTTP 响应丢失
+
+使用 loopback TCP 和可控客户端断开：
+
+1. 提交含 feedback 与 executed IDs 的 report。
+2. 等待 report DB、feedback DB 与队列处理完成。
+3. 在发送 HTTP response 前主动断开连接。
+4. 客户端重试同一 report。
+5. 验证 report queue_id 幂等、feedback UPSERT 无重复逻辑记录、已终结普通命令不会重新执行。
+6. 再覆盖 queue cleanup 持久化失败及服务端重启分支。
+
+必须区分“服务端事务已提交”与“客户端收到 HTTP ACK”。响应丢失不撤销服务端提交，也不能让客户端提前删除未确认的本地数据。
+
+## 6. P0-D：Android 进程中断恢复
+
+使用 Robolectric 与同一 SharedPreferences backing store 重建 Service/controller；不用 sleep 模拟时序。
+
+| ID | 崩溃点/持久状态 | 预期 |
+|---|---|---|
+| D1 | received，尚未 executing | 可重新分发 |
+| D2 | executing，尚未 dispatch | 普通命令转 uncertain，不自动重放；chat_msg 可按稳定 Inbox ID 重放 |
+| D3 | 副作用触发后、accepted commit 前 | 转 uncertain，防重复；结果未知 |
+| D4 | accepted commit 后、executed ID apply 前 | 不重复 dispatch；重建并发送 executed ID |
+| D5 | accepted + executed ID 已保存，HTTP response 丢失 | 重发确认，不重放副作用 |
+| D6 | retry_wait 已 commit | 后续可重新尝试 |
+| D7 | feedback 已发送且 server commit，HTTP response 丢失 | 本地 feedback 保留；重试幂等；确认后回收 |
+| D8 | 旧 feedback 发送后，本地同 ID 已更新新状态 | 旧响应不得删除新 status/updated_at |
+
+## 7. 测试落点与隔离要求
+
+- Python：建议新增 `tests/test_server2_command_feedback_lifecycle.py`，使用 unittest、tempfile、sqlite3、patch、loopback socket。
+- Android：建议新增 `TrackingServiceCommandFeedbackTest.java`，使用 Robolectric、SharedPreferences 持久化 backing store 与可控 dispatch seam。
+- Cross-layer：先使用固定 JSON fixture 分层验证，不引入新协议字段。
+- server2 的服务启动受 main guard 保护，但模块导入会初始化稳定 peer ID 等全局状态，并存在固定源码目录 SQLite 路径。直接 import 可能污染工作目录；新增测试前必须设计临时隔离副本/子进程或明确隔离 seam。当前不为测试便利修改生产模块。
+- 不启动真实 UDP listener、offline detector、后台 report timer；不使用公网服务。
+
+## 8. 顺序、成本与授权
+
+建议实施顺序：先 Python 隔离夹具与 A/B，再 C，再 Android D，最后跨层组合验证。若测试失败，先确认是测试夹具、既有契约还是 runtime 缺陷，再提出最小修复。
+
+初步估算：Python 250–400 行，Robolectric 180–300 行；在确认 seam 后再收窄。runtime 代码成本目标为 0。收益是覆盖双确认路径、事务/队列失败、response lost 与 crash windows。产品能耗增量为零：不新增 Android polling、timer、常驻线程、wake lock 或 socket。
+
+**当前状态：测试计划完成；尚未实施测试代码或 runtime 修改。Production runtime 继续冻结。**

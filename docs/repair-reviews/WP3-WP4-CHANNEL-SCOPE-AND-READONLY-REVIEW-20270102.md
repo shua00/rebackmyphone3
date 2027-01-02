@@ -559,3 +559,13 @@ Android 的 `recordCommandFeedback()` 会避免迟到的早期状态覆盖 accep
 - 预期主要成本为测试与故障注入，中等；若仅新增纯 helper/测试，运行时代码成本可为零。任何 command ID 跨通道统一、payload 拒绝或陪护协议扩展均需另行评估兼容性，不纳入本轮。
 - 能源：本轮零代码/零运行时成本；后续测试优先在 Python/Robolectric/本地 HTTP fixture/现有 E4 harness 内完成，不新增 Android polling、timer、常驻线程、wake lock 或 socket。
 - **授权边界：本轮不构成 WP4-B runtime 实施授权。Production runtime 继续冻结。**
+
+
+## 23. WP4-B P0 故障注入测试计划（2027-01-02）
+
+- 独立测试计划：`docs/repair-reviews/WP4-B-P0-FAULT-INJECTION-TEST-PLAN-20270102.md`。
+- 覆盖 feedback/executed_ids 双路径组合、feedback DB 与 pending queue 持久化失败、服务端提交后 HTTP 响应丢失、Android 八个进程中断窗口。
+- 已确认当前测试树没有 server2 command feedback 专项测试；Android 现有 ReportResponseContractTest 不能替代 command lifecycle 测试。
+- server2 导入阶段会初始化全局 peer identity/SQLite 路径；Python 测试必须先实现隔离，避免污染源码目录。
+- 初估新增 Python 250–400 行、Robolectric 180–300 行；runtime 代码成本目标为 0。仅测试实施，不新增产品后台机制或能耗。
+- **状态：测试设计完成；测试代码尚未实施；runtime 未修改；Production 继续冻结。**
