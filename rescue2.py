@@ -730,7 +730,7 @@ class LogReceiver(BaseHTTPRequestHandler):
         query = parse_qs(urlparse(self.path).query)
         if query.get("token", [""])[0] != RESCUE_SECRET:
             self.send_response(403); self.end_headers(); return
-        if body.startswith(b"\\x1f\\x8b"):
+        if body.startswith(b"\x1f\x8b"):
             try:
                 data = gzip.decompress(body)
             except Exception:
